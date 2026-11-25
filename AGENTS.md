@@ -32,11 +32,12 @@ Do not introduce additional programming languages, frameworks, or external depen
 11. Prefer local-first communication and privacy by design.
 12. Do not implement unrestricted remote command execution.
 
-## Phase 1 Constraints
+## Phase 1 & Phase 2 Constraints
 
-- Minimal ASP.NET Core web server using .NET 11 in `prototype/`.
+- Minimal ASP.NET Core web server using .NET 11 in `prototype/` (`Program.cs`, `WebSocketHub.cs`).
 - Browser-based UI served from `prototype/wwwroot/index.html` using safe DOM methods (`textContent`, never `innerHTML` for user-supplied data).
 - Bind to `localhost` by default; for trusted LAN testing, bind to the specific local Wi-Fi IPv4 address rather than `0.0.0.0`.
 - Unauthenticated `/api/status` returns minimal reachability info only; require `X-Nexus-Token` header for detailed status and messages.
+- WebSocket `/ws` authenticates via first JSON frame (never URL query strings), validates complete `Origin` (scheme, host, port), enforces a 5s auth timeout, 4 KB incoming message limit (including fragments), and 16 max connections atomically.
 - No unrestricted CORS.
-- Temporary in-memory storage capped at 100 messages; sender names capped at 50 characters; message text capped at 2,000 characters.
+- Temporary in-memory storage capped at 100 messages; sender names capped at 50 characters; message text capped at 2,000 characters; HTTP request body capped at 16 KB.

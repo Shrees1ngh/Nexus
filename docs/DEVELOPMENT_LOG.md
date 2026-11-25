@@ -36,3 +36,20 @@
 - **Request body size limit:** Configured Kestrel `MaxRequestBodySize = 16384` bytes (16 KB) in `prototype/Program.cs` with explicit `413 Payload Too Large` JSON error handling.
 - **Documentation & smoke test:** Corrected `docs/ARCHITECTURE.md` to document the 192-bit (24-byte) access token, aligned roadmap summaries across `README.md`, `docs/ARCHITECTURE.md`, and `docs/ROADMAP.md`, and added `prototype/smoke-test.ps1`.
 - **Smoke test (`prototype/smoke-test.ps1`):** **Passed** — verified build, minimal `/api/status`, `401` rejections, `400` input validation, `413` body limit, HTML-like text preservation, 100-message cap, and server restart (old token rejected with `401`, new token accepted, RAM store cleared).
+
+## 2026-11-25 — Phase 2 Real-Time Communication (Native WebSockets)
+
+### Architectural & Security Decisions
+- **Modular WebSocket Hub (`prototype/WebSocketHub.cs`):** Separated WebSocket connection management from `Program.cs`. Enforces an atomic 16-connection cap (`Interlocked.Increment`), complete `Origin` validation (scheme, host, port), 5-second authentication timeout, 4 KB incoming message limit (including fragments), and a bounded per-client `Channel<string>` (capacity 64, `DropOldest`) with a single-writer send loop.
+- **Session & Sync (`prototype/Program.cs`):** Added `serverInstanceId` (`Guid`), `?afterId=` filtering on `GET /api/messages`, and `historyTruncated` detection when missed messages were evicted past the 100-message cap.
+- **Browser UI (`prototype/wwwroot/index.html`):** Replaced continuous HTTP polling with `/ws` real-time push, `performance.now()` matched `ping`/`pong` WebSocket RTT measurement, exponential backoff reconnection (1s → 30s), ID-sorted bounded deduplication, and `authEpoch` protection.
+
+### Test Results
+- **PowerShell Smoke Test (`prototype/smoke-test.ps1`):** **Passed** (`ALL PHASE 1 & PHASE 2 SMOKE TESTS PASSED.`) — verified all Phase 1 HTTP checks plus mismatched `Origin` rejection, 5s auth timeout (`4001`), invalid token (`4001`), multi-client auth & broadcast, fragmented `ping`/`pong`, malformed JSON & unsupported type error handling, aborted client isolation (`5ms`), >4 KB fragmented frame rejection (`1009`), binary frame rejection (`1003`), atomic 16-connection limit, concurrent submission ordering & `?afterId=` recovery, `historyTruncated=true` detection, and server restart `serverInstanceId` reset.
+- **Frontend WebSocket VM Tests (Node.js `v24.5.0`):** **Passed** — verified duplicate prevention and ID ordering during history sync, continuous HTTP polling disabled during active WebSocket, matched `ping`/`pong` RTT readout, `serverInstanceId` reset and `historyTruncated` warning, manual disconnect & stale callback protection, and exponential backoff reconnect on unexpected drop.
+- **Physical Android-to-Windows LAN Test:** **Passed** (2026-11-25) — Verified by user on local Wi-Fi after the JSON casing fix; real-time bidirectional messages appear immediately without manually reconnecting.
+
+### WebSocket JSON Contract & Reliability Fixes (2026-11-25)
+- **Root cause fixed:** `WebSocketHub.cs` now uses a shared `JsonSerializerOptions(JsonSerializerDefaults.Web)` so all WebSocket frames (`auth_ok`, `message`, `pong`, `error`) match the HTTP API's camelCase JSON contract (`id`, `sender`, `text`, `timestampUtc`).
+- **Ordering, overflow, and cursor hardening:** `wsHub.BroadcastMessage(created)` now enqueues inside `storeLock` (strict ID order); `WebSocketClient` uses `BoundedChannelFullMode.DropWrite` and closes overflowing slow clients so they reconnect and recover via `?afterId=`; `index.html` advances `lastSyncedId` contiguously (`advanceContiguousCursor()`) and triggers gap sync if an out-of-order ID arrives.
+- **Verification:** Re-ran `prototype/smoke-test.ps1` (including case-sensitive camelCase payload checks on HTTP + WS) and a real-server two-browser Node.js E2E test confirming instant bidirectional rendering without manual reconnection. **All automated checks passed.**

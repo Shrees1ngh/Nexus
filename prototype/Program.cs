@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Nexus.Prototype;
 
 const int MaxMessages = 100;
 const int MaxSenderLength = 50;
@@ -31,12 +32,20 @@ var app = builder.Build();
 // Generate a fresh, random temporary access token on each startup (never hardcoded or persisted).
 var accessToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(24));
 var expectedTokenBytes = Encoding.UTF8.GetBytes(accessToken);
+var serverInstanceId = Guid.NewGuid().ToString("N");
 var serverStartedUtc = DateTimeOffset.UtcNow;
 
 // Thread-safe in-memory message store (cleared when the server stops).
 var storeLock = new object();
 var messages = new List<ChatMessage>();
 long nextMessageId = 1;
+
+var wsHub = new WebSocketHub();
+
+app.UseWebSockets(new WebSocketOptions
+{
+    KeepAliveInterval = TimeSpan.FromSeconds(30)
+});
 
 // Serve static files from wwwroot/ (index.html at "/").
 // Note: No permissive CORS policy is configured; the browser UI is served same-origin.
@@ -69,15 +78,17 @@ app.MapGet("/api/status/details", (HttpRequest request) =>
     return Results.Ok(new
     {
         status = "running",
+        serverInstanceId,
         startedAtUtc = serverStartedUtc,
         uptimeSeconds = (long)uptime.TotalSeconds,
         messageCount,
-        maxMessages = MaxMessages
+        maxMessages = MaxMessages,
+        webSocketConnections = wsHub.ActiveConnectionCount
     });
 });
 
-// Authenticated message retrieval.
-app.MapGet("/api/messages", (HttpRequest request) =>
+// Authenticated message retrieval (supports optional ?afterId=<id> for missed-message recovery).
+app.MapGet("/api/messages", (HttpRequest request, long? afterId) =>
 {
     if (!IsAuthorized(request, expectedTokenBytes))
     {
@@ -85,12 +96,35 @@ app.MapGet("/api/messages", (HttpRequest request) =>
     }
 
     List<ChatMessage> snapshot;
+    long? oldestAvailableId;
+    long latestId;
+    bool historyTruncated;
+
     lock (storeLock)
     {
-        snapshot = [.. messages];
+        oldestAvailableId = messages.Count > 0 ? messages[0].Id : null;
+        latestId = messages.Count > 0 ? messages[^1].Id : 0;
+
+        if (afterId.HasValue && afterId.Value > 0)
+        {
+            historyTruncated = oldestAvailableId.HasValue && oldestAvailableId.Value > afterId.Value + 1;
+            snapshot = messages.Where(m => m.Id > afterId.Value).ToList();
+        }
+        else
+        {
+            historyTruncated = false;
+            snapshot = [.. messages];
+        }
     }
 
-    return Results.Ok(new { messages = snapshot });
+    return Results.Ok(new
+    {
+        serverInstanceId,
+        messages = snapshot,
+        historyTruncated,
+        oldestAvailableId,
+        latestId
+    });
 });
 
 // Authenticated message submission with strict input validation.
@@ -160,10 +194,18 @@ app.MapPost("/api/messages", async (HttpRequest request) =>
             TimestampUtc: DateTimeOffset.UtcNow);
 
         messages.Add(created);
+
+        // Enqueue inside storeLock so WebSocket clients receive broadcasts in strict ID order.
+        // TryEnqueue is non-blocking, so holding storeLock does not wait on network I/O.
+        wsHub.BroadcastMessage(created);
     }
 
     return Results.Created($"/api/messages/{created.Id}", created);
 });
+
+// Authenticated WebSocket endpoint (token sent in first JSON frame, never in the URL).
+app.Map("/ws", (HttpContext context) =>
+    wsHub.HandleConnectionAsync(context, expectedTokenBytes, serverInstanceId, app.Lifetime.ApplicationStopping));
 
 app.Lifetime.ApplicationStarted.Register(() =>
 {

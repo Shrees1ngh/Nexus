@@ -2,12 +2,12 @@
 
 Nexus is a brand-independent, privacy-focused ecosystem designed to connect Windows and Android devices on a local network.
 
-## Current Status: Phase 1 Complete — Communication Prototype Verified
+## Current Status: Phase 2 Complete — Real-Time Communication Verified
 
-Phase 1 is a minimal **ASP.NET Core (.NET 11)** web server and browser-based interface for local Wi-Fi communication between a Windows PC and an Android phone. All automated checks and physical Android-to-Windows LAN testing have passed (with an expected ~2.5s polling delay, which Phase 2 WebSockets will address).
+Phase 2 upgrades the prototype to real-time message delivery using **native ASP.NET Core WebSockets** (`/ws`) alongside the existing HTTP + JSON APIs for submission, initial history, and gap recovery. Both automated regression tests and physical Android-to-Windows real-time LAN testing have passed.
 
 > **Important Security Notice:**
-> Phase 1 uses **unencrypted HTTP** for local experimentation.
+> Phase 2 uses **unencrypted HTTP and `ws://`** for local experimentation.
 > - Do **not** expose this server to the public internet.
 > - Do **not** send passwords, personal data, or sensitive information.
 > - Sender names are **self-declared** and do not represent verified device identities.

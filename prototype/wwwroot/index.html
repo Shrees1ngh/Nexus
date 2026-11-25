@@ -310,11 +310,15 @@
           <span id="authDot" class="dot"></span>
           <span>Auth: <strong id="authText">Not Authenticated</strong></span>
         </span>
+        <span class="badge" title="Real-time WebSocket transport status">
+          <span id="wsDot" class="dot"></span>
+          <span>Live: <strong id="wsText">Disconnected</strong></span>
+        </span>
       </div>
     </header>
 
     <div class="notice">
-      <strong>Experimental HTTP Mode:</strong> Traffic on your local Wi-Fi is unencrypted. Do not send passwords, personal data, or sensitive information.
+      <strong>Experimental HTTP / WS Mode:</strong> Traffic on your local Wi-Fi (HTTP and <code>ws://</code>) is unencrypted. Do not send passwords, personal data, or sensitive information.
     </div>
 
     <div id="errorBanner" class="error-banner" role="alert"></div>
@@ -344,6 +348,7 @@
       <div id="detailsBar" class="details-bar">
         <span>Uptime: <strong id="uptimeText">—</strong></span>
         <span>Messages in RAM: <strong id="countText">0 / 100</strong></span>
+        <span>WebSocket RTT: <strong id="latencyText">—</strong></span>
       </div>
     </section>
 
@@ -367,13 +372,19 @@
   <script>
     const TOKEN_STORAGE_KEY = "nexus_phase1_token";
     const SENDER_STORAGE_KEY = "nexus_phase1_sender";
-    const POLL_INTERVAL_MS = 2500;
     const REQUEST_TIMEOUT_MS = 4000;
+    const HEARTBEAT_INTERVAL_MS = 15000;
+    const HEARTBEAT_TIMEOUT_MS = 5000;
+    const RECONNECT_BASE_MS = 1000;
+    const RECONNECT_MAX_MS = 30000;
+    const MAX_LOCAL_MESSAGES = 100;
 
     const reachDot = document.getElementById("reachDot");
     const reachText = document.getElementById("reachText");
     const authDot = document.getElementById("authDot");
     const authText = document.getElementById("authText");
+    const wsDot = document.getElementById("wsDot");
+    const wsText = document.getElementById("wsText");
     const errorBanner = document.getElementById("errorBanner");
 
     const tokenInput = document.getElementById("tokenInput");
@@ -385,6 +396,7 @@
     const detailsBar = document.getElementById("detailsBar");
     const uptimeText = document.getElementById("uptimeText");
     const countText = document.getElementById("countText");
+    const latencyText = document.getElementById("latencyText");
 
     const messagesList = document.getElementById("messagesList");
     const messageForm = document.getElementById("messageForm");
@@ -397,14 +409,25 @@
     let isAuthenticated = false;
     let wasAuthenticated = false;
 
-    // Monotonic epoch incremented on connect/disconnect so stale in-flight
-    // responses can never overwrite newer auth state or messages.
+    // Monotonic epoch incremented on connect/disconnect so stale async callbacks
+    // (HTTP or WebSocket) can never overwrite newer auth state or messages.
     let authEpoch = 0;
-    let pollTimeoutId = null;
-    let pollInFlight = false;
-    let activePollController = null;
 
-    // Restore saved sender name or pick a sensible default
+    // WebSocket, heartbeat, and reconnect state
+    let ws = null;
+    let wsAuthenticated = false;
+    let reconnectTimerId = null;
+    let reconnectAttempt = 0;
+    let heartbeatIntervalId = null;
+    let heartbeatTimeoutId = null;
+    let pendingPing = null;
+    let nextPingSeq = 1;
+
+    // Synchronized message state (bounded to MAX_LOCAL_MESSAGES, keyed by numeric id)
+    let currentServerInstanceId = null;
+    let messagesById = new Map();
+    let lastSyncedId = 0;
+
     senderInput.value = sessionStorage.getItem(SENDER_STORAGE_KEY)
       || (/Android/i.test(navigator.userAgent) ? "Android Phone" : "Windows PC");
 
@@ -430,13 +453,18 @@
     }
 
     function setAuthState(state, label) {
-      // state: "none" | "ok" | "invalid"
       isAuthenticated = state === "ok";
       authDot.className = "dot" + (state === "ok" ? " ok" : state === "invalid" ? " err" : "");
       authText.textContent = label;
       detailsBar.classList.toggle("visible", isAuthenticated);
       disconnectBtn.disabled = !activeToken;
       updateComposerState();
+    }
+
+    function setWsState(state, label) {
+      // state: "none" | "warn" | "ok" | "err"
+      wsDot.className = "dot" + (state === "none" ? "" : " " + state);
+      wsText.textContent = label;
     }
 
     function updateComposerState() {
@@ -462,8 +490,50 @@
       messagesList.appendChild(p);
     }
 
-    function renderMessages(items) {
-      if (!Array.isArray(items) || items.length === 0) {
+    function resetMessageState(placeholderText) {
+      messagesById.clear();
+      lastSyncedId = 0;
+      currentServerInstanceId = null;
+      renderEmptyState(placeholderText);
+    }
+
+    function advanceContiguousCursor() {
+      while (messagesById.has(lastSyncedId + 1)) {
+        lastSyncedId += 1;
+      }
+    }
+
+    function mergeAndRenderMessages(incomingList, isAuthoritativeSync = false, serverLatestId = 0) {
+      if (!Array.isArray(incomingList)) return;
+
+      for (const msg of incomingList) {
+        if (msg && typeof msg.id === "number") {
+          messagesById.set(msg.id, msg);
+        }
+      }
+
+      if (isAuthoritativeSync) {
+        if (typeof serverLatestId === "number" && serverLatestId > lastSyncedId) {
+          lastSyncedId = serverLatestId;
+        }
+        advanceContiguousCursor();
+      } else if (lastSyncedId > 0) {
+        advanceContiguousCursor();
+      }
+
+      // Sort by ID ascending so out-of-order arrivals are always displayed in order
+      const sorted = Array.from(messagesById.values()).sort((a, b) => a.id - b.id);
+
+      // Keep local history and deduplication map bounded to MAX_LOCAL_MESSAGES
+      if (sorted.length > MAX_LOCAL_MESSAGES) {
+        const overflow = sorted.length - MAX_LOCAL_MESSAGES;
+        for (let i = 0; i < overflow; i++) {
+          messagesById.delete(sorted[i].id);
+        }
+        sorted.splice(0, overflow);
+      }
+
+      if (sorted.length === 0) {
         renderEmptyState("No messages yet. Send the first message below.");
         return;
       }
@@ -473,7 +543,7 @@
 
       messagesList.replaceChildren();
 
-      for (const msg of items) {
+      for (const msg of sorted) {
         const card = document.createElement("div");
         card.className = "msg-item";
 
@@ -509,146 +579,316 @@
       }
     }
 
-    async function fetchWithTimeout(url, options = {}, externalSignal = null) {
-      const timeoutController = new AbortController();
-      const timeoutId = setTimeout(() => timeoutController.abort("timeout"), REQUEST_TIMEOUT_MS);
-
-      const onExternalAbort = () => timeoutController.abort("cancelled");
-      if (externalSignal) {
-        if (externalSignal.aborted) {
-          clearTimeout(timeoutId);
-          timeoutController.abort("cancelled");
-        } else {
-          externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-        }
-      }
-
+    async function fetchWithTimeout(url, options = {}) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort("timeout"), REQUEST_TIMEOUT_MS);
       try {
-        return await fetch(url, { ...options, signal: timeoutController.signal });
+        return await fetch(url, { ...options, signal: controller.signal });
       } finally {
         clearTimeout(timeoutId);
-        if (externalSignal) {
-          externalSignal.removeEventListener("abort", onExternalAbort);
+      }
+    }
+
+    async function checkReachability() {
+      const requestEpoch = authEpoch;
+      try {
+        const res = await fetchWithTimeout("/api/status", { cache: "no-store" });
+        if (requestEpoch !== authEpoch) return false;
+        setReachability(res.ok);
+        return res.ok;
+      } catch {
+        if (requestEpoch !== authEpoch) return false;
+        setReachability(false);
+        return false;
+      }
+    }
+
+    function clearHeartbeatTimers() {
+      if (heartbeatIntervalId !== null) {
+        clearInterval(heartbeatIntervalId);
+        heartbeatIntervalId = null;
+      }
+      if (heartbeatTimeoutId !== null) {
+        clearTimeout(heartbeatTimeoutId);
+        heartbeatTimeoutId = null;
+      }
+      pendingPing = null;
+    }
+
+    function clearReconnectTimer() {
+      if (reconnectTimerId !== null) {
+        clearTimeout(reconnectTimerId);
+        reconnectTimerId = null;
+      }
+    }
+
+    function cleanupSocketAndTimers() {
+      clearReconnectTimer();
+      clearHeartbeatTimers();
+      wsAuthenticated = false;
+      latencyText.textContent = "—";
+
+      if (ws) {
+        const oldWs = ws;
+        ws = null;
+        oldWs.onopen = null;
+        oldWs.onmessage = null;
+        oldWs.onclose = null;
+        oldWs.onerror = null;
+        try {
+          if (oldWs.readyState === WebSocket.OPEN || oldWs.readyState === WebSocket.CONNECTING) {
+            oldWs.close(1000, "Client closing");
+          }
+        } catch {
+          // Ignore close errors
         }
       }
     }
 
-    function scheduleNextPoll() {
-      if (pollTimeoutId !== null) {
-        clearTimeout(pollTimeoutId);
-      }
-      pollTimeoutId = setTimeout(() => {
-        pollTimeoutId = null;
-        void runPollCycle();
-      }, POLL_INTERVAL_MS);
-    }
+    function sendPing() {
+      if (!ws || ws.readyState !== WebSocket.OPEN || !wsAuthenticated) return;
+      if (pendingPing !== null) return; // Wait for previous ping/timeout
 
-    function cancelPendingAndInFlightPoll() {
-      if (pollTimeoutId !== null) {
-        clearTimeout(pollTimeoutId);
-        pollTimeoutId = null;
-      }
-      if (activePollController) {
-        activePollController.abort();
-        activePollController = null;
-      }
-      pollInFlight = false;
-    }
+      const pingId = String(nextPingSeq++);
+      pendingPing = { id: pingId, startedAt: performance.now() };
 
-    async function runPollCycle() {
-      if (pollInFlight) {
+      try {
+        ws.send(JSON.stringify({ type: "ping", id: pingId }));
+      } catch {
+        pendingPing = null;
         return;
       }
 
-      pollInFlight = true;
-      const controller = new AbortController();
-      activePollController = controller;
+      const socketEpoch = authEpoch;
+      const activeWs = ws;
+      heartbeatTimeoutId = setTimeout(() => {
+        heartbeatTimeoutId = null;
+        if (socketEpoch !== authEpoch || ws !== activeWs) return;
+        // Heartbeat timed out: close socket to trigger reconnect
+        pendingPing = null;
+        latencyText.textContent = "—";
+        try {
+          activeWs.close(4000, "Heartbeat timeout");
+        } catch {
+          // Ignore
+        }
+      }, HEARTBEAT_TIMEOUT_MS);
+    }
+
+    function startHeartbeat() {
+      clearHeartbeatTimers();
+      sendPing();
+      heartbeatIntervalId = setInterval(sendPing, HEARTBEAT_INTERVAL_MS);
+    }
+
+    async function syncHistoryAndDetails(requestEpoch, tokenForRequest) {
+      const headers = { "X-Nexus-Token": tokenForRequest };
+      const afterQuery = lastSyncedId > 0 ? `?afterId=${encodeURIComponent(lastSyncedId)}` : "";
+
+      const [detailsRes, messagesRes] = await Promise.all([
+        fetchWithTimeout("/api/status/details", { headers, cache: "no-store" }),
+        fetchWithTimeout(`/api/messages${afterQuery}`, { headers, cache: "no-store" })
+      ]);
+
+      if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
+
+      if (detailsRes.status === 401 || messagesRes.status === 401) {
+        handleAuthRejected();
+        return;
+      }
+
+      if (!detailsRes.ok || !messagesRes.ok) {
+        throw new Error("Failed to synchronize message history.");
+      }
+
+      const details = await detailsRes.json();
+      const msgData = await messagesRes.json();
+
+      if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
+
+      if (msgData.serverInstanceId && currentServerInstanceId !== msgData.serverInstanceId) {
+        if (currentServerInstanceId !== null) {
+          messagesById.clear();
+          lastSyncedId = 0;
+        }
+        currentServerInstanceId = msgData.serverInstanceId;
+      }
+
+      uptimeText.textContent = formatUptime(details.uptimeSeconds ?? 0);
+      countText.textContent = `${details.messageCount ?? 0} / ${details.maxMessages ?? MAX_LOCAL_MESSAGES}`;
+      mergeAndRenderMessages(msgData.messages, true, msgData.latestId ?? 0);
+
+      if (msgData.historyTruncated) {
+        showError("Some older messages were missed while disconnected because the server keeps only the latest 100 messages.");
+      } else {
+        showError("");
+      }
+    }
+
+    function handleAuthRejected() {
+      cleanupSocketAndTimers();
+      setAuthState("invalid", "Invalid Token");
+      setWsState("err", "Auth Rejected");
+      if (wasAuthenticated) {
+        showError("Authentication failed (401/4001). The server may have restarted with a new token—please enter the current token.");
+      } else {
+        showError("Invalid access token. Check the token printed in the server terminal.");
+      }
+      wasAuthenticated = false;
+      resetMessageState("Authentication required to view messages.");
+    }
+
+    function scheduleReconnect(requestEpoch) {
+      if (requestEpoch !== authEpoch || !activeToken) return;
+      clearReconnectTimer();
+
+      const expDelay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * Math.pow(2, reconnectAttempt));
+      const jitter = Math.floor(Math.random() * 400);
+      const delayMs = expDelay + jitter;
+      reconnectAttempt += 1;
+
+      setWsState("warn", `Reconnecting (${Math.ceil(delayMs / 1000)}s)`);
+      reconnectTimerId = setTimeout(() => {
+        reconnectTimerId = null;
+        if (requestEpoch !== authEpoch || !activeToken) return;
+        connectWebSocket();
+      }, delayMs);
+    }
+
+    function connectWebSocket() {
+      if (!activeToken) {
+        setAuthState("none", "Not Authenticated");
+        setWsState("none", "Disconnected");
+        return;
+      }
+
+      cleanupSocketAndTimers();
       const requestEpoch = authEpoch;
       const tokenForRequest = activeToken;
 
+      const wsScheme = location.protocol === "https:" ? "wss:" : "ws:";
+      const wsUrl = `${wsScheme}//${location.host}/ws`;
+
+      setWsState("warn", "Connecting...");
+
+      let socket;
       try {
-        // 1. Check basic server reachability
-        try {
-          const statusRes = await fetchWithTimeout("/api/status", { cache: "no-store" }, controller.signal);
-          if (requestEpoch !== authEpoch) return;
-          if (!statusRes.ok) {
-            throw new Error(`Status check failed (${statusRes.status})`);
-          }
-          setReachability(true);
-        } catch (err) {
-          if (requestEpoch !== authEpoch || controller.signal.aborted) return;
-          setReachability(false);
-          if (tokenForRequest) {
-            setAuthState("none", "Waiting for server");
-          }
-          const isTimeout = err && err.name === "AbortError";
-          showError(isTimeout
-            ? "Server status request timed out. Check your Wi-Fi connection."
-            : "Cannot reach the Nexus server. Make sure it is running and both devices are on the same Wi-Fi.");
-          return;
-        }
-
-        // 2. If no token entered yet, stop here cleanly
-        if (!tokenForRequest) {
-          setAuthState("none", "Not Authenticated");
-          showError("");
-          return;
-        }
-
-        // 3. Fetch authenticated details + messages
-        try {
-          const headers = { "X-Nexus-Token": tokenForRequest };
-          const [detailsRes, messagesRes] = await Promise.all([
-            fetchWithTimeout("/api/status/details", { headers, cache: "no-store" }, controller.signal),
-            fetchWithTimeout("/api/messages", { headers, cache: "no-store" }, controller.signal)
-          ]);
-
-          if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
-
-          if (detailsRes.status === 401 || messagesRes.status === 401) {
-            setAuthState("invalid", "Invalid Token");
-            if (wasAuthenticated) {
-              showError("Authentication failed (401). The server may have restarted with a new token—please enter the current token.");
-            } else {
-              showError("Invalid access token. Check the token printed in the server terminal.");
-            }
-            wasAuthenticated = false;
-            renderEmptyState("Authentication required to view messages.");
-            return;
-          }
-
-          if (!detailsRes.ok || !messagesRes.ok) {
-            throw new Error("Server returned an unexpected error.");
-          }
-
-          const details = await detailsRes.json();
-          const msgData = await messagesRes.json();
-
-          if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
-
-          wasAuthenticated = true;
-          setAuthState("ok", "Authenticated");
-          showError("");
-
-          uptimeText.textContent = formatUptime(details.uptimeSeconds ?? 0);
-          countText.textContent = `${details.messageCount ?? 0} / ${details.maxMessages ?? 100}`;
-          renderMessages(msgData.messages);
-        } catch (err) {
-          if (requestEpoch !== authEpoch || controller.signal.aborted) return;
-          const isTimeout = err && err.name === "AbortError";
-          showError(isTimeout
-            ? "Request timed out while polling messages."
-            : (err instanceof Error ? err.message : "Failed to poll server data."));
-        }
-      } finally {
-        if (activePollController === controller) {
-          activePollController = null;
-          pollInFlight = false;
-        }
-        if (requestEpoch === authEpoch) {
-          scheduleNextPoll();
-        }
+        socket = new WebSocket(wsUrl);
+      } catch {
+        setReachability(false);
+        setWsState("err", "Failed");
+        scheduleReconnect(requestEpoch);
+        return;
       }
+
+      ws = socket;
+
+      socket.onopen = () => {
+        if (requestEpoch !== authEpoch || ws !== socket) {
+          socket.close(1000, "Stale socket");
+          return;
+        }
+        setReachability(true);
+        // Authenticate via first frame (never put token in URL)
+        socket.send(JSON.stringify({ type: "auth", token: tokenForRequest }));
+      };
+
+      socket.onmessage = async (event) => {
+        if (requestEpoch !== authEpoch || ws !== socket) return;
+
+        let msg;
+        try {
+          msg = JSON.parse(event.data);
+        } catch {
+          return;
+        }
+
+        if (msg.type === "auth_ok") {
+          wsAuthenticated = true;
+          reconnectAttempt = 0;
+          wasAuthenticated = true;
+          setReachability(true);
+          setAuthState("ok", "Authenticated");
+          setWsState("ok", "WebSocket");
+
+          if (msg.serverInstanceId && currentServerInstanceId !== msg.serverInstanceId) {
+            if (currentServerInstanceId !== null) {
+              messagesById.clear();
+              lastSyncedId = 0;
+              renderEmptyState("Connected to a new server session. Loading messages...");
+            }
+            currentServerInstanceId = msg.serverInstanceId;
+          }
+
+          startHeartbeat();
+
+          try {
+            await syncHistoryAndDetails(requestEpoch, tokenForRequest);
+          } catch (err) {
+            if (requestEpoch !== authEpoch) return;
+            showError(err instanceof Error ? err.message : "History sync failed.");
+          }
+          return;
+        }
+
+        if (msg.type === "pong") {
+          if (pendingPing && msg.id === pendingPing.id) {
+            const rtt = Math.max(0, Math.round(performance.now() - pendingPing.startedAt));
+            if (heartbeatTimeoutId !== null) {
+              clearTimeout(heartbeatTimeoutId);
+              heartbeatTimeoutId = null;
+            }
+            pendingPing = null;
+            latencyText.textContent = `${rtt} ms`;
+          }
+          return;
+        }
+
+        if (msg.type === "message" && msg.message) {
+          const incomingId = msg.message.id;
+          const hasGap = lastSyncedId > 0 && typeof incomingId === "number" && incomingId > lastSyncedId + 1;
+          mergeAndRenderMessages([msg.message]);
+          countText.textContent = `${messagesById.size} / ${MAX_LOCAL_MESSAGES}`;
+          if (hasGap) {
+            void syncHistoryAndDetails(requestEpoch, tokenForRequest).catch(() => {});
+          }
+          return;
+        }
+
+        if (msg.type === "error" && msg.error) {
+          showError(msg.error);
+        }
+      };
+
+      socket.onerror = () => {
+        if (requestEpoch !== authEpoch || ws !== socket) return;
+        // onclose will handle cleanup and backoff reconnect
+      };
+
+      socket.onclose = async (event) => {
+        if (requestEpoch !== authEpoch || ws !== socket) return;
+
+        clearHeartbeatTimers();
+        ws = null;
+        wsAuthenticated = false;
+        latencyText.textContent = "—";
+
+        // 4001 = rejected/expired token; do not auto-reconnect
+        if (event.code === 4001) {
+          handleAuthRejected();
+          return;
+        }
+
+        const reachable = await checkReachability();
+        if (requestEpoch !== authEpoch || !activeToken) return;
+
+        if (!reachable) {
+          setAuthState("none", "Waiting for server");
+          showError("Cannot reach the Nexus server. Reconnecting automatically...");
+        }
+
+        scheduleReconnect(requestEpoch);
+      };
     }
 
     toggleTokenBtn.addEventListener("click", () => {
@@ -668,24 +908,26 @@
         return;
       }
       authEpoch += 1;
-      cancelPendingAndInFlightPoll();
+      reconnectAttempt = 0;
       activeToken = candidate;
       sessionStorage.setItem(TOKEN_STORAGE_KEY, activeToken);
       wasAuthenticated = false;
-      void runPollCycle();
+      showError("");
+      connectWebSocket();
     });
 
     disconnectBtn.addEventListener("click", () => {
       authEpoch += 1;
-      cancelPendingAndInFlightPoll();
+      cleanupSocketAndTimers();
       activeToken = "";
       wasAuthenticated = false;
+      reconnectAttempt = 0;
       sessionStorage.removeItem(TOKEN_STORAGE_KEY);
       tokenInput.value = "";
       setAuthState("none", "Not Authenticated");
+      setWsState("none", "Disconnected");
       showError("");
-      renderEmptyState("Disconnected. Enter the temporary access token and click Connect.");
-      scheduleNextPoll();
+      resetMessageState("Disconnected. Enter the temporary access token and click Connect.");
     });
 
     messageInput.addEventListener("input", () => {
@@ -725,8 +967,7 @@
         if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
 
         if (res.status === 401) {
-          setAuthState("invalid", "Invalid Token");
-          showError("Token rejected (401). If the server restarted, paste the new token.");
+          handleAuthRejected();
           return;
         }
 
@@ -736,11 +977,16 @@
           return;
         }
 
+        const created = await res.json().catch(() => null);
+        if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
+
+        if (created && typeof created.id === "number") {
+          mergeAndRenderMessages([created]);
+        }
+
         messageInput.value = "";
         charCount.textContent = "0 / 2,000";
         showError("");
-        cancelPendingAndInFlightPoll();
-        await runPollCycle();
       } catch (err) {
         if (requestEpoch !== authEpoch) return;
         const isTimeout = err && err.name === "AbortError";
@@ -755,8 +1001,22 @@
       }
     });
 
-    // Initial check (schedules subsequent polls after each cycle completes)
-    void runPollCycle();
+    // Recover promptly when returning from browser backgrounding
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && activeToken) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+          reconnectAttempt = 0;
+          connectWebSocket();
+        }
+      }
+    });
+
+    // Initial reachability check and WebSocket connect if token is already in sessionStorage
+    void checkReachability().then((ok) => {
+      if (ok && activeToken) {
+        connectWebSocket();
+      }
+    });
   </script>
 </body>
 </html>
