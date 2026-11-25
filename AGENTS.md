@@ -1,0 +1,42 @@
+# AGENTS.md — Persistent Engineering Instructions for Project Nexus
+
+## Project Identity
+
+Nexus is a brand-independent, privacy-focused ecosystem connecting Windows and Android devices.
+The project is built incrementally with beginner-friendly explanations.
+
+## Planned Technology Stack
+
+- **Windows:** C#, .NET (`net11.0`), WPF (future phase)
+- **Android:** Kotlin, Jetpack Compose (future phase)
+- **Networking:** HTTP, WebSockets (future phase)
+- **Data Exchange:** JSON
+- **Device Discovery:** mDNS (future phase)
+- **Security:** TLS and authenticated device pairing (future phase)
+- **Storage:** SQLite, when required (future phase)
+
+Do not introduce additional programming languages, frameworks, or external dependencies without explaining and justifying their necessity and obtaining user approval.
+
+## Engineering Rules
+
+1. Build incrementally, one module at a time. Do not implement future phases prematurely.
+2. Prefer simple, modular, and maintainable architecture.
+3. Follow official platform APIs and permission requirements.
+4. Avoid unnecessary dependencies and premature optimization.
+5. Explain important implementation decisions in beginner-friendly language.
+6. Never generate fake functionality or fabricated test results.
+7. Keep documentation (`README.md`, `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/DEVELOPMENT_LOG.md`) synchronized with implementation.
+8. Never commit secrets, credentials, access tokens, or machine-specific configuration.
+9. Do not modify firewall settings, install software, or commit/push to GitHub without explicit user approval.
+10. Test every implemented feature before moving forward.
+11. Prefer local-first communication and privacy by design.
+12. Do not implement unrestricted remote command execution.
+
+## Phase 1 Constraints
+
+- Minimal ASP.NET Core web server using .NET 11 in `prototype/`.
+- Browser-based UI served from `prototype/wwwroot/index.html` using safe DOM methods (`textContent`, never `innerHTML` for user-supplied data).
+- Bind to `localhost` by default; for trusted LAN testing, bind to the specific local Wi-Fi IPv4 address rather than `0.0.0.0`.
+- Unauthenticated `/api/status` returns minimal reachability info only; require `X-Nexus-Token` header for detailed status and messages.
+- No unrestricted CORS.
+- Temporary in-memory storage capped at 100 messages; sender names capped at 50 characters; message text capped at 2,000 characters.

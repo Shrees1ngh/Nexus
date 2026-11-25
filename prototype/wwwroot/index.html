@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Project Nexus — Phase 1 Prototype</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --surface: #1e293b;
+      --surface-alt: #0b1220;
+      --border: #334155;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+      --radius: 12px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 20px 16px 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 12px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    header h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      letter-spacing: -0.01em;
+    }
+
+    header p {
+      margin: 2px 0 0;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .status-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+    }
+
+    .dot.ok { background: var(--ok); }
+    .dot.warn { background: var(--warn); }
+    .dot.err { background: var(--err); }
+
+    .notice {
+      background: rgba(245, 158, 11, 0.12);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fde68a;
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      font-size: 0.85rem;
+    }
+
+    .error-banner {
+      display: none;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      font-size: 0.88rem;
+    }
+
+    .error-banner.visible {
+      display: block;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    @media (max-width: 640px) {
+      .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    label {
+      display: block;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    textarea {
+      width: 100%;
+      padding: 9px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.92rem;
+    }
+
+    input:focus,
+    textarea:focus {
+      outline: 2px solid var(--accent);
+      outline-offset: 1px;
+    }
+
+    button {
+      padding: 9px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #082f49;
+    }
+
+    button.primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    button.secondary {
+      background: var(--surface-alt);
+      color: var(--text);
+      border-color: var(--border);
+    }
+
+    button:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .hint {
+      margin: 4px 0 0;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    .details-bar {
+      display: none;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+      padding: 8px 12px;
+      background: var(--surface-alt);
+      border-radius: 8px;
+      border: 1px solid var(--border);
+    }
+
+    .details-bar.visible {
+      display: flex;
+    }
+
+    .messages-list {
+      min-height: 220px;
+      max-height: 380px;
+      overflow-y: auto;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .empty-state {
+      color: var(--text-muted);
+      font-size: 0.88rem;
+      text-align: center;
+      margin: auto;
+    }
+
+    .msg-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .msg-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .msg-sender {
+      font-weight: 600;
+      font-size: 0.86rem;
+      color: var(--accent);
+    }
+
+    .msg-time {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+
+    .msg-text {
+      margin: 0;
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .composer-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .char-count {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header>
+      <div>
+        <h1>Project Nexus</h1>
+        <p>Phase 1 — Local Communication Prototype</p>
+      </div>
+      <div class="status-group">
+        <span class="badge" title="Whether the Nexus server is reachable over HTTP">
+          <span id="reachDot" class="dot"></span>
+          <span>Server: <strong id="reachText">Checking...</strong></span>
+        </span>
+        <span class="badge" title="Whether your temporary access token is accepted">
+          <span id="authDot" class="dot"></span>
+          <span>Auth: <strong id="authText">Not Authenticated</strong></span>
+        </span>
+      </div>
+    </header>
+
+    <div class="notice">
+      <strong>Experimental HTTP Mode:</strong> Traffic on your local Wi-Fi is unencrypted. Do not send passwords, personal data, or sensitive information.
+    </div>
+
+    <div id="errorBanner" class="error-banner" role="alert"></div>
+
+    <section class="card">
+      <h2 class="card-title">Connection &amp; Identity</h2>
+      <div class="grid-2">
+        <div>
+          <label for="tokenInput">Temporary Access Token</label>
+          <div class="input-row">
+            <input id="tokenInput" type="password" placeholder="Paste token from server terminal" autocomplete="off" />
+            <button id="toggleTokenBtn" type="button" class="secondary">Show</button>
+          </div>
+          <div class="input-row" style="margin-top: 8px;">
+            <button id="connectBtn" type="button" class="primary">Connect</button>
+            <button id="disconnectBtn" type="button" class="secondary" disabled>Disconnect</button>
+          </div>
+        </div>
+
+        <div>
+          <label for="senderInput">Sender Name (max 50 characters)</label>
+          <input id="senderInput" type="text" maxlength="50" placeholder="e.g. Windows PC or Android Phone" />
+          <p class="hint">Sender names are self-declared and do not represent verified device identities.</p>
+        </div>
+      </div>
+
+      <div id="detailsBar" class="details-bar">
+        <span>Uptime: <strong id="uptimeText">—</strong></span>
+        <span>Messages in RAM: <strong id="countText">0 / 100</strong></span>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Messages</h2>
+      <div id="messagesList" class="messages-list">
+        <p class="empty-state">Enter the temporary access token and click Connect to load messages.</p>
+      </div>
+
+      <form id="messageForm">
+        <label for="messageInput">New Message (max 2,000 characters)</label>
+        <textarea id="messageInput" rows="3" maxlength="2000" placeholder="Type a message to send across devices..." disabled></textarea>
+        <div class="composer-footer" style="margin-top: 8px;">
+          <span id="charCount" class="char-count">0 / 2,000</span>
+          <button id="sendBtn" type="submit" class="primary" disabled>Send Message</button>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <script>
+    const TOKEN_STORAGE_KEY = "nexus_phase1_token";
+    const SENDER_STORAGE_KEY = "nexus_phase1_sender";
+    const POLL_INTERVAL_MS = 2500;
+    const REQUEST_TIMEOUT_MS = 4000;
+
+    const reachDot = document.getElementById("reachDot");
+    const reachText = document.getElementById("reachText");
+    const authDot = document.getElementById("authDot");
+    const authText = document.getElementById("authText");
+    const errorBanner = document.getElementById("errorBanner");
+
+    const tokenInput = document.getElementById("tokenInput");
+    const toggleTokenBtn = document.getElementById("toggleTokenBtn");
+    const connectBtn = document.getElementById("connectBtn");
+    const disconnectBtn = document.getElementById("disconnectBtn");
+    const senderInput = document.getElementById("senderInput");
+
+    const detailsBar = document.getElementById("detailsBar");
+    const uptimeText = document.getElementById("uptimeText");
+    const countText = document.getElementById("countText");
+
+    const messagesList = document.getElementById("messagesList");
+    const messageForm = document.getElementById("messageForm");
+    const messageInput = document.getElementById("messageInput");
+    const charCount = document.getElementById("charCount");
+    const sendBtn = document.getElementById("sendBtn");
+
+    let activeToken = sessionStorage.getItem(TOKEN_STORAGE_KEY) || "";
+    let serverReachable = false;
+    let isAuthenticated = false;
+    let wasAuthenticated = false;
+
+    // Monotonic epoch incremented on connect/disconnect so stale in-flight
+    // responses can never overwrite newer auth state or messages.
+    let authEpoch = 0;
+    let pollTimeoutId = null;
+    let pollInFlight = false;
+    let activePollController = null;
+
+    // Restore saved sender name or pick a sensible default
+    senderInput.value = sessionStorage.getItem(SENDER_STORAGE_KEY)
+      || (/Android/i.test(navigator.userAgent) ? "Android Phone" : "Windows PC");
+
+    if (activeToken) {
+      tokenInput.value = activeToken;
+    }
+
+    function showError(message) {
+      if (!message) {
+        errorBanner.textContent = "";
+        errorBanner.classList.remove("visible");
+        return;
+      }
+      errorBanner.textContent = message;
+      errorBanner.classList.add("visible");
+    }
+
+    function setReachability(reachable) {
+      serverReachable = reachable;
+      reachDot.className = "dot " + (reachable ? "ok" : "err");
+      reachText.textContent = reachable ? "Online" : "Unreachable";
+      updateComposerState();
+    }
+
+    function setAuthState(state, label) {
+      // state: "none" | "ok" | "invalid"
+      isAuthenticated = state === "ok";
+      authDot.className = "dot" + (state === "ok" ? " ok" : state === "invalid" ? " err" : "");
+      authText.textContent = label;
+      detailsBar.classList.toggle("visible", isAuthenticated);
+      disconnectBtn.disabled = !activeToken;
+      updateComposerState();
+    }
+
+    function updateComposerState() {
+      const canSend = serverReachable && isAuthenticated;
+      messageInput.disabled = !canSend;
+      sendBtn.disabled = !canSend;
+    }
+
+    function formatUptime(totalSeconds) {
+      const hrs = Math.floor(totalSeconds / 3600);
+      const mins = Math.floor((totalSeconds % 3600) / 60);
+      const secs = totalSeconds % 60;
+      if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
+      if (mins > 0) return `${mins}m ${secs}s`;
+      return `${secs}s`;
+    }
+
+    function renderEmptyState(text) {
+      messagesList.replaceChildren();
+      const p = document.createElement("p");
+      p.className = "empty-state";
+      p.textContent = text;
+      messagesList.appendChild(p);
+    }
+
+    function renderMessages(items) {
+      if (!Array.isArray(items) || items.length === 0) {
+        renderEmptyState("No messages yet. Send the first message below.");
+        return;
+      }
+
+      const shouldStickToBottom =
+        messagesList.scrollHeight - messagesList.scrollTop - messagesList.clientHeight < 40;
+
+      messagesList.replaceChildren();
+
+      for (const msg of items) {
+        const card = document.createElement("div");
+        card.className = "msg-item";
+
+        const meta = document.createElement("div");
+        meta.className = "msg-meta";
+
+        const senderEl = document.createElement("span");
+        senderEl.className = "msg-sender";
+        senderEl.textContent = msg.sender ?? "Unknown";
+
+        const timeEl = document.createElement("span");
+        timeEl.className = "msg-time";
+        const parsedDate = msg.timestampUtc ? new Date(msg.timestampUtc) : null;
+        timeEl.textContent = parsedDate && !Number.isNaN(parsedDate.valueOf())
+          ? parsedDate.toLocaleTimeString()
+          : "";
+
+        meta.appendChild(senderEl);
+        meta.appendChild(timeEl);
+
+        const bodyEl = document.createElement("p");
+        bodyEl.className = "msg-text";
+        // Safe DOM rendering: textContent prevents HTML/JS execution
+        bodyEl.textContent = msg.text ?? "";
+
+        card.appendChild(meta);
+        card.appendChild(bodyEl);
+        messagesList.appendChild(card);
+      }
+
+      if (shouldStickToBottom) {
+        messagesList.scrollTop = messagesList.scrollHeight;
+      }
+    }
+
+    async function fetchWithTimeout(url, options = {}, externalSignal = null) {
+      const timeoutController = new AbortController();
+      const timeoutId = setTimeout(() => timeoutController.abort("timeout"), REQUEST_TIMEOUT_MS);
+
+      const onExternalAbort = () => timeoutController.abort("cancelled");
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          clearTimeout(timeoutId);
+          timeoutController.abort("cancelled");
+        } else {
+          externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+        }
+      }
+
+      try {
+        return await fetch(url, { ...options, signal: timeoutController.signal });
+      } finally {
+        clearTimeout(timeoutId);
+        if (externalSignal) {
+          externalSignal.removeEventListener("abort", onExternalAbort);
+        }
+      }
+    }
+
+    function scheduleNextPoll() {
+      if (pollTimeoutId !== null) {
+        clearTimeout(pollTimeoutId);
+      }
+      pollTimeoutId = setTimeout(() => {
+        pollTimeoutId = null;
+        void runPollCycle();
+      }, POLL_INTERVAL_MS);
+    }
+
+    function cancelPendingAndInFlightPoll() {
+      if (pollTimeoutId !== null) {
+        clearTimeout(pollTimeoutId);
+        pollTimeoutId = null;
+      }
+      if (activePollController) {
+        activePollController.abort();
+        activePollController = null;
+      }
+      pollInFlight = false;
+    }
+
+    async function runPollCycle() {
+      if (pollInFlight) {
+        return;
+      }
+
+      pollInFlight = true;
+      const controller = new AbortController();
+      activePollController = controller;
+      const requestEpoch = authEpoch;
+      const tokenForRequest = activeToken;
+
+      try {
+        // 1. Check basic server reachability
+        try {
+          const statusRes = await fetchWithTimeout("/api/status", { cache: "no-store" }, controller.signal);
+          if (requestEpoch !== authEpoch) return;
+          if (!statusRes.ok) {
+            throw new Error(`Status check failed (${statusRes.status})`);
+          }
+          setReachability(true);
+        } catch (err) {
+          if (requestEpoch !== authEpoch || controller.signal.aborted) return;
+          setReachability(false);
+          if (tokenForRequest) {
+            setAuthState("none", "Waiting for server");
+          }
+          const isTimeout = err && err.name === "AbortError";
+          showError(isTimeout
+            ? "Server status request timed out. Check your Wi-Fi connection."
+            : "Cannot reach the Nexus server. Make sure it is running and both devices are on the same Wi-Fi.");
+          return;
+        }
+
+        // 2. If no token entered yet, stop here cleanly
+        if (!tokenForRequest) {
+          setAuthState("none", "Not Authenticated");
+          showError("");
+          return;
+        }
+
+        // 3. Fetch authenticated details + messages
+        try {
+          const headers = { "X-Nexus-Token": tokenForRequest };
+          const [detailsRes, messagesRes] = await Promise.all([
+            fetchWithTimeout("/api/status/details", { headers, cache: "no-store" }, controller.signal),
+            fetchWithTimeout("/api/messages", { headers, cache: "no-store" }, controller.signal)
+          ]);
+
+          if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
+
+          if (detailsRes.status === 401 || messagesRes.status === 401) {
+            setAuthState("invalid", "Invalid Token");
+            if (wasAuthenticated) {
+              showError("Authentication failed (401). The server may have restarted with a new token—please enter the current token.");
+            } else {
+              showError("Invalid access token. Check the token printed in the server terminal.");
+            }
+            wasAuthenticated = false;
+            renderEmptyState("Authentication required to view messages.");
+            return;
+          }
+
+          if (!detailsRes.ok || !messagesRes.ok) {
+            throw new Error("Server returned an unexpected error.");
+          }
+
+          const details = await detailsRes.json();
+          const msgData = await messagesRes.json();
+
+          if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
+
+          wasAuthenticated = true;
+          setAuthState("ok", "Authenticated");
+          showError("");
+
+          uptimeText.textContent = formatUptime(details.uptimeSeconds ?? 0);
+          countText.textContent = `${details.messageCount ?? 0} / ${details.maxMessages ?? 100}`;
+          renderMessages(msgData.messages);
+        } catch (err) {
+          if (requestEpoch !== authEpoch || controller.signal.aborted) return;
+          const isTimeout = err && err.name === "AbortError";
+          showError(isTimeout
+            ? "Request timed out while polling messages."
+            : (err instanceof Error ? err.message : "Failed to poll server data."));
+        }
+      } finally {
+        if (activePollController === controller) {
+          activePollController = null;
+          pollInFlight = false;
+        }
+        if (requestEpoch === authEpoch) {
+          scheduleNextPoll();
+        }
+      }
+    }
+
+    toggleTokenBtn.addEventListener("click", () => {
+      const showing = tokenInput.type === "text";
+      tokenInput.type = showing ? "password" : "text";
+      toggleTokenBtn.textContent = showing ? "Show" : "Hide";
+    });
+
+    senderInput.addEventListener("input", () => {
+      sessionStorage.setItem(SENDER_STORAGE_KEY, senderInput.value);
+    });
+
+    connectBtn.addEventListener("click", () => {
+      const candidate = tokenInput.value.trim();
+      if (!candidate) {
+        showError("Please enter the temporary access token from the server terminal.");
+        return;
+      }
+      authEpoch += 1;
+      cancelPendingAndInFlightPoll();
+      activeToken = candidate;
+      sessionStorage.setItem(TOKEN_STORAGE_KEY, activeToken);
+      wasAuthenticated = false;
+      void runPollCycle();
+    });
+
+    disconnectBtn.addEventListener("click", () => {
+      authEpoch += 1;
+      cancelPendingAndInFlightPoll();
+      activeToken = "";
+      wasAuthenticated = false;
+      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
+      tokenInput.value = "";
+      setAuthState("none", "Not Authenticated");
+      showError("");
+      renderEmptyState("Disconnected. Enter the temporary access token and click Connect.");
+      scheduleNextPoll();
+    });
+
+    messageInput.addEventListener("input", () => {
+      charCount.textContent = `${messageInput.value.length} / 2,000`;
+    });
+
+    messageForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!serverReachable || !isAuthenticated) return;
+
+      const sender = senderInput.value.trim();
+      const text = messageInput.value.trim();
+
+      if (!sender) {
+        showError("Please enter a sender name.");
+        return;
+      }
+      if (!text) {
+        showError("Please enter a message before sending.");
+        return;
+      }
+
+      const requestEpoch = authEpoch;
+      const tokenForRequest = activeToken;
+
+      sendBtn.disabled = true;
+      try {
+        const res = await fetchWithTimeout("/api/messages", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Nexus-Token": tokenForRequest
+          },
+          body: JSON.stringify({ sender, text })
+        });
+
+        if (requestEpoch !== authEpoch || tokenForRequest !== activeToken) return;
+
+        if (res.status === 401) {
+          setAuthState("invalid", "Invalid Token");
+          showError("Token rejected (401). If the server restarted, paste the new token.");
+          return;
+        }
+
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          showError(errBody.error || `Failed to send message (${res.status}).`);
+          return;
+        }
+
+        messageInput.value = "";
+        charCount.textContent = "0 / 2,000";
+        showError("");
+        cancelPendingAndInFlightPoll();
+        await runPollCycle();
+      } catch (err) {
+        if (requestEpoch !== authEpoch) return;
+        const isTimeout = err && err.name === "AbortError";
+        if (!isTimeout) {
+          setReachability(false);
+        }
+        showError(isTimeout
+          ? "Sending message timed out. Please try again."
+          : "Failed to send message: server is unreachable.");
+      } finally {
+        updateComposerState();
+      }
+    });
+
+    // Initial check (schedules subsequent polls after each cycle completes)
+    void runPollCycle();
+  </script>
+</body>
+</html>

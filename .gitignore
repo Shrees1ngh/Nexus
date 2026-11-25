@@ -1,0 +1,24 @@
+# .NET build artifacts
+bin/
+obj/
+out/
+publish/
+
+# IDE and user-specific files
+.vs/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.idea/
+
+# Logs and temporary files
+*.log
+*.tmp
+
+# Secrets and local environment overrides
+.env
+*.local.json
+appsettings.Development.json
+appsettings.Local.json
