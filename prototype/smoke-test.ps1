@@ -409,3 +409,97 @@ finally {
 }
 
 Write-Output "ALL PHASE 1 & PHASE 2 SMOKE TESTS PASSED."
+
+# --- Deterministic Queue Saturation Test (independent of TCP buffers) ---
+$ovDir = Join-Path $env:TEMP "nexus_overflow_test"
+New-Item -ItemType Directory -Force -Path $ovDir | Out-Null
+try {
+    @"
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Nexus.OverflowTest</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Reference Include="Nexus.Prototype">
+      <HintPath>$smokeDll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
+"@ | Set-Content (Join-Path $ovDir "Nexus.OverflowTest.csproj")
+
+    @'
+using System.Net.WebSockets;
+using Nexus.Prototype;
+
+var mockSocket = new BlockingWebSocket();
+var client = new WebSocketHub.WebSocketClient(Guid.NewGuid(), mockSocket);
+client.MarkAuthenticated();
+
+using var cts = new CancellationTokenSource();
+var sendLoop = client.RunSendLoopAsync(cts.Token);
+
+// Send 1 item and wait until SendAsync is blocked inside the send loop
+if (!client.TryEnqueue("msg-0")) throw new Exception("First enqueue failed.");
+await mockSocket.FirstSendStarted.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+// Now fill all 64 slots of the bounded channel while SendAsync is blocked
+for (int i = 1; i <= WebSocketHub.OutgoingQueueCapacity; i++)
+{
+    if (!client.TryEnqueue($"msg-{i}"))
+    {
+        throw new Exception($"Channel rejected item {i} before reaching capacity {WebSocketHub.OutgoingQueueCapacity}.");
+    }
+}
+
+// The next write must return false (non-blocking) and trigger MarkOverflowAndClose()
+if (client.TryEnqueue("overflow-item"))
+{
+    throw new Exception("TryEnqueue returned true on full channel! DropWrite bug still present.");
+}
+
+client.MarkOverflowAndClose();
+if (!mockSocket.Aborted)
+{
+    throw new Exception("MarkOverflowAndClose did not abort the slow socket.");
+}
+
+await sendLoop;
+Console.WriteLine("PASS: Deterministic queue saturation returned false on TryEnqueue and triggered MarkOverflowAndClose() -> Abort().");
+
+sealed class BlockingWebSocket : WebSocket
+{
+    private readonly TaskCompletionSource _sendGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public readonly TaskCompletionSource FirstSendStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public bool Aborted { get; private set; }
+    public override WebSocketCloseStatus? CloseStatus => null;
+    public override string? CloseStatusDescription => null;
+    public override WebSocketState State => Aborted ? WebSocketState.Aborted : WebSocketState.Open;
+    public override string? SubProtocol => null;
+
+    public override void Abort() { Aborted = true; _sendGate.TrySetCanceled(); }
+    public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+    public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => Task.CompletedTask;
+    public override void Dispose() { _sendGate.TrySetCanceled(); }
+    public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) => Task.FromCanceled<WebSocketReceiveResult>(cancellationToken);
+    public override async Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken cancellationToken)
+    {
+        FirstSendStarted.TrySetResult();
+        await _sendGate.Task.WaitAsync(cancellationToken);
+    }
+}
+'@ | Set-Content (Join-Path $ovDir "Program.cs")
+
+    $ovOut = dotnet run --project (Join-Path $ovDir "Nexus.OverflowTest.csproj") --nologo
+    if ($LASTEXITCODE -ne 0) {
+        throw "Deterministic queue saturation test failed: $ovOut"
+    }
+    $ovOut | ForEach-Object { Write-Output $_ }
+}
+finally {
+    Remove-Item $ovDir -Recurse -Force -ErrorAction SilentlyContinue
+}

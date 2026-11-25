@@ -30,7 +30,7 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
    - Validates the complete `Origin` header (scheme, host, and port) on upgrade (`403 Forbidden` on mismatch).
    - Authenticates via the first JSON frame (`{ "type": "auth", "token": "..." }`) within a **5-second timeout** (never via URL query strings). Never logs tokens or raw auth frames.
    - Enforces a **4 KB** limit on complete incoming WebSocket messages (including fragmented frames), and rejects binary frames and malformed JSON safely.
-   - Uses a bounded per-client `Channel<string>` (capacity 64, `DropWrite`) and a dedicated single-writer send loop so slow or disconnected clients never block HTTP `POST /api/messages` or other clients; if a slow client's queue fills up, it is closed so it reconnects and recovers missed messages via `?afterId=`.
+   - Uses a bounded per-client `Channel<string>` (capacity 64, `BoundedChannelFullMode.Wait` with non-blocking `TryWrite`) and a dedicated single-writer send loop so slow or disconnected clients never block HTTP `POST /api/messages` or other clients; when `TryWrite` returns `false` on a full queue, the slow client is aborted/closed so it reconnects and recovers missed messages via `?afterId=`.
 
 3. **HTTP & WebSocket Endpoints**
 

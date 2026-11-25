@@ -1,9 +1,12 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
+
+[assembly: InternalsVisibleTo("Nexus.OverflowTest")]
 
 namespace Nexus.Prototype;
 
@@ -398,13 +401,13 @@ public sealed class WebSocketHub
 
     private sealed record ReceiveOutcome(ReceiveStatus Status, string? Text);
 
-    private sealed class WebSocketClient
+    internal sealed class WebSocketClient
     {
         private readonly Channel<string> _outgoing = Channel.CreateBounded<string>(
             new BoundedChannelOptions(OutgoingQueueCapacity)
             {
-                // Reject new writes when full instead of silently dropping older messages.
-                FullMode = BoundedChannelFullMode.DropWrite,
+                // BoundedChannelFullMode.Wait makes TryWrite non-blocking AND return false when full.
+                FullMode = BoundedChannelFullMode.Wait,
                 SingleReader = true,
                 SingleWriter = false
             });
