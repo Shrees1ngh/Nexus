@@ -1,0 +1,47 @@
+[
+  {
+    "name": "exact_match_v1",
+    "localProtocolVersion": 1,
+    "localMinProtocolVersion": 1,
+    "remoteProtocolVersion": 1,
+    "remoteMinProtocolVersion": 1,
+    "expectedCompatible": true,
+    "expectedSelectedVersion": 1
+  },
+  {
+    "name": "selects_highest_common_version",
+    "localProtocolVersion": 3,
+    "localMinProtocolVersion": 1,
+    "remoteProtocolVersion": 2,
+    "remoteMinProtocolVersion": 1,
+    "expectedCompatible": true,
+    "expectedSelectedVersion": 2
+  },
+  {
+    "name": "rejects_remote_below_local_min",
+    "localProtocolVersion": 4,
+    "localMinProtocolVersion": 3,
+    "remoteProtocolVersion": 2,
+    "remoteMinProtocolVersion": 1,
+    "expectedCompatible": false,
+    "expectedSelectedVersion": null
+  },
+  {
+    "name": "rejects_local_below_remote_min",
+    "localProtocolVersion": 2,
+    "localMinProtocolVersion": 1,
+    "remoteProtocolVersion": 5,
+    "remoteMinProtocolVersion": 3,
+    "expectedCompatible": false,
+    "expectedSelectedVersion": null
+  },
+  {
+    "name": "rejects_invalid_remote_range",
+    "localProtocolVersion": 2,
+    "localMinProtocolVersion": 1,
+    "remoteProtocolVersion": 1,
+    "remoteMinProtocolVersion": 2,
+    "expectedCompatible": false,
+    "expectedSelectedVersion": null
+  }
+]

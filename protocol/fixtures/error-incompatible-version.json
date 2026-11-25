@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "type": "error",
+  "id": "msg-0003",
+  "replyTo": "msg-0001",
+  "timestampUtc": "2026-11-25T15:30:01Z",
+  "payload": {
+    "code": "incompatible_version",
+    "message": "No mutually supported protocol version.",
+    "retryable": false
+  }
+}

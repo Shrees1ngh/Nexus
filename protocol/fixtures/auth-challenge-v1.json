@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "type": "auth.challenge",
+  "id": "msg-0004",
+  "timestampUtc": "2026-11-25T15:30:02Z",
+  "payload": {
+    "nonceBase64": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "serverDeviceId": "dev-windows-01",
+    "expiresAtUtc": "2026-11-25T15:30:32Z"
+  }
+}

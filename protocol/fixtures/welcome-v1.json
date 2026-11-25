@@ -1,0 +1,20 @@
+{
+  "v": 1,
+  "type": "welcome",
+  "id": "msg-0002",
+  "replyTo": "msg-0001",
+  "timestampUtc": "2026-11-25T15:30:01Z",
+  "payload": {
+    "selectedVersion": 1,
+    "protocolVersion": 1,
+    "minProtocolVersion": 1,
+    "deviceId": "dev-windows-01",
+    "deviceName": "Workstation-PC",
+    "deviceKind": "windows",
+    "osVersion": "Windows 11 24H2",
+    "capabilities": [
+      "chat.v1",
+      "heartbeat.v1"
+    ]
+  }
+}

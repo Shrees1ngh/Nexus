@@ -58,4 +58,4 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 - Manual IP entry (automatic mDNS device discovery is planned for a future phase).
 - Browser-only UI (native Windows WPF and Android Jetpack Compose apps are planned for **Phase 4**).
 
-See [Roadmap](ROADMAP.md) for the full phased plan.
+See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PROTOCOL.md) for the Phase 3+ v1 JSON contract, [Threat Model](THREAT_MODEL.md) for the security architecture, and [Reference Projects](REFERENCE_PROJECTS.md) for architectural comparisons.

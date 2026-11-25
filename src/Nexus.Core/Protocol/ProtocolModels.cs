@@ -1,0 +1,131 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Nexus.Core.Protocol;
+
+/// <summary>
+/// Shared JSON serialization settings ensuring a consistent camelCase contract
+/// across C# (.NET) and Kotlin (Android) implementations.
+/// </summary>
+public static class ProtocolJson
+{
+    public static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        WriteIndented = false
+    };
+}
+
+/// <summary>
+/// Standardized protocol message type identifiers.
+/// </summary>
+public static class MessageTypes
+{
+    public const string Hello = "hello";
+    public const string Welcome = "welcome";
+    public const string Error = "error";
+    public const string Ping = "ping";
+    public const string Pong = "pong";
+
+    // Challenge-response authentication
+    public const string AuthChallenge = "auth.challenge";
+    public const string AuthResponse = "auth.response";
+    public const string AuthOk = "auth.ok";
+
+    // Pairing ceremony
+    public const string PairRequest = "pair.request";
+    public const string PairChallenge = "pair.challenge";
+    public const string PairCommit = "pair.commit";
+    public const string PairAck = "pair.ack";
+    public const string PairAbort = "pair.abort";
+
+    // Application messages
+    public const string ChatMessage = "chat.message";
+}
+
+/// <summary>
+/// Standardized error codes returned in <see cref="ErrorPayload"/>.
+/// </summary>
+public static class ProtocolErrorCodes
+{
+    public const string IncompatibleVersion = "incompatible_version";
+    public const string InvalidEnvelope = "invalid_envelope";
+    public const string Unauthorized = "unauthorized";
+    public const string Forbidden = "forbidden";
+    public const string RateLimited = "rate_limited";
+    public const string PairingExpired = "pairing_expired";
+    public const string PairingRejected = "pairing_rejected";
+    public const string UnsupportedType = "unsupported_type";
+    public const string PayloadTooLarge = "payload_too_large";
+    public const string InternalError = "internal_error";
+}
+
+/// <summary>
+/// Lifecycle states for a Nexus peer connection.
+/// </summary>
+public enum ConnectionState
+{
+    Disconnected,
+    Discovering,
+    Connecting,
+    PinningVerified,
+    Authenticating,
+    PairedReady,
+    Reconnecting,
+    Revoked,
+    Failed
+}
+
+/// <summary>
+/// Versioned JSON envelope carried by all Nexus Phase 3+ control and application messages.
+/// </summary>
+public sealed record ProtocolEnvelope(
+    int V,
+    string Type,
+    string Id,
+    DateTimeOffset TimestampUtc,
+    JsonElement? Payload = null,
+    string? ReplyTo = null);
+
+/// <summary>
+/// Capability and version advertisement sent by the initiating peer.
+/// Note: Advertised capabilities express feature compatibility only, never authorization.
+/// </summary>
+public sealed record HelloPayload(
+    int ProtocolVersion,
+    int MinProtocolVersion,
+    string DeviceId,
+    string DeviceName,
+    string DeviceKind,
+    string OsVersion,
+    IReadOnlyList<string> Capabilities);
+
+/// <summary>
+/// Capability and version response sent by the accepting peer.
+/// Note: Advertised capabilities express feature compatibility only, never authorization.
+/// </summary>
+public sealed record WelcomePayload(
+    int SelectedVersion,
+    int ProtocolVersion,
+    int MinProtocolVersion,
+    string DeviceId,
+    string DeviceName,
+    string DeviceKind,
+    string OsVersion,
+    IReadOnlyList<string> Capabilities);
+
+/// <summary>
+/// Structured error payload with optional correlation via envelope <c>replyTo</c>.
+/// </summary>
+public sealed record ErrorPayload(
+    string Code,
+    string Message,
+    bool Retryable = false);
+
+/// <summary>
+/// Challenge issued by the server during device authentication.
+/// </summary>
+public sealed record AuthChallengePayload(
+    string NonceBase64,
+    string ServerDeviceId,
+    DateTimeOffset ExpiresAtUtc);

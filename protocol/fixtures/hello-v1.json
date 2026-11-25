@@ -1,0 +1,18 @@
+{
+  "v": 1,
+  "type": "hello",
+  "id": "msg-0001",
+  "timestampUtc": "2026-11-25T15:30:00Z",
+  "payload": {
+    "protocolVersion": 1,
+    "minProtocolVersion": 1,
+    "deviceId": "dev-android-01",
+    "deviceName": "Pixel 9",
+    "deviceKind": "android",
+    "osVersion": "Android 15",
+    "capabilities": [
+      "chat.v1",
+      "heartbeat.v1"
+    ]
+  }
+}
