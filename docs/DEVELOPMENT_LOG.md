@@ -59,3 +59,9 @@
 - **Shared Core (`src/Nexus.Core/`):** Implemented `ProtocolEnvelope`, `ProtocolJson` (`JsonSerializerDefaults.Web`), `MessageTypes`, `ProtocolErrorCodes`, `ConnectionState`, `HelloPayload`, `WelcomePayload`, `ErrorPayload`, `AuthChallengePayload`, `ProtocolNegotiator`, and `ProtocolValidator` with zero external dependencies.
 - **Specifications & Fixtures:** Created `docs/PROTOCOL.md`, `docs/THREAT_MODEL.md`, and 6 language-independent JSON fixtures in `protocol/fixtures/`.
 - **Tests:** `tests/Nexus.Core.Tests` passed all 7 protocol & fixture tests (`ALL 7 NEXUS.CORE PROTOCOL TESTS PASSED.`). Phase 1 & Phase 2 prototype preserved untouched.
+
+## 2026-11-25 — Subphase 3B: Encrypted Communication (TLS + WSS)
+- **Dependency Verified:** `System.Security.Cryptography.ProtectedData` `11.0.0` (MIT, .NET 11 compatible) pinned in `src/Nexus.Host/Nexus.Host.csproj`.
+- **Certificate & Pinning:** Implemented `CertificateManager.cs` (ECDSA P-256, ServerAuth EKU, DPAPI CurrentUser, user-only ACL, atomic persistence, cross-process Mutex, fail-closed on corruption/expiry) and `PinnedCertificateValidator.cs` in `Nexus.Core`.
+- **Encrypted Host (`src/Nexus.Host/`):** Implemented HTTPS/`wss://`-only Kestrel host (`https://127.0.0.1:5443` default, rejects `http://` URLs) and `SecureWebSocketHandler.cs` (`hello`/`welcome`, `ping`/`pong`, 16-conn limit, 5s hello timeout, 60s idle timeout, 16 KB frame limit, pre-auth `chat.message` blocked).
+- **Tests:** `tests/Nexus.TlsClient.Tests` passed all 15 TLS/WSS tests; `tests/Nexus.Core.Tests` passed all 7 protocol tests; `prototype/smoke-test.ps1` passed all Phase 1 & Phase 2 checks.

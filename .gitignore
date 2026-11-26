@@ -22,3 +22,8 @@ publish/
 *.local.json
 appsettings.Development.json
 appsettings.Local.json
+*.pfx
+*.dpapi
+*.key
+*.pem
+

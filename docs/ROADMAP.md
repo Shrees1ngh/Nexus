@@ -15,10 +15,10 @@ Nexus is developed incrementally. Future phases will only begin after the curren
 - Exponential backoff reconnection, `ping`/`pong` heartbeat with `performance.now()` RTT measurement, and `?afterId=` missed-message recovery.
 - Verified with automated smoke tests, real-server two-browser E2E tests, and physical Android-to-Windows LAN testing.
 
-## Phase 3 — Security, Discovery & Authenticated Pairing *(In Progress — Subphase 3A Complete)*
+## Phase 3 — Security, Discovery & Authenticated Pairing *(In Progress — Subphase 3B Complete)*
 - **3A — Protocol & Security Architecture *(Complete)*:** `Nexus.Core` v1 camelCase JSON envelope, `protocolVersion`/`minProtocolVersion` negotiation, `hello`/`welcome` capability negotiation, shared fixtures, `docs/PROTOCOL.md`, and `docs/THREAT_MODEL.md`.
-- **3B — Encrypted Communication *(Next)*:** TLS 1.2/1.3 (`https://` / `wss://` only) with DPAPI-protected certificate storage.
-- **3C — Device Identity & Secure Pairing:** ECDSA P-256 identity, QR pairing with certificate pinning, and minimal Android test client.
+- **3B — Encrypted Communication *(Complete)*:** `Nexus.Host` HTTPS/`wss://`-only server (TLS 1.2/1.3), ECDSA P-256 certificate persisted with Windows DPAPI CurrentUser, `PinnedCertificateValidator`, and `Nexus.TlsClient.Tests`.
+- **3C — Device Identity & Secure Pairing *(Next)*:** ECDSA P-256 identity, QR pairing with certificate pinning, and minimal Android test client.
 - **3D — Automatic Device Discovery:** mDNS/DNS-SD (`_nexus._tcp.local.`).
 - **3E — Trusted Devices & Automatic Reconnection:** SQLite trusted store, challenge-response auth, and revocation.
 - **3F — Integration & Security Testing:** Negative security tests and physical Windows-to-Android verification.

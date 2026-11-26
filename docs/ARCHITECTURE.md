@@ -58,4 +58,11 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 - Manual IP entry (automatic mDNS device discovery is planned for a future phase).
 - Browser-only UI (native Windows WPF and Android Jetpack Compose apps are planned for **Phase 4**).
 
+### Subphase 3B — Encrypted Host (`src/Nexus.Host/`)
+
+- **Transport:** Kestrel configured for **HTTPS and `wss://` only** (`SslProtocols.Tls12 | SslProtocols.Tls13`); any `http://` URL fails closed at startup. Defaults to `https://127.0.0.1:5443`.
+- **Certificate Identity & DPAPI (`CertificateManager.cs`):** Generates an ECDSA P-256 server certificate (`Server Authentication` EKU, `DigitalSignature` key usage, non-CA) and persists it atomically outside the repo (`%LocalAppData%\Nexus\host-cert.dpapi`) using Windows DPAPI (`CurrentUser`) and user-only ACLs. Fails closed on corruption, decryption failure, or expiry.
+- **Pinned Leaf Validation (`PinnedCertificateValidator.cs`):** Validates exact SHA-256 leaf fingerprint + validity window + ECDSA P-256 server profile; tolerates self-signed chain/hostname mismatches only under explicit exact-pin trust, enabling resilience across changing LAN DHCP IP addresses (unlike CA-based hostname validation).
+- **WSS Handler (`SecureWebSocketHandler.cs`):** Integrates `Nexus.Core` `hello`/`welcome` negotiation, enforces an atomic 16-connection cap, 5s hello timeout, 60s idle timeout, 16 KB complete message limit, and blocks protected operations until Subphase 3C authentication is implemented.
+
 See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PROTOCOL.md) for the Phase 3+ v1 JSON contract, [Threat Model](THREAT_MODEL.md) for the security architecture, and [Reference Projects](REFERENCE_PROJECTS.md) for architectural comparisons.

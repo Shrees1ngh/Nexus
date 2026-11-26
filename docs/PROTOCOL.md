@@ -51,7 +51,12 @@ Both peers advertise `(protocolVersion, minProtocolVersion)` in `hello` and `wel
 
 ---
 
-## 4. Connection States & Error Codes
+## 4. Heartbeat (`ping` & `pong`), Connection States & Error Codes
+
+### Heartbeat (`ping` & `pong`)
+- Clients send `ping` (`id` required, optional `payload`) after `hello`/`welcome` negotiation completes.
+- Servers reply with `pong` echoing `replyTo = ping.id` and `payload` so the client can measure actual round-trip latency (`performance.now()` or monotonic clock).
+- Sending `ping` before `hello`/`welcome` completes is an invalid state transition and is rejected with `forbidden`.
 
 ### Connection States (`ConnectionState`)
 `Disconnected` → `Discovering` → `Connecting` → `PinningVerified` → `Authenticating` → `PairedReady` (or `Reconnecting` / `Revoked` / `Failed`).
