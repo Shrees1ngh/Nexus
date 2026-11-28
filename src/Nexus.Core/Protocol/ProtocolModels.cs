@@ -123,9 +123,64 @@ public sealed record ErrorPayload(
     bool Retryable = false);
 
 /// <summary>
-/// Challenge issued by the server during device authentication.
+/// Challenge issued by the server during device authentication, bound to the WebSocket session and expiry.
 /// </summary>
 public sealed record AuthChallengePayload(
     string NonceBase64,
     string ServerDeviceId,
+    DateTimeOffset ExpiresAtUtc,
+    string? SessionId = null);
+
+public sealed record AuthResponsePayload(
+    string DeviceId,
+    string SignatureBase64,
+    DateTimeOffset TimestampUtc);
+
+public sealed record AuthOkPayload(
+    string DeviceId,
+    string ServerDeviceId);
+
+public sealed record PairRequestPayload(
+    string PairingId,
+    string DeviceId,
+    string DeviceName,
+    string DeviceKind,
+    string PublicKeySpkiBase64,
+    string HmacProofBase64);
+
+public sealed record PairChallengePayload(
+    string PairingId,
+    string NonceBase64,
+    string ServerDeviceId,
     DateTimeOffset ExpiresAtUtc);
+
+public sealed record PairCommitPayload(
+    string PairingId,
+    string DeviceId,
+    string SignatureBase64);
+
+public sealed record PairAckPayload(
+    string PairingId,
+    string HostDeviceId,
+    string HostName,
+    string HostPublicKeySpkiBase64,
+    string HostSignatureBase64);
+
+public sealed record PairAbortPayload(
+    string PairingId,
+    string Reason);
+
+public sealed record QrPairingPayload(
+    int V,
+    string PairingId,
+    string Secret,
+    string HostDeviceId,
+    string HostName,
+    string HostPublicKey,
+    string TlsCertSha256,
+    IReadOnlyList<string> Endpoints,
+    DateTimeOffset ExpiresAtUtc);
+
+public sealed record ChatMessagePayload(
+    string Sender,
+    string Text);

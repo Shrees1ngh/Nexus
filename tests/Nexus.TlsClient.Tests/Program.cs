@@ -82,6 +82,11 @@ try
         Assert(welcome.SelectedVersion == 1, "Expected selectedVersion=1");
         Pass("Correct certificate pin, fragmented hello, and WSS version negotiation succeeded");
 
+        // Subphase 3C: server issues session-bound auth.challenge immediately after welcome
+        var challengeRaw = await ReceiveTextAsync(ws);
+        var challengeEnv = JsonSerializer.Deserialize<ProtocolEnvelope>(challengeRaw.Text!, ProtocolJson.Options)!;
+        Assert(challengeEnv.Type == MessageTypes.AuthChallenge, "Expected auth.challenge after welcome");
+
         // Ping/Pong
         var pingEnv = new ProtocolEnvelope(1, MessageTypes.Ping, "p-1", DateTimeOffset.UtcNow);
         await SendTextAsync(ws, JsonSerializer.Serialize(pingEnv, ProtocolJson.Options));

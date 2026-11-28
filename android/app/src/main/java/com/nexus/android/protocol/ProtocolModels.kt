@@ -1,0 +1,180 @@
+package com.nexus.android.protocol
+
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+
+@OptIn(ExperimentalSerializationApi::class)
+object ProtocolJson {
+    val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        explicitNulls = false
+    }
+}
+
+object MessageTypes {
+    const val HELLO = "hello"
+    const val WELCOME = "welcome"
+    const val ERROR = "error"
+    const val PING = "ping"
+    const val PONG = "pong"
+
+    const val AUTH_CHALLENGE = "auth.challenge"
+    const val AUTH_RESPONSE = "auth.response"
+    const val AUTH_OK = "auth.ok"
+
+    const val PAIR_REQUEST = "pair.request"
+    const val PAIR_CHALLENGE = "pair.challenge"
+    const val PAIR_COMMIT = "pair.commit"
+    const val PAIR_ACK = "pair.ack"
+    const val PAIR_ABORT = "pair.abort"
+
+    const val CHAT_MESSAGE = "chat.message"
+}
+
+object ProtocolErrorCodes {
+    const val INCOMPATIBLE_VERSION = "incompatible_version"
+    const val INVALID_ENVELOPE = "invalid_envelope"
+    const val UNAUTHORIZED = "unauthorized"
+    const val FORBIDDEN = "forbidden"
+    const val RATE_LIMITED = "rate_limited"
+    const val PAIRING_EXPIRED = "pairing_expired"
+    const val PAIRING_REJECTED = "pairing_rejected"
+    const val UNSUPPORTED_TYPE = "unsupported_type"
+    const val PAYLOAD_TOO_LARGE = "payload_too_large"
+    const val INTERNAL_ERROR = "internal_error"
+}
+
+enum class ConnectionState {
+    Disconnected,
+    Discovering,
+    Connecting,
+    PinningVerified,
+    Authenticating,
+    PairedReady,
+    Reconnecting,
+    Revoked,
+    Failed
+}
+
+@Serializable
+data class ProtocolEnvelope(
+    val v: Int,
+    val type: String,
+    val id: String,
+    val timestampUtc: String,
+    val payload: JsonElement? = null,
+    val replyTo: String? = null
+)
+
+@Serializable
+data class HelloPayload(
+    val protocolVersion: Int,
+    val minProtocolVersion: Int,
+    val deviceId: String,
+    val deviceName: String,
+    val deviceKind: String,
+    val osVersion: String,
+    val capabilities: List<String>
+)
+
+@Serializable
+data class WelcomePayload(
+    val selectedVersion: Int,
+    val protocolVersion: Int,
+    val minProtocolVersion: Int,
+    val deviceId: String,
+    val deviceName: String,
+    val deviceKind: String,
+    val osVersion: String,
+    val capabilities: List<String>
+)
+
+@Serializable
+data class ErrorPayload(
+    val code: String,
+    val message: String,
+    val retryable: Boolean = false
+)
+
+@Serializable
+data class AuthChallengePayload(
+    val nonceBase64: String,
+    val serverDeviceId: String,
+    val expiresAtUtc: String,
+    val sessionId: String? = null
+)
+
+@Serializable
+data class AuthResponsePayload(
+    val deviceId: String,
+    val signatureBase64: String,
+    val timestampUtc: String
+)
+
+@Serializable
+data class AuthOkPayload(
+    val deviceId: String,
+    val serverDeviceId: String
+)
+
+@Serializable
+data class PairRequestPayload(
+    val pairingId: String,
+    val deviceId: String,
+    val deviceName: String,
+    val deviceKind: String,
+    val publicKeySpkiBase64: String,
+    val hmacProofBase64: String
+)
+
+@Serializable
+data class PairChallengePayload(
+    val pairingId: String,
+    val nonceBase64: String,
+    val serverDeviceId: String,
+    val expiresAtUtc: String
+)
+
+@Serializable
+data class PairCommitPayload(
+    val pairingId: String,
+    val deviceId: String,
+    val signatureBase64: String
+)
+
+@Serializable
+data class PairAckPayload(
+    val pairingId: String,
+    val hostDeviceId: String,
+    val hostName: String,
+    val hostPublicKeySpkiBase64: String,
+    val hostSignatureBase64: String
+)
+
+@Serializable
+data class PairAbortPayload(
+    val pairingId: String,
+    val reason: String
+)
+
+@Serializable
+data class QrPairingPayload(
+    val v: Int,
+    val pairingId: String,
+    val secret: String,
+    val hostDeviceId: String,
+    val hostName: String,
+    val hostPublicKey: String,
+    val tlsCertSha256: String,
+    val endpoints: List<String>,
+    val expiresAtUtc: String
+)
+
+@Serializable
+data class ChatMessagePayload(
+    val sender: String,
+    val text: String
+)

@@ -1,0 +1,14 @@
+{
+  "deviceId": "nexus-b177ecf0ee5558cedc0d247641a0eee6",
+  "publicKeySpkiBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEoyt2m1YHXdArtas9P/O/86DgZKB8P3TjyG1L3q6rwYarO7SmjI2VNhVRchn1G2\u002BcPdhHDAYRzk7CFUKpSedAVg==",
+  "pairingSecretBase64": "dGVzdC1wYWlyaW5nLXNlY3JldC0zMi1ieXRlcy0wMDE=",
+  "pairingId": "pair-interop-001",
+  "hostDeviceId": "nexus-host000000000000000000000001",
+  "expectedHmacBase64": "JGbzWxbLtafENoiFYoD\u002Bs9z82xJ1F1FuTGMxOA1K000=",
+  "sessionId": "sess-001",
+  "nonceBase64": "AAECAwQ=",
+  "tlsCertSha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "expiresAtUtc": "2026-11-27T15:00:00Z",
+  "timestampUtc": "2026-11-27T14:59:30Z",
+  "authSignatureDerBase64": "MEQCIDAunhLFZJsPELzWHKBDWq0GpIslADeVBWQVhmdu7u6bAiAFrDCwNnT9kxGmo8S6zaMx8aWs8VgdP/XaVCEXHB0xLQ=="
+}

@@ -27,3 +27,12 @@ appsettings.Local.json
 *.key
 *.pem
 
+# Android build artifacts and local SDK config
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+*.apk
+*.aab
+
+

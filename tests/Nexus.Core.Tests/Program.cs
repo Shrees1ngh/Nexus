@@ -1,5 +1,8 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Nexus.Core.Protocol;
+using Nexus.Core.Security;
 
 var fixturesDir = FindFixturesDir();
 var passed = 0;
@@ -114,6 +117,71 @@ RunTest("validator enforces bounds and ignores unknown JSON fields", () =>
     Assert(!ProtocolValidator.ValidateWelcome(badWelcome).IsValid, "selectedVersion outside range must fail");
 });
 
+// 8. DeviceIdentity ECDSA P-256 & DER signature verification
+RunTest("DeviceIdentity derives deviceId from SPKI and verifies DER signatures", () =>
+{
+    using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var spki = ecdsa.ExportSubjectPublicKeyInfo();
+    var spkiB64 = Convert.ToBase64String(spki);
+    var devId = DeviceIdentity.DeriveDeviceId(spki);
+
+    Assert(devId.StartsWith("nexus-", StringComparison.Ordinal) && devId.Length == 38, "deviceId format check");
+    Assert(DeviceIdentity.VerifyDeviceIdMatchesPublicKey(devId, spkiB64, out _), "deviceId must match SPKI");
+    Assert(!DeviceIdentity.VerifyDeviceIdMatchesPublicKey("nexus-wrong", spkiB64, out _), "mismatched deviceId must fail");
+
+    var transcript = DeviceIdentity.BuildAuthResponseTranscript(
+        "sess-test", "AAECAwQ=", "nexus-host", devId, new string('A', 64), "2026-11-27T15:00:00Z", "2026-11-27T14:59:30Z");
+    var sigB64 = DeviceIdentity.SignDerBase64(ecdsa, transcript);
+    Assert(DeviceIdentity.VerifyDerBase64(spki, transcript, sigB64), "valid DER signature must verify");
+
+    var tampered = DeviceIdentity.BuildAuthResponseTranscript(
+        "sess-other", "AAECAwQ=", "nexus-host", devId, new string('A', 64), "2026-11-27T15:00:00Z", "2026-11-27T14:59:30Z");
+    Assert(!DeviceIdentity.VerifyDerBase64(spki, tampered, sigB64), "tampered sessionId must fail verification");
+
+    // Timestamp normalization: Android Instant.toString() ("...123Z" / "...123456Z") must match .NET DateTimeOffset.ToString("O") ("...1230000+00:00")
+    var tAndroid = DeviceIdentity.BuildAuthResponseTranscript(
+        "sess-ts", "AAECAwQ=", "nexus-host", devId, new string('A', 64), "2026-11-27T15:00:30.456789Z", "2026-11-27T15:00:00.123Z");
+    var tDotNet = DeviceIdentity.BuildAuthResponseTranscript(
+        "sess-ts", "AAECAwQ=", "nexus-host", devId, new string('A', 64), "2026-11-27T15:00:30.4560000+00:00", "2026-11-27T15:00:00.1230000+00:00");
+    Assert(tAndroid.AsSpan().SequenceEqual(tDotNet), "Normalized auth transcripts must be byte-identical across Android Z and .NET +00:00 formats");
+});
+
+var interopPath = Path.Combine(fixturesDir, "crypto-interop-v1.json");
+if (args.Contains("--write-crypto-vector", StringComparer.Ordinal))
+{
+    using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var spki = ec.ExportSubjectPublicKeyInfo();
+    var spkiB64 = Convert.ToBase64String(spki);
+    var devId = DeviceIdentity.DeriveDeviceId(spki);
+    var secret = Encoding.UTF8.GetBytes("test-pairing-secret-32-bytes-001");
+    var pairingId = "pair-interop-001";
+    var hostId = "nexus-host000000000000000000000001";
+    var hmac = Convert.ToBase64String(DeviceIdentity.ComputePairingProofHmac(secret, pairingId, devId, hostId, spkiB64));
+    var authTranscript = DeviceIdentity.BuildAuthResponseTranscript(
+        "sess-001", "AAECAwQ=", hostId, devId, new string('A', 64), "2026-11-27T15:00:00Z", "2026-11-27T14:59:30Z");
+    var sig = DeviceIdentity.SignDerBase64(ec, authTranscript);
+    var vec = new CryptoInteropVector(
+        devId, spkiB64, Convert.ToBase64String(secret), pairingId, hostId, hmac,
+        "sess-001", "AAECAwQ=", new string('A', 64), "2026-11-27T15:00:00Z", "2026-11-27T14:59:30Z", sig);
+    File.WriteAllText(interopPath, JsonSerializer.Serialize(vec, new JsonSerializerOptions(ProtocolJson.Options) { WriteIndented = true }));
+}
+
+// 9. Shared cross-language crypto-interop-v1.json fixture
+RunTest("crypto-interop-v1 fixture verifies HMAC and ECDSA DER signature", () =>
+{
+    var raw = File.ReadAllText(interopPath);
+    var v = JsonSerializer.Deserialize<CryptoInteropVector>(raw, ProtocolJson.Options)!;
+    Assert(DeviceIdentity.VerifyDeviceIdMatchesPublicKey(v.DeviceId, v.PublicKeySpkiBase64, out var spkiBytes), "interop deviceId mismatch");
+
+    var secretBytes = Convert.FromBase64String(v.PairingSecretBase64);
+    var hmac = Convert.ToBase64String(DeviceIdentity.ComputePairingProofHmac(secretBytes, v.PairingId, v.DeviceId, v.HostDeviceId, v.PublicKeySpkiBase64));
+    Assert(hmac == v.ExpectedHmacBase64, "interop HMAC mismatch");
+
+    var transcript = DeviceIdentity.BuildAuthResponseTranscript(
+        v.SessionId, v.NonceBase64, v.HostDeviceId, v.DeviceId, v.TlsCertSha256, v.ExpiresAtUtc, v.TimestampUtc);
+    Assert(DeviceIdentity.VerifyDerBase64(spkiBytes, transcript, v.AuthSignatureDerBase64), "interop ECDSA DER signature mismatch");
+});
+
 Console.WriteLine($"ALL {passed} NEXUS.CORE PROTOCOL TESTS PASSED.");
 
 static string FindFixturesDir()
@@ -139,3 +207,17 @@ sealed record VersionCase(
     int RemoteMinProtocolVersion,
     bool ExpectedCompatible,
     int? ExpectedSelectedVersion);
+
+sealed record CryptoInteropVector(
+    string DeviceId,
+    string PublicKeySpkiBase64,
+    string PairingSecretBase64,
+    string PairingId,
+    string HostDeviceId,
+    string ExpectedHmacBase64,
+    string SessionId,
+    string NonceBase64,
+    string TlsCertSha256,
+    string ExpiresAtUtc,
+    string TimestampUtc,
+    string AuthSignatureDerBase64);
