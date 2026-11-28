@@ -62,7 +62,7 @@ Both peers advertise `(protocolVersion, minProtocolVersion)` in `hello` and `wel
 `Disconnected` → `Discovering` → `Connecting` → `PinningVerified` → `Authenticating` → `PairedReady` (or `Reconnecting` / `Revoked` / `Failed`).
 
 ### Standardized Error Codes
-`incompatible_version`, `invalid_envelope`, `unauthorized`, `forbidden`, `rate_limited`, `pairing_expired`, `pairing_rejected`, `unsupported_type`, `payload_too_large`, `internal_error`.
+`incompatible_version`, `invalid_envelope`, `unauthorized`, `forbidden`, `device_revoked`, `rate_limited`, `pairing_expired`, `pairing_rejected`, `unsupported_type`, `payload_too_large`, `internal_error`.
 
 ---
 

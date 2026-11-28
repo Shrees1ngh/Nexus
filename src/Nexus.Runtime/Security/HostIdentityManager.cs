@@ -37,16 +37,49 @@ public sealed class HostIdentityManager : IDisposable
     {
         Directory.CreateDirectory(dataDir);
         var identityPath = GetIdentityFilePath(dataDir);
+        var mutexName = BuildMutexName(identityPath);
 
         lock (ProcessLock)
         {
-            if (File.Exists(identityPath))
+            using var mutex = new Mutex(initiallyOwned: false, name: mutexName);
+            var acquired = false;
+            try
             {
-                return LoadExistingFailClosed(identityPath);
-            }
+                try
+                {
+                    acquired = mutex.WaitOne(TimeSpan.FromSeconds(15));
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
 
-            return CreateAndPersist(identityPath);
+                if (!acquired)
+                {
+                    throw new TimeoutException("Timed out waiting for host identity initialization lock.");
+                }
+
+                if (File.Exists(identityPath))
+                {
+                    return LoadExistingFailClosed(identityPath);
+                }
+
+                return CreateAndPersist(identityPath);
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    mutex.ReleaseMutex();
+                }
+            }
         }
+    }
+
+    private static string BuildMutexName(string identityPath)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(identityPath.ToUpperInvariant()));
+        return $"Local\\NexusHostIdentityInit_{Convert.ToHexString(hash)[..16]}";
     }
 
     private static HostIdentityManager LoadExistingFailClosed(string identityPath)

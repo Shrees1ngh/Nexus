@@ -2,14 +2,20 @@
 
 Nexus is a brand-independent, privacy-focused ecosystem designed to connect Windows and Android devices on a local network.
 
-## Current Status: Phase 3 in Progress — Subphase 3D Verified; Subphase 3E Implemented
+## Current Status: Phase 4A Physically Verified — Phase 4B Android Redesign In Progress
 
 - **Phase 1 & Phase 2 (`prototype/`):** Preserved and verified (HTTP + WebSocket prototype).
-- **Subphase 3A & 3B (`src/Nexus.Core/`, `src/Nexus.Host/`):** Versioned camelCase JSON protocol, HTTPS/`wss://`-only transport, DPAPI-protected ECDSA P-256 certificates, and exact SHA-256 pinning.
-- **Subphase 3C & 3D (`src/Nexus.Host/`, `android/`):** Persistent ECDSA P-256 identities, QR pairing, session-bound challenge-response authentication, and mDNS discovery (`_nexus._tcp.local.`) physically verified on Windows and Android.
-- **Subphase 3E (Implemented — Pending Physical Verification):** Foreground auto-connect to a preferred host, bounded exponential backoff with jitter, 15s/10s `ping`/`pong` heartbeat, generation-guarded single-session ownership, and supervised Windows `--lan` listener rebinding.
+- **Phase 3 (3A–3F — Verified):** Versioned camelCase JSON protocol, HTTPS/`wss://`-only transport, DPAPI + Android Keystore ECDSA P-256 identities, QR pairing, mDNS discovery (`_nexus._tcp.local.`), foreground auto-reconnect, and Subphase 3F security remediation (physically verified by user).
+- **Phase 4A (`src/Nexus.Runtime/`, `src/Nexus.Desktop/` — Physically Verified):** Native Windows WPF (`.NET 11`, MVVM) desktop application sharing `Nexus.Runtime` with `Nexus.Host` CLI via `RuntimeOwnershipGuard`. User-reported physical verification passed across 9 checks (desktop launch, automatic authentication, bidirectional messaging, desktop-initiated ping, QR generation/cancellation, host shutdown, and application restart); dedicated physical fresh pairing approval, revocation, and cross-process ownership-conflict checks remain untested physically.
+- **Phase 4B (`android/` — In Progress):** Native Android Material 3 / Jetpack Compose redesign matching `Nexus.Desktop`, preserving the Phase 3F security and networking engine.
 
-### Running `Nexus.Host` (Phase 3)
+### Running `Nexus.Desktop` (Windows Desktop App)
+
+```powershell
+dotnet run --project c:\Projects\Nexus\src\Nexus.Desktop\Nexus.Desktop.csproj
+```
+
+### Running `Nexus.Host` (CLI)
 
 - **Default (localhost-only, mDNS inactive):**
   ```powershell

@@ -1,0 +1,49 @@
+package com.nexus.android.di
+
+import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.protocol.QrPairingPayload
+import com.nexus.android.storage.PairedHostRecord
+import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transport.SessionSnapshot
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Abstraction over Nexus's application-scoped networking, discovery, and storage engine.
+ * Keeps ViewModels and Compose UI decoupled from Android system services and enables
+ * deterministic JVM unit testing.
+ */
+interface NexusRuntimeGateway {
+    val localDeviceId: String
+    val localDeviceName: String
+
+    val sessionSnapshot: StateFlow<SessionSnapshot>
+    val discoveredHosts: StateFlow<List<DiscoveredHost>>
+    val isDiscovering: StateFlow<Boolean>
+    val diagnosticLogs: StateFlow<List<String>>
+    val incomingMessages: StateFlow<Pair<String, String>?>
+
+    var isAutoConnectEnabled: Boolean
+    var preferredHostDeviceId: String?
+    var isManualDisconnectActive: Boolean
+    var themeMode: ThemeMode
+
+    fun listTrustedHosts(): List<PairedHostRecord>
+    fun removeTrustedHost(hostDeviceId: String)
+    fun clearPrefsForHost(hostDeviceId: String)
+
+    fun setForeground(foreground: Boolean)
+    fun startDiscovery()
+    fun stopDiscovery()
+    fun refreshDiscovery()
+
+    fun setAutoReconnectEnabled(enabled: Boolean)
+    fun startPairing(qr: QrPairingPayload)
+    fun connectToPairedHost(host: PairedHostRecord, discoveredEndpoints: List<String>, enableAutoReconnect: Boolean)
+    fun disconnect(userInitiated: Boolean = true)
+    fun onHostForgotten(hostDeviceId: String)
+    fun sendChatMessage(text: String): Boolean
+    fun sendPing(): Boolean
+
+    fun appendDiagnosticLog(entry: String)
+    fun clearDiagnosticLogs()
+}

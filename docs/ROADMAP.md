@@ -15,17 +15,18 @@ Nexus is developed incrementally. Future phases will only begin after the curren
 - Exponential backoff reconnection, `ping`/`pong` heartbeat with `performance.now()` RTT measurement, and `?afterId=` missed-message recovery.
 - Verified with automated smoke tests, real-server two-browser E2E tests, and physical Android-to-Windows LAN testing.
 
-## Phase 3 — Security, Discovery & Authenticated Pairing *(In Progress — Subphase 3D Physically Verified; Subphase 3E Implemented, Pending Physical Verification)*
+## Phase 3 — Security, Discovery & Authenticated Pairing *(Complete — Physically Verified)*
 - **3A — Protocol & Security Architecture *(Complete)*:** `Nexus.Core` v1 camelCase JSON envelope, `protocolVersion`/`minProtocolVersion` negotiation, `hello`/`welcome` capability negotiation, shared fixtures, `docs/PROTOCOL.md`, and `docs/THREAT_MODEL.md`.
 - **3B — Encrypted Communication *(Complete)*:** `Nexus.Host` HTTPS/`wss://`-only server (TLS 1.2/1.3), ECDSA P-256 certificate persisted with Windows DPAPI CurrentUser, `PinnedCertificateValidator`, and `Nexus.TlsClient.Tests`.
 - **3C — Device Identity & Secure Pairing *(Complete — Physically Verified)*:** Persistent ECDSA P-256 identities (DPAPI on Windows, Android Keystore on Android), SQLite `TrustedDeviceStore`, Android AES-256-GCM `TrustedHostStore`, QR pairing (`QRCoder` PNG + CameraX/ML Kit), and session-bound challenge-response authentication. Verified on Windows and Motorola Android.
 - **3D — Automatic Device Discovery *(Complete — Physically Verified)*:** mDNS/DNS-SD (`_nexus._tcp.local.`) with explicit `--lan` hosting, LAN-only filtering, Android `NsdManager` discovery, and zero-trust endpoint recovery. Physical verification passed for automatic discovery, authentication, messaging, and host restart.
-- **3E — Automatic Connection Management & Network Recovery *(Implemented — Pending Physical Verification)*:** Foreground auto-connect to a selected preferred host, bounded exponential backoff with jitter, 15s/10s `ping`/`pong` heartbeat, generation-guarded single-session ownership, manual disconnect persistence, terminal security-failure stop, and supervised Windows `--lan` listener rebinding.
-- **3F — Integration & Security Testing:** Negative security tests and physical Windows-to-Android verification.
+- **3E — Automatic Connection Management & Network Recovery *(Complete — Physically Verified)*:** Foreground auto-connect to a selected preferred host, bounded exponential backoff with jitter, 15s/10s `ping`/`pong` heartbeat, generation-guarded single-session ownership, manual disconnect persistence, terminal security-failure stop, and supervised Windows `--lan` listener rebinding. Physically verified across all 7 user-reported scenarios.
+- **3F — Security, Stability & Integration Remediation *(Complete — Physically Verified)*:** Atomic revocation (`device_revoked`) & pairing commit ownership (`Committing`), per-rebind Kestrel cancellation, Android `TrustedHostStore` fail-closed preservation, clock-skew & per-IP auth rate limiting, `docs/SECURITY-REVIEW.md`, and expanded negative security tests. Physically verified by user.
 
-## Phase 4 — Native Clients *(Planned)*
-- Windows desktop application (C#, .NET, WPF).
-- Android application (Kotlin, Jetpack Compose).
+## Phase 4 — Native Clients *(In Progress)*
+- **4A — Windows Desktop Application (`src/Nexus.Runtime/` & `src/Nexus.Desktop/`) *(Complete — Physically Verified)*:** Shared `Nexus.Runtime` engine with `RuntimeOwnershipGuard`, WPF MVVM Windows 11-inspired dark UI, Overview dashboard, My Devices (online/offline/revoked + revocation + bidirectional `chat.message` & `ping` RTT), in-memory QR pairing with live countdown & approval dialog, and Settings. User-reported physical verification passed 9 checks (desktop launch, automatic authentication, bidirectional messaging, desktop-initiated ping, QR generation/cancellation, host shutdown, and application restart); dedicated physical fresh pairing approval, revocation, and cross-process ownership-conflict checks remain untested physically.
+- **4B — Native Android Application Redesign (`android/`) *(Complete — Physically Verified)*:** Material 3 Jetpack Compose UI matching `Nexus.Desktop`, MVVM + `StateFlow`, `NexusApplication` / `NexusAppContainer`, Home/Devices/Nearby/Pairing/Device Details/Settings/Diagnostics screens, dark/light/system themes, and preserved Phase 3F security/transport engine. User physical verification passed on Motorola Edge 50 Fusion, including screen rotation and lifecycle stabilization.
+- **4C — Background Connectivity:** Foreground/background Android service and Windows system-tray / background service integration.
 
 ## Phase 5+ — Ecosystem Continuity Features *(Long-Term)*
 - Bidirectional file transfer

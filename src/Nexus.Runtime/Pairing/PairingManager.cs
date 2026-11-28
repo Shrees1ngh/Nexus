@@ -16,12 +16,6 @@ public sealed record PendingApprovalRequest(
     string DeviceKind,
     string PublicKeySpkiBase64);
 
-public sealed record PairingSessionInfo(
-    string PairingId,
-    byte[] SecretBytes,
-    string SecretBase64Url,
-    DateTimeOffset ExpiresAtUtc);
-
 public sealed record PairingRequestOutcome(
     bool Accepted,
     PairChallengePayload? Challenge = null,
@@ -35,9 +29,9 @@ public sealed record PairingCommitOutcome(
     string? ErrorMessage = null);
 
 /// <summary>
-/// Manages single-use QR pairing sessions, per-IP rate limiting (5-attempt cooldown),
-/// non-blocking user approval bound to exact device identity, and idempotent ack recovery
-/// requiring fresh proof of private-key possession.
+/// Manages single-use QR pairing sessions, per-IP rate limiting (5-attempt cooldown with bounded eviction),
+/// non-blocking user approval bound to exact device identity, explicit commit ownership,
+/// and idempotent ack recovery requiring fresh proof of private-key possession.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class PairingManager
@@ -46,6 +40,7 @@ public sealed class PairingManager
     public static readonly TimeSpan ChallengeTtl = TimeSpan.FromSeconds(30);
     public const int MaxFailuresBeforeCooldown = 5;
     public static readonly TimeSpan CooldownDuration = TimeSpan.FromSeconds(60);
+    public const int MaxTrackedIpFailures = 1024;
 
     private readonly HostIdentityManager _hostIdentity;
     private readonly string _hostName;
@@ -89,6 +84,10 @@ public sealed class PairingManager
         lock (_lock)
         {
             previousPairingId = _activeSession?.PairingId;
+            if (_activeSession is not null)
+            {
+                _activeSession.CancelRequested = true;
+            }
             _activeSession = new ActiveSession(pairingId, secretBytes, expiresAt);
         }
 
@@ -129,7 +128,11 @@ public sealed class PairingManager
         if (request is null
             || string.IsNullOrWhiteSpace(request.PairingId)
             || string.IsNullOrWhiteSpace(request.DeviceName)
+            || request.DeviceName.Length > ProtocolValidator.MaxDeviceNameLength
+            || ProtocolValidator.ContainsControlCharacters(request.DeviceName)
             || string.IsNullOrWhiteSpace(request.DeviceKind)
+            || request.DeviceKind.Length > ProtocolValidator.MaxDeviceKindLength
+            || ProtocolValidator.ContainsControlCharacters(request.DeviceKind)
             || string.IsNullOrWhiteSpace(request.HmacProofBase64))
         {
             return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.InvalidEnvelope, ErrorMessage: "Invalid pair.request payload.");
@@ -158,7 +161,7 @@ public sealed class PairingManager
         lock (_lock)
         {
             session = _activeSession;
-            if (session is null || !string.Equals(session.PairingId, request.PairingId, StringComparison.Ordinal))
+            if (session is null || session.CancelRequested || !string.Equals(session.PairingId, request.PairingId, StringComparison.Ordinal))
             {
                 RecordFailure(ipKey, now);
                 return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "No matching active pairing session.");
@@ -187,7 +190,6 @@ public sealed class PairingManager
 
             if (session.State == SessionState.Consumed)
             {
-                // Allow recovery ONLY for the exact committed device, and still require fresh pair.commit signature.
                 if (_store.IsCommittedPairingForDevice(request.PairingId, request.DeviceId, request.PublicKeySpkiBase64, now))
                 {
                     isRecovery = true;
@@ -249,9 +251,9 @@ public sealed class PairingManager
 
         lock (_lock)
         {
-            if (_activeSession != session || _utcNow() > session.ExpiresAtUtc)
+            if (_activeSession != session || session.CancelRequested || _utcNow() > session.ExpiresAtUtc)
             {
-                return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingExpired, ErrorMessage: "Pairing session expired.");
+                return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingExpired, ErrorMessage: "Pairing session expired or cancelled.");
             }
 
             if (!isRecovery)
@@ -266,6 +268,10 @@ public sealed class PairingManager
             }
             else
             {
+                if (session.State != SessionState.Consumed || session.IsRecovering)
+                {
+                    return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Concurrent recovery in progress.");
+                }
                 session.RecoveryConnectionId = connectionSessionId;
             }
 
@@ -300,10 +306,11 @@ public sealed class PairingManager
         string? devName;
         string? devKind;
 
+        // Claim exclusive commit ownership under _lock.
         lock (_lock)
         {
             session = _activeSession;
-            if (session is null || !string.Equals(session.PairingId, commit.PairingId, StringComparison.Ordinal))
+            if (session is null || session.CancelRequested || !string.Equals(session.PairingId, commit.PairingId, StringComparison.Ordinal))
             {
                 return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "No matching pairing session.");
             }
@@ -317,6 +324,7 @@ public sealed class PairingManager
             var expectedConn = isRecovery ? session.RecoveryConnectionId : session.PendingConnectionId;
 
             if ((!isRecovery && session.State != SessionState.ChallengeIssued)
+                || (isRecovery && session.IsRecovering)
                 || !string.Equals(expectedConn, connectionSessionId, StringComparison.Ordinal)
                 || !string.Equals(session.PendingDeviceId, commit.DeviceId, StringComparison.Ordinal))
             {
@@ -327,13 +335,23 @@ public sealed class PairingManager
             pkBase64 = session.PendingPublicKeySpkiBase64;
             devName = session.PendingDeviceName;
             devKind = session.PendingDeviceKind;
+
+            if (nonce is null || pkBase64 is null || devName is null || devKind is null)
+            {
+                return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.InternalError, ErrorMessage: "Incomplete pairing state.");
+            }
+
+            if (isRecovery)
+            {
+                session.IsRecovering = true;
+            }
+            else
+            {
+                session.State = SessionState.Committing;
+            }
         }
 
-        if (nonce is null || pkBase64 is null || devName is null || devKind is null)
-        {
-            return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.InternalError, ErrorMessage: "Incomplete pairing state.");
-        }
-
+        // Verify ECDSA signature outside _lock.
         var spkiBytes = Convert.FromBase64String(pkBase64);
         var transcript = DeviceIdentity.BuildPairingCommitTranscript(
             commit.PairingId,
@@ -344,47 +362,70 @@ public sealed class PairingManager
 
         if (!DeviceIdentity.VerifyDerBase64(spkiBytes, transcript, commit.SignatureBase64))
         {
+            lock (_lock)
+            {
+                if (isRecovery)
+                {
+                    session.IsRecovering = false;
+                }
+                else if (session.State == SessionState.Committing && !session.CancelRequested)
+                {
+                    session.State = SessionState.ChallengeIssued;
+                }
+            }
             return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.Unauthorized, ErrorMessage: "Invalid ECDSA signature in pair.commit.");
+        }
+
+        // Final atomic commit gate under _lock: abort if cancelled, replaced, or expired during verification.
+        lock (_lock)
+        {
+            var commitNow = _utcNow();
+            if (_activeSession != session || session.CancelRequested || commitNow > session.ExpiresAtUtc)
+            {
+                session.IsRecovering = false;
+                if (!isRecovery && session.State == SessionState.Committing)
+                {
+                    session.State = SessionState.Aborted;
+                }
+                return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Pairing session cancelled or expired before commit.");
+            }
+
+            if (!isRecovery)
+            {
+                if (session.State != SessionState.Committing)
+                {
+                    return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Pairing state changed before commit.");
+                }
+
+                var record = new TrustedDeviceRecord(
+                    DeviceId: commit.DeviceId,
+                    DeviceName: devName,
+                    DeviceKind: devKind,
+                    PublicKeySpkiBase64: pkBase64,
+                    PairedAtUtc: commitNow,
+                    LastSeenAtUtc: commitNow,
+                    RevokedAtUtc: null);
+
+                _store.CommitPairingTransactionally(commit.PairingId, session.ExpiresAtUtc, record);
+                session.State = SessionState.Consumed;
+                session.ChallengeNonceBase64 = null;
+            }
+            else
+            {
+                session.IsRecovering = false;
+                if (!_store.IsCommittedPairingForDevice(commit.PairingId, commit.DeviceId, pkBase64, commitNow))
+                {
+                    return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Pairing recovery denied.");
+                }
+
+                session.ChallengeNonceBase64 = null;
+                session.RecoveryConnectionId = null;
+            }
         }
 
         if (!isRecovery)
         {
-            var record = new TrustedDeviceRecord(
-                DeviceId: commit.DeviceId,
-                DeviceName: devName,
-                DeviceKind: devKind,
-                PublicKeySpkiBase64: pkBase64,
-                PairedAtUtc: now,
-                LastSeenAtUtc: now,
-                RevokedAtUtc: null);
-
-            _store.CommitPairingTransactionally(commit.PairingId, session.ExpiresAtUtc, record);
-
-            lock (_lock)
-            {
-                if (_activeSession == session)
-                {
-                    session.State = SessionState.Consumed;
-                    session.ChallengeNonceBase64 = null;
-                }
-            }
             _onSessionClosed?.Invoke(commit.PairingId);
-        }
-        else
-        {
-            if (!_store.IsCommittedPairingForDevice(commit.PairingId, commit.DeviceId, pkBase64, now))
-            {
-                return new PairingCommitOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Pairing recovery denied.");
-            }
-
-            lock (_lock)
-            {
-                if (_activeSession == session)
-                {
-                    session.ChallengeNonceBase64 = null;
-                    session.RecoveryConnectionId = null;
-                }
-            }
         }
 
         var ackTranscript = DeviceIdentity.BuildPairingAckTranscript(
@@ -409,9 +450,14 @@ public sealed class PairingManager
         string? cancelledId = null;
         lock (_lock)
         {
-            if (_activeSession is not null && _activeSession.State is SessionState.Active or SessionState.AwaitingApproval or SessionState.ChallengeIssued)
+            if (_activeSession is not null
+                && _activeSession.State is SessionState.Active or SessionState.AwaitingApproval or SessionState.ChallengeIssued or SessionState.Committing)
             {
-                _activeSession.State = SessionState.Aborted;
+                _activeSession.CancelRequested = true;
+                if (_activeSession.State != SessionState.Committing)
+                {
+                    _activeSession.State = SessionState.Aborted;
+                }
                 cancelledId = _activeSession.PairingId;
             }
         }
@@ -433,10 +479,15 @@ public sealed class PairingManager
                 && _activeSession.State is SessionState.AwaitingApproval or SessionState.ChallengeIssued
                 && string.Equals(_activeSession.PendingConnectionId, connectionSessionId, StringComparison.Ordinal))
             {
-                // Allow retry within TTL if dropped before commit.
                 _activeSession.State = SessionState.Active;
                 _activeSession.PendingConnectionId = null;
                 _activeSession.ChallengeNonceBase64 = null;
+            }
+            else if (_activeSession is not null
+                && _activeSession.State == SessionState.Committing
+                && string.Equals(_activeSession.PendingConnectionId, connectionSessionId, StringComparison.Ordinal))
+            {
+                _activeSession.CancelRequested = true;
             }
         }
     }
@@ -454,6 +505,21 @@ public sealed class PairingManager
 
     private void RecordFailure(string ipKey, DateTimeOffset now)
     {
+        if (_ipFailures.Count >= MaxTrackedIpFailures)
+        {
+            foreach (var kvp in _ipFailures)
+            {
+                if (kvp.Value.CooldownUntilUtc <= now)
+                {
+                    _ipFailures.TryRemove(kvp.Key, out _);
+                }
+            }
+            if (_ipFailures.Count >= MaxTrackedIpFailures)
+            {
+                _ipFailures.Clear();
+            }
+        }
+
         _ipFailures.AddOrUpdate(
             ipKey,
             _ => new IpFailureState(1, now.AddSeconds(1)),
@@ -475,6 +541,7 @@ public sealed class PairingManager
         Active,
         AwaitingApproval,
         ChallengeIssued,
+        Committing,
         Consumed,
         Aborted,
         Expired
@@ -493,6 +560,8 @@ public sealed class PairingManager
         public byte[] SecretBytes { get; }
         public DateTimeOffset ExpiresAtUtc { get; }
         public SessionState State { get; set; } = SessionState.Active;
+        public bool CancelRequested { get; set; }
+        public bool IsRecovering { get; set; }
         public string? PendingConnectionId { get; set; }
         public string? RecoveryConnectionId { get; set; }
         public string? PendingDeviceId { get; set; }

@@ -18,6 +18,7 @@ public sealed class MdnsAdvertiser : IDisposable
     private readonly string _hostName;
     private readonly Func<IReadOnlyList<string>> _getBoundUrls;
     private readonly Func<IReadOnlyList<IPAddress>> _getActiveLanIps;
+    private readonly Action<string>? _log;
     private readonly object _lock = new();
 
     private MulticastService? _mdns;
@@ -33,12 +34,14 @@ public sealed class MdnsAdvertiser : IDisposable
         string hostDeviceId,
         string hostName,
         Func<IReadOnlyList<string>> getBoundUrls,
-        Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null)
+        Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
+        Action<string>? log = null)
     {
         _hostDeviceId = hostDeviceId;
         _hostName = hostName;
         _getBoundUrls = getBoundUrls;
         _getActiveLanIps = getActiveLanIps ?? LanAddressFilter.GetActiveSystemLanIpv4Addresses;
+        _log = log;
     }
 
     public IReadOnlyList<(IPAddress Address, int Port)> AdvertisedEndpoints
@@ -74,7 +77,7 @@ public sealed class MdnsAdvertiser : IDisposable
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"[mDNS] Failed to evaluate LAN endpoints: {ex.Message}");
+            _log?.Invoke($"[mDNS] Failed to evaluate LAN endpoints: {ex.Message}");
             return;
         }
 
@@ -94,7 +97,7 @@ public sealed class MdnsAdvertiser : IDisposable
 
             if (endpoints.Count == 0)
             {
-                Console.WriteLine("[mDNS] Advertisement inactive (localhost-only or no active bound LAN IPv4).");
+                _log?.Invoke("[mDNS] Advertisement inactive (localhost-only or no active bound LAN IPv4).");
                 return;
             }
 
@@ -125,11 +128,11 @@ public sealed class MdnsAdvertiser : IDisposable
                 _currentProfile = profile;
 
                 var epText = string.Join(", ", endpoints.Select(e => $"wss://{e.Address}:{e.Port}/ws"));
-                Console.WriteLine($"[mDNS] Advertising {ServiceType}.local. -> {epText}");
+                _log?.Invoke($"[mDNS] Advertising {ServiceType}.local. -> {epText}");
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"[mDNS] Could not start mDNS advertisement: {ex.Message}");
+                _log?.Invoke($"[mDNS] Could not start mDNS advertisement: {ex.Message}");
                 UnadvertiseInternal();
                 _currentSignature = string.Empty;
                 _advertisedEndpoints = [];

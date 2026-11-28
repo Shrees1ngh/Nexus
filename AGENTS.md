@@ -7,13 +7,13 @@ The project is built incrementally with beginner-friendly explanations.
 
 ## Planned Technology Stack
 
-- **Windows:** C#, .NET (`net11.0`), WPF (future phase)
-- **Android:** Kotlin, Jetpack Compose (future phase)
-- **Networking:** HTTP, WebSockets (future phase)
-- **Data Exchange:** JSON
-- **Device Discovery:** mDNS (future phase)
-- **Security:** TLS and authenticated device pairing (future phase)
-- **Storage:** SQLite, when required (future phase)
+- **Windows:** C#, .NET (`net11.0` / `net11.0-windows`), WPF (`src/Nexus.Desktop/`) + shared `Nexus.Runtime`
+- **Android:** Kotlin, Jetpack Compose (`android/`)
+- **Networking:** HTTPS, WSS (`wss://` only in Phase 3+)
+- **Data Exchange:** JSON (`JsonSerializerDefaults.Web` camelCase)
+- **Device Discovery:** mDNS (`_nexus._tcp.local.`)
+- **Security:** TLS 1.2/1.3 exact leaf pinning, ECDSA P-256 identity & challenge-response, DPAPI / Android Keystore
+- **Storage:** SQLite (`Microsoft.Data.Sqlite`) on Windows; Android Keystore AES-256-GCM on Android
 
 Do not introduce additional programming languages, frameworks, or external dependencies without explaining and justifying their necessity and obtaining user approval.
 

@@ -14,13 +14,17 @@ data class DiscoveredHost(
 )
 
 /**
- * Pure-Kotlin registry for mDNS-discovered hosts, handling deduplication,
- * strict LAN-only IPv4 filtering, and service removal without relying on blind timers.
+ * Pure-Kotlin bounded registry for mDNS-discovered hosts, handling deduplication,
+ * strict numeric LAN-only IPv4 filtering (without DNS resolution), and service removal.
  */
-class DiscoveredHostRegistry {
+class DiscoveredHostRegistry(
+    private val maxEntries: Int = MAX_DISCOVERED_HOSTS
+) {
     private val entries = LinkedHashMap<String, DiscoveredHost>()
 
     companion object {
+        const val MAX_DISCOVERED_HOSTS = 32
+
         fun isPrivateLanIpv4(address: InetAddress?): Boolean {
             if (address !is Inet4Address) return false
             if (address.isLoopbackAddress || address.isLinkLocalAddress || address.isMulticastAddress || address.isAnyLocalAddress) {
@@ -34,12 +38,32 @@ class DiscoveredHostRegistry {
                 || (first == 192 && second == 168)
         }
 
+        fun isPrivateLanIpv4Literal(host: String?): Boolean {
+            if (host.isNullOrBlank()) return false
+            val parts = host.split('.')
+            if (parts.size != 4) return false
+            val octets = IntArray(4)
+            for (i in 0 until 4) {
+                val p = parts[i]
+                if (p.isEmpty() || p.length > 3 || (p.length > 1 && p.startsWith('0'))) return false
+                val v = p.toIntOrNull() ?: return false
+                if (v !in 0..255) return false
+                octets[i] = v
+            }
+            val a = octets[0]
+            val b = octets[1]
+            return a == 10
+                || (a == 172 && b in 16..31)
+                || (a == 192 && b == 168)
+        }
+
         fun isValidLanWssEndpoint(endpoint: String): Boolean {
             val uri = runCatching { URI(endpoint) }.getOrNull() ?: return false
             if (!uri.scheme.equals("wss", ignoreCase = true)) return false
-            val host = uri.host ?: return false
-            val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return false
-            return isPrivateLanIpv4(addr)
+            if (uri.port !in 1..65535) return false
+            val path = uri.rawPath ?: ""
+            if (path.isNotEmpty() && path != "/ws") return false
+            return isPrivateLanIpv4Literal(uri.host)
         }
     }
 
@@ -55,12 +79,18 @@ class DiscoveredHostRegistry {
         if (validEndpoints.isEmpty()) return snapshot()
 
         val key = if (!hostDeviceId.isNullOrBlank()) hostDeviceId else "svc:$serviceName"
-        // Remove any prior entry with same serviceName under a different key (deduplication)
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
             val existing = iter.next()
             if (existing.key != key && existing.value.serviceName == serviceName) {
                 iter.remove()
+            }
+        }
+
+        if (!entries.containsKey(key) && entries.size >= maxEntries) {
+            val oldestKey = entries.values.minByOrNull { it.lastSeenAtMs }?.key
+            if (oldestKey != null) {
+                entries.remove(oldestKey)
             }
         }
 

@@ -7,6 +7,8 @@ import com.nexus.android.protocol.ProtocolJson
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -20,12 +22,14 @@ data class PairedHostRecord(
     val hostPublicKeySpkiBase64: String,
     val tlsCertSha256: String,
     val endpoints: List<String>,
-    val pairedAtUtc: String
+    val pairedAtUtc: String,
+    val revokedAtUtc: String? = null
 )
 
 /**
  * Stores paired Windows host records encrypted at rest using Android Keystore AES-256-GCM
- * with unique 12-byte IVs and atomic file replacement (no deprecated EncryptedSharedPreferences).
+ * with unique 12-byte IVs and atomic file replacement. Fails closed on corruption or decryption
+ * error without silently overwriting existing encrypted data.
  */
 class TrustedHostStore(
     context: Context,
@@ -58,14 +62,22 @@ class TrustedHostStore(
 
     @Synchronized
     fun upsertHost(record: PairedHostRecord) {
-        val current = runCatching { listHosts() }.getOrDefault(emptyList())
+        val current = listHosts()
             .filterNot { it.hostDeviceId == record.hostDeviceId } + record
         writeAtomic(current)
     }
 
     @Synchronized
+    fun markHostRevoked(hostDeviceId: String, revokedAtUtc: String) {
+        val current = listHosts()
+        val existing = current.firstOrNull { it.hostDeviceId == hostDeviceId } ?: return
+        val updated = current.filterNot { it.hostDeviceId == hostDeviceId } + existing.copy(revokedAtUtc = revokedAtUtc)
+        writeAtomic(updated)
+    }
+
+    @Synchronized
     fun removeHost(hostDeviceId: String) {
-        val current = runCatching { listHosts() }.getOrDefault(emptyList())
+        val current = listHosts()
             .filterNot { it.hostDeviceId == hostDeviceId }
         writeAtomic(current)
     }
@@ -78,11 +90,26 @@ class TrustedHostStore(
         require(iv.size == GCM_IV_LENGTH) { "Unexpected GCM IV length." }
         val ciphertext = cipher.doFinal(jsonBytes)
 
-        val tempFile = File(storeFile.parentFile, "${storeFile.name}.tmp")
-        tempFile.writeBytes(iv + ciphertext)
-        if (!tempFile.renameTo(storeFile)) {
-            tempFile.copyTo(storeFile, overwrite = true)
+        val tempFile = File(storeFile.parentFile, "${storeFile.name}.${System.nanoTime()}.tmp")
+        try {
+            tempFile.writeBytes(iv + ciphertext)
+            try {
+                Files.move(
+                    tempFile.toPath(),
+                    storeFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: Exception) {
+                Files.move(
+                    tempFile.toPath(),
+                    storeFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+            }
+        } catch (ex: Exception) {
             tempFile.delete()
+            throw ex
         }
     }
 

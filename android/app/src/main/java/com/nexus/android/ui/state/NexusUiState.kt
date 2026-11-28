@@ -1,0 +1,69 @@
+package com.nexus.android.ui.state
+
+import com.nexus.android.protocol.ConnectionState
+import com.nexus.android.storage.ThemeMode
+
+enum class HostStatusCategory {
+    AUTHENTICATED_ACTIVE,
+    CONNECTING,
+    RECONNECTING,
+    TRUSTED_OFFLINE,
+    REVOKED
+}
+
+data class TrustedHostUiItem(
+    val hostDeviceId: String,
+    val hostName: String,
+    val tlsCertSha256: String,
+    val endpoints: List<String>,
+    val discoveredEndpoints: List<String>,
+    val pairedAtUtc: String,
+    val revokedAtUtc: String?,
+    val isPreferred: Boolean,
+    val isSelected: Boolean,
+    val statusCategory: HostStatusCategory
+)
+
+data class DiscoveredHostUiItem(
+    val key: String,
+    val serviceName: String,
+    val hostDeviceId: String?,
+    val hostName: String,
+    val endpoints: List<String>,
+    val isPaired: Boolean,
+    val isRevoked: Boolean
+)
+
+data class DiagnosticMessageItem(
+    val id: String,
+    val sender: String,
+    val text: String,
+    val isIncoming: Boolean,
+    val deliveryLabel: String
+)
+
+data class NexusUiState(
+    val localDeviceId: String = "",
+    val localDeviceName: String = "",
+    val connectionState: ConnectionState = ConnectionState.Disconnected,
+    val friendlyStatusTitle: String = "Disconnected",
+    val friendlyStatusSubtitle: String = "Not connected to a Windows host.",
+    val activeHostDeviceId: String? = null,
+    val activeHostName: String? = null,
+    val activeEndpoint: String? = null,
+    val lastRttMs: Long? = null,
+    val isPairing: Boolean = false,
+    val isDiscovering: Boolean = false,
+    val autoConnectEnabled: Boolean = false,
+    val preferredHostDeviceId: String? = null,
+    val preferredHostName: String? = null,
+    val manualDisconnectActive: Boolean = false,
+    val selectedHostDeviceId: String? = null,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val trustedHosts: List<TrustedHostUiItem> = emptyList(),
+    val discoveredHosts: List<DiscoveredHostUiItem> = emptyList(),
+    val diagnosticMessages: List<DiagnosticMessageItem> = emptyList(),
+    val diagnosticLogs: List<String> = emptyList(),
+    val storageError: String? = null,
+    val pairingFeedback: String? = null
+)

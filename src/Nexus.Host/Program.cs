@@ -46,6 +46,13 @@ for (var i = 0; i < args.Length; i++)
     }
 }
 
+if (!RuntimeOwnershipGuard.TryAcquire(dataDir, out var ownershipGuard, out var ownershipError))
+{
+    Console.Error.WriteLine($"FATAL: {ownershipError}");
+    return 1;
+}
+using var ownershipScope = ownershipGuard;
+
 using var hostCert = CertificateManager.LoadOrCreateCertificate(dataDir);
 using var hostIdentity = HostIdentityManager.LoadOrCreate(dataDir);
 using var qrImageManager = new PairingQrImageManager(dataDir);
@@ -94,7 +101,8 @@ var wsHandler = new SecureWebSocketHandler(
     Environment.MachineName,
     fingerprint,
     deviceStore,
-    pairingManager);
+    pairingManager,
+    log: Console.WriteLine);
 
 using var hostShutdownCts = new CancellationTokenSource();
 Console.CancelKeyPress += (_, e) =>
@@ -113,7 +121,8 @@ if (lanMode)
         wsHandler,
         pairingManager,
         qrImageManager,
-        [.. aspNetArgs]);
+        [.. aspNetArgs],
+        log: Console.WriteLine);
 
     await lanHost.StartAsync(hostShutdownCts.Token);
     PrintBanner(lanHost.CurrentUrls, fingerprint, hostDeviceId, dataDir);
@@ -166,7 +175,7 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var app = builder.Build();
-using var mdnsAdvertiser = new MdnsAdvertiser(hostDeviceId, Environment.MachineName, () => [.. app.Urls]);
+using var mdnsAdvertiser = new MdnsAdvertiser(hostDeviceId, Environment.MachineName, () => [.. app.Urls], log: Console.WriteLine);
 
 app.UseWebSockets(new WebSocketOptions
 {

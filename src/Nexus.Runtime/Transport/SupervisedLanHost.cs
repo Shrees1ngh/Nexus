@@ -5,6 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using Nexus.Core.Networking;
 using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
+using Nexus.Runtime;
 
 namespace Nexus.Host.Transport;
 
@@ -28,6 +29,7 @@ public sealed class SupervisedLanHost : IDisposable
     private readonly string[] _aspNetArgs;
     private readonly Func<IReadOnlyList<IPAddress>> _getActiveLanIps;
     private readonly Func<string[], Task<WebApplication>>? _customHostStarter;
+    private readonly Action<string>? _log;
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly object _debounceLock = new();
@@ -36,7 +38,10 @@ public sealed class SupervisedLanHost : IDisposable
 
     private WebApplication? _currentApp;
     private MdnsAdvertiser? _currentMdns;
+    private CancellationTokenSource? _currentInstanceCts;
     private string[] _currentUrls = [];
+    private HostLifecycleState _lifecycleState = HostLifecycleState.Stopped;
+    private string? _lastError;
     private bool _disposed;
 
     public SupervisedLanHost(
@@ -49,7 +54,8 @@ public sealed class SupervisedLanHost : IDisposable
         PairingQrImageManager qrImageManager,
         string[] aspNetArgs,
         Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
-        Func<string[], Task<WebApplication>>? customHostStarter = null)
+        Func<string[], Task<WebApplication>>? customHostStarter = null,
+        Action<string>? log = null)
     {
         _port = port;
         _hostDeviceId = hostDeviceId;
@@ -61,6 +67,19 @@ public sealed class SupervisedLanHost : IDisposable
         _aspNetArgs = aspNetArgs;
         _getActiveLanIps = getActiveLanIps ?? LanAddressFilter.GetActiveSystemLanIpv4Addresses;
         _customHostStarter = customHostStarter;
+        _log = log;
+    }
+
+    public event Action? StateChanged;
+
+    public HostLifecycleState LifecycleState
+    {
+        get { lock (_debounceLock) { return _lifecycleState; } }
+    }
+
+    public string? LastError
+    {
+        get { lock (_debounceLock) { return _lastError; } }
     }
 
     public IReadOnlyList<string> CurrentUrls
@@ -93,10 +112,25 @@ public sealed class SupervisedLanHost : IDisposable
         try
         {
             await StopCurrentInstanceLockedAsync();
+            UpdateState(HostLifecycleState.Stopped, null);
         }
         finally
         {
             _lifecycleLock.Release();
+        }
+    }
+
+    private void UpdateState(HostLifecycleState state, string? error)
+    {
+        lock (_debounceLock)
+        {
+            _lifecycleState = state;
+            _lastError = error;
+        }
+        var handler = StateChanged;
+        if (handler is not null)
+        {
+            try { handler(); } catch { }
         }
     }
 
@@ -147,12 +181,11 @@ public sealed class SupervisedLanHost : IDisposable
 
             if (!isInitialStart)
             {
-                Console.WriteLine();
-                Console.WriteLine("[Host] LAN address change detected; rebinding listener...");
+                _log?.Invoke("[Host] LAN address change detected; rebinding listener...");
                 if (_pairingManager.CancelActiveSession())
                 {
                     _qrImageManager.Cleanup();
-                    Console.WriteLine("[Host] Invalidated pending pairing session due to LAN IP change.");
+                    _log?.Invoke("[Host] Invalidated pending pairing session due to LAN IP change.");
                 }
             }
 
@@ -161,7 +194,8 @@ public sealed class SupervisedLanHost : IDisposable
             if (lanIps.Count == 0)
             {
                 lock (_debounceLock) { _currentUrls = []; }
-                Console.WriteLine("[Host] No active non-virtual private LAN IPv4 interface; listener paused (will resume on Wi-Fi/LAN recovery).");
+                _log?.Invoke("[Host] No active non-virtual private LAN IPv4 interface; listener paused (will resume on Wi-Fi/LAN recovery).");
+                UpdateState(HostLifecycleState.PausedNoLan, null);
                 return;
             }
 
@@ -172,40 +206,47 @@ public sealed class SupervisedLanHost : IDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 WebApplication? app = null;
+                CancellationTokenSource? instanceCts = null;
                 try
                 {
+                    instanceCts = CancellationTokenSource.CreateLinkedTokenSource(_appStoppingCts?.Token ?? ct);
                     app = _customHostStarter is not null
                         ? await _customHostStarter(targetUrls)
-                        : await BuildAndStartKestrelAsync(targetUrls, ct);
+                        : await BuildAndStartKestrelAsync(targetUrls, instanceCts.Token);
 
                     var boundUrls = app.Urls.Count > 0 ? app.Urls.ToArray() : targetUrls;
-                    var mdns = new MdnsAdvertiser(_hostDeviceId, _hostName, () => boundUrls, _getActiveLanIps);
+                    var mdns = new MdnsAdvertiser(_hostDeviceId, _hostName, () => boundUrls, _getActiveLanIps, _log);
                     mdns.Start();
 
+                    _currentInstanceCts = instanceCts;
                     _currentApp = app;
                     _currentMdns = mdns;
                     lock (_debounceLock) { _currentUrls = boundUrls; }
 
-                    Console.WriteLine($"[Host] Listening on: {string.Join(", ", boundUrls)}");
+                    _log?.Invoke($"[Host] Listening on: {string.Join(", ", boundUrls)}");
+                    UpdateState(HostLifecycleState.Running, null);
                     return;
                 }
                 catch (OperationCanceledException)
                 {
+                    instanceCts?.Dispose();
                     if (app is not null) await DisposeAppSafelyAsync(app);
                     throw;
                 }
                 catch (Exception ex)
                 {
+                    instanceCts?.Dispose();
                     if (app is not null) await DisposeAppSafelyAsync(app);
                     if (attempt < retryDelaysMs.Length)
                     {
                         var delay = retryDelaysMs[attempt];
-                        Console.WriteLine($"[Host] Bind failed ({ex.Message}); retrying in {delay}ms...");
+                        _log?.Invoke($"[Host] Bind failed ({ex.Message}); retrying in {delay}ms...");
                         await Task.Delay(delay, ct);
                     }
                     else
                     {
-                        Console.WriteLine($"[Host] Failed to bind LAN listener after retries: {ex.Message}");
+                        _log?.Invoke($"[Host] Failed to bind LAN listener after retries: {ex.Message}");
+                        UpdateState(HostLifecycleState.BindFailed, ex.Message);
                     }
                 }
             }
@@ -241,7 +282,7 @@ public sealed class SupervisedLanHost : IDisposable
             tls = true
         }));
 
-        var stoppingToken = _appStoppingCts?.Token ?? ct;
+        var stoppingToken = ct;
         app.Map("/ws", (HttpContext context) => _wsHandler.HandleAsync(context, stoppingToken));
 
         await app.StartAsync(ct);
@@ -250,6 +291,13 @@ public sealed class SupervisedLanHost : IDisposable
 
     private async Task StopCurrentInstanceLockedAsync()
     {
+        var instanceCts = _currentInstanceCts;
+        _currentInstanceCts = null;
+        if (instanceCts is not null)
+        {
+            try { instanceCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
         var mdns = _currentMdns;
         _currentMdns = null;
         try { mdns?.Dispose(); } catch { }
@@ -260,6 +308,9 @@ public sealed class SupervisedLanHost : IDisposable
         {
             await DisposeAppSafelyAsync(app);
         }
+
+        try { instanceCts?.Dispose(); } catch { }
+        lock (_debounceLock) { _currentUrls = []; }
     }
 
     private static async Task DisposeAppSafelyAsync(WebApplication app)
@@ -288,10 +339,20 @@ public sealed class SupervisedLanHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
-        _debounceCts?.Cancel();
-        _debounceCts?.Dispose();
-        _appStoppingCts?.Cancel();
-        _appStoppingCts?.Dispose();
-        _lifecycleLock.Dispose();
+        lock (_debounceLock)
+        {
+            try { _debounceCts?.Cancel(); } catch { }
+            try { _debounceCts?.Dispose(); } catch { }
+            _debounceCts = null;
+        }
+        try { _currentInstanceCts?.Cancel(); } catch { }
+        try { _currentInstanceCts?.Dispose(); } catch { }
+        _currentInstanceCts = null;
+        try { _appStoppingCts?.Cancel(); } catch { }
+        try { _appStoppingCts?.Dispose(); } catch { }
+        _appStoppingCts = null;
+        try { _currentMdns?.Dispose(); } catch { }
+        _currentMdns = null;
+        try { _lifecycleLock.Dispose(); } catch { }
     }
 }

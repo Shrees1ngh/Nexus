@@ -18,8 +18,45 @@ public static class ProtocolValidator
     public const int MaxIdLength = 64;
     public const int MaxDeviceIdLength = 128;
     public const int MaxDeviceNameLength = 64;
+    public const int MaxDeviceKindLength = 32;
+    public const int MaxChatTextLength = 2000;
     public const int MaxCapabilitiesCount = 64;
     public const int MaxCapabilityNameLength = 64;
+
+    public static bool ContainsControlCharacters(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return false;
+        foreach (var ch in value)
+        {
+            if (char.IsControl(ch)) return true;
+        }
+        return false;
+    }
+
+    public static string SanitizeForLog(string? value, int maxLength = 64)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        var sb = new System.Text.StringBuilder(Math.Min(value.Length, maxLength));
+        foreach (var ch in value)
+        {
+            if (sb.Length >= maxLength) break;
+            sb.Append(char.IsControl(ch) ? '?' : ch);
+        }
+        return sb.ToString();
+    }
+
+    public static ValidationResult ValidateChatMessage(ChatMessagePayload? chat)
+    {
+        if (chat is null || string.IsNullOrWhiteSpace(chat.Text) || chat.Text.Length > MaxChatTextLength)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, $"Chat text must be 1..{MaxChatTextLength} characters.");
+        }
+        if (ContainsControlCharacters(chat.Sender))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Chat sender cannot contain control characters.");
+        }
+        return ValidationResult.Ok();
+    }
 
     public static ValidationResult ValidateEnvelope(ProtocolEnvelope? envelope)
     {

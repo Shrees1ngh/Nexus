@@ -279,7 +279,7 @@ try
             Assert(!string.IsNullOrWhiteSpace(ch.SessionId), "auth.challenge must include sessionId");
 
             // Simulate Android Instant.now().toString() with 3 fractional digits + 'Z'
-            var androidStyleTs = "2026-11-27T15:50:00.123Z";
+            var androidStyleTs = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
             var liveTranscript = DeviceIdentity.BuildAuthResponseTranscript(
                 ch.SessionId!, ch.NonceBase64, ch.ServerDeviceId, clientDeviceId, certPin2, ch.ExpiresAtUtc.ToString("O"), androidStyleTs);
             var liveSig = DeviceIdentity.SignDerBase64(clientKey, liveTranscript);
@@ -317,8 +317,101 @@ try
             var replayErr = await RecvAsync();
             Assert(replayErr.Type == MessageTypes.Error, "Replayed auth.response must fail");
 
-            // Revoke immediately terminates active session
+            // Oversized chat.message (>2000 chars) -> invalid_envelope
+            var oversizedChat = JsonSerializer.Serialize(new ProtocolEnvelope(
+                1, MessageTypes.ChatMessage, "lc-big", DateTimeOffset.UtcNow,
+                JsonSerializer.SerializeToElement(new ChatMessagePayload("Pixel 9 Live", new string('X', 2001)), ProtocolJson.Options)),
+                ProtocolJson.Options);
+            await ws.SendAsync(Encoding.UTF8.GetBytes(oversizedChat), WebSocketMessageType.Text, true, CancellationToken.None);
+            var bigErr = await RecvAsync();
+            Assert(bigErr.Type == MessageTypes.Error && bigErr.Payload!.Value.Deserialize<ErrorPayload>(ProtocolJson.Options)!.Code == ProtocolErrorCodes.InvalidEnvelope,
+                "Oversized chat.message (>2000 chars) must return invalid_envelope");
+
+            // Revoke immediately terminates active session and delivers device_revoked frame
             Assert(liveHandler.RevokeDeviceAndDisconnect(clientDeviceId), "Live revocation must succeed");
+            var revEnv = await RecvAsync();
+            Assert(revEnv.Type == MessageTypes.Error && revEnv.Payload!.Value.Deserialize<ErrorPayload>(ProtocolJson.Options)!.Code == ProtocolErrorCodes.DeviceRevoked,
+                "Active revoked session must receive device_revoked error frame");
+
+            // Subsequent connection from revoked device -> rejected with device_revoked
+            using var ws2 = new ClientWebSocket();
+            ws2.Options.RemoteCertificateValidationCallback = (_, cert, _, errors) =>
+                PinnedCertificateValidator.Validate(cert, errors, certPin2);
+            await ws2.ConnectAsync(new Uri($"wss://127.0.0.1:{livePort}/ws"), CancellationToken.None);
+            await ws2.SendAsync(Encoding.UTF8.GetBytes(helloJson), WebSocketMessageType.Text, true, CancellationToken.None);
+            async Task<ProtocolEnvelope> Recv2Async()
+            {
+                var buf = new byte[16384];
+                var res = await ws2.ReceiveAsync(buf, CancellationToken.None);
+                return JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(buf, 0, res.Count), ProtocolJson.Options)!;
+            }
+            _ = await Recv2Async(); // welcome
+            var ch2Env = await Recv2Async(); // auth.challenge
+            var ch2 = ch2Env.Payload!.Value.Deserialize<AuthChallengePayload>(ProtocolJson.Options)!;
+            var ts2 = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+            var sig2 = DeviceIdentity.SignDerBase64(clientKey, DeviceIdentity.BuildAuthResponseTranscript(
+                ch2.SessionId!, ch2.NonceBase64, ch2.ServerDeviceId, clientDeviceId, certPin2, ch2.ExpiresAtUtc.ToString("O"), ts2));
+            var resp2 = JsonSerializer.Serialize(new
+            {
+                v = 1, type = "auth.response", id = "la-2", timestampUtc = ts2,
+                payload = new { deviceId = clientDeviceId, signatureBase64 = sig2, timestampUtc = ts2 }
+            });
+            await ws2.SendAsync(Encoding.UTF8.GetBytes(resp2), WebSocketMessageType.Text, true, CancellationToken.None);
+            var rev2Err = await Recv2Async();
+            Assert(rev2Err.Type == MessageTypes.Error && rev2Err.Payload!.Value.Deserialize<ErrorPayload>(ProtocolJson.Options)!.Code == ProtocolErrorCodes.DeviceRevoked,
+                "Revoked device reconnect must fail with device_revoked");
+
+            // Cross-session replay + clock-skew + control-character metadata tests
+            using var otherTrustedKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var otherTrustedSpki = Convert.ToBase64String(otherTrustedKey.ExportSubjectPublicKeyInfo());
+            var otherTrustedId = DeviceIdentity.DeriveDeviceId(otherTrustedKey.ExportSubjectPublicKeyInfo());
+            liveStore.CommitPairingTransactionally("live-pair-2", DateTimeOffset.UtcNow.AddMinutes(2), new TrustedDeviceRecord(
+                otherTrustedId, "CleanPhone", "android", otherTrustedSpki, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null));
+
+            // Test control-character metadata rejection in PairingManager
+            var ctrlOutcome = await livePairing.HandlePairRequestAsync("conn-ctrl", IPAddress.Loopback,
+                new PairRequestPayload("p-ctrl", otherTrustedId, "Bad\nName\x1B", "android", otherTrustedSpki, "AAAA"), CancellationToken.None);
+            Assert(!ctrlOutcome.Accepted && ctrlOutcome.ErrorCode == ProtocolErrorCodes.InvalidEnvelope,
+                "Control characters in deviceName must be rejected");
+
+            // Test clock-skewed timestamp rejection (>5 min) and exponential backoff rate limit
+            for (int a = 0; a < 2; a++)
+            {
+                using var wsBad = new ClientWebSocket();
+                wsBad.Options.RemoteCertificateValidationCallback = (_, cert, _, errors) =>
+                    PinnedCertificateValidator.Validate(cert, errors, certPin2);
+                await wsBad.ConnectAsync(new Uri($"wss://127.0.0.1:{livePort}/ws"), CancellationToken.None);
+                var hBad = JsonSerializer.Serialize(new ProtocolEnvelope(
+                    1, MessageTypes.Hello, "hb-1", DateTimeOffset.UtcNow,
+                    JsonSerializer.SerializeToElement(new HelloPayload(1, 1, otherTrustedId, "CleanPhone", "android", "15", ["auth.v1"]), ProtocolJson.Options)),
+                    ProtocolJson.Options);
+                await wsBad.SendAsync(Encoding.UTF8.GetBytes(hBad), WebSocketMessageType.Text, true, CancellationToken.None);
+                var bufBad = new byte[16384];
+                _ = await wsBad.ReceiveAsync(bufBad, CancellationToken.None); // welcome
+                var chBadRes = await wsBad.ReceiveAsync(bufBad, CancellationToken.None); // auth.challenge
+                _ = JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(bufBad, 0, chBadRes.Count), ProtocolJson.Options)!;
+
+                var badTs = a == 0
+                    ? DateTimeOffset.UtcNow.AddMinutes(-10).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'")
+                    : DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+                var badResp = JsonSerializer.Serialize(new
+                {
+                    v = 1, type = "auth.response", id = $"ab-{a}", timestampUtc = badTs,
+                    payload = new { deviceId = otherTrustedId, signatureBase64 = "AAAA", timestampUtc = badTs }
+                });
+                await wsBad.SendAsync(Encoding.UTF8.GetBytes(badResp), WebSocketMessageType.Text, true, CancellationToken.None);
+                var errBadRes = await wsBad.ReceiveAsync(bufBad, CancellationToken.None);
+                var errBad = JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(bufBad, 0, errBadRes.Count), ProtocolJson.Options)!
+                    .Payload!.Value.Deserialize<ErrorPayload>(ProtocolJson.Options)!;
+                if (a == 0)
+                {
+                    Assert(errBad.Code == ProtocolErrorCodes.Unauthorized, $"1st failed auth (skewed ts) must return unauthorized, got {errBad.Code}");
+                }
+                else
+                {
+                    Assert(errBad.Code == ProtocolErrorCodes.RateLimited, $"Immediate retry within 1s backoff must return rate_limited, got {errBad.Code}");
+                }
+            }
         }
         finally
         {
@@ -326,7 +419,7 @@ try
             await liveApp.DisposeAsync();
         }
     }
-    Pass("Live WSS auth.challenge/auth.response with Android Z timestamp, chat.message, replay rejection, and revocation");
+    Pass("Live WSS auth, oversized chat, device_revoked termination & reconnect rejection, control chars, skew, and auth rate limit");
 
     // 7. PNG QR generation, square proportions, outside-repo storage, and auto-cleanup on completion/cancel/expiry
     using (var qrImgMgr = new PairingQrImageManager(dataDir))

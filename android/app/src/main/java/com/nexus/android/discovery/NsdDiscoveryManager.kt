@@ -2,6 +2,7 @@ package com.nexus.android.discovery
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -17,11 +18,11 @@ import java.net.InetAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Discovers _nexus._tcp.local. hosts using Android's native NsdManager.
- * Uses registerServiceInfoCallback on API 34+ and serialized resolveService fallback on API 26-33.
- * All callbacks run on a dedicated worker executor; MulticastLock is acquired only when needed and released reliably.
+ * Discovers _nexus._tcp.local. hosts using Android's native NsdManager with lifecycle-generation
+ * protection, bounded resolution queues, and reliable MulticastLock / callback cleanup.
  */
 class NsdDiscoveryManager(
     context: Context,
@@ -31,6 +32,7 @@ class NsdDiscoveryManager(
 ) {
     companion object {
         const val SERVICE_TYPE = "_nexus._tcp."
+        const val MAX_RESOLVE_QUEUE = 32
     }
 
     private val appContext = context.applicationContext
@@ -45,66 +47,93 @@ class NsdDiscoveryManager(
     private val _isDiscovering = MutableStateFlow(false)
     val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
 
-    private var worker: ExecutorService? = null
+    private val discoveryGeneration = AtomicLong(0L)
+    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "nexus-nsd-worker").apply { isDaemon = true }
+    }
     private var multicastLock: WifiManager.MulticastLock? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private val serviceInfoCallbacks = ConcurrentHashMap<String, Any>()
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
+    private val activeWifiNetworks = HashSet<Network>()
     private var isResolvingLegacy = false
     private val lock = Any()
 
     fun start() {
-        synchronized(lock) {
-            if (_isDiscovering.value) return
-            _isDiscovering.value = true
-            worker = Executors.newSingleThreadExecutor { r -> Thread(r, "nexus-nsd-worker").apply { isDaemon = true } }
-            acquireMulticastLockIfNeeded()
-            registerWifiCallback()
-            startNsdDiscovery()
+        val gen = discoveryGeneration.incrementAndGet()
+        runCatching {
+            worker.execute { startInternal(gen) }
         }
     }
 
     fun stop() {
-        synchronized(lock) {
-            if (!_isDiscovering.value) return
-            _isDiscovering.value = false
-
-            unregisterWifiCallback()
-            stopNsdDiscovery()
-            releaseMulticastLock()
-            resolveQueue.clear()
-            isResolvingLegacy = false
-            _hosts.value = registry.clear()
-
-            worker?.shutdownNow()
-            worker = null
+        val gen = discoveryGeneration.incrementAndGet()
+        _isDiscovering.value = false
+        runCatching {
+            worker.execute { stopInternal(gen) }
         }
     }
 
     fun refresh() {
-        stop()
-        start()
+        val gen = discoveryGeneration.incrementAndGet()
+        _isDiscovering.value = false
+        runCatching {
+            worker.execute {
+                stopInternal(gen)
+                startInternal(gen)
+            }
+        }
     }
 
-    private fun startNsdDiscovery() {
+    private fun startInternal(gen: Long) {
+        synchronized(lock) {
+            if (gen != discoveryGeneration.get()) return
+            if (discoveryListener != null) return
+            _isDiscovering.value = true
+            acquireMulticastLockIfNeeded()
+            registerWifiCallback()
+            startNsdDiscovery(gen)
+        }
+    }
+
+    private fun stopInternal(gen: Long) {
+        synchronized(lock) {
+            if (gen != discoveryGeneration.get()) return
+            _isDiscovering.value = false
+            unregisterWifiCallback()
+            stopNsdDiscovery()
+            releaseMulticastLock()
+            resolveQueue.clear()
+            activeWifiNetworks.clear()
+            isResolvingLegacy = false
+            _hosts.value = registry.clear()
+        }
+    }
+
+    private fun startNsdDiscovery(gen: Long) {
         val listener = object : NsdManager.DiscoveryListener {
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                onStatusLog("mDNS discovery start failed (code $errorCode).")
-                runOnWorker {
+                runOnWorker(gen) {
                     synchronized(lock) {
+                        if (gen != discoveryGeneration.get()) return@runOnWorker
                         _isDiscovering.value = false
                         releaseMulticastLock()
                     }
+                    onStatusLog("mDNS discovery start failed (code $errorCode).")
                 }
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                onStatusLog("mDNS discovery stop failed (code $errorCode).")
+                if (gen == discoveryGeneration.get()) {
+                    onStatusLog("mDNS discovery stop failed (code $errorCode).")
+                }
             }
 
             override fun onDiscoveryStarted(serviceType: String) {
-                onStatusLog("mDNS discovery active for _nexus._tcp.local.")
+                if (_isDiscovering.value && gen == discoveryGeneration.get()) {
+                    onStatusLog("mDNS discovery active for _nexus._tcp.local.")
+                }
             }
 
             override fun onDiscoveryStopped(serviceType: String) {
@@ -112,18 +141,19 @@ class NsdDiscoveryManager(
             }
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-                runOnWorker {
-                    if (!_isDiscovering.value) return@runOnWorker
+                runOnWorker(gen) {
+                    if (!_isDiscovering.value || gen != discoveryGeneration.get()) return@runOnWorker
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                        registerModernCallback(serviceInfo)
+                        registerModernCallback(gen, serviceInfo)
                     } else {
-                        enqueueLegacyResolve(serviceInfo)
+                        enqueueLegacyResolve(gen, serviceInfo)
                     }
                 }
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                runOnWorker {
+                runOnWorker(gen) {
+                    if (gen != discoveryGeneration.get()) return@runOnWorker
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                         unregisterModernCallback(serviceInfo.serviceName)
                     }
@@ -161,7 +191,7 @@ class NsdDiscoveryManager(
     }
 
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun registerModernCallback(serviceInfo: NsdServiceInfo) {
+    private fun registerModernCallback(gen: Long, serviceInfo: NsdServiceInfo) {
         val name = serviceInfo.serviceName
         if (serviceInfoCallbacks.containsKey(name)) return
         val exec = worker ?: return
@@ -172,11 +202,13 @@ class NsdDiscoveryManager(
             }
 
             override fun onServiceUpdated(updatedInfo: NsdServiceInfo) {
+                if (gen != discoveryGeneration.get() || !_isDiscovering.value) return
                 handleResolvedService(updatedInfo)
             }
 
             override fun onServiceLost() {
                 serviceInfoCallbacks.remove(name)
+                if (gen != discoveryGeneration.get() || !_isDiscovering.value) return
                 _hosts.value = registry.removeByServiceName(name)
             }
 
@@ -200,20 +232,23 @@ class NsdDiscoveryManager(
     }
 
     @Suppress("DEPRECATION")
-    private fun enqueueLegacyResolve(serviceInfo: NsdServiceInfo) {
+    private fun enqueueLegacyResolve(gen: Long, serviceInfo: NsdServiceInfo) {
         synchronized(lock) {
-            if (!_isDiscovering.value) return
+            if (!_isDiscovering.value || gen != discoveryGeneration.get()) return
+            if (resolveQueue.size >= MAX_RESOLVE_QUEUE) {
+                resolveQueue.removeFirst()
+            }
             resolveQueue.addLast(serviceInfo)
             if (!isResolvingLegacy) {
-                processNextLegacyResolve()
+                processNextLegacyResolve(gen)
             }
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun processNextLegacyResolve() {
+    private fun processNextLegacyResolve(gen: Long) {
         val next = synchronized(lock) {
-            if (!_isDiscovering.value || resolveQueue.isEmpty()) {
+            if (!_isDiscovering.value || gen != discoveryGeneration.get() || resolveQueue.isEmpty()) {
                 isResolvingLegacy = false
                 return
             }
@@ -224,18 +259,20 @@ class NsdDiscoveryManager(
         runCatching {
             nsdManager.resolveService(next, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                    runOnWorker { processNextLegacyResolve() }
+                    runOnWorker(gen) { processNextLegacyResolve(gen) }
                 }
 
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                    runOnWorker {
-                        handleResolvedService(serviceInfo)
-                        processNextLegacyResolve()
+                    runOnWorker(gen) {
+                        if (gen == discoveryGeneration.get() && _isDiscovering.value) {
+                            handleResolvedService(serviceInfo)
+                        }
+                        processNextLegacyResolve(gen)
                     }
                 }
             })
         }.onFailure {
-            runOnWorker { processNextLegacyResolve() }
+            runOnWorker(gen) { processNextLegacyResolve(gen) }
         }
     }
 
@@ -271,14 +308,19 @@ class NsdDiscoveryManager(
 
     private fun registerWifiCallback() {
         if (networkCallback != null) return
-        // Do not require NET_CAPABILITY_INTERNET so LAN-only Wi-Fi and hotspot networks work.
+        val gen = discoveryGeneration.get()
         val req = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
         var lastLinkSignature: String? = null
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onLost(network: Network) {
-                runOnWorker {
+                runOnWorker(gen) {
+                    if (gen != discoveryGeneration.get()) return@runOnWorker
+                    activeWifiNetworks.remove(network)
+                    if (activeWifiNetworks.isNotEmpty()) {
+                        return@runOnWorker
+                    }
                     lastLinkSignature = null
                     _hosts.value = registry.clear()
                     onStatusLog("Wi-Fi disconnected; cleared discovered hosts.")
@@ -287,25 +329,26 @@ class NsdDiscoveryManager(
             }
 
             override fun onAvailable(network: Network) {
-                runOnWorker {
-                    if (_isDiscovering.value) {
-                        onStatusLog("Wi-Fi connected; refreshing mDNS discovery.")
-                        stopNsdDiscovery()
-                        _hosts.value = registry.clear()
-                        startNsdDiscovery()
-                        onNetworkAvailable()
-                    }
+                runOnWorker(gen) {
+                    if (gen != discoveryGeneration.get() || !_isDiscovering.value) return@runOnWorker
+                    activeWifiNetworks.add(network)
+                    onStatusLog("Wi-Fi connected; refreshing mDNS discovery.")
+                    stopNsdDiscovery()
+                    _hosts.value = registry.clear()
+                    startNsdDiscovery(gen)
+                    onNetworkAvailable()
                 }
             }
 
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: android.net.LinkProperties) {
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                 val sig = linkProperties.linkAddresses.joinToString(",") { it.address?.hostAddress ?: "" }
-                runOnWorker {
-                    if (lastLinkSignature != null && lastLinkSignature != sig && _isDiscovering.value) {
+                runOnWorker(gen) {
+                    if (gen != discoveryGeneration.get() || !_isDiscovering.value) return@runOnWorker
+                    if (lastLinkSignature != null && lastLinkSignature != sig) {
                         onStatusLog("Wi-Fi link properties changed; refreshing mDNS discovery.")
                         stopNsdDiscovery()
                         _hosts.value = registry.clear()
-                        startNsdDiscovery()
+                        startNsdDiscovery(gen)
                         onNetworkAvailable()
                     }
                     lastLinkSignature = sig
@@ -347,10 +390,9 @@ class NsdDiscoveryManager(
         }
     }
 
-    private fun runOnWorker(block: () -> Unit) {
-        val exec = worker ?: return
-        if (!exec.isShutdown) {
-            runCatching { exec.execute(block) }
+    private fun runOnWorker(gen: Long, block: () -> Unit) {
+        if (!worker.isShutdown && gen == discoveryGeneration.get()) {
+            runCatching { worker.execute(block) }
         }
     }
 }

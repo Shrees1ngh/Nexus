@@ -1,0 +1,426 @@
+package com.nexus.android.ui.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.nexus.android.di.NexusRuntimeGateway
+import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.protocol.ConnectionState
+import com.nexus.android.protocol.ProtocolJson
+import com.nexus.android.protocol.QrPairingPayload
+import com.nexus.android.storage.PairedHostRecord
+import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transport.SessionSnapshot
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
+
+class NexusMainViewModel(
+    private val gateway: NexusRuntimeGateway,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) : ViewModel() {
+
+    private val _pairedHosts = MutableStateFlow<List<PairedHostRecord>>(emptyList())
+    private val _storageError = MutableStateFlow<String?>(null)
+    private val _autoConnectEnabled = MutableStateFlow(gateway.isAutoConnectEnabled)
+    private val _preferredHostId = MutableStateFlow(gateway.preferredHostDeviceId)
+    private val _manualDisconnectActive = MutableStateFlow(gateway.isManualDisconnectActive)
+    private val _selectedHostId = MutableStateFlow<String?>(null)
+    private val _themeMode = MutableStateFlow(gateway.themeMode)
+    private val _pairingFeedback = MutableStateFlow<String?>(null)
+    private val _diagnosticMessages = MutableStateFlow<List<DiagnosticMessageItem>>(emptyList())
+
+    private var lastConsumedIncoming: Pair<String, String>? = null
+
+    init {
+        refreshTrustedHosts()
+        viewModelScope.launch {
+            gateway.incomingMessages.collect { incoming ->
+                if (incoming != null && incoming !== lastConsumedIncoming) {
+                    lastConsumedIncoming = incoming
+                    val (sender, text) = incoming
+                    _diagnosticMessages.update { list ->
+                        (list + DiagnosticMessageItem(
+                            id = UUID.randomUUID().toString(),
+                            sender = sender,
+                            text = text,
+                            isIncoming = true,
+                            deliveryLabel = "Received"
+                        )).takeLast(100)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            gateway.sessionSnapshot.collect { snap ->
+                if (snap.state == ConnectionState.PairedReady || snap.state == ConnectionState.Revoked) {
+                    refreshTrustedHosts()
+                }
+                if (snap.state == ConnectionState.PairedReady) {
+                    _pairingFeedback.value = null
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(
+                gateway.discoveredHosts,
+                _autoConnectEnabled,
+                _manualDisconnectActive,
+                gateway.sessionSnapshot
+            ) { _, _, _, _ -> Unit }.collect {
+                triggerAutoConnectIfEligible()
+            }
+        }
+    }
+
+    private data class PrefsAndSelection(
+        val autoConnect: Boolean,
+        val preferredHostId: String?,
+        val manualDisconnect: Boolean,
+        val selectedHostId: String?,
+        val themeMode: ThemeMode,
+        val storageError: String?,
+        val pairingFeedback: String?
+    )
+
+    private val prefsFlow = combine<Any?, PrefsAndSelection>(
+        _autoConnectEnabled,
+        _preferredHostId,
+        _manualDisconnectActive,
+        _selectedHostId,
+        _themeMode,
+        _storageError,
+        _pairingFeedback
+    ) { arr ->
+        PrefsAndSelection(
+            autoConnect = arr[0] as Boolean,
+            preferredHostId = arr[1] as String?,
+            manualDisconnect = arr[2] as Boolean,
+            selectedHostId = arr[3] as String?,
+            themeMode = arr[4] as ThemeMode,
+            storageError = arr[5] as String?,
+            pairingFeedback = arr[6] as String?
+        )
+    }
+
+    val uiState: StateFlow<NexusUiState> = combine(
+        gateway.sessionSnapshot,
+        gateway.discoveredHosts,
+        gateway.isDiscovering,
+        _pairedHosts,
+        prefsFlow,
+        gateway.diagnosticLogs,
+        _diagnosticMessages
+    ) { arr ->
+        val snap = arr[0] as SessionSnapshot
+        @Suppress("UNCHECKED_CAST")
+        val discovered = arr[1] as List<DiscoveredHost>
+        val isDiscovering = arr[2] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val paired = arr[3] as List<PairedHostRecord>
+        val prefs = arr[4] as PrefsAndSelection
+        @Suppress("UNCHECKED_CAST")
+        val logs = arr[5] as List<String>
+        @Suppress("UNCHECKED_CAST")
+        val messages = arr[6] as List<DiagnosticMessageItem>
+
+        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = NexusUiState(
+            localDeviceId = gateway.localDeviceId,
+            localDeviceName = gateway.localDeviceName,
+            themeMode = gateway.themeMode
+        )
+    )
+
+    private fun buildUiState(
+        snap: SessionSnapshot,
+        discovered: List<DiscoveredHost>,
+        isDiscovering: Boolean,
+        paired: List<PairedHostRecord>,
+        prefs: PrefsAndSelection,
+        logs: List<String>,
+        messages: List<DiagnosticMessageItem>
+    ): NexusUiState {
+        val discoveredByHostId = discovered
+            .filter { !it.hostDeviceId.isNullOrBlank() }
+            .associateBy { it.hostDeviceId!! }
+
+        val trustedItems = paired.map { host ->
+            val isTarget = snap.activeHostDeviceId == host.hostDeviceId
+            val statusCategory = when {
+                host.revokedAtUtc != null -> HostStatusCategory.REVOKED
+                isTarget && snap.state == ConnectionState.PairedReady -> HostStatusCategory.AUTHENTICATED_ACTIVE
+                isTarget && snap.state == ConnectionState.Reconnecting -> HostStatusCategory.RECONNECTING
+                isTarget && (snap.state == ConnectionState.Connecting ||
+                    snap.state == ConnectionState.PinningVerified ||
+                    snap.state == ConnectionState.Authenticating ||
+                    snap.state == ConnectionState.Discovering) -> HostStatusCategory.CONNECTING
+                else -> HostStatusCategory.TRUSTED_OFFLINE
+            }
+            TrustedHostUiItem(
+                hostDeviceId = host.hostDeviceId,
+                hostName = host.hostName,
+                tlsCertSha256 = host.tlsCertSha256,
+                endpoints = host.endpoints,
+                discoveredEndpoints = discoveredByHostId[host.hostDeviceId]?.endpoints ?: emptyList(),
+                pairedAtUtc = host.pairedAtUtc,
+                revokedAtUtc = host.revokedAtUtc,
+                isPreferred = prefs.preferredHostId == host.hostDeviceId,
+                isSelected = prefs.selectedHostId == host.hostDeviceId,
+                statusCategory = statusCategory
+            )
+        }
+
+        val pairedById = paired.associateBy { it.hostDeviceId }
+        val discoveredItems = discovered.map { d ->
+            val matched = d.hostDeviceId?.let { pairedById[it] }
+            DiscoveredHostUiItem(
+                key = d.key,
+                serviceName = d.serviceName,
+                hostDeviceId = d.hostDeviceId,
+                hostName = d.hostName,
+                endpoints = d.endpoints,
+                isPaired = matched != null,
+                isRevoked = matched?.revokedAtUtc != null
+            )
+        }
+
+        val (title, subtitle) = friendlyStatus(snap, prefs.manualDisconnect)
+        val preferredHostName = paired.firstOrNull { it.hostDeviceId == prefs.preferredHostId }?.hostName
+
+        return NexusUiState(
+            localDeviceId = gateway.localDeviceId,
+            localDeviceName = gateway.localDeviceName,
+            connectionState = snap.state,
+            friendlyStatusTitle = title,
+            friendlyStatusSubtitle = subtitle,
+            activeHostDeviceId = snap.activeHostDeviceId,
+            activeHostName = snap.activeHostName,
+            activeEndpoint = snap.activeEndpoint,
+            lastRttMs = snap.lastRttMs,
+            isPairing = snap.isPairing,
+            isDiscovering = isDiscovering,
+            autoConnectEnabled = prefs.autoConnect,
+            preferredHostDeviceId = prefs.preferredHostId,
+            preferredHostName = preferredHostName,
+            manualDisconnectActive = prefs.manualDisconnect,
+            selectedHostDeviceId = prefs.selectedHostId,
+            themeMode = prefs.themeMode,
+            trustedHosts = trustedItems,
+            discoveredHosts = discoveredItems,
+            diagnosticMessages = messages,
+            diagnosticLogs = logs,
+            storageError = prefs.storageError,
+            pairingFeedback = prefs.pairingFeedback
+        )
+    }
+
+    private fun friendlyStatus(snap: SessionSnapshot, manualDisconnect: Boolean): Pair<String, String> {
+        val targetName = snap.activeHostName ?: "Windows host"
+        return when (snap.state) {
+            ConnectionState.Disconnected -> if (manualDisconnect) {
+                "Disconnected" to "Auto-connect paused after manual disconnect."
+            } else {
+                "Disconnected" to "Ready to connect to a paired Windows PC."
+            }
+            ConnectionState.Discovering -> "Searching" to "Looking for nearby Nexus hosts on Wi-Fi..."
+            ConnectionState.Connecting -> "Connecting" to "Opening encrypted TLS session to $targetName..."
+            ConnectionState.PinningVerified -> "TLS Verified" to "Certificate pin matched $targetName. Negotiating..."
+            ConnectionState.Authenticating -> "Authenticating" to "Verifying device identity with $targetName..."
+            ConnectionState.PairedReady -> "Connected" to "Encrypted session active with $targetName."
+            ConnectionState.Reconnecting -> "Reconnecting" to "Waiting to restore connection to $targetName..."
+            ConnectionState.Revoked -> "Access Revoked" to "$targetName revoked this device. Re-pair via QR to restore trust."
+            ConnectionState.Failed -> "Connection Failed" to "Could not complete secure connection. Check Diagnostics."
+        }
+    }
+
+    fun onForegroundChanged(isForeground: Boolean) {
+        if (isForeground) {
+            gateway.setForeground(true)
+            gateway.startDiscovery()
+            refreshTrustedHosts()
+            triggerAutoConnectIfEligible()
+        } else {
+            gateway.stopDiscovery()
+            gateway.setForeground(false)
+        }
+    }
+
+    fun refreshTrustedHosts() {
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                runCatching { gateway.listTrustedHosts() }
+            }
+            result.onSuccess { hosts ->
+                _pairedHosts.value = hosts
+                _storageError.value = null
+                triggerAutoConnectIfEligible()
+            }.onFailure { err ->
+                _storageError.value = "Encrypted device store could not be read: ${err.message ?: "Unknown error"}"
+            }
+        }
+    }
+
+    private fun triggerAutoConnectIfEligible() {
+        if (!_autoConnectEnabled.value || _manualDisconnectActive.value) return
+        if (gateway.sessionSnapshot.value.state != ConnectionState.Disconnected) return
+        val prefId = _preferredHostId.value ?: return
+        val host = _pairedHosts.value.firstOrNull { it.hostDeviceId == prefId } ?: return
+        val discoveredForHost = gateway.discoveredHosts.value
+            .firstOrNull { it.hostDeviceId == prefId }?.endpoints ?: emptyList()
+        gateway.connectToPairedHost(host, discoveredForHost, enableAutoReconnect = true)
+    }
+
+    fun connectToHost(hostDeviceId: String) {
+        val host = _pairedHosts.value.firstOrNull { it.hostDeviceId == hostDeviceId } ?: return
+        _selectedHostId.value = hostDeviceId
+        _manualDisconnectActive.value = false
+        gateway.isManualDisconnectActive = false
+        val discoveredForHost = gateway.discoveredHosts.value
+            .firstOrNull { it.hostDeviceId == hostDeviceId }?.endpoints ?: emptyList()
+        gateway.connectToPairedHost(host, discoveredForHost, enableAutoReconnect = _autoConnectEnabled.value)
+    }
+
+    fun disconnect() {
+        _manualDisconnectActive.value = true
+        gateway.isManualDisconnectActive = true
+        gateway.disconnect(userInitiated = true)
+    }
+
+    fun setPreferredHost(hostDeviceId: String?) {
+        _preferredHostId.value = hostDeviceId
+        gateway.preferredHostDeviceId = hostDeviceId
+        if (hostDeviceId == null) {
+            gateway.setAutoReconnectEnabled(false)
+        }
+    }
+
+    fun setAutoConnectEnabled(enabled: Boolean) {
+        _autoConnectEnabled.value = enabled
+        gateway.isAutoConnectEnabled = enabled
+        gateway.setAutoReconnectEnabled(enabled)
+        if (enabled) {
+            _manualDisconnectActive.value = false
+            gateway.isManualDisconnectActive = false
+            triggerAutoConnectIfEligible()
+        }
+    }
+
+    fun forgetHost(hostDeviceId: String) {
+        gateway.onHostForgotten(hostDeviceId)
+        gateway.clearPrefsForHost(hostDeviceId)
+        if (_preferredHostId.value == hostDeviceId) {
+            _preferredHostId.value = null
+        }
+        if (_selectedHostId.value == hostDeviceId) {
+            _selectedHostId.value = null
+        }
+        _manualDisconnectActive.value = gateway.isManualDisconnectActive
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                runCatching {
+                    gateway.removeTrustedHost(hostDeviceId)
+                    gateway.listTrustedHosts()
+                }
+            }
+            result.onSuccess { updated ->
+                _pairedHosts.value = updated
+                _storageError.value = null
+            }.onFailure { err ->
+                _storageError.value = "Failed to remove device from encrypted store: ${err.message ?: "Unknown error"}"
+            }
+        }
+    }
+
+    fun startPairingFromRawPayload(rawPayload: String): Boolean {
+        val parsed = runCatching {
+            ProtocolJson.json.decodeFromString<QrPairingPayload>(rawPayload.trim())
+        }.getOrNull()
+        if (parsed == null) {
+            _pairingFeedback.value = "Invalid Nexus pairing payload. Scan the QR code shown in Nexus Desktop."
+            gateway.appendDiagnosticLog("Rejected invalid pairing payload format.")
+            return false
+        }
+        _pairingFeedback.value = "Connecting to ${parsed.hostName} for pairing approval..."
+        _manualDisconnectActive.value = false
+        gateway.isManualDisconnectActive = false
+        gateway.startPairing(parsed)
+        return true
+    }
+
+    fun clearPairingFeedback() {
+        _pairingFeedback.value = null
+    }
+
+    fun refreshDiscovery() {
+        gateway.refreshDiscovery()
+    }
+
+    fun selectHost(hostDeviceId: String?) {
+        _selectedHostId.value = hostDeviceId
+    }
+
+    fun sendDiagnosticMessage(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return false
+        val queued = gateway.sendChatMessage(trimmed)
+        if (queued) {
+            _diagnosticMessages.update { list ->
+                (list + DiagnosticMessageItem(
+                    id = UUID.randomUUID().toString(),
+                    sender = gateway.localDeviceName,
+                    text = trimmed,
+                    isIncoming = false,
+                    deliveryLabel = "Queued"
+                )).takeLast(100)
+            }
+        }
+        return queued
+    }
+
+    fun sendPing(): Boolean = gateway.sendPing()
+
+    fun setThemeMode(mode: ThemeMode) {
+        _themeMode.value = mode
+        gateway.themeMode = mode
+    }
+
+    fun clearDiagnosticLogs() {
+        gateway.clearDiagnosticLogs()
+    }
+
+    fun buildSanitizedDiagnosticsExport(): String {
+        val snap = gateway.sessionSnapshot.value
+        val header = buildString {
+            appendLine("Nexus Diagnostics Export")
+            appendLine("State: ${snap.state}")
+            appendLine("Active Host: ${snap.activeHostName ?: "None"}")
+            appendLine("Endpoint: ${snap.activeEndpoint ?: "None"}")
+            appendLine("Last RTT: ${snap.lastRttMs?.let { "${it}ms" } ?: "N/A"}")
+            appendLine("--- Events ---")
+        }
+        val body = gateway.diagnosticLogs.value.joinToString("\n") { DiagnosticLogSanitizer.sanitize(it) }
+        return header + body
+    }
+
+    class Factory(private val gateway: NexusRuntimeGateway) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            require(modelClass.isAssignableFrom(NexusMainViewModel::class.java)) {
+                "Unknown ViewModel class: ${modelClass.name}"
+            }
+            return NexusMainViewModel(gateway) as T
+        }
+    }
+}

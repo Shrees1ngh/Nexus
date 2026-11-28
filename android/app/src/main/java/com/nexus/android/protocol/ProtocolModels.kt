@@ -39,6 +39,7 @@ object ProtocolErrorCodes {
     const val INVALID_ENVELOPE = "invalid_envelope"
     const val UNAUTHORIZED = "unauthorized"
     const val FORBIDDEN = "forbidden"
+    const val DEVICE_REVOKED = "device_revoked"
     const val RATE_LIMITED = "rate_limited"
     const val PAIRING_EXPIRED = "pairing_expired"
     const val PAIRING_REJECTED = "pairing_rejected"

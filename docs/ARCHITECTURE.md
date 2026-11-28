@@ -82,4 +82,16 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 - **Heartbeat & Foreground Lifecycle (`MainActivity.kt` & `AutoConnectPrefs.kt`):** Runs a 15-second `ping` / 10-second `pong` heartbeat in `PairedReady`, supports explicit preferred-host foreground auto-connect and persisted manual disconnect suppression, and cleanly disconnects/stops discovery on `ON_STOP` without background services.
 - **Windows Supervised LAN Rebinding (`SupervisedLanHost.cs`):** In explicit `--lan` mode, debounces `NetworkChange.NetworkAddressChanged`, invalidates stale endpoint-bound pairing sessions, stops the previous Kestrel instance within a 5s deadline, retries temporary bind failures, and starts `MdnsAdvertiser` only after Kestrel is listening (pausing cleanly if no LAN IPv4 is active, never falling back to `0.0.0.0`).
 
+### Phase 4A — Shared Runtime (`src/Nexus.Runtime/`) & Windows WPF Desktop (`src/Nexus.Desktop/`)
+
+- **Shared Engine (`Nexus.Runtime`):** Houses `NexusHostRuntime` (`INexusHostController`), `RuntimeOwnershipGuard` (user + data-directory scoped named `Mutex`), `CertificateManager`, `HostIdentityManager`, `TrustedDeviceStore`, `PairingManager`, `MdnsAdvertiser`, `SecureWebSocketHandler`, and `SupervisedLanHost` without any WPF/UI dependencies.
+- **Desktop Application (`Nexus.Desktop`):** Native WPF (`.NET 11`, MVVM, Windows 11-inspired dark theme) consuming `INexusHostController` in-process, rendering QR codes in-memory via `QrBitmapRenderer` (`PngByteQRCode` → `BitmapImage`, no temp files on disk), marshalling runtime events onto the WPF `Dispatcher`, and performing bounded async shutdown (`StopAsync`/`DisposeAsync`) on window close.
+- **CLI Preserved (`Nexus.Host`):** Remains a thin CLI wrapper over `Nexus.Runtime` sharing `RuntimeOwnershipGuard` and preserving `localhost`-only defaults.
+
+### Phase 4B — Native Android Application Redesign (`android/`)
+
+- **Application Ownership (`NexusApplication.kt` & `NexusAppContainer.kt`):** Single application-scoped `NexusAppContainer` (`NexusRuntimeGateway`) owns `AndroidDeviceIdentity`, `TrustedHostStore`, `AutoConnectPrefs`, `NexusWebSocketClient`, `NsdDiscoveryManager`, and bounded sanitized diagnostic logs — independent of Activity recreation, theme changes, and navigation.
+- **MVVM & StateFlow (`NexusMainViewModel.kt` & `NexusUiState.kt`):** Projects `SessionSnapshot`, discovered mDNS hosts, `TrustedHostStore` records (read/updated on `Dispatchers.IO`), and preferences into an immutable `StateFlow<NexusUiState>` collected lifecycle-aware via `collectAsStateWithLifecycle()`.
+- **Material 3 UI (`ui/theme/`, `ui/components/`, `ui/navigation/`, `ui/screens/`):** Matches the `Nexus.Desktop` palette (`#111318`, `#161920`, `#1D222B`, `#4F8CFF`) with working System/Dark/Light theme switching, responsive `NavigationBar`/`NavigationRail`, edge-to-edge insets, and 7 screens (Home, My Devices, Nearby Devices, QR & Manual Pairing, Device Details, Settings, Connection Diagnostics). Preserves foreground-only connectivity (background service deferred to Phase 4C).
+
 See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PROTOCOL.md) for the Phase 3+ v1 JSON contract, [Threat Model](THREAT_MODEL.md) for the security architecture, and [Reference Projects](REFERENCE_PROJECTS.md) for architectural comparisons.

@@ -119,6 +119,19 @@ public sealed class TrustedDeviceStore
             commitCmd.ExecuteNonQuery();
         }
 
+        // Bounded cleanup of expired pairing-commit records
+        using (var cleanupCmd = conn.CreateCommand())
+        {
+            cleanupCmd.Transaction = tx;
+            cleanupCmd.CommandText = """
+                DELETE FROM PairingCommits
+                WHERE ExpiresAtUtc < $now AND PairingId != $pid;
+                """;
+            cleanupCmd.Parameters.AddWithValue("$now", device.PairedAtUtc.ToString("O"));
+            cleanupCmd.Parameters.AddWithValue("$pid", pairingId);
+            cleanupCmd.ExecuteNonQuery();
+        }
+
         tx.Commit();
     }
 

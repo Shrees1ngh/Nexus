@@ -1,0 +1,416 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Runtime.Versioning;
+using System.Security.Cryptography.X509Certificates;
+using Nexus.Core.Networking;
+using Nexus.Core.Protocol;
+using Nexus.Host.Pairing;
+using Nexus.Host.Security;
+using Nexus.Host.Storage;
+using Nexus.Host.Transport;
+
+namespace Nexus.Runtime;
+
+/// <summary>
+/// Thread-safe, UI-independent Nexus host runtime implementing <see cref="INexusHostController"/>.
+/// Coordinates RuntimeOwnershipGuard, DPAPI certificates/identity, SQLite trusted devices,
+/// PairingManager, SecureWebSocketHandler, and SupervisedLanHost.
+/// </summary>
+[SupportedOSPlatform("windows")]
+public sealed class NexusHostRuntime : INexusHostController
+{
+    private readonly string _dataDir;
+    private readonly Func<IReadOnlyList<IPAddress>>? _getActiveLanIps;
+    private readonly Func<string[], Task<WebApplication>>? _customHostStarter;
+    private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingApprovals = new();
+
+    private RuntimeOwnershipGuard? _ownershipGuard;
+    private X509Certificate2? _hostCert;
+    private HostIdentityManager? _hostIdentity;
+    private TrustedDeviceStore? _deviceStore;
+    private PairingQrImageManager? _qrImageManager;
+    private PairingManager? _pairingManager;
+    private SecureWebSocketHandler? _wsHandler;
+    private SupervisedLanHost? _lanHost;
+    private CancellationTokenSource? _runtimeCts;
+    private int _port = 5443;
+    private bool _disposed;
+
+    public NexusHostRuntime(
+        string? dataDir = null,
+        Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
+        Func<string[], Task<WebApplication>>? customHostStarter = null)
+    {
+        _dataDir = dataDir ?? CertificateManager.GetDefaultDataDir();
+        _getActiveLanIps = getActiveLanIps;
+        _customHostStarter = customHostStarter;
+
+        CurrentStatus = new HostStatusSnapshot(
+            LifecycleState: HostLifecycleState.Stopped,
+            HostDeviceId: string.Empty,
+            HostName: Environment.MachineName,
+            TlsCertSha256: string.Empty,
+            DataDir: _dataDir,
+            Port: _port,
+            BoundEndpoints: [],
+            IsMdnsAdvertising: false,
+            AdvertisedEndpoints: [],
+            LastError: null);
+    }
+
+    public HostStatusSnapshot CurrentStatus { get; private set; }
+
+    public event Action<HostStatusSnapshot>? StatusChanged;
+    public event Action? DevicesChanged;
+    public event Action<PendingApprovalRequest>? PairingApprovalRequested;
+    public event Action<PairingLifecycleEvent>? PairingStateChanged;
+    public event Action<string, string, string>? ChatMessageReceived;
+    public event Action<string, long>? PongReceived;
+    public event Action<string>? LogEmitted;
+
+    public async Task<bool> StartAsync(int port = 5443, CancellationToken ct = default)
+    {
+        await _lifecycleGate.WaitAsync(ct);
+        try
+        {
+            if (_disposed) return false;
+            if (_lanHost is not null)
+            {
+                return CurrentStatus.LifecycleState is HostLifecycleState.Running or HostLifecycleState.PausedNoLan;
+            }
+
+            _port = port;
+            EmitLog($"Starting Nexus host runtime on port {port}...");
+
+            if (!RuntimeOwnershipGuard.TryAcquire(_dataDir, out var guard, out var ownershipError))
+            {
+                EmitLog(ownershipError ?? "Another Nexus host instance is already running.");
+                PublishStatus(HostLifecycleState.BindFailed, ownershipError);
+                return false;
+            }
+
+            _ownershipGuard = guard;
+            try
+            {
+                _hostCert = CertificateManager.LoadOrCreateCertificate(_dataDir);
+                _hostIdentity = HostIdentityManager.LoadOrCreate(_dataDir);
+                var fingerprint = CertificateManager.ComputeSha256Fingerprint(_hostCert);
+                _deviceStore = new TrustedDeviceStore(Path.Combine(_dataDir, "nexus.db"));
+                _qrImageManager = new PairingQrImageManager(_dataDir);
+
+                _pairingManager = new PairingManager(
+                    _hostIdentity,
+                    Environment.MachineName,
+                    fingerprint,
+                    _deviceStore,
+                    HandlePairingApprovalAsync,
+                    onSessionClosed: id =>
+                    {
+                        _qrImageManager?.Cleanup(id);
+                        RaiseSafe(PairingStateChanged, new PairingLifecycleEvent(id, "Closed"));
+                    });
+
+                _wsHandler = new SecureWebSocketHandler(
+                    _hostIdentity.DeviceId,
+                    Environment.MachineName,
+                    fingerprint,
+                    _deviceStore,
+                    _pairingManager,
+                    log: EmitLog);
+
+                _wsHandler.SessionsChanged += () => RaiseSafe(DevicesChanged);
+                _wsHandler.ChatMessageReceived += (devId, sender, text) => RaiseSafe(ChatMessageReceived, devId, sender, text);
+                _wsHandler.PongReceived += (devId, rtt) => RaiseSafe(PongReceived, devId, rtt);
+
+                _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                _lanHost = new SupervisedLanHost(
+                    port,
+                    _hostIdentity.DeviceId,
+                    Environment.MachineName,
+                    _hostCert,
+                    _wsHandler,
+                    _pairingManager,
+                    _qrImageManager,
+                    [],
+                    _getActiveLanIps,
+                    _customHostStarter,
+                    EmitLog);
+
+                _lanHost.StateChanged += RefreshStatusFromLanHost;
+                PublishStatus(HostLifecycleState.Starting, null);
+
+                await _lanHost.StartAsync(_runtimeCts.Token);
+                RefreshStatusFromLanHost();
+                RaiseSafe(DevicesChanged);
+
+                return _lanHost.LifecycleState is HostLifecycleState.Running or HostLifecycleState.PausedNoLan;
+            }
+            catch (Exception ex)
+            {
+                EmitLog($"Failed to start Nexus host: {ex.Message}");
+                await TeardownLockedAsync();
+                PublishStatus(HostLifecycleState.BindFailed, ex.Message);
+                return false;
+            }
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    public async Task StopAsync()
+    {
+        await _lifecycleGate.WaitAsync();
+        try
+        {
+            await TeardownLockedAsync();
+            PublishStatus(HostLifecycleState.Stopped, null);
+            RaiseSafe(DevicesChanged);
+            EmitLog("Nexus host stopped.");
+        }
+        finally
+        {
+            _lifecycleGate.Release();
+        }
+    }
+
+    public QrPairingPayload? CreatePairingSession(out string? errorMessage)
+    {
+        var lanHost = _lanHost;
+        var pairingMgr = _pairingManager;
+        if (lanHost is null || pairingMgr is null || lanHost.CurrentUrls.Count == 0)
+        {
+            errorMessage = "Host must be running on an active LAN interface before creating a pairing QR.";
+            return null;
+        }
+
+        var lanEndpoints = LanAddressFilter.SelectAdvertisableEndpoints(
+            lanHost.CurrentUrls,
+            _getActiveLanIps?.Invoke() ?? LanAddressFilter.GetActiveSystemLanIpv4Addresses());
+
+        var wssEndpoints = lanEndpoints.Count > 0
+            ? lanEndpoints.Select(e => $"wss://{e.Address}:{e.Port}/ws").ToArray()
+            : lanHost.CurrentUrls.Select(u => $"{u.TrimEnd('/')}/ws").ToArray();
+
+        var payload = pairingMgr.CreatePairingSession(wssEndpoints);
+        errorMessage = null;
+        RaiseSafe(PairingStateChanged, new PairingLifecycleEvent(payload.PairingId, "Created"));
+        EmitLog($"Pairing session created (ID: {payload.PairingId}, expires in 2 minutes).");
+        return payload;
+    }
+
+    public bool CancelPairing()
+    {
+        var cancelled = _pairingManager?.CancelActiveSession() ?? false;
+        foreach (var kvp in _pendingApprovals)
+        {
+            kvp.Value.TrySetResult(false);
+        }
+        if (cancelled)
+        {
+            EmitLog("Active pairing session cancelled.");
+        }
+        return cancelled;
+    }
+
+    public bool ApprovePairing(string pairingId)
+    {
+        if (_pendingApprovals.TryGetValue(pairingId, out var tcs))
+        {
+            var ok = tcs.TrySetResult(true);
+            if (ok)
+            {
+                RaiseSafe(PairingStateChanged, new PairingLifecycleEvent(pairingId, "Approved"));
+                EmitLog($"Pairing approved for session {pairingId}.");
+            }
+            return ok;
+        }
+        return false;
+    }
+
+    public bool RejectPairing(string pairingId)
+    {
+        if (_pendingApprovals.TryGetValue(pairingId, out var tcs))
+        {
+            var ok = tcs.TrySetResult(false);
+            if (ok)
+            {
+                RaiseSafe(PairingStateChanged, new PairingLifecycleEvent(pairingId, "Rejected"));
+                EmitLog($"Pairing rejected for session {pairingId}.");
+            }
+            return ok;
+        }
+        return false;
+    }
+
+    public IReadOnlyList<TrustedDeviceRecord> ListTrustedDevices()
+    {
+        if (_deviceStore is not null)
+        {
+            return _deviceStore.ListDevices();
+        }
+        var dbPath = Path.Combine(_dataDir, "nexus.db");
+        return File.Exists(dbPath) ? new TrustedDeviceStore(dbPath).ListDevices() : [];
+    }
+
+    public IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions() =>
+        _wsHandler?.GetAuthenticatedSessions() ?? [];
+
+    public bool RevokeDevice(string deviceId)
+    {
+        var handler = _wsHandler;
+        if (handler is null)
+        {
+            var store = _deviceStore ?? new TrustedDeviceStore(Path.Combine(_dataDir, "nexus.db"));
+            var revokedOffline = store.RevokeDevice(deviceId, DateTimeOffset.UtcNow);
+            if (revokedOffline) RaiseSafe(DevicesChanged);
+            return revokedOffline;
+        }
+
+        var ok = handler.RevokeDeviceAndDisconnect(deviceId);
+        if (ok)
+        {
+            EmitLog($"Revoked device {deviceId}.");
+            RaiseSafe(DevicesChanged);
+        }
+        return ok;
+    }
+
+    public SendMessageOutcome SendChatMessage(string deviceId, string text)
+    {
+        var handler = _wsHandler;
+        if (handler is null)
+        {
+            return new SendMessageOutcome(false, ProtocolErrorCodes.Unauthorized, "Host is not running.");
+        }
+        return handler.SendChatMessageToDevice(deviceId, text);
+    }
+
+    public bool SendPing(string deviceId) =>
+        _wsHandler?.SendPingToDevice(deviceId) ?? false;
+
+    private async Task<bool> HandlePairingApprovalAsync(PendingApprovalRequest req, CancellationToken ct)
+    {
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingApprovals[req.PairingId] = tcs;
+
+        RaiseSafe(PairingApprovalRequested, req);
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(60));
+        using var reg = timeoutCts.Token.Register(() => tcs.TrySetResult(false));
+
+        try
+        {
+            return await tcs.Task;
+        }
+        finally
+        {
+            _pendingApprovals.TryRemove(req.PairingId, out _);
+        }
+    }
+
+    private void RefreshStatusFromLanHost()
+    {
+        var lanHost = _lanHost;
+        if (lanHost is null) return;
+        PublishStatus(lanHost.LifecycleState, lanHost.LastError);
+    }
+
+    private void PublishStatus(HostLifecycleState state, string? error)
+    {
+        var certPin = _hostCert is not null ? CertificateManager.ComputeSha256Fingerprint(_hostCert) : string.Empty;
+        var devId = _hostIdentity?.DeviceId ?? string.Empty;
+        var bound = _lanHost?.CurrentUrls ?? [];
+        var isAdv = _lanHost?.IsMdnsAdvertising ?? false;
+        var adv = _lanHost?.AdvertisedEndpoints.Select(e => $"wss://{e.Address}:{e.Port}/ws").ToArray() ?? [];
+
+        var snapshot = new HostStatusSnapshot(
+            LifecycleState: state,
+            HostDeviceId: devId,
+            HostName: Environment.MachineName,
+            TlsCertSha256: certPin,
+            DataDir: _dataDir,
+            Port: _port,
+            BoundEndpoints: bound,
+            IsMdnsAdvertising: isAdv,
+            AdvertisedEndpoints: adv,
+            LastError: error);
+
+        CurrentStatus = snapshot;
+        RaiseSafe(StatusChanged, snapshot);
+    }
+
+    private async Task TeardownLockedAsync()
+    {
+        foreach (var kvp in _pendingApprovals)
+        {
+            kvp.Value.TrySetResult(false);
+        }
+        _pendingApprovals.Clear();
+
+        try { _pairingManager?.CancelActiveSession(); } catch { }
+        try { _qrImageManager?.Cleanup(); } catch { }
+
+        if (_lanHost is not null)
+        {
+            _lanHost.StateChanged -= RefreshStatusFromLanHost;
+            try { await _lanHost.StopAsync(); } catch { }
+            try { _lanHost.Dispose(); } catch { }
+            _lanHost = null;
+        }
+
+        try { _runtimeCts?.Cancel(); } catch { }
+        try { _runtimeCts?.Dispose(); } catch { }
+        _runtimeCts = null;
+
+        _wsHandler = null;
+        _pairingManager = null;
+        try { _qrImageManager?.Dispose(); } catch { }
+        _qrImageManager = null;
+        _deviceStore = null;
+        try { _hostIdentity?.Dispose(); } catch { }
+        _hostIdentity = null;
+        try { _hostCert?.Dispose(); } catch { }
+        _hostCert = null;
+
+        try { _ownershipGuard?.Dispose(); } catch { }
+        _ownershipGuard = null;
+    }
+
+    private void EmitLog(string message) => RaiseSafe(LogEmitted, message);
+
+    private static void RaiseSafe(Action? handler)
+    {
+        if (handler is null) return;
+        try { handler(); } catch { }
+    }
+
+    private static void RaiseSafe<T>(Action<T>? handler, T arg)
+    {
+        if (handler is null) return;
+        try { handler(arg); } catch { }
+    }
+
+    private static void RaiseSafe<T1, T2>(Action<T1, T2>? handler, T1 a1, T2 a2)
+    {
+        if (handler is null) return;
+        try { handler(a1, a2); } catch { }
+    }
+
+    private static void RaiseSafe<T1, T2, T3>(Action<T1, T2, T3>? handler, T1 a1, T2 a2, T3 a3)
+    {
+        if (handler is null) return;
+        try { handler(a1, a2, a3); } catch { }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        await StopAsync();
+        _lifecycleGate.Dispose();
+    }
+}

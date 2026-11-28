@@ -1,0 +1,129 @@
+package com.nexus.android.ui.theme
+
+import android.app.Activity
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import com.nexus.android.storage.ThemeMode
+
+@Immutable
+data class NexusSemanticColors(
+    val success: Color,
+    val warning: Color,
+    val danger: Color,
+    val cardBorder: Color,
+    val cardBackground: Color,
+    val inputBackground: Color
+)
+
+val LocalNexusSemanticColors = staticCompositionLocalOf {
+    NexusSemanticColors(
+        success = NexusSuccessDark,
+        warning = NexusWarningDark,
+        danger = NexusDangerDark,
+        cardBorder = NexusDarkBorder,
+        cardBackground = NexusDarkCard,
+        inputBackground = NexusDarkInput
+    )
+}
+
+private val DarkColorScheme = darkColorScheme(
+    primary = NexusDarkAccent,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFF1E3A6E),
+    onPrimaryContainer = NexusDarkTextPrimary,
+    secondary = NexusDarkAccentHover,
+    onSecondary = Color.White,
+    background = NexusDarkBackground,
+    onBackground = NexusDarkTextPrimary,
+    surface = NexusDarkSurface,
+    onSurface = NexusDarkTextPrimary,
+    surfaceVariant = NexusDarkCard,
+    onSurfaceVariant = NexusDarkTextSecondary,
+    outline = NexusDarkBorder,
+    outlineVariant = NexusDarkBorder,
+    error = NexusDangerDark,
+    onError = Color.White
+)
+
+private val LightColorScheme = lightColorScheme(
+    primary = NexusLightAccent,
+    onPrimary = Color.White,
+    primaryContainer = Color(0xFFDBEAFE),
+    onPrimaryContainer = Color(0xFF1E3A8A),
+    secondary = Color(0xFF3B82F6),
+    onSecondary = Color.White,
+    background = NexusLightBackground,
+    onBackground = NexusLightTextPrimary,
+    surface = NexusLightSurface,
+    onSurface = NexusLightTextPrimary,
+    surfaceVariant = NexusLightInput,
+    onSurfaceVariant = NexusLightTextSecondary,
+    outline = NexusLightBorder,
+    outlineVariant = NexusLightBorder,
+    error = NexusDangerLight,
+    onError = Color.White
+)
+
+@Composable
+fun NexusTheme(
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    content: @Composable () -> Unit
+) {
+    val darkTheme = when (themeMode) {
+        ThemeMode.DARK -> true
+        ThemeMode.LIGHT -> false
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+    }
+
+    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
+    val semantic = if (darkTheme) {
+        NexusSemanticColors(
+            success = NexusSuccessDark,
+            warning = NexusWarningDark,
+            danger = NexusDangerDark,
+            cardBorder = NexusDarkBorder,
+            cardBackground = NexusDarkCard,
+            inputBackground = NexusDarkInput
+        )
+    } else {
+        NexusSemanticColors(
+            success = NexusSuccessLight,
+            warning = NexusWarningLight,
+            danger = NexusDangerLight,
+            cardBorder = NexusLightBorder,
+            cardBackground = NexusLightCard,
+            inputBackground = NexusLightInput
+        )
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).apply {
+                    isAppearanceLightStatusBars = !darkTheme
+                    isAppearanceLightNavigationBars = !darkTheme
+                }
+            }
+        }
+    }
+
+    CompositionLocalProvider(LocalNexusSemanticColors provides semantic) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = NexusTypography,
+            content = content
+        )
+    }
+}

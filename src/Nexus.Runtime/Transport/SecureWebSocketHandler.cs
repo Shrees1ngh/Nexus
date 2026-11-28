@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Net;
 using System.Net.WebSockets;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -9,12 +11,14 @@ using Nexus.Core.Protocol;
 using Nexus.Core.Security;
 using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
+using Nexus.Runtime;
 
 namespace Nexus.Host.Transport;
 
 /// <summary>
 /// Handles encrypted WebSocket (/ws) connections using Nexus.Core protocol models,
-/// session-bound challenge-response authentication, QR pairing, and immediate revocation termination.
+/// session-bound challenge-response authentication, QR pairing, per-IP auth rate limiting,
+/// and atomic revocation termination.
 /// </summary>
 [SupportedOSPlatform("windows")]
 public sealed class SecureWebSocketHandler
@@ -22,6 +26,10 @@ public sealed class SecureWebSocketHandler
     public const int MaxConnections = 16;
     public const int MaxIncomingMessageBytes = 16 * 1024; // 16 KB
     public const int OutgoingQueueCapacity = 64;
+    public const int MaxAuthFailuresBeforeCooldown = 5;
+    public const int MaxTrackedAuthIps = 1024;
+    public static readonly TimeSpan AuthCooldownDuration = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan AuthClockSkewTolerance = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan AuthChallengeTtl = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
@@ -32,7 +40,10 @@ public sealed class SecureWebSocketHandler
     private readonly TrustedDeviceStore _deviceStore;
     private readonly PairingManager _pairingManager;
     private readonly Func<DateTimeOffset> _utcNow;
+    private readonly Action<string>? _log;
     private readonly ConcurrentDictionary<string, SessionClient> _activeSessions = new();
+    private readonly ConcurrentDictionary<string, AuthIpFailureState> _authIpFailures = new();
+    private readonly object _authRevokeLock = new();
     private int _activeConnections;
 
     public SecureWebSocketHandler(
@@ -41,7 +52,8 @@ public sealed class SecureWebSocketHandler
         string tlsCertSha256,
         TrustedDeviceStore deviceStore,
         PairingManager pairingManager,
-        Func<DateTimeOffset>? utcNow = null)
+        Func<DateTimeOffset>? utcNow = null,
+        Action<string>? log = null)
     {
         _hostDeviceId = hostDeviceId;
         _hostName = hostName;
@@ -49,25 +61,151 @@ public sealed class SecureWebSocketHandler
         _deviceStore = deviceStore;
         _pairingManager = pairingManager;
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        _log = log;
     }
+
+    public event Action? SessionsChanged;
+    public event Action<string, string, string>? ChatMessageReceived;
+    public event Action<string, long>? PongReceived;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
 
+    public IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions()
+    {
+        lock (_authRevokeLock)
+        {
+            return _activeSessions.Values
+                .Where(c => c.State == ConnectionState.PairedReady && c.AuthenticatedDeviceId is not null)
+                .Select(c => new AuthenticatedSessionInfo(
+                    c.SessionId,
+                    c.AuthenticatedDeviceId!,
+                    c.AuthenticatedDeviceName ?? c.AuthenticatedDeviceId!,
+                    c.AuthenticatedDeviceKind ?? "unknown",
+                    c.AuthenticatedAtUtc))
+                .ToList();
+        }
+    }
+
+    public SendMessageOutcome SendChatMessageToDevice(string deviceId, string text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > ProtocolValidator.MaxChatTextLength)
+        {
+            return new SendMessageOutcome(false, ProtocolErrorCodes.InvalidEnvelope, $"Chat text must be 1..{ProtocolValidator.MaxChatTextLength} characters.");
+        }
+
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null)
+            {
+                return new SendMessageOutcome(false, ProtocolErrorCodes.Unauthorized, "Device is not paired.");
+            }
+            if (record.RevokedAtUtc is not null)
+            {
+                return new SendMessageOutcome(false, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+            }
+
+            // Pick a single active authenticated session (newest) to avoid duplicate sends.
+            target = _activeSessions.Values
+                .Where(c => c.State == ConnectionState.PairedReady && string.Equals(c.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
+                .OrderByDescending(c => c.AuthenticatedAtUtc)
+                .FirstOrDefault();
+        }
+
+        if (target is null)
+        {
+            return new SendMessageOutcome(false, ProtocolErrorCodes.Unauthorized, "Device is not currently connected.");
+        }
+
+        var payload = new ChatMessagePayload(_hostName, text);
+        var env = new ProtocolEnvelope(
+            V: 1,
+            Type: MessageTypes.ChatMessage,
+            Id: Guid.NewGuid().ToString("N"),
+            TimestampUtc: _utcNow(),
+            Payload: JsonSerializer.SerializeToElement(payload, ProtocolJson.Options));
+
+        if (!target.TryEnqueue(JsonSerializer.Serialize(env, ProtocolJson.Options)))
+        {
+            return new SendMessageOutcome(false, ProtocolErrorCodes.RateLimited, "Outgoing session queue is saturated.");
+        }
+
+        return new SendMessageOutcome(true);
+    }
+
+    public bool SendPingToDevice(string deviceId)
+    {
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null)
+            {
+                return false;
+            }
+
+            target = _activeSessions.Values
+                .Where(c => c.State == ConnectionState.PairedReady && string.Equals(c.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
+                .OrderByDescending(c => c.AuthenticatedAtUtc)
+                .FirstOrDefault();
+        }
+
+        if (target is null)
+        {
+            return false;
+        }
+
+        var pingId = Guid.NewGuid().ToString("N");
+        target.RecordPendingPing(pingId, Stopwatch.GetTimestamp());
+        var env = new ProtocolEnvelope(
+            V: 1,
+            Type: MessageTypes.Ping,
+            Id: pingId,
+            TimestampUtc: _utcNow());
+
+        if (!target.TryEnqueue(JsonSerializer.Serialize(env, ProtocolJson.Options)))
+        {
+            target.RemovePendingPing(pingId);
+            return false;
+        }
+
+        return true;
+    }
+
     /// <summary>
-    /// Immediately revokes a device in SQLite and terminates any active authenticated sessions for it.
+    /// Atomically revokes a device in SQLite, blocks any concurrent authorization,
+    /// enqueues a best-effort device_revoked frame, and terminates all active sessions.
     /// </summary>
     public bool RevokeDeviceAndDisconnect(string deviceId)
     {
-        var revoked = _deviceStore.RevokeDevice(deviceId, _utcNow());
-        foreach (var kvp in _activeSessions)
+        bool revoked;
+        var targets = new List<SessionClient>();
+
+        lock (_authRevokeLock)
         {
-            if (string.Equals(kvp.Value.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
+            revoked = _deviceStore.RevokeDevice(deviceId, _utcNow());
+            foreach (var kvp in _activeSessions)
             {
-                kvp.Value.State = ConnectionState.Revoked;
-                kvp.Value.EnqueueError(null, ProtocolErrorCodes.Forbidden, "Device has been revoked.");
-                kvp.Value.SessionCts.Cancel();
+                if (string.Equals(kvp.Value.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
+                {
+                    kvp.Value.State = ConnectionState.Revoked;
+                    targets.Add(kvp.Value);
+                }
             }
         }
+
+        foreach (var client in targets)
+        {
+            client.EnqueueError(null, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+            client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+        }
+
+        if (targets.Count > 0 || revoked)
+        {
+            RaiseEventSafely(SessionsChanged);
+        }
+
         return revoked;
     }
 
@@ -135,9 +273,15 @@ public sealed class SecureWebSocketHandler
         {
             if (client is not null)
             {
+                var wasAuthenticated = client.AuthenticatedDeviceId is not null;
+                client.MarkDisposing();
                 _activeSessions.TryRemove(client.SessionId, out _);
                 _pairingManager.AbortForConnection(client.SessionId);
                 client.CompleteOutgoing();
+                if (wasAuthenticated)
+                {
+                    RaiseEventSafely(SessionsChanged);
+                }
             }
 
             if (socket is not null)
@@ -274,9 +418,10 @@ public sealed class SecureWebSocketHandler
 
     private async Task RunPostHelloLoopAsync(
         SessionClient client,
-        System.Net.IPAddress? remoteIp,
+        IPAddress? remoteIp,
         CancellationToken ct)
     {
+        var ipKey = remoteIp?.ToString() ?? "unknown";
         while (!ct.IsCancellationRequested && client.Socket.State == WebSocketState.Open)
         {
             var receiveTask = ReceiveCompleteTextMessageAsync(client.Socket, ct);
@@ -302,6 +447,7 @@ public sealed class SecureWebSocketHandler
             }
             catch (JsonException)
             {
+                RecordAuthFailure(ipKey, _utcNow());
                 client.EnqueueError(null, ProtocolErrorCodes.InvalidEnvelope, "Malformed JSON.");
                 continue;
             }
@@ -309,6 +455,7 @@ public sealed class SecureWebSocketHandler
             var envValidation = ProtocolValidator.ValidateEnvelope(env);
             if (!envValidation.IsValid)
             {
+                RecordAuthFailure(ipKey, _utcNow());
                 client.EnqueueError(env?.Id, envValidation.ErrorCode!, envValidation.ErrorMessage!);
                 continue;
             }
@@ -319,12 +466,24 @@ public sealed class SecureWebSocketHandler
                     client.EnqueueReply(MessageTypes.Pong, env.Id, env.Payload);
                     break;
 
+                case MessageTypes.Pong:
+                    if (env.ReplyTo is not null && client.TryCompletePendingPing(env.ReplyTo, out var sentTimestamp))
+                    {
+                        var rttMs = (long)Stopwatch.GetElapsedTime(sentTimestamp).TotalMilliseconds;
+                        var devId = client.AuthenticatedDeviceId;
+                        if (devId is not null)
+                        {
+                            RaisePongSafely(devId, rttMs);
+                        }
+                    }
+                    break;
+
                 case MessageTypes.Hello:
                     client.EnqueueError(env.Id, ProtocolErrorCodes.Forbidden, $"Unexpected '{MessageTypes.Hello}' in state '{client.State}'.");
                     break;
 
                 case MessageTypes.AuthResponse:
-                    HandleAuthResponse(client, env);
+                    HandleAuthResponse(client, ipKey, env);
                     break;
 
                 case MessageTypes.PairRequest:
@@ -340,40 +499,7 @@ public sealed class SecureWebSocketHandler
                     break;
 
                 case MessageTypes.ChatMessage:
-                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
-                    {
-                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
-                        break;
-                    }
-
-                    var currentRecord = _deviceStore.GetDevice(client.AuthenticatedDeviceId);
-                    if (currentRecord is null || currentRecord.RevokedAtUtc is not null)
-                    {
-                        client.State = ConnectionState.Revoked;
-                        client.EnqueueError(env.Id, ProtocolErrorCodes.Forbidden, "Device has been revoked.");
-                        client.SessionCts.Cancel();
-                        break;
-                    }
-
-                    ChatMessagePayload? chat;
-                    try
-                    {
-                        chat = env.Payload?.Deserialize<ChatMessagePayload>(ProtocolJson.Options);
-                    }
-                    catch (JsonException)
-                    {
-                        client.EnqueueError(env.Id, ProtocolErrorCodes.InvalidEnvelope, "Invalid chat.message payload.");
-                        break;
-                    }
-
-                    if (chat is null || string.IsNullOrWhiteSpace(chat.Text))
-                    {
-                        client.EnqueueError(env.Id, ProtocolErrorCodes.InvalidEnvelope, "Chat text is required.");
-                        break;
-                    }
-
-                    Console.WriteLine($"[Chat] {currentRecord.DeviceName} ({currentRecord.DeviceId}): {chat.Text}");
-                    client.EnqueueReply(MessageTypes.ChatMessage, env.Id, new ChatMessagePayload(_hostName, $"Ack: {chat.Text}"));
+                    HandleChatMessage(client, env);
                     break;
 
                 default:
@@ -383,8 +509,62 @@ public sealed class SecureWebSocketHandler
         }
     }
 
-    private void HandleAuthResponse(SessionClient client, ProtocolEnvelope env)
+    private void HandleChatMessage(SessionClient client, ProtocolEnvelope env)
     {
+        TrustedDeviceRecord? currentRecord;
+        lock (_authRevokeLock)
+        {
+            if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+            {
+                client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                return;
+            }
+
+            currentRecord = _deviceStore.GetDevice(client.AuthenticatedDeviceId);
+            if (currentRecord is null || currentRecord.RevokedAtUtc is not null)
+            {
+                client.State = ConnectionState.Revoked;
+                client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+                client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+                return;
+            }
+        }
+
+        ChatMessagePayload? chat;
+        try
+        {
+            chat = env.Payload?.Deserialize<ChatMessagePayload>(ProtocolJson.Options);
+        }
+        catch (JsonException)
+        {
+            client.EnqueueError(env.Id, ProtocolErrorCodes.InvalidEnvelope, "Invalid chat.message payload.");
+            return;
+        }
+
+        var validation = ProtocolValidator.ValidateChatMessage(chat);
+        if (!validation.IsValid)
+        {
+            client.EnqueueError(env.Id, validation.ErrorCode!, validation.ErrorMessage!);
+            return;
+        }
+
+        var safeName = ProtocolValidator.SanitizeForLog(currentRecord.DeviceName, 64);
+        var safeText = ProtocolValidator.SanitizeForLog(chat!.Text, 256);
+        _log?.Invoke($"[Chat] {safeName} ({currentRecord.DeviceId}): {safeText}");
+        RaiseChatSafely(currentRecord.DeviceId, currentRecord.DeviceName, chat.Text);
+        client.EnqueueReply(MessageTypes.ChatMessage, env.Id, new ChatMessagePayload(_hostName, $"Ack: {chat.Text}"));
+    }
+
+    private void HandleAuthResponse(SessionClient client, string ipKey, ProtocolEnvelope env)
+    {
+        var now = _utcNow();
+        if (IsAuthIpInCooldown(ipKey, now, out var retrySeconds))
+        {
+            client.EnqueueError(env.Id, ProtocolErrorCodes.RateLimited, $"Too many failed authentication attempts. Retry in {retrySeconds}s.");
+            client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+            return;
+        }
+
         if (client.State == ConnectionState.PairedReady)
         {
             client.EnqueueError(env.Id, ProtocolErrorCodes.Forbidden, "Session is already authenticated.");
@@ -398,10 +578,8 @@ public sealed class SecureWebSocketHandler
             return;
         }
 
-        // Single-use: consume immediately to prevent concurrent replay within the same session.
         challenge.Consumed = true;
 
-        var now = _utcNow();
         if (now > challenge.ExpiresAtUtc)
         {
             client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Authentication challenge expired.");
@@ -415,41 +593,54 @@ public sealed class SecureWebSocketHandler
         }
         catch (JsonException)
         {
+            RecordAuthFailure(ipKey, now);
             client.EnqueueError(env.Id, ProtocolErrorCodes.InvalidEnvelope, "Invalid auth.response payload.");
             return;
         }
 
         if (authResp is null || string.IsNullOrWhiteSpace(authResp.DeviceId) || string.IsNullOrWhiteSpace(authResp.SignatureBase64))
         {
+            RecordAuthFailure(ipKey, now);
             client.EnqueueError(env.Id, ProtocolErrorCodes.InvalidEnvelope, "Missing deviceId or signatureBase64.");
+            return;
+        }
+
+        if (authResp.TimestampUtc == default
+            || (now - authResp.TimestampUtc).Duration() > AuthClockSkewTolerance)
+        {
+            RecordAuthFailure(ipKey, now);
+            client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "auth.response timestamp outside allowed clock-skew window.");
             return;
         }
 
         if (challenge.ExpectedDeviceId is not null
             && !string.Equals(challenge.ExpectedDeviceId, authResp.DeviceId, StringComparison.Ordinal))
         {
+            RecordAuthFailure(ipKey, now);
             client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "deviceId does not match hello deviceId.");
             return;
         }
 
-        var device = _deviceStore.GetDevice(authResp.DeviceId);
-        if (device is null)
+        var initialDevice = _deviceStore.GetDevice(authResp.DeviceId);
+        if (initialDevice is null)
         {
+            RecordAuthFailure(ipKey, now);
             client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device is not paired.");
             return;
         }
 
-        if (device.RevokedAtUtc is not null)
+        if (initialDevice.RevokedAtUtc is not null)
         {
             client.State = ConnectionState.Revoked;
-            client.EnqueueError(env.Id, ProtocolErrorCodes.Forbidden, "Device has been revoked.");
+            client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+            client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
             return;
         }
 
         byte[] spkiBytes;
         try
         {
-            spkiBytes = Convert.FromBase64String(device.PublicKeySpkiBase64);
+            spkiBytes = Convert.FromBase64String(initialDevice.PublicKeySpkiBase64);
         }
         catch
         {
@@ -468,24 +659,43 @@ public sealed class SecureWebSocketHandler
 
         if (!DeviceIdentity.VerifyDerBase64(spkiBytes, transcript, authResp.SignatureBase64))
         {
+            RecordAuthFailure(ipKey, now);
             var transcriptDigest = Convert.ToHexString(SHA256.HashData(transcript))[..12];
             var keyDigest = Convert.ToHexString(SHA256.HashData(spkiBytes))[..12];
-            Console.WriteLine(
-                $"[Auth] Signature verification failed for {authResp.DeviceId} (session={client.SessionId[..8]}, transcriptBytes={transcript.Length}, transcriptSha={transcriptDigest}, keySha={keyDigest}).");
+            _log?.Invoke(
+                $"[Auth] Signature verification failed for {ProtocolValidator.SanitizeForLog(authResp.DeviceId, 48)} (session={client.SessionId[..8]}, transcriptBytes={transcript.Length}, transcriptSha={transcriptDigest}, keySha={keyDigest}).");
             client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Invalid ECDSA signature in auth.response.");
             return;
         }
 
-        _deviceStore.UpdateLastSeen(device.DeviceId, now);
-        client.AuthenticatedDeviceId = device.DeviceId;
-        client.State = ConnectionState.PairedReady;
+        // Atomic final authorization check under _authRevokeLock to prevent concurrent revocation race.
+        lock (_authRevokeLock)
+        {
+            var authoritative = _deviceStore.GetDevice(initialDevice.DeviceId);
+            if (authoritative is null || authoritative.RevokedAtUtc is not null)
+            {
+                client.State = ConnectionState.Revoked;
+                client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+                client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+                return;
+            }
 
-        client.EnqueueReply(MessageTypes.AuthOk, env.Id, new AuthOkPayload(device.DeviceId, _hostDeviceId));
+            _deviceStore.UpdateLastSeen(authoritative.DeviceId, now);
+            client.AuthenticatedDeviceId = authoritative.DeviceId;
+            client.AuthenticatedDeviceName = authoritative.DeviceName;
+            client.AuthenticatedDeviceKind = authoritative.DeviceKind;
+            client.AuthenticatedAtUtc = now;
+            client.State = ConnectionState.PairedReady;
+        }
+
+        _authIpFailures.TryRemove(ipKey, out _);
+        RaiseEventSafely(SessionsChanged);
+        client.EnqueueReply(MessageTypes.AuthOk, env.Id, new AuthOkPayload(initialDevice.DeviceId, _hostDeviceId));
     }
 
     private async Task HandlePairRequestAsync(
         SessionClient client,
-        System.Net.IPAddress? remoteIp,
+        IPAddress? remoteIp,
         ProtocolEnvelope env,
         CancellationToken ct)
     {
@@ -503,6 +713,13 @@ public sealed class SecureWebSocketHandler
         catch (JsonException)
         {
             client.EnqueueError(env.Id, ProtocolErrorCodes.InvalidEnvelope, "Invalid pair.request payload.");
+            return;
+        }
+
+        if (req is not null && client.ExpectedHelloDeviceId is not null
+            && !string.Equals(client.ExpectedHelloDeviceId, req.DeviceId, StringComparison.Ordinal))
+        {
+            client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "pair.request deviceId does not match hello deviceId.");
             return;
         }
 
@@ -529,6 +746,13 @@ public sealed class SecureWebSocketHandler
             return;
         }
 
+        if (commit is not null && client.ExpectedHelloDeviceId is not null
+            && !string.Equals(client.ExpectedHelloDeviceId, commit.DeviceId, StringComparison.Ordinal))
+        {
+            client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "pair.commit deviceId does not match hello deviceId.");
+            return;
+        }
+
         var outcome = _pairingManager.HandlePairCommit(client.SessionId, commit);
         if (!outcome.Accepted || outcome.Ack is null)
         {
@@ -536,9 +760,87 @@ public sealed class SecureWebSocketHandler
             return;
         }
 
-        client.AuthenticatedDeviceId = commit!.DeviceId;
-        client.State = ConnectionState.PairedReady;
+        lock (_authRevokeLock)
+        {
+            var authoritative = _deviceStore.GetDevice(commit!.DeviceId);
+            if (authoritative is null || authoritative.RevokedAtUtc is not null)
+            {
+                client.State = ConnectionState.Revoked;
+                client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+                client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+                return;
+            }
+
+            client.AuthenticatedDeviceId = authoritative.DeviceId;
+            client.AuthenticatedDeviceName = authoritative.DeviceName;
+            client.AuthenticatedDeviceKind = authoritative.DeviceKind;
+            client.AuthenticatedAtUtc = _utcNow();
+            client.State = ConnectionState.PairedReady;
+        }
+
         client.EnqueueReply(MessageTypes.PairAck, env.Id, outcome.Ack);
+        RaiseEventSafely(SessionsChanged);
+    }
+
+    private static void RaiseEventSafely(Action? handler)
+    {
+        if (handler is null) return;
+        try { handler(); } catch { }
+    }
+
+    private void RaiseChatSafely(string deviceId, string senderName, string text)
+    {
+        var handler = ChatMessageReceived;
+        if (handler is null) return;
+        try { handler(deviceId, senderName, text); } catch { }
+    }
+
+    private void RaisePongSafely(string deviceId, long rttMs)
+    {
+        var handler = PongReceived;
+        if (handler is null) return;
+        try { handler(deviceId, rttMs); } catch { }
+    }
+
+    private bool IsAuthIpInCooldown(string ipKey, DateTimeOffset now, out int retryAfterSeconds)
+    {
+        if (_authIpFailures.TryGetValue(ipKey, out var state) && state.CooldownUntilUtc > now)
+        {
+            retryAfterSeconds = (int)Math.Ceiling((state.CooldownUntilUtc - now).TotalSeconds);
+            return true;
+        }
+        retryAfterSeconds = 0;
+        return false;
+    }
+
+    private void RecordAuthFailure(string ipKey, DateTimeOffset now)
+    {
+        if (_authIpFailures.Count >= MaxTrackedAuthIps)
+        {
+            foreach (var kvp in _authIpFailures)
+            {
+                if (kvp.Value.CooldownUntilUtc <= now)
+                {
+                    _authIpFailures.TryRemove(kvp.Key, out _);
+                }
+            }
+            if (_authIpFailures.Count >= MaxTrackedAuthIps)
+            {
+                _authIpFailures.Clear();
+            }
+        }
+
+        _authIpFailures.AddOrUpdate(
+            ipKey,
+            _ => new AuthIpFailureState(1, now.AddSeconds(1)),
+            (_, prev) =>
+            {
+                var count = prev.FailureCount + 1;
+                var backoff = count >= MaxAuthFailuresBeforeCooldown
+                    ? AuthCooldownDuration
+                    : TimeSpan.FromSeconds(Math.Pow(2, Math.Min(count - 1, 3)));
+                return new AuthIpFailureState(count, now.Add(backoff));
+            });
     }
 
     private static async Task SendErrorAndCloseAsync(
@@ -638,6 +940,7 @@ public sealed class SecureWebSocketHandler
     }
 
     private sealed record ReceiveOutcome(ReceiveStatus Status, string? Text);
+    private sealed record AuthIpFailureState(int FailureCount, DateTimeOffset CooldownUntilUtc);
 
     private sealed class PendingAuthChallenge
     {
@@ -663,6 +966,8 @@ public sealed class SecureWebSocketHandler
                 SingleReader = true,
                 SingleWriter = false
             });
+        private readonly object _ctsLock = new();
+        private bool _disposing;
 
         public SessionClient(string sessionId, WebSocket socket, CancellationTokenSource sessionCts)
         {
@@ -677,7 +982,40 @@ public sealed class SecureWebSocketHandler
         public ConnectionState State { get; set; } = ConnectionState.Connecting;
         public string? ExpectedHelloDeviceId { get; set; }
         public string? AuthenticatedDeviceId { get; set; }
+        public string? AuthenticatedDeviceName { get; set; }
+        public string? AuthenticatedDeviceKind { get; set; }
+        public DateTimeOffset AuthenticatedAtUtc { get; set; }
         public PendingAuthChallenge? PendingChallenge { get; set; }
+
+        private readonly ConcurrentDictionary<string, long> _pendingPings = new();
+
+        public void RecordPendingPing(string pingId, long timestamp)
+        {
+            if (_pendingPings.Count >= 32)
+            {
+                _pendingPings.Clear();
+            }
+            _pendingPings[pingId] = timestamp;
+        }
+
+        public void RemovePendingPing(string pingId) => _pendingPings.TryRemove(pingId, out _);
+
+        public bool TryCompletePendingPing(string pingId, out long timestamp) =>
+            _pendingPings.TryRemove(pingId, out timestamp);
+
+        public void MarkDisposing()
+        {
+            lock (_ctsLock) { _disposing = true; }
+        }
+
+        public void RequestCancelAfter(TimeSpan delay)
+        {
+            lock (_ctsLock)
+            {
+                if (_disposing) return;
+                try { SessionCts.CancelAfter(delay); } catch (ObjectDisposedException) { }
+            }
+        }
 
         public bool TryEnqueue(string json) => _outgoing.Writer.TryWrite(json);
 

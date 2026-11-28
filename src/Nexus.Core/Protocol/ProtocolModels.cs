@@ -52,6 +52,7 @@ public static class ProtocolErrorCodes
     public const string InvalidEnvelope = "invalid_envelope";
     public const string Unauthorized = "unauthorized";
     public const string Forbidden = "forbidden";
+    public const string DeviceRevoked = "device_revoked";
     public const string RateLimited = "rate_limited";
     public const string PairingExpired = "pairing_expired";
     public const string PairingRejected = "pairing_rejected";

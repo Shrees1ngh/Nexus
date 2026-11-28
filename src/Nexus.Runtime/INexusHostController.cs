@@ -1,0 +1,77 @@
+using Nexus.Core.Protocol;
+using Nexus.Host.Pairing;
+using Nexus.Host.Storage;
+
+namespace Nexus.Runtime;
+
+public enum HostLifecycleState
+{
+    Stopped,
+    Starting,
+    Running,
+    PausedNoLan,
+    BindFailed
+}
+
+public sealed record HostStatusSnapshot(
+    HostLifecycleState LifecycleState,
+    string HostDeviceId,
+    string HostName,
+    string TlsCertSha256,
+    string DataDir,
+    int Port,
+    IReadOnlyList<string> BoundEndpoints,
+    bool IsMdnsAdvertising,
+    IReadOnlyList<string> AdvertisedEndpoints,
+    string? LastError);
+
+public sealed record AuthenticatedSessionInfo(
+    string SessionId,
+    string DeviceId,
+    string DeviceName,
+    string DeviceKind,
+    DateTimeOffset ConnectedAtUtc);
+
+public sealed record SendMessageOutcome(
+    bool Queued,
+    string? ErrorCode = null,
+    string? ErrorMessage = null);
+
+public sealed record PairingLifecycleEvent(
+    string PairingId,
+    string Status, // "Created", "Approved", "Rejected", "Completed", "Cancelled", "Expired"
+    string? DeviceId = null,
+    string? DeviceName = null,
+    string? ErrorMessage = null);
+
+/// <summary>
+/// UI-independent abstraction for controlling the Nexus host runtime.
+/// Suitable for in-process desktop hosting (Phase 4A) or future local IPC background agents.
+/// </summary>
+public interface INexusHostController : IAsyncDisposable
+{
+    HostStatusSnapshot CurrentStatus { get; }
+
+    event Action<HostStatusSnapshot>? StatusChanged;
+    event Action? DevicesChanged;
+    event Action<PendingApprovalRequest>? PairingApprovalRequested;
+    event Action<PairingLifecycleEvent>? PairingStateChanged;
+    event Action<string, string, string>? ChatMessageReceived; // deviceId, senderName, text
+    event Action<string, long>? PongReceived; // deviceId, rttMs
+    event Action<string>? LogEmitted;
+
+    Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
+    Task StopAsync();
+
+    QrPairingPayload? CreatePairingSession(out string? errorMessage);
+    bool CancelPairing();
+    bool ApprovePairing(string pairingId);
+    bool RejectPairing(string pairingId);
+
+    IReadOnlyList<TrustedDeviceRecord> ListTrustedDevices();
+    IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions();
+    bool RevokeDevice(string deviceId);
+
+    SendMessageOutcome SendChatMessage(string deviceId, string text);
+    bool SendPing(string deviceId);
+}

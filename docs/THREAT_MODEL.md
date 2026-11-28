@@ -55,6 +55,7 @@ Every `wss://` session after pairing must pass mutual challenge-response authent
 - **Localhost Default:** `Nexus.Host` binds to `127.0.0.1` by default and does not advertise mDNS unless explicitly started on a LAN interface (e.g., `--lan` or `--urls`).
 - **LAN Visibility:** When `--lan` or a LAN listener is active, `_nexus._tcp.local.` broadcasts `v=1`, `id=<hostDeviceId>`, and `name=<hostName>` to the local network. Pairing secrets, tokens, and public/private keys are never advertised.
 - **Untrusted Discovery:** Spoofed mDNS advertisements cannot replace stored `tlsCertSha256` pins or `hostPublicKey` records, and non-LAN/public IP addresses are rejected before dialing. If a spoofed discovered endpoint fails certificate pinning, the client falls back to stored endpoints rather than trusting the advertisement, while stored-endpoint pin failures, revocations, and `unauthorized` rejections terminate retries immediately.
+- **Desktop & CLI Coexistence (Phase 4A):** `RuntimeOwnershipGuard` scopes a named `Mutex` to the current Windows user and data directory so `Nexus.Desktop` and `Nexus.Host` cannot concurrently mutate `nexus.db`, DPAPI keys, or pairing state. Desktop QR codes are rendered strictly in memory without touching disk, and no local HTTP/LAN management endpoints are exposed.
 
 ---
 

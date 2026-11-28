@@ -61,4 +61,37 @@ class KeystoreInstrumentationTest {
         store.removeHost(record.hostDeviceId)
         assertTrue(store.listHosts().isEmpty())
     }
+
+    @Test
+    fun corruptedTrustedHostStoreFailsSafelyWithoutOverwritingData() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val fileName = "test_corrupt_${System.currentTimeMillis()}.enc"
+        val store = TrustedHostStore(
+            context = context,
+            keyAlias = "nexus_test_corrupt_${System.currentTimeMillis()}",
+            fileName = fileName
+        )
+        val record = PairedHostRecord(
+            hostDeviceId = "nexus-host0002",
+            hostName = "Test-PC-2",
+            hostPublicKeySpkiBase64 = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE",
+            tlsCertSha256 = "C".repeat(64),
+            endpoints = listOf("wss://192.168.1.11:5443/ws"),
+            pairedAtUtc = "2026-11-28T00:00:00Z"
+        )
+        store.upsertHost(record)
+
+        val file = java.io.File(context.filesDir, fileName)
+        val corruptedBytes = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14)
+        file.writeBytes(corruptedBytes)
+
+        var threwOnUpsert = false
+        try {
+            store.upsertHost(record.copy(hostName = "Overwrite"))
+        } catch (_: Exception) {
+            threwOnUpsert = true
+        }
+        assertTrue(threwOnUpsert)
+        assertTrue(file.readBytes().contentEquals(corruptedBytes))
+    }
 }

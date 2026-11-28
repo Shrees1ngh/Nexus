@@ -48,18 +48,62 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
-private data class EndpointCandidate(val url: String, val isFromDiscovery: Boolean)
+data class EndpointCandidate(val url: String, val isFromDiscovery: Boolean)
+
+data class SessionSnapshot(
+    val state: ConnectionState = ConnectionState.Disconnected,
+    val activeHostDeviceId: String? = null,
+    val activeHostName: String? = null,
+    val activeEndpoint: String? = null,
+    val lastRttMs: Long? = null,
+    val isPairing: Boolean = false
+)
 
 class NexusWebSocketClient(
     private val identity: AndroidDeviceIdentity,
     private val hostStore: TrustedHostStore,
     private val localDeviceName: String = Build.MODEL ?: "Android",
     private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
-    private val onStatusLog: (String) -> Unit = {}
+    private val onStatusLog: (String) -> Unit = {},
+    private val onChatMessage: (sender: String, text: String) -> Unit = { _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
         const val HEARTBEAT_TIMEOUT_MS = 10_000L
+        const val MAX_PENDING_PINGS = 32
+        const val MAX_CANDIDATE_ENDPOINTS = 4
+
+        /**
+         * Builds a bounded candidate list reserving space for at least one previously trusted
+         * stored endpoint so spoofed discovery advertisements cannot crowd out every saved endpoint.
+         */
+        fun buildBoundedCandidates(
+            discoveredEndpoints: List<String>,
+            storedEndpoints: List<String>
+        ): List<EndpointCandidate> {
+            val validStored = storedEndpoints
+                .filter { it.startsWith("wss://", ignoreCase = true) }
+                .distinct()
+                .map { EndpointCandidate(it, isFromDiscovery = false) }
+            val reservedStored = validStored.take(1)
+            val maxDiscovered = if (reservedStored.isNotEmpty()) MAX_CANDIDATE_ENDPOINTS - 1 else MAX_CANDIDATE_ENDPOINTS
+
+            val validDiscovered = discoveredEndpoints
+                .filter { DiscoveredHostRegistry.isValidLanWssEndpoint(it) }
+                .distinct()
+                .take(maxDiscovered)
+                .map { EndpointCandidate(it, isFromDiscovery = true) }
+
+            val seen = HashSet<String>()
+            val combined = ArrayList<EndpointCandidate>(MAX_CANDIDATE_ENDPOINTS)
+            for (c in validDiscovered + validStored) {
+                if (seen.add(c.url)) {
+                    combined.add(c)
+                    if (combined.size >= MAX_CANDIDATE_ENDPOINTS) break
+                }
+            }
+            return combined
+        }
     }
 
     private val _state = MutableStateFlow(ConnectionState.Disconnected)
@@ -68,9 +112,12 @@ class NexusWebSocketClient(
     private val _lastRttMs = MutableStateFlow<Long?>(null)
     val lastRttMs: StateFlow<Long?> = _lastRttMs.asStateFlow()
 
+    private val _sessionSnapshot = MutableStateFlow(SessionSnapshot())
+    val sessionSnapshot: StateFlow<SessionSnapshot> = _sessionSnapshot.asStateFlow()
+
     private val stateLock = Any()
     private val sessionGeneration = AtomicLong(0L)
-    private val pendingPings = ConcurrentHashMap<String, Pair<Long, Boolean>>() // id -> (nanoTime, isHeartbeat)
+    private val pendingPings = ConcurrentHashMap<String, Pair<Long, Boolean>>()
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "nexus-ws-scheduler").apply { isDaemon = true }
     }
@@ -83,9 +130,11 @@ class NexusWebSocketClient(
     private var candidateEndpoints: List<EndpointCandidate> = emptyList()
     private var candidateIndex: Int = 0
     private var activeEndpoint: String? = null
+    private var authChallengeOutstanding = false
 
     private var reconnectEnabledForSession = false
     private var terminalSecurityFailure = false
+    private var autoConnectRetryExhausted = false
     private var reconnectAttempt = 0
     private var reconnectFuture: ScheduledFuture<*>? = null
     private var heartbeatFuture: ScheduledFuture<*>? = null
@@ -105,13 +154,27 @@ class NexusWebSocketClient(
                 clientToShutdown = activeClient
                 activeWebSocket = null
                 activeClient = null
+                authChallengeOutstanding = false
                 pendingPings.clear()
-                if (_state.value != ConnectionState.Revoked && _state.value != ConnectionState.Failed) {
+                if (!terminalSecurityFailure && _state.value != ConnectionState.Revoked && _state.value != ConnectionState.Failed) {
                     _state.value = ConnectionState.Disconnected
                 }
             }
         }
         closeSocketAsync(socketToClose, clientToShutdown, "App backgrounded")
+    }
+
+    fun setAutoReconnectEnabled(enabled: Boolean) {
+        synchronized(stateLock) {
+            reconnectEnabledForSession = enabled
+            if (!enabled) {
+                reconnectFuture?.cancel(false)
+                reconnectFuture = null
+                if (_state.value == ConnectionState.Reconnecting) {
+                    _state.value = ConnectionState.Disconnected
+                }
+            }
+        }
     }
 
     fun startPairing(qr: QrPairingPayload) {
@@ -123,7 +186,7 @@ class NexusWebSocketClient(
         }
 
         val endpoints = qr.endpoints.filter { it.startsWith("wss://", ignoreCase = true) }
-            .distinct().take(4).map { EndpointCandidate(it, isFromDiscovery = false) }
+            .distinct().take(MAX_CANDIDATE_ENDPOINTS).map { EndpointCandidate(it, isFromDiscovery = false) }
         if (endpoints.isEmpty()) {
             _state.value = ConnectionState.Failed
             onStatusLog("No valid wss:// endpoint in pairing payload.")
@@ -134,8 +197,10 @@ class NexusWebSocketClient(
             cancelTimersLocked()
             pendingPairing = qr
             targetPairedHost = null
+            authChallengeOutstanding = false
             reconnectEnabledForSession = false
             terminalSecurityFailure = false
+            autoConnectRetryExhausted = false
             reconnectAttempt = 0
             candidateEndpoints = endpoints
             candidateIndex = 0
@@ -148,18 +213,17 @@ class NexusWebSocketClient(
         discoveredEndpoints: List<String> = emptyList(),
         enableAutoReconnect: Boolean = true
     ) {
-        val validDiscovered = discoveredEndpoints
-            .filter { DiscoveredHostRegistry.isValidLanWssEndpoint(it) }
-            .map { EndpointCandidate(it, isFromDiscovery = true) }
-        val validStored = host.endpoints
-            .filter { it.startsWith("wss://", ignoreCase = true) }
-            .map { EndpointCandidate(it, isFromDiscovery = false) }
+        if (host.revokedAtUtc != null) {
+            synchronized(stateLock) {
+                terminalSecurityFailure = true
+                reconnectEnabledForSession = false
+                _state.value = ConnectionState.Revoked
+            }
+            onStatusLog("${host.hostName} is revoked. Re-pair via QR to restore trust.")
+            return
+        }
 
-        val seenUrls = HashSet<String>()
-        val candidates = (validDiscovered + validStored)
-            .filter { seenUrls.add(it.url) }
-            .take(4)
-
+        val candidates = buildBoundedCandidates(discoveredEndpoints, host.endpoints)
         if (candidates.isEmpty()) {
             _state.value = ConnectionState.Failed
             onStatusLog("No valid wss:// endpoint for ${host.hostName}.")
@@ -170,8 +234,10 @@ class NexusWebSocketClient(
             cancelTimersLocked()
             pendingPairing = null
             targetPairedHost = host
+            authChallengeOutstanding = false
             reconnectEnabledForSession = enableAutoReconnect
             terminalSecurityFailure = false
+            autoConnectRetryExhausted = false
             reconnectAttempt = 0
             candidateEndpoints = candidates
             candidateIndex = 0
@@ -180,11 +246,8 @@ class NexusWebSocketClient(
     }
 
     fun onHostForgotten(hostDeviceId: String) {
-        var shouldDisconnect = false
-        synchronized(stateLock) {
-            if (targetPairedHost?.hostDeviceId == hostDeviceId) {
-                shouldDisconnect = true
-            }
+        val shouldDisconnect = synchronized(stateLock) {
+            targetPairedHost?.hostDeviceId == hostDeviceId || pendingPairing?.hostDeviceId == hostDeviceId
         }
         if (shouldDisconnect) {
             disconnect(userInitiated = true)
@@ -192,45 +255,61 @@ class NexusWebSocketClient(
     }
 
     fun onNetworkAvailable(discoveredEndpoints: List<String> = emptyList()) {
-        val host: PairedHostRecord
+        val url: String
         val pin: String
         synchronized(stateLock) {
             if (!isForeground || terminalSecurityFailure || !reconnectEnabledForSession) return
-            if (_state.value != ConnectionState.Reconnecting && _state.value != ConnectionState.Disconnected) return
-            host = targetPairedHost ?: return
+            val canRecover = _state.value == ConnectionState.Reconnecting ||
+                _state.value == ConnectionState.Disconnected ||
+                (autoConnectRetryExhausted && _state.value == ConnectionState.Failed)
+            if (!canRecover) return
+            val host = targetPairedHost ?: return
+            if (host.revokedAtUtc != null) return
             pin = host.tlsCertSha256
-            if (discoveredEndpoints.isNotEmpty()) {
-                val validDiscovered = discoveredEndpoints
-                    .filter { DiscoveredHostRegistry.isValidLanWssEndpoint(it) }
-                    .map { EndpointCandidate(it, isFromDiscovery = true) }
-                val validStored = host.endpoints
-                    .filter { it.startsWith("wss://", ignoreCase = true) }
-                    .map { EndpointCandidate(it, isFromDiscovery = false) }
-                val seen = HashSet<String>()
-                candidateEndpoints = (validDiscovered + validStored).filter { seen.add(it.url) }.take(4)
+
+            val updatedCandidates = buildBoundedCandidates(discoveredEndpoints, host.endpoints)
+            if (updatedCandidates.isNotEmpty()) {
+                candidateEndpoints = updatedCandidates
             }
             if (candidateEndpoints.isEmpty()) return
+
             cancelTimersLocked()
+            autoConnectRetryExhausted = false
             reconnectAttempt = 0
             candidateIndex = 0
+            url = candidateEndpoints[0].url
         }
         onStatusLog("Network available; reconnecting...")
-        beginConnectAttempt(candidateEndpoints[0].url, pin)
+        beginConnectAttempt(url, pin)
+    }
+
+    fun refreshDiscoveredEndpoints(hostDeviceId: String, discoveredEndpoints: List<String>) {
+        synchronized(stateLock) {
+            val host = targetPairedHost ?: return
+            if (host.hostDeviceId != hostDeviceId) return
+            val updated = buildBoundedCandidates(discoveredEndpoints, host.endpoints)
+            if (updated.isNotEmpty()) {
+                candidateEndpoints = updated
+            }
+        }
     }
 
     fun onNetworkLost() {
         var socketToClose: WebSocket? = null
         var clientToShutdown: OkHttpClient? = null
         synchronized(stateLock) {
-            if (_state.value == ConnectionState.Disconnected || _state.value == ConnectionState.Revoked) return
+            if (_state.value == ConnectionState.Disconnected || _state.value == ConnectionState.Revoked || terminalSecurityFailure) {
+                return
+            }
             sessionGeneration.incrementAndGet()
             cancelTimersLocked()
             socketToClose = activeWebSocket
             clientToShutdown = activeClient
             activeWebSocket = null
             activeClient = null
+            authChallengeOutstanding = false
             pendingPings.clear()
-            if (reconnectEnabledForSession && !terminalSecurityFailure && isForeground) {
+            if (reconnectEnabledForSession && isForeground) {
                 _state.value = ConnectionState.Reconnecting
                 onStatusLog("Network lost; waiting for Wi-Fi to reconnect.")
             } else {
@@ -250,6 +329,7 @@ class NexusWebSocketClient(
             clientToShutdown = activeClient
             activeWebSocket = null
             activeClient = null
+            authChallengeOutstanding = false
             pendingPings.clear()
             if (userInitiated) {
                 reconnectEnabledForSession = false
@@ -257,17 +337,40 @@ class NexusWebSocketClient(
                 targetPairedHost = null
                 activeTlsPin = null
                 activeEndpoint = null
+                autoConnectRetryExhausted = false
             }
-            if (_state.value != ConnectionState.Revoked) {
+            if (_state.value != ConnectionState.Revoked && !terminalSecurityFailure) {
                 _state.value = ConnectionState.Disconnected
             }
+            _lastRttMs.value = null
+            publishSnapshotLocked()
         }
         closeSocketAsync(socketToClose, clientToShutdown, "Client disconnecting")
     }
 
+    private fun publishSnapshotLocked() {
+        val currentState = _state.value
+        val activeHost = targetPairedHost
+        val pairing = pendingPairing
+        val isActiveOrConnecting = currentState != ConnectionState.Disconnected &&
+            currentState != ConnectionState.Failed &&
+            currentState != ConnectionState.Revoked
+        if (!isActiveOrConnecting) {
+            _lastRttMs.value = null
+        }
+        _sessionSnapshot.value = SessionSnapshot(
+            state = currentState,
+            activeHostDeviceId = activeHost?.hostDeviceId ?: pairing?.hostDeviceId,
+            activeHostName = activeHost?.hostName ?: pairing?.hostName,
+            activeEndpoint = if (isActiveOrConnecting) activeEndpoint else null,
+            lastRttMs = if (currentState == ConnectionState.PairedReady) _lastRttMs.value else null,
+            isPairing = pairing != null
+        )
+    }
+
     fun shutdown() {
         disconnect(userInitiated = true)
-        scheduler.shutdownNow()
+        scheduler.shutdown()
     }
 
     private fun beginConnectAttempt(wssUrl: String, expectedTlsCertSha256: String) {
@@ -280,17 +383,19 @@ class NexusWebSocketClient(
         var oldClient: OkHttpClient?
         val gen: Long
         synchronized(stateLock) {
-            if (!isForeground && pendingPairing == null) return
+            if ((!isForeground && pendingPairing == null) || terminalSecurityFailure) return
             gen = sessionGeneration.incrementAndGet()
             cancelHeartbeatLocked()
             oldSocket = activeWebSocket
             oldClient = activeClient
             activeWebSocket = null
             activeClient = null
+            authChallengeOutstanding = false
             pendingPings.clear()
             activeTlsPin = expectedTlsCertSha256.trim().uppercase()
             activeEndpoint = wssUrl
             _state.value = ConnectionState.Connecting
+            publishSnapshotLocked()
         }
         closeSocketAsync(oldSocket, oldClient, "Replacing connection")
         onStatusLog("Connecting to $wssUrl (pinned)...")
@@ -303,6 +408,7 @@ class NexusWebSocketClient(
                     if (gen != sessionGeneration.get()) return
                     activeWebSocket = webSocket
                     _state.value = ConnectionState.PinningVerified
+                    publishSnapshotLocked()
                 }
                 onStatusLog("TLS pin verified. Sending hello...")
                 sendHello(webSocket)
@@ -311,18 +417,32 @@ class NexusWebSocketClient(
             override fun onMessage(webSocket: WebSocket, text: String) {
                 synchronized(stateLock) {
                     if (gen != sessionGeneration.get()) return
+                    if (activeWebSocket != null && activeWebSocket !== webSocket) return
                 }
-                handleIncomingText(gen, text)
+                handleIncomingText(gen, webSocket, text)
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                 webSocket.close(1000, null)
-                handleTransportDrop(gen, isIntentional = (code == 1000), failureKind = FailureKind.TransientNetwork, message = "Connection closing: $reason")
+                // Remote normal closure (1000) is NOT treated as intentional local disconnect if auto-reconnect is enabled.
+                handleTransportDrop(
+                    gen = gen,
+                    originatingSocket = webSocket,
+                    isLocalIntentional = false,
+                    failureKind = FailureKind.TransientNetwork,
+                    message = "Connection closed by host ($code: $reason)"
+                )
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 val kind = FailureClassifier.classifyThrowable(t)
-                handleTransportDrop(gen, isIntentional = false, failureKind = kind, message = t.message ?: "TLS/Network error")
+                handleTransportDrop(
+                    gen = gen,
+                    originatingSocket = webSocket,
+                    isLocalIntentional = false,
+                    failureKind = kind,
+                    message = t.message ?: "TLS/Network error"
+                )
             }
         }
 
@@ -341,28 +461,37 @@ class NexusWebSocketClient(
         }
     }
 
-    private fun handleTransportDrop(gen: Long, isIntentional: Boolean, failureKind: FailureKind, message: String) {
+    private fun handleTransportDrop(
+        gen: Long,
+        originatingSocket: WebSocket,
+        isLocalIntentional: Boolean,
+        failureKind: FailureKind,
+        message: String
+    ) {
         var nextCandidateUrl: String? = null
         var nextPin: String? = null
         var scheduledDelay: Long? = null
 
         synchronized(stateLock) {
             if (gen != sessionGeneration.get()) return
+            if (activeWebSocket != null && activeWebSocket !== originatingSocket) return
+
             sessionGeneration.incrementAndGet()
             cancelHeartbeatLocked()
             activeWebSocket = null
             activeClient = null
+            authChallengeOutstanding = false
             pendingPings.clear()
 
-            if (isIntentional || !isForeground) {
-                if (_state.value != ConnectionState.Revoked && _state.value != ConnectionState.Failed) {
+            if (isLocalIntentional || !isForeground) {
+                if (!terminalSecurityFailure && _state.value != ConnectionState.Revoked && _state.value != ConnectionState.Failed) {
                     _state.value = ConnectionState.Disconnected
                 }
+                publishSnapshotLocked()
                 onStatusLog(message)
                 return
             }
 
-            // Distinguish untrusted discovered endpoint failing TLS pin vs stored endpoint failing TLS pin.
             val currentCandidate = candidateEndpoints.getOrNull(candidateIndex)
             val canTryNextCandidate = candidateIndex + 1 < candidateEndpoints.size && activeTlsPin != null &&
                 (failureKind == FailureKind.TransientNetwork ||
@@ -376,6 +505,7 @@ class NexusWebSocketClient(
                 terminalSecurityFailure = true
                 reconnectEnabledForSession = false
                 _state.value = if (failureKind == FailureKind.DeviceRevoked) ConnectionState.Revoked else ConnectionState.Failed
+                publishSnapshotLocked()
                 onStatusLog("Stopped retrying ($failureKind): $message")
                 return
             } else if (reconnectEnabledForSession && targetPairedHost != null) {
@@ -384,11 +514,13 @@ class NexusWebSocketClient(
                     reconnectAttempt++
                     candidateIndex = 0
                     _state.value = ConnectionState.Reconnecting
+                    publishSnapshotLocked()
                     scheduledDelay = delay
                     scheduleReconnectLocked(delay)
                 } else {
+                    autoConnectRetryExhausted = true
                     _state.value = ConnectionState.Failed
-                    onStatusLog("Max reconnect attempts reached ($message).")
+                    onStatusLog("Max reconnect attempts reached ($message). Waiting for network recovery.")
                     return
                 }
             } else {
@@ -415,6 +547,7 @@ class NexusWebSocketClient(
                 if (!isForeground || !reconnectEnabledForSession || terminalSecurityFailure) return@schedule
                 if (_state.value != ConnectionState.Reconnecting) return@schedule
                 val host = targetPairedHost ?: return@schedule
+                if (host.revokedAtUtc != null) return@schedule
                 url = candidateEndpoints.firstOrNull()?.url
                 pin = host.tlsCertSha256
             }
@@ -424,24 +557,27 @@ class NexusWebSocketClient(
         }, delayMs, TimeUnit.MILLISECONDS)
     }
 
-    private fun startHeartbeatLocked(gen: Long) {
+    private fun startHeartbeatLocked(gen: Long, targetSocket: WebSocket) {
         cancelHeartbeatLocked()
         heartbeatFuture = scheduler.scheduleWithFixedDelay({
             val pingId = UUID.randomUUID().toString()
             val shouldSend: Boolean
             synchronized(stateLock) {
-                shouldSend = gen == sessionGeneration.get() && _state.value == ConnectionState.PairedReady
+                shouldSend = gen == sessionGeneration.get() &&
+                    activeWebSocket === targetSocket &&
+                    _state.value == ConnectionState.PairedReady
                 if (shouldSend) {
                     activeHeartbeatPingId = pingId
-                    pendingPings[pingId] = Pair(System.nanoTime(), true)
+                    recordPendingPing(pingId, System.nanoTime(), isHeartbeat = true)
                     heartbeatDeadlineFuture?.cancel(false)
                     heartbeatDeadlineFuture = scheduler.schedule({
-                        handleHeartbeatTimeout(gen, pingId)
+                        handleHeartbeatTimeout(gen, targetSocket, pingId)
                     }, HEARTBEAT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
                 }
             }
             if (shouldSend) {
-                sendEnvelope(
+                val sent = sendEnvelopeOnSocket(
+                    targetSocket,
                     ProtocolEnvelope(
                         v = 1,
                         type = MessageTypes.PING,
@@ -449,20 +585,22 @@ class NexusWebSocketClient(
                         timestampUtc = Instant.now().toString()
                     )
                 )
+                if (!sent) {
+                    pendingPings.remove(pingId)
+                }
             }
         }, HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
     }
 
-    private fun handleHeartbeatTimeout(gen: Long, pingId: String) {
-        var socketToClose: WebSocket? = null
-        synchronized(stateLock) {
-            if (gen != sessionGeneration.get()) return
-            if (activeHeartbeatPingId != pingId) return
-            socketToClose = activeWebSocket
+    private fun handleHeartbeatTimeout(gen: Long, targetSocket: WebSocket, pingId: String) {
+        val timedOut: Boolean = synchronized(stateLock) {
+            gen == sessionGeneration.get() &&
+                activeWebSocket === targetSocket &&
+                activeHeartbeatPingId == pingId
         }
-        if (socketToClose != null) {
+        if (timedOut) {
             onStatusLog("Heartbeat timeout (${HEARTBEAT_TIMEOUT_MS}ms); closing stale session.")
-            socketToClose?.cancel()
+            targetSocket.cancel()
         }
     }
 
@@ -480,10 +618,33 @@ class NexusWebSocketClient(
         cancelHeartbeatLocked()
     }
 
+    private fun recordPendingPing(id: String, nanoTime: Long, isHeartbeat: Boolean) {
+        if (pendingPings.size >= MAX_PENDING_PINGS) {
+            val cutoff = nanoTime - TimeUnit.SECONDS.toNanos(30)
+            for (k in pendingPings.keys) {
+                val v = pendingPings[k]
+                if (v != null && v.first < cutoff) {
+                    pendingPings.remove(k)
+                }
+            }
+            if (pendingPings.size >= MAX_PENDING_PINGS) {
+                val firstKey = pendingPings.keys.firstOrNull()
+                if (firstKey != null) pendingPings.remove(firstKey)
+            }
+        }
+        pendingPings[id] = Pair(nanoTime, isHeartbeat)
+    }
+
     fun sendPing(): Boolean {
+        val ws = synchronized(stateLock) {
+            if (_state.value != ConnectionState.PairedReady) return false
+            activeWebSocket
+        } ?: return false
+
         val id = UUID.randomUUID().toString()
-        pendingPings[id] = Pair(System.nanoTime(), false)
-        return sendEnvelope(
+        recordPendingPing(id, System.nanoTime(), isHeartbeat = false)
+        val sent = sendEnvelopeOnSocket(
+            ws,
             ProtocolEnvelope(
                 v = 1,
                 type = MessageTypes.PING,
@@ -491,15 +652,28 @@ class NexusWebSocketClient(
                 timestampUtc = Instant.now().toString()
             )
         )
+        if (!sent) {
+            pendingPings.remove(id)
+        }
+        return sent
     }
 
     fun sendChatMessage(text: String): Boolean {
-        if (_state.value != ConnectionState.PairedReady) {
-            onStatusLog("Cannot send chat: session is not PairedReady.")
+        if (text.isBlank() || text.length > ProtocolValidator.MAX_CHAT_TEXT_LENGTH) {
+            onStatusLog("Chat text must be 1..${ProtocolValidator.MAX_CHAT_TEXT_LENGTH} characters.")
             return false
         }
+        val ws = synchronized(stateLock) {
+            if (_state.value != ConnectionState.PairedReady) {
+                onStatusLog("Cannot send chat: session is not PairedReady.")
+                return false
+            }
+            activeWebSocket
+        } ?: return false
+
         val payload = ChatMessagePayload(sender = localDeviceName, text = text)
-        return sendEnvelope(
+        return sendEnvelopeOnSocket(
+            ws,
             ProtocolEnvelope(
                 v = 1,
                 type = MessageTypes.CHAT_MESSAGE,
@@ -510,10 +684,8 @@ class NexusWebSocketClient(
         )
     }
 
-    private fun sendEnvelope(envelope: ProtocolEnvelope): Boolean {
-        val ws = synchronized(stateLock) { activeWebSocket } ?: return false
-        return ws.send(ProtocolJson.json.encodeToString(envelope))
-    }
+    private fun sendEnvelopeOnSocket(ws: WebSocket, envelope: ProtocolEnvelope): Boolean =
+        ws.send(ProtocolJson.json.encodeToString(envelope))
 
     private fun sendHello(ws: WebSocket) {
         val hello = HelloPayload(
@@ -535,7 +707,13 @@ class NexusWebSocketClient(
         ws.send(ProtocolJson.json.encodeToString(env))
     }
 
-    private fun handleIncomingText(gen: Long, text: String) {
+    private fun handleIncomingText(gen: Long, ws: WebSocket, text: String) {
+        if (text.toByteArray(Charsets.UTF_8).size > ProtocolValidator.MAX_INCOMING_ENVELOPE_BYTES) {
+            onStatusLog("Rejected oversized incoming frame (>16 KB).")
+            ws.close(1009, "Message too large")
+            return
+        }
+
         val env = runCatching { ProtocolJson.json.decodeFromString<ProtocolEnvelope>(text) }.getOrNull()
         if (env == null || !ProtocolValidator.validateEnvelope(env).isValid) {
             onStatusLog("Received invalid protocol envelope.")
@@ -543,33 +721,54 @@ class NexusWebSocketClient(
         }
 
         when (env.type) {
-            MessageTypes.WELCOME -> handleWelcome(gen, env)
-            MessageTypes.AUTH_CHALLENGE -> handleAuthChallenge(env)
-            MessageTypes.AUTH_OK -> handleAuthOk(gen, env)
-            MessageTypes.PAIR_CHALLENGE -> handlePairChallenge(env)
-            MessageTypes.PAIR_ACK -> handlePairAck(gen, env)
+            MessageTypes.WELCOME -> handleWelcome(gen, ws, env)
+            MessageTypes.AUTH_CHALLENGE -> handleAuthChallenge(gen, ws, env)
+            MessageTypes.AUTH_OK -> handleAuthOk(gen, ws, env)
+            MessageTypes.PAIR_CHALLENGE -> handlePairChallenge(gen, ws, env)
+            MessageTypes.PAIR_ACK -> handlePairAck(gen, ws, env)
             MessageTypes.PONG -> {
                 val entry = env.replyTo?.let { pendingPings.remove(it) }
                 if (entry != null) {
                     val (sentNanos, isHeartbeat) = entry
                     val rtt = (System.nanoTime() - sentNanos) / 1_000_000L
-                    _lastRttMs.value = rtt
-                    if (isHeartbeat) {
-                        synchronized(stateLock) {
-                            if (activeHeartbeatPingId == env.replyTo) {
+                    synchronized(stateLock) {
+                        if (gen == sessionGeneration.get()) {
+                            _lastRttMs.value = rtt
+                            if (isHeartbeat && activeHeartbeatPingId == env.replyTo) {
                                 heartbeatDeadlineFuture?.cancel(false)
                                 heartbeatDeadlineFuture = null
                                 activeHeartbeatPingId = null
                             }
+                            publishSnapshotLocked()
                         }
-                    } else {
+                    }
+                    if (!isHeartbeat) {
                         onStatusLog("Pong received (RTT: ${rtt}ms)")
                     }
+                }
+            }
+            MessageTypes.PING -> {
+                val canReply = synchronized(stateLock) {
+                    gen == sessionGeneration.get() && activeWebSocket === ws && _state.value == ConnectionState.PairedReady
+                }
+                if (canReply) {
+                    sendEnvelopeOnSocket(
+                        ws,
+                        ProtocolEnvelope(
+                            v = 1,
+                            type = MessageTypes.PONG,
+                            id = UUID.randomUUID().toString(),
+                            timestampUtc = Instant.now().toString(),
+                            payload = env.payload,
+                            replyTo = env.id
+                        )
+                    )
                 }
             }
             MessageTypes.CHAT_MESSAGE -> {
                 val chat = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<ChatMessagePayload>(it) }.getOrNull() }
                 if (chat != null) {
+                    onChatMessage(chat.sender, chat.text)
                     onStatusLog("${chat.sender}: ${chat.text}")
                 }
             }
@@ -578,20 +777,29 @@ class NexusWebSocketClient(
                 if (err != null) {
                     val kind = FailureClassifier.classifyProtocolError(err.code, err.message)
                     if (FailureClassifier.isTerminalSecurityFailure(kind)) {
-                        var wsToClose: WebSocket?
+                        var revokedHostId: String? = null
                         synchronized(stateLock) {
-                            if (gen != sessionGeneration.get()) return
+                            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
                             sessionGeneration.incrementAndGet()
                             cancelTimersLocked()
                             terminalSecurityFailure = true
                             reconnectEnabledForSession = false
+                            authChallengeOutstanding = false
+                            if (kind == FailureKind.DeviceRevoked) {
+                                revokedHostId = targetPairedHost?.hostDeviceId
+                                _state.value = ConnectionState.Revoked
+                            } else {
+                                _state.value = ConnectionState.Failed
+                            }
                             pendingPairing = null
-                            wsToClose = activeWebSocket
                             activeWebSocket = null
-                            _state.value = if (kind == FailureKind.DeviceRevoked) ConnectionState.Revoked else ConnectionState.Failed
+                            publishSnapshotLocked()
+                        }
+                        if (revokedHostId != null) {
+                            runCatching { hostStore.markHostRevoked(revokedHostId!!, Instant.now().toString()) }
                         }
                         onStatusLog("Host error [${err.code}]: ${err.message}")
-                        wsToClose?.close(1008, err.code)
+                        ws.close(1008, err.code)
                     } else {
                         onStatusLog("Host error [${err.code}]: ${err.message}")
                     }
@@ -600,11 +808,15 @@ class NexusWebSocketClient(
         }
     }
 
-    private fun handleWelcome(gen: Long, env: ProtocolEnvelope) {
+    private fun handleWelcome(gen: Long, ws: WebSocket, env: ProtocolEnvelope) {
         val payload = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<WelcomePayload>(it) }.getOrNull() }
         val validation = ProtocolValidator.validateWelcome(payload)
         if (!validation.isValid || payload == null) {
-            _state.value = ConnectionState.Failed
+            synchronized(stateLock) {
+                if (gen == sessionGeneration.get() && activeWebSocket === ws) {
+                    _state.value = ConnectionState.Failed
+                }
+            }
             onStatusLog("Invalid welcome payload.")
             return
         }
@@ -614,31 +826,40 @@ class NexusWebSocketClient(
         )
         if (!neg.isCompatible) {
             synchronized(stateLock) {
-                terminalSecurityFailure = true
-                reconnectEnabledForSession = false
-                _state.value = ConnectionState.Failed
+                if (gen == sessionGeneration.get() && activeWebSocket === ws) {
+                    terminalSecurityFailure = true
+                    reconnectEnabledForSession = false
+                    _state.value = ConnectionState.Failed
+                }
             }
             onStatusLog(neg.errorMessage ?: "Incompatible protocol version.")
             return
         }
+
+        val qr: QrPairingPayload?
         synchronized(stateLock) {
-            if (gen != sessionGeneration.get()) return
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
             _state.value = ConnectionState.Authenticating
+            qr = pendingPairing
         }
         onStatusLog("Welcome received from ${payload.deviceName}. Authenticating...")
 
-        val qr = pendingPairing
         if (qr != null) {
             if (payload.deviceId != qr.hostDeviceId) {
-                _state.value = ConnectionState.Failed
+                synchronized(stateLock) {
+                    if (gen == sessionGeneration.get() && activeWebSocket === ws) {
+                        terminalSecurityFailure = true
+                        _state.value = ConnectionState.Failed
+                    }
+                }
                 onStatusLog("Host deviceId mismatch during pairing.")
                 return
             }
-            sendPairRequest(qr)
+            sendPairRequest(ws, qr)
         }
     }
 
-    private fun sendPairRequest(qr: QrPairingPayload) {
+    private fun sendPairRequest(ws: WebSocket, qr: QrPairingPayload) {
         val secretBytes = runCatching { Base64.getUrlDecoder().decode(qr.secret) }.getOrNull()
         if (secretBytes == null) {
             _state.value = ConnectionState.Failed
@@ -661,7 +882,8 @@ class NexusWebSocketClient(
             publicKeySpkiBase64 = identity.publicKeySpkiBase64,
             hmacProofBase64 = Base64.getEncoder().encodeToString(hmac)
         )
-        sendEnvelope(
+        sendEnvelopeOnSocket(
+            ws,
             ProtocolEnvelope(
                 v = 1,
                 type = MessageTypes.PAIR_REQUEST,
@@ -673,9 +895,14 @@ class NexusWebSocketClient(
         onStatusLog("Sent pair.request. Waiting for Windows host approval...")
     }
 
-    private fun handlePairChallenge(env: ProtocolEnvelope) {
-        val qr = pendingPairing ?: return
-        val pin = activeTlsPin ?: return
+    private fun handlePairChallenge(gen: Long, ws: WebSocket, env: ProtocolEnvelope) {
+        val qr: QrPairingPayload
+        val pin: String
+        synchronized(stateLock) {
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            qr = pendingPairing ?: return
+            pin = activeTlsPin ?: return
+        }
         val challenge = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<PairChallengePayload>(it) }.getOrNull() }
             ?: return
 
@@ -697,7 +924,8 @@ class NexusWebSocketClient(
             deviceId = identity.deviceId,
             signatureBase64 = sig
         )
-        sendEnvelope(
+        sendEnvelopeOnSocket(
+            ws,
             ProtocolEnvelope(
                 v = 1,
                 type = MessageTypes.PAIR_COMMIT,
@@ -708,15 +936,29 @@ class NexusWebSocketClient(
         )
     }
 
-    private fun handlePairAck(gen: Long, env: ProtocolEnvelope) {
-        val qr = pendingPairing ?: return
-        val pin = activeTlsPin ?: return
+    private fun handlePairAck(gen: Long, ws: WebSocket, env: ProtocolEnvelope) {
+        val qr: QrPairingPayload
+        val pin: String
+        synchronized(stateLock) {
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            qr = pendingPairing ?: return
+            pin = activeTlsPin ?: return
+        }
+
         val ack = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<PairAckPayload>(it) }.getOrNull() }
             ?: return
 
-        if (ack.pairingId != qr.pairingId || ack.hostDeviceId != qr.hostDeviceId) {
-            _state.value = ConnectionState.Failed
-            onStatusLog("pair.ack host mismatch.")
+        if (ack.pairingId != qr.pairingId ||
+            ack.hostDeviceId != qr.hostDeviceId ||
+            ack.hostPublicKeySpkiBase64 != qr.hostPublicKey
+        ) {
+            synchronized(stateLock) {
+                if (gen == sessionGeneration.get() && activeWebSocket === ws) {
+                    terminalSecurityFailure = true
+                    _state.value = ConnectionState.Failed
+                }
+            }
+            onStatusLog("pair.ack host identity or public key mismatch.")
             return
         }
 
@@ -727,7 +969,12 @@ class NexusWebSocketClient(
             tlsCertSha256 = pin
         )
         if (!Transcripts.verifyDerSignature(qr.hostPublicKey, ackTranscript, ack.hostSignatureBase64)) {
-            _state.value = ConnectionState.Failed
+            synchronized(stateLock) {
+                if (gen == sessionGeneration.get() && activeWebSocket === ws) {
+                    terminalSecurityFailure = true
+                    _state.value = ConnectionState.Failed
+                }
+            }
             onStatusLog("pair.ack host signature verification failed.")
             return
         }
@@ -738,30 +985,49 @@ class NexusWebSocketClient(
             hostPublicKeySpkiBase64 = ack.hostPublicKeySpkiBase64,
             tlsCertSha256 = pin,
             endpoints = qr.endpoints,
-            pairedAtUtc = Instant.now().toString()
+            pairedAtUtc = Instant.now().toString(),
+            revokedAtUtc = null
         )
-        hostStore.upsertHost(record)
+
+        val committed: Boolean
         synchronized(stateLock) {
-            if (gen != sessionGeneration.get()) return
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            hostStore.upsertHost(record)
             pendingPairing = null
             targetPairedHost = record
             reconnectEnabledForSession = true
+            autoConnectRetryExhausted = false
             reconnectAttempt = 0
             _state.value = ConnectionState.PairedReady
-            startHeartbeatLocked(gen)
+            publishSnapshotLocked()
+            startHeartbeatLocked(gen, ws)
+            committed = true
         }
-        onStatusLog("Paired with ${ack.hostName}! State: PairedReady.")
+        if (committed) {
+            onStatusLog("Paired with ${ack.hostName}! State: PairedReady.")
+        }
     }
 
-    private fun handleAuthChallenge(env: ProtocolEnvelope) {
-        if (pendingPairing != null) return
-        val host = targetPairedHost ?: return
-        val pin = activeTlsPin ?: return
+    private fun handleAuthChallenge(gen: Long, ws: WebSocket, env: ProtocolEnvelope) {
+        val host: PairedHostRecord
+        val pin: String
+        synchronized(stateLock) {
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            if (pendingPairing != null) return
+            host = targetPairedHost ?: return
+            pin = activeTlsPin ?: return
+        }
+
         val ch = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<AuthChallengePayload>(it) }.getOrNull() }
             ?: return
 
         if (ch.serverDeviceId != host.hostDeviceId || ch.sessionId.isNullOrBlank()) {
-            _state.value = ConnectionState.Failed
+            synchronized(stateLock) {
+                if (gen == sessionGeneration.get() && activeWebSocket === ws) {
+                    terminalSecurityFailure = true
+                    _state.value = ConnectionState.Failed
+                }
+            }
             onStatusLog("auth.challenge serverDeviceId or sessionId invalid.")
             return
         }
@@ -782,7 +1048,14 @@ class NexusWebSocketClient(
             signatureBase64 = sig,
             timestampUtc = nowIso
         )
-        sendEnvelope(
+
+        synchronized(stateLock) {
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            authChallengeOutstanding = true
+        }
+
+        sendEnvelopeOnSocket(
+            ws,
             ProtocolEnvelope(
                 v = 1,
                 type = MessageTypes.AUTH_RESPONSE,
@@ -793,34 +1066,46 @@ class NexusWebSocketClient(
         )
     }
 
-    private fun handleAuthOk(gen: Long, env: ProtocolEnvelope) {
+    private fun handleAuthOk(gen: Long, ws: WebSocket, env: ProtocolEnvelope) {
         val ok = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<AuthOkPayload>(it) }.getOrNull() }
             ?: return
-        if (ok.deviceId == identity.deviceId) {
-            val host = targetPairedHost
+
+        var authedHostName: String? = null
+        synchronized(stateLock) {
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            if (_state.value != ConnectionState.Authenticating || !authChallengeOutstanding) return
+            val host = targetPairedHost ?: return
+            if (ok.deviceId != identity.deviceId || ok.serverDeviceId != host.hostDeviceId) return
+
+            authChallengeOutstanding = false
             val connectedEp = activeEndpoint
-            if (host != null && connectedEp != null && host.endpoints.firstOrNull() != connectedEp) {
-                val updated = host.copy(endpoints = (listOf(connectedEp) + host.endpoints).distinct().take(4))
-                hostStore.upsertHost(updated)
+            if (connectedEp != null && host.endpoints.firstOrNull() != connectedEp) {
+                val updated = host.copy(endpoints = (listOf(connectedEp) + host.endpoints).distinct().take(MAX_CANDIDATE_ENDPOINTS))
+                runCatching { hostStore.upsertHost(updated) }
                 targetPairedHost = updated
             }
-            synchronized(stateLock) {
-                if (gen != sessionGeneration.get()) return
-                reconnectAttempt = 0
-                terminalSecurityFailure = false
-                _state.value = ConnectionState.PairedReady
-                startHeartbeatLocked(gen)
-            }
-            onStatusLog("Authenticated with ${targetPairedHost?.hostName ?: ok.serverDeviceId}. State: PairedReady.")
+            reconnectAttempt = 0
+            autoConnectRetryExhausted = false
+            terminalSecurityFailure = false
+            _state.value = ConnectionState.PairedReady
+            publishSnapshotLocked()
+            startHeartbeatLocked(gen, ws)
+            authedHostName = targetPairedHost?.hostName ?: ok.serverDeviceId
+        }
+        if (authedHostName != null) {
+            onStatusLog("Authenticated with $authedHostName. State: PairedReady.")
         }
     }
 
     private fun closeSocketAsync(ws: WebSocket?, client: OkHttpClient?, reason: String) {
         if (ws == null && client == null) return
-        scheduler.execute {
-            runCatching { ws?.close(1000, reason) }
-            runCatching { client?.dispatcher?.executorService?.shutdown() }
-            runCatching { client?.connectionPool?.evictAll() }
+        if (scheduler.isShutdown) return
+        runCatching {
+            scheduler.execute {
+                runCatching { ws?.close(1000, reason) }
+                runCatching { client?.dispatcher?.executorService?.shutdown() }
+                runCatching { client?.connectionPool?.evictAll() }
+            }
         }
     }
 }

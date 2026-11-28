@@ -29,7 +29,8 @@ object FailureClassifier {
 
     fun classifyProtocolError(code: String, message: String): FailureKind {
         return when {
-            code == ProtocolErrorCodes.FORBIDDEN && message.contains("revoked", ignoreCase = true) ->
+            code == ProtocolErrorCodes.DEVICE_REVOKED ||
+                (code == ProtocolErrorCodes.FORBIDDEN && message.contains("revoked", ignoreCase = true)) ->
                 FailureKind.DeviceRevoked
             code == ProtocolErrorCodes.UNAUTHORIZED ||
                 code == ProtocolErrorCodes.FORBIDDEN ||
@@ -46,7 +47,8 @@ object FailureClassifier {
 }
 
 /**
- * Bounded exponential backoff with +/-20% deterministic-testable jitter.
+ * Bounded exponential backoff with +/-20% deterministic-testable jitter,
+ * strictly clamped to [250ms, maxDelayMs].
  */
 class ReconnectPolicy(
     private val baseDelayMs: Long = 1_000L,
@@ -60,8 +62,7 @@ class ReconnectPolicy(
         }
         val exp = baseDelayMs * 2.0.pow(attemptZeroBased.coerceAtMost(10)).toLong()
         val capped = min(exp, maxDelayMs)
-        // Jitter in [0.8, 1.2]
         val factor = 0.8 + (jitterProvider().coerceIn(0.0, 0.999999) * 0.4)
-        return (capped * factor).roundToLong().coerceAtLeast(250L)
+        return (capped * factor).roundToLong().coerceIn(250L, maxDelayMs)
     }
 }

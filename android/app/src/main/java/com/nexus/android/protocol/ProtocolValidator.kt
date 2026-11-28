@@ -56,6 +56,9 @@ object ProtocolValidator {
     const val MAX_ID_LENGTH = 64
     const val MAX_DEVICE_ID_LENGTH = 128
     const val MAX_DEVICE_NAME_LENGTH = 64
+    const val MAX_DEVICE_KIND_LENGTH = 32
+    const val MAX_CHAT_TEXT_LENGTH = 2000
+    const val MAX_INCOMING_ENVELOPE_BYTES = 16 * 1024
     const val MAX_CAPABILITIES_COUNT = 64
     const val MAX_CAPABILITY_NAME_LENGTH = 64
 
