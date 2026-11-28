@@ -77,6 +77,7 @@ fun NexusAppShell(
     onTogglePreferred: (String, Boolean) -> Unit,
     onForgetHost: (String) -> Unit,
     onAutoConnectChanged: (Boolean) -> Unit,
+    onBackgroundConnectivityChanged: (Boolean) -> Unit = {},
     onThemeModeChanged: (ThemeMode) -> Unit,
     onSubmitRawPayload: (String) -> Boolean,
     onClearPairingFeedback: () -> Unit,
@@ -206,6 +207,7 @@ fun NexusAppShell(
                         SettingsScreen(
                             state = state,
                             onAutoConnectChanged = onAutoConnectChanged,
+                            onBackgroundConnectivityChanged = onBackgroundConnectivityChanged,
                             onThemeModeChanged = onThemeModeChanged,
                             onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) }
                         )

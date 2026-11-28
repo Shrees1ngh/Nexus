@@ -1,5 +1,6 @@
 package com.nexus.android
 
+import com.nexus.android.di.CoordinatorStatus
 import com.nexus.android.di.NexusRuntimeGateway
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.protocol.ConnectionState
@@ -229,6 +230,9 @@ class NexusMainViewModelTests {
         val isDiscoveringFlow = MutableStateFlow(false)
         override val isDiscovering: StateFlow<Boolean> = isDiscoveringFlow.asStateFlow()
 
+        val coordinatorStatusFlow = MutableStateFlow(CoordinatorStatus())
+        override val coordinatorStatus: StateFlow<CoordinatorStatus> = coordinatorStatusFlow.asStateFlow()
+
         val diagnosticLogsFlow = MutableStateFlow<List<String>>(emptyList())
         override val diagnosticLogs: StateFlow<List<String>> = diagnosticLogsFlow.asStateFlow()
 
@@ -236,6 +240,8 @@ class NexusMainViewModelTests {
         override val incomingMessages: StateFlow<Pair<String, String>?> = incomingMessagesFlow.asStateFlow()
 
         override var isAutoConnectEnabled: Boolean = false
+        override var isBackgroundConnectivityEnabled: Boolean = false
+            private set
         override var preferredHostDeviceId: String? = null
         override var isManualDisconnectActive: Boolean = false
         override var themeMode: ThemeMode = ThemeMode.SYSTEM
@@ -279,6 +285,14 @@ class NexusMainViewModelTests {
         }
 
         override fun refreshDiscovery() {}
+
+        override fun setBackgroundConnectivityEnabled(enabled: Boolean) {
+            isBackgroundConnectivityEnabled = enabled
+            coordinatorStatusFlow.value = coordinatorStatusFlow.value.copy(
+                isBackgroundEnabled = enabled,
+                isServiceRunning = enabled
+            )
+        }
 
         override fun setAutoReconnectEnabled(enabled: Boolean) {}
 

@@ -142,6 +142,8 @@ class NexusWebSocketClient(
     private var activeHeartbeatPingId: String? = null
     private var isForeground = true
 
+    fun setConnectivityActive(active: Boolean) = setForeground(active)
+
     fun setForeground(foreground: Boolean) {
         var socketToClose: WebSocket? = null
         var clientToShutdown: OkHttpClient? = null

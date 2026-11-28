@@ -1,11 +1,15 @@
 package com.nexus.android.di
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
+import androidx.core.content.ContextCompat
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.discovery.NsdDiscoveryManager
+import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.security.AndroidDeviceIdentity
+import com.nexus.android.service.NexusConnectionService
 import com.nexus.android.storage.AutoConnectPrefs
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
@@ -13,21 +17,22 @@ import com.nexus.android.storage.TrustedHostStore
 import com.nexus.android.transport.NexusWebSocketClient
 import com.nexus.android.transport.SessionSnapshot
 import com.nexus.android.ui.state.DiagnosticLogSanitizer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.concurrent.Executors
+import kotlinx.coroutines.launch
 
 /**
  * Single application-scoped container owning Nexus's identity, encrypted host store,
- * WebSocket transport client, and NSD discovery manager.
+ * WebSocket transport client, NSD discovery manager, and serialized lifecycle coordinator.
  */
 class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     private val context = appContext.applicationContext
-    private val lifecycleExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "nexus-lifecycle-coord").apply { isDaemon = true }
-    }
+    private val containerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val identity = AndroidDeviceIdentity()
     private val hostStore = TrustedHostStore(context)
@@ -59,6 +64,75 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onNetworkLost = { wsClient.onNetworkLost() }
     )
 
+    private val connectivityTarget = object : ConnectivityTarget {
+        override val currentConnectionState: ConnectionState
+            get() = wsClient.sessionSnapshot.value.state
+
+        override val isAutoConnectEnabled: Boolean
+            get() = autoConnectPrefs.isAutoConnectEnabled
+
+        override val preferredHostDeviceId: String?
+            get() = autoConnectPrefs.preferredHostDeviceId
+
+        override val isManualDisconnectActive: Boolean
+            get() = autoConnectPrefs.isManualDisconnectActive
+
+        override fun setManualDisconnectActive(active: Boolean) {
+            autoConnectPrefs.isManualDisconnectActive = active
+        }
+
+        override fun setTransportConnectivityActive(active: Boolean) {
+            wsClient.setConnectivityActive(active)
+        }
+
+        override fun disconnectTransport(userInitiated: Boolean) {
+            wsClient.disconnect(userInitiated = userInitiated)
+        }
+
+        override fun attemptPreferredAutoConnect() {
+            val prefId = autoConnectPrefs.preferredHostDeviceId ?: return
+            val host = runCatching { hostStore.listHosts() }.getOrNull()
+                ?.firstOrNull { it.hostDeviceId == prefId } ?: return
+            val discovered = nsdDiscoveryHostsFor(prefId)
+            wsClient.connectToPairedHost(host, discovered, enableAutoReconnect = true)
+        }
+
+        override fun startDiscovery() = nsdDiscovery.start()
+
+        override fun stopDiscovery() = nsdDiscovery.stop()
+
+        override fun startBackgroundService(): Boolean {
+            val intent = Intent(context, NexusConnectionService::class.java).apply {
+                action = NexusConnectionService.ACTION_START
+            }
+            return runCatching {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            }.onFailure { err ->
+                appendDiagnosticLog("Could not start background service: ${err.message ?: "Restricted"}")
+            }.getOrDefault(false)
+        }
+
+        override fun stopBackgroundService() {
+            runCatching {
+                context.stopService(Intent(context, NexusConnectionService::class.java))
+            }
+        }
+    }
+
+    private val coordinator = ConnectionLifecycleCoordinator(
+        target = connectivityTarget,
+        initialBackgroundEnabled = autoConnectPrefs.isBackgroundConnectivityEnabled
+    )
+
+    init {
+        containerScope.launch {
+            wsClient.sessionSnapshot.collect { snap ->
+                coordinator.onConnectionStateChanged(snap.state)
+            }
+        }
+    }
+
     private fun nsdDiscoveryHostsFor(hostDeviceId: String): List<String> =
         nsdDiscovery.hosts.value.firstOrNull { it.hostDeviceId == hostDeviceId }?.endpoints ?: emptyList()
 
@@ -77,9 +151,15 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override val isDiscovering: StateFlow<Boolean>
         get() = nsdDiscovery.isDiscovering
 
+    override val coordinatorStatus: StateFlow<CoordinatorStatus>
+        get() = coordinator.status
+
     override var isAutoConnectEnabled: Boolean
         get() = autoConnectPrefs.isAutoConnectEnabled
         set(value) { autoConnectPrefs.isAutoConnectEnabled = value }
+
+    override val isBackgroundConnectivityEnabled: Boolean
+        get() = autoConnectPrefs.isBackgroundConnectivityEnabled
 
     override var preferredHostDeviceId: String?
         get() = autoConnectPrefs.preferredHostDeviceId
@@ -99,7 +179,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun clearPrefsForHost(hostDeviceId: String) = autoConnectPrefs.clearForHost(hostDeviceId)
 
-    override fun setForeground(foreground: Boolean) = wsClient.setForeground(foreground)
+    override fun setForeground(foreground: Boolean) = coordinator.onUiVisibilityChanged(foreground)
 
     override fun startDiscovery() = nsdDiscovery.start()
 
@@ -107,17 +187,34 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun refreshDiscovery() = nsdDiscovery.refresh()
 
+    override fun setBackgroundConnectivityEnabled(enabled: Boolean) {
+        autoConnectPrefs.isBackgroundConnectivityEnabled = enabled
+        coordinator.setBackgroundEnabled(enabled)
+    }
+
     override fun setAutoReconnectEnabled(enabled: Boolean) = wsClient.setAutoReconnectEnabled(enabled)
 
-    override fun startPairing(qr: QrPairingPayload) = wsClient.startPairing(qr)
+    override fun startPairing(qr: QrPairingPayload) {
+        coordinator.onExplicitConnectRequested()
+        wsClient.startPairing(qr)
+    }
 
     override fun connectToPairedHost(
         host: PairedHostRecord,
         discoveredEndpoints: List<String>,
         enableAutoReconnect: Boolean
-    ) = wsClient.connectToPairedHost(host, discoveredEndpoints, enableAutoReconnect)
+    ) {
+        coordinator.onExplicitConnectRequested()
+        wsClient.connectToPairedHost(host, discoveredEndpoints, enableAutoReconnect)
+    }
 
-    override fun disconnect(userInitiated: Boolean) = wsClient.disconnect(userInitiated)
+    override fun disconnect(userInitiated: Boolean) {
+        if (userInitiated) {
+            coordinator.onExplicitDisconnectRequested()
+        } else {
+            wsClient.disconnect(userInitiated = false)
+        }
+    }
 
     override fun onHostForgotten(hostDeviceId: String) = wsClient.onHostForgotten(hostDeviceId)
 
@@ -133,32 +230,23 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         _diagnosticLogs.value = emptyList()
     }
 
-    /**
-     * Handles real application-level foreground/background transitions off the main thread.
-     * Configuration changes (such as screen rotation) do not invoke this method, keeping
-     * authenticated sessions and discovery alive without teardown churn or ANRs.
-     */
+    fun preferredHostName(): String? {
+        val prefId = autoConnectPrefs.preferredHostDeviceId ?: return null
+        return runCatching { hostStore.listHosts() }.getOrNull()
+            ?.firstOrNull { it.hostDeviceId == prefId }?.hostName
+    }
+
     fun onAppForegroundChanged(isForeground: Boolean) {
-        runCatching {
-            lifecycleExecutor.execute {
-                if (isForeground) {
-                    wsClient.setForeground(true)
-                    nsdDiscovery.start()
-                    if (autoConnectPrefs.isAutoConnectEnabled &&
-                        !autoConnectPrefs.isManualDisconnectActive &&
-                        wsClient.sessionSnapshot.value.state == com.nexus.android.protocol.ConnectionState.Disconnected
-                    ) {
-                        val prefId = autoConnectPrefs.preferredHostDeviceId ?: return@execute
-                        val host = runCatching { hostStore.listHosts() }.getOrNull()
-                            ?.firstOrNull { it.hostDeviceId == prefId } ?: return@execute
-                        val discovered = nsdDiscoveryHostsFor(prefId)
-                        wsClient.connectToPairedHost(host, discovered, enableAutoReconnect = true)
-                    }
-                } else {
-                    nsdDiscovery.stop()
-                    wsClient.setForeground(false)
-                }
-            }
-        }
+        coordinator.onUiVisibilityChanged(isForeground)
+    }
+
+    fun onServiceStarted(): Long = coordinator.onServiceStarted()
+
+    fun onServiceDestroyedFromSystem(generation: Long?) {
+        coordinator.onServiceDestroyed(generation)
+    }
+
+    fun onDisconnectRequestedFromNotification() {
+        coordinator.onExplicitDisconnectRequested()
     }
 }

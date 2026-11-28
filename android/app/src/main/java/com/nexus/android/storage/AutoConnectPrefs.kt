@@ -28,7 +28,14 @@ class AutoConnectPrefs(context: Context) {
         private const val KEY_PREFERRED_HOST_ID = "preferred_host_device_id"
         private const val KEY_MANUAL_DISCONNECT = "manual_disconnect_active"
         private const val KEY_THEME_MODE = "ui_theme_mode"
+        private const val KEY_BACKGROUND_CONNECTIVITY = "background_connectivity_enabled"
     }
+
+    var isBackgroundConnectivityEnabled: Boolean
+        get() = prefs.getBoolean(KEY_BACKGROUND_CONNECTIVITY, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_BACKGROUND_CONNECTIVITY, value).apply()
+        }
 
     var themeMode: ThemeMode
         get() = ThemeMode.fromStorage(prefs.getString(KEY_THEME_MODE, ThemeMode.SYSTEM.storageValue))

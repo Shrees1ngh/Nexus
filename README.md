@@ -7,7 +7,8 @@ Nexus is a brand-independent, privacy-focused ecosystem designed to connect Wind
 - **Phase 1 & Phase 2 (`prototype/`):** Preserved and verified (HTTP + WebSocket prototype).
 - **Phase 3 (3A–3F — Verified):** Versioned camelCase JSON protocol, HTTPS/`wss://`-only transport, DPAPI + Android Keystore ECDSA P-256 identities, QR pairing, mDNS discovery (`_nexus._tcp.local.`), foreground auto-reconnect, and Subphase 3F security remediation (physically verified by user).
 - **Phase 4A (`src/Nexus.Runtime/`, `src/Nexus.Desktop/` — Physically Verified):** Native Windows WPF (`.NET 11`, MVVM) desktop application sharing `Nexus.Runtime` with `Nexus.Host` CLI via `RuntimeOwnershipGuard`. User-reported physical verification passed across 9 checks (desktop launch, automatic authentication, bidirectional messaging, desktop-initiated ping, QR generation/cancellation, host shutdown, and application restart); dedicated physical fresh pairing approval, revocation, and cross-process ownership-conflict checks remain untested physically.
-- **Phase 4B (`android/` — In Progress):** Native Android Material 3 / Jetpack Compose redesign matching `Nexus.Desktop`, preserving the Phase 3F security and networking engine.
+- **Phase 4B (`android/` — Physically Verified):** Native Android Material 3 / Jetpack Compose redesign matching `Nexus.Desktop`, with `NexusApplication` configuration-aware lifecycle coordination, non-blocking `NsdDiscoveryManager` / `QrScannerScreen`, and verified rotation stability across 25 JVM unit tests and 5 physical-device instrumentation tests.
+- **Phase 4C (`android/` — Implemented, Pending Physical Verification):** Opt-in `"Keep connected in background"` mode backed by non-exported `connectedDevice` foreground service (`NexusConnectionService`), serialized `ConnectionLifecycleCoordinator`, silent ongoing notification (`Open Nexus` / `Disconnect`), and background discovery/recovery.
 
 ### Running `Nexus.Desktop` (Windows Desktop App)
 

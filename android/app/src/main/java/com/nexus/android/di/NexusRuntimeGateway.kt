@@ -19,10 +19,12 @@ interface NexusRuntimeGateway {
     val sessionSnapshot: StateFlow<SessionSnapshot>
     val discoveredHosts: StateFlow<List<DiscoveredHost>>
     val isDiscovering: StateFlow<Boolean>
+    val coordinatorStatus: StateFlow<CoordinatorStatus>
     val diagnosticLogs: StateFlow<List<String>>
     val incomingMessages: StateFlow<Pair<String, String>?>
 
     var isAutoConnectEnabled: Boolean
+    val isBackgroundConnectivityEnabled: Boolean
     var preferredHostDeviceId: String?
     var isManualDisconnectActive: Boolean
     var themeMode: ThemeMode
@@ -36,6 +38,7 @@ interface NexusRuntimeGateway {
     fun stopDiscovery()
     fun refreshDiscovery()
 
+    fun setBackgroundConnectivityEnabled(enabled: Boolean)
     fun setAutoReconnectEnabled(enabled: Boolean)
     fun startPairing(qr: QrPairingPayload)
     fun connectToPairedHost(host: PairedHostRecord, discoveredEndpoints: List<String>, enableAutoReconnect: Boolean)

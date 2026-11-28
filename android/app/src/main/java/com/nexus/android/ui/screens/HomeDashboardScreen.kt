@@ -114,6 +114,17 @@ fun HomeDashboardScreen(
                     color = semantic.success
                 )
             }
+            Text(
+                text = if (state.isBackgroundServiceRunning) {
+                    "Mode: Background Service Active"
+                } else if (state.backgroundConnectivityEnabled) {
+                    "Mode: Background Enabled (Service Standby)"
+                } else {
+                    "Mode: Foreground Only"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

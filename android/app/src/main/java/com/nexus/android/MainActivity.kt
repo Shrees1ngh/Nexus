@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onForgetHost = viewModel::forgetHost,
                     onAutoConnectChanged = viewModel::setAutoConnectEnabled,
+                    onBackgroundConnectivityChanged = viewModel::setBackgroundConnectivityEnabled,
                     onThemeModeChanged = viewModel::setThemeMode,
                     onSubmitRawPayload = viewModel::startPairingFromRawPayload,
                     onClearPairingFeedback = viewModel::clearPairingFeedback,

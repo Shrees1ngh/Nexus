@@ -1,5 +1,10 @@
 package com.nexus.android.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,25 +22,43 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.state.NexusUiState
+import com.nexus.android.ui.theme.LocalNexusSemanticColors
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: NexusUiState,
     onAutoConnectChanged: (Boolean) -> Unit,
+    onBackgroundConnectivityChanged: (Boolean) -> Unit,
     onThemeModeChanged: (ThemeMode) -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val semantic = LocalNexusSemanticColors.current
+    var notificationPermissionDenied by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notificationPermissionDenied = !granted
+        onBackgroundConnectivityChanged(true)
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -79,11 +102,58 @@ fun SettingsScreen(
                     onCheckedChange = onAutoConnectChanged
                 )
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = "Keep connected in background",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Text(
+                        text = "Uses an ongoing silent notification and moderate battery while minimized or locked. Android Doze, Battery Saver, or Force Stop may pause or end background connections.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = state.backgroundConnectivityEnabled,
+                    onCheckedChange = { enabled ->
+                        if (!enabled) {
+                            notificationPermissionDenied = false
+                            onBackgroundConnectivityChanged(false)
+                        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            notificationPermissionDenied = false
+                            onBackgroundConnectivityChanged(true)
+                        }
+                    }
+                )
+            }
             Text(
-                text = "Connections stay active while Nexus is in the foreground. Background connectivity is planned for a future update.",
+                text = "Background service: " + if (state.isBackgroundServiceRunning) "Running" else "Stopped",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (state.isBackgroundServiceRunning) semantic.success else MaterialTheme.colorScheme.onSurfaceVariant
             )
+            if (notificationPermissionDenied) {
+                Text(
+                    text = "Notification permission is denied. Android may display the running service in Active Apps rather than the notification drawer.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.warning
+                )
+            }
+            if (state.backgroundServiceError != null) {
+                Text(
+                    text = state.backgroundServiceError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.danger
+                )
+            }
         }
 
         NexusCard {

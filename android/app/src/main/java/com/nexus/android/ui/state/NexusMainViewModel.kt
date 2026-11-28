@@ -3,6 +3,7 @@ package com.nexus.android.ui.state
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.nexus.android.di.CoordinatorStatus
 import com.nexus.android.di.NexusRuntimeGateway
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.protocol.ConnectionState
@@ -70,6 +71,11 @@ class NexusMainViewModel(
             }
         }
         viewModelScope.launch {
+            gateway.coordinatorStatus.collect {
+                _manualDisconnectActive.value = gateway.isManualDisconnectActive
+            }
+        }
+        viewModelScope.launch {
             combine(
                 gateway.discoveredHosts,
                 _autoConnectEnabled,
@@ -118,7 +124,8 @@ class NexusMainViewModel(
         _pairedHosts,
         prefsFlow,
         gateway.diagnosticLogs,
-        _diagnosticMessages
+        _diagnosticMessages,
+        gateway.coordinatorStatus
     ) { arr ->
         val snap = arr[0] as SessionSnapshot
         @Suppress("UNCHECKED_CAST")
@@ -131,8 +138,9 @@ class NexusMainViewModel(
         val logs = arr[5] as List<String>
         @Suppress("UNCHECKED_CAST")
         val messages = arr[6] as List<DiagnosticMessageItem>
+        val coordStatus = arr[7] as CoordinatorStatus
 
-        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages)
+        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -150,7 +158,8 @@ class NexusMainViewModel(
         paired: List<PairedHostRecord>,
         prefs: PrefsAndSelection,
         logs: List<String>,
-        messages: List<DiagnosticMessageItem>
+        messages: List<DiagnosticMessageItem>,
+        coordStatus: CoordinatorStatus
     ): NexusUiState {
         val discoveredByHostId = discovered
             .filter { !it.hostDeviceId.isNullOrBlank() }
@@ -212,6 +221,9 @@ class NexusMainViewModel(
             isPairing = snap.isPairing,
             isDiscovering = isDiscovering,
             autoConnectEnabled = prefs.autoConnect,
+            backgroundConnectivityEnabled = coordStatus.isBackgroundEnabled,
+            isBackgroundServiceRunning = coordStatus.isServiceRunning,
+            backgroundServiceError = coordStatus.lastServiceStartError,
             preferredHostDeviceId = prefs.preferredHostId,
             preferredHostName = preferredHostName,
             manualDisconnectActive = prefs.manualDisconnect,
@@ -315,6 +327,14 @@ class NexusMainViewModel(
             gateway.isManualDisconnectActive = false
             triggerAutoConnectIfEligible()
         }
+    }
+
+    fun setBackgroundConnectivityEnabled(enabled: Boolean) {
+        if (enabled) {
+            _manualDisconnectActive.value = false
+            gateway.isManualDisconnectActive = false
+        }
+        gateway.setBackgroundConnectivityEnabled(enabled)
     }
 
     fun forgetHost(hostDeviceId: String) {

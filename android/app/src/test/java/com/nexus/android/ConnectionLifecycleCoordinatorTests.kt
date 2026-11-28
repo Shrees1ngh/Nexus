@@ -1,0 +1,181 @@
+package com.nexus.android
+
+import com.nexus.android.di.ConnectionLifecycleCoordinator
+import com.nexus.android.di.ConnectivityTarget
+import com.nexus.android.protocol.ConnectionState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.Executor
+
+class ConnectionLifecycleCoordinatorTests {
+    private val directExecutor = Executor { it.run() }
+
+    private class FakeTarget : ConnectivityTarget {
+        override var currentConnectionState: ConnectionState = ConnectionState.Disconnected
+        override var isAutoConnectEnabled: Boolean = true
+        override var preferredHostDeviceId: String? = "host-1"
+        private var manualDisconnect = false
+        override val isManualDisconnectActive: Boolean
+            get() = manualDisconnect
+
+        var connectivityActive = false
+        var discoveryActive = false
+        var serviceRunning = false
+        var startServiceCalls = 0
+        var stopServiceCalls = 0
+        var autoConnectCalls = 0
+        var disconnectCalls = 0
+        var allowStartService = true
+
+        override fun setManualDisconnectActive(active: Boolean) {
+            manualDisconnect = active
+        }
+
+        override fun setTransportConnectivityActive(active: Boolean) {
+            connectivityActive = active
+            if (!active) currentConnectionState = ConnectionState.Disconnected
+        }
+
+        override fun disconnectTransport(userInitiated: Boolean) {
+            disconnectCalls++
+            currentConnectionState = ConnectionState.Disconnected
+        }
+
+        override fun attemptPreferredAutoConnect() {
+            autoConnectCalls++
+            currentConnectionState = ConnectionState.PairedReady
+        }
+
+        override fun startDiscovery() {
+            discoveryActive = true
+        }
+
+        override fun stopDiscovery() {
+            discoveryActive = false
+        }
+
+        override fun startBackgroundService(): Boolean {
+            startServiceCalls++
+            if (!allowStartService) return false
+            serviceRunning = true
+            return true
+        }
+
+        override fun stopBackgroundService() {
+            stopServiceCalls++
+            serviceRunning = false
+        }
+    }
+
+    @Test
+    fun foregroundOnlyDisconnectsWhenUiLeavesForeground() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = false, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        assertTrue(target.connectivityActive)
+        assertTrue(target.discoveryActive)
+        assertFalse(target.serviceRunning)
+        assertEquals(1, target.autoConnectCalls)
+
+        coord.onUiVisibilityChanged(false)
+        assertFalse(target.connectivityActive)
+        assertFalse(target.discoveryActive)
+        assertFalse(target.serviceRunning)
+    }
+
+    @Test
+    fun backgroundOptInKeepsConnectionAliveWithoutDuplicatingServiceOrSockets() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = false, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        coord.setBackgroundEnabled(true)
+        coord.onConnectionStateChanged(ConnectionState.PairedReady)
+        assertTrue(target.serviceRunning)
+        assertEquals(1, target.startServiceCalls)
+
+        // Repeated UI visibility toggles do not start duplicate services or duplicate auto-connects
+        coord.onUiVisibilityChanged(false)
+        assertTrue(target.connectivityActive)
+        assertTrue(target.serviceRunning)
+        // Discovery pauses in background while PairedReady to save battery
+        assertFalse(target.discoveryActive)
+
+        coord.onUiVisibilityChanged(true)
+        assertEquals(1, target.startServiceCalls)
+        assertEquals(1, target.autoConnectCalls)
+        assertTrue(target.discoveryActive)
+    }
+
+    @Test
+    fun disablingBackgroundStopsServiceButPreservesForegroundConnection() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        assertTrue(target.serviceRunning)
+        assertTrue(target.connectivityActive)
+
+        coord.setBackgroundEnabled(false)
+        assertFalse(target.serviceRunning)
+        assertTrue(target.connectivityActive)
+    }
+
+    @Test
+    fun explicitDisconnectStopsServiceAndSuppressesReconnect() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        assertTrue(target.serviceRunning)
+
+        coord.onExplicitDisconnectRequested()
+        assertTrue(target.isManualDisconnectActive)
+        assertFalse(target.serviceRunning)
+        assertEquals(1, target.disconnectCalls)
+
+        coord.onUiVisibilityChanged(false)
+        assertFalse(target.connectivityActive)
+        assertFalse(target.serviceRunning)
+    }
+
+    @Test
+    fun revocationStopsBackgroundServiceAndStaleServiceDestroyDoesNotKillNewerSession() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        val gen1 = coord.onServiceStarted()
+
+        // Simulate explicit disconnect + fresh reconnect starting generation 2
+        coord.onExplicitDisconnectRequested()
+        coord.onExplicitConnectRequested()
+        val gen2 = coord.onServiceStarted()
+        assertTrue(gen2 > gen1)
+
+        // Stale gen1 destruction must be ignored
+        coord.onServiceDestroyed(gen1)
+        assertTrue(coord.status.value.isServiceRunning)
+
+        // Revocation stops background service cleanly
+        target.currentConnectionState = ConnectionState.Revoked
+        coord.onConnectionStateChanged(ConnectionState.Revoked)
+        assertFalse(target.serviceRunning)
+    }
+
+    @Test
+    fun backgroundServiceStartFailureHandledGracefully() {
+        val target = FakeTarget().apply { allowStartService = false }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = false, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        coord.setBackgroundEnabled(true)
+
+        assertFalse(coord.status.value.isServiceRunning)
+        assertTrue(coord.status.value.lastServiceStartError != null)
+        assertTrue(target.connectivityActive)
+    }
+}
