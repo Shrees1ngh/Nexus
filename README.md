@@ -2,9 +2,23 @@
 
 Nexus is a brand-independent, privacy-focused ecosystem designed to connect Windows and Android devices on a local network.
 
-## Current Status: Phase 2 Complete — Real-Time Communication Verified
+## Current Status: Phase 3 in Progress — Subphase 3D Verified; Subphase 3E Implemented
 
-Phase 2 upgrades the prototype to real-time message delivery using **native ASP.NET Core WebSockets** (`/ws`) alongside the existing HTTP + JSON APIs for submission, initial history, and gap recovery. Both automated regression tests and physical Android-to-Windows real-time LAN testing have passed.
+- **Phase 1 & Phase 2 (`prototype/`):** Preserved and verified (HTTP + WebSocket prototype).
+- **Subphase 3A & 3B (`src/Nexus.Core/`, `src/Nexus.Host/`):** Versioned camelCase JSON protocol, HTTPS/`wss://`-only transport, DPAPI-protected ECDSA P-256 certificates, and exact SHA-256 pinning.
+- **Subphase 3C & 3D (`src/Nexus.Host/`, `android/`):** Persistent ECDSA P-256 identities, QR pairing, session-bound challenge-response authentication, and mDNS discovery (`_nexus._tcp.local.`) physically verified on Windows and Android.
+- **Subphase 3E (Implemented — Pending Physical Verification):** Foreground auto-connect to a preferred host, bounded exponential backoff with jitter, 15s/10s `ping`/`pong` heartbeat, generation-guarded single-session ownership, and supervised Windows `--lan` listener rebinding.
+
+### Running `Nexus.Host` (Phase 3)
+
+- **Default (localhost-only, mDNS inactive):**
+  ```powershell
+  dotnet run --project c:\Projects\Nexus\src\Nexus.Host\Nexus.Host.csproj
+  ```
+- **Explicit LAN mode (binds only to active non-virtual private LAN IPv4s and advertises `_nexus._tcp.local.`):**
+  ```powershell
+  dotnet run --project c:\Projects\Nexus\src\Nexus.Host\Nexus.Host.csproj -- --lan
+  ```
 
 > **Important Security Notice:**
 > Phase 2 uses **unencrypted HTTP and `ws://`** for local experimentation.

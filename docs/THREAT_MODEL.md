@@ -46,7 +46,15 @@ Every `wss://` session after pairing must pass mutual challenge-response authent
 ## 5. Credential Protection at Rest
 
 - **Windows:** Host identity private key and TLS `.pfx` private key are encrypted using **Windows DPAPI** (`ProtectedData.Protect` with `DataProtectionScope.CurrentUser`). Unsealed plaintext key files are refused on Windows. Trusted peer public keys and metadata are stored in local SQLite (`Microsoft.Data.Sqlite`).
-- **Android:** Client ECDSA P-256 private key is generated inside **Android Keystore** (`setIsStrongBoxBacked` if available, non-exportable). Paired host metadata (`hostDeviceId`, `tlsCertSha256`, `hostPublicKey`) is stored in `EncryptedSharedPreferences` backed by an Android Keystore master key.
+- **Android:** Client ECDSA P-256 private key is generated inside **Android Keystore** (`setIsStrongBoxBacked` if available, with safe TEE fallback, non-exportable). Paired host metadata (`hostDeviceId`, `tlsCertSha256`, `hostPublicKey`) is stored in app-private `filesDir` encrypted with **Android Keystore AES-256-GCM** (unique 12-byte IVs, atomic writes, backup exclusions).
+
+---
+
+## 6. Local Discovery Privacy & Zero-Trust Boundaries (Subphase 3D)
+
+- **Localhost Default:** `Nexus.Host` binds to `127.0.0.1` by default and does not advertise mDNS unless explicitly started on a LAN interface (e.g., `--lan` or `--urls`).
+- **LAN Visibility:** When `--lan` or a LAN listener is active, `_nexus._tcp.local.` broadcasts `v=1`, `id=<hostDeviceId>`, and `name=<hostName>` to the local network. Pairing secrets, tokens, and public/private keys are never advertised.
+- **Untrusted Discovery:** Spoofed mDNS advertisements cannot replace stored `tlsCertSha256` pins or `hostPublicKey` records, and non-LAN/public IP addresses are rejected before dialing. If a spoofed discovered endpoint fails certificate pinning, the client falls back to stored endpoints rather than trusting the advertisement, while stored-endpoint pin failures, revocations, and `unauthorized` rejections terminate retries immediately.
 
 ---
 

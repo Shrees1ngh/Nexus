@@ -1,25 +1,28 @@
 using System.Collections.Concurrent;
 using System.Net;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text.Json;
+using Nexus.Core.Networking;
 using Nexus.Core.Protocol;
 using QRCoder;
+using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
 using Nexus.Host.Storage;
 using Nexus.Host.Transport;
 
+const int DefaultPort = 5443;
 const string DefaultHttpsUrl = "https://127.0.0.1:5443";
 
 if (!OperatingSystem.IsWindows())
 {
-    Console.Error.WriteLine("Nexus.Host Subphase 3C requires Windows for DPAPI protection.");
+    Console.Error.WriteLine("Nexus.Host requires Windows for DPAPI protection.");
     return 1;
 }
 
 var dataDir = CertificateManager.GetDefaultDataDir();
+var lanMode = false;
+var lanPort = DefaultPort;
 var aspNetArgs = new List<string>();
 for (var i = 0; i < args.Length; i++)
 {
@@ -27,20 +30,19 @@ for (var i = 0; i < args.Length; i++)
     {
         dataDir = args[++i];
     }
+    else if (string.Equals(args[i], "--lan", StringComparison.OrdinalIgnoreCase))
+    {
+        lanMode = true;
+    }
+    else if (string.Equals(args[i], "--port", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length
+        && int.TryParse(args[i + 1], out var parsedPort) && parsedPort is >= 1 and <= 65535)
+    {
+        lanPort = parsedPort;
+        i++;
+    }
     else
     {
         aspNetArgs.Add(args[i]);
-    }
-}
-
-var configuredUrls = ResolveConfiguredUrls(aspNetArgs, DefaultHttpsUrl);
-foreach (var url in configuredUrls)
-{
-    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
-        || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-    {
-        Console.Error.WriteLine($"FATAL: Plaintext HTTP/WS is forbidden in Nexus.Host. Invalid URL: '{url}'");
-        return 1;
     }
 }
 
@@ -50,7 +52,6 @@ using var qrImageManager = new PairingQrImageManager(dataDir);
 var fingerprint = CertificateManager.ComputeSha256Fingerprint(hostCert);
 var hostDeviceId = hostIdentity.DeviceId;
 var deviceStore = new TrustedDeviceStore(Path.Combine(dataDir, "nexus.db"));
-
 var pendingApprovals = new ConcurrentDictionary<string, TaskCompletionSource<bool>>();
 
 var pairingManager = new PairingManager(
@@ -88,6 +89,71 @@ var pairingManager = new PairingManager(
     },
     onSessionClosed: pairingId => qrImageManager.Cleanup(pairingId));
 
+var wsHandler = new SecureWebSocketHandler(
+    hostDeviceId,
+    Environment.MachineName,
+    fingerprint,
+    deviceStore,
+    pairingManager);
+
+using var hostShutdownCts = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) =>
+{
+    e.Cancel = true;
+    hostShutdownCts.Cancel();
+};
+
+if (lanMode)
+{
+    using var lanHost = new SupervisedLanHost(
+        lanPort,
+        hostDeviceId,
+        Environment.MachineName,
+        hostCert,
+        wsHandler,
+        pairingManager,
+        qrImageManager,
+        [.. aspNetArgs]);
+
+    await lanHost.StartAsync(hostShutdownCts.Token);
+    PrintBanner(lanHost.CurrentUrls, fingerprint, hostDeviceId, dataDir);
+
+    var consoleTask = Task.Run(() => RunConsoleLoop(
+        () => hostShutdownCts.Cancel(),
+        () => lanHost.CurrentUrls,
+        () => (lanHost.IsMdnsAdvertising, lanHost.AdvertisedEndpoints),
+        wsHandler,
+        pairingManager,
+        qrImageManager,
+        deviceStore,
+        pendingApprovals,
+        hostShutdownCts.Token));
+
+    try
+    {
+        await Task.Delay(Timeout.Infinite, hostShutdownCts.Token);
+    }
+    catch (OperationCanceledException)
+    {
+        // Normal shutdown.
+    }
+
+    await lanHost.StopAsync();
+    qrImageManager.Cleanup();
+    return 0;
+}
+
+var configuredUrls = ResolveConfiguredUrls(aspNetArgs, DefaultHttpsUrl);
+foreach (var url in configuredUrls)
+{
+    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        || !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine($"FATAL: Plaintext HTTP/WS is forbidden in Nexus.Host. Invalid URL: '{url}'");
+        return 1;
+    }
+}
+
 var builder = WebApplication.CreateBuilder([.. aspNetArgs]);
 builder.WebHost.UseUrls(configuredUrls);
 builder.WebHost.ConfigureKestrel(options =>
@@ -100,12 +166,7 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 
 var app = builder.Build();
-var wsHandler = new SecureWebSocketHandler(
-    hostDeviceId,
-    Environment.MachineName,
-    fingerprint,
-    deviceStore,
-    pairingManager);
+using var mdnsAdvertiser = new MdnsAdvertiser(hostDeviceId, Environment.MachineName, () => [.. app.Urls]);
 
 app.UseWebSockets(new WebSocketOptions
 {
@@ -123,35 +184,57 @@ app.Map("/ws", (HttpContext context) =>
 
 app.Lifetime.ApplicationStarted.Register(() =>
 {
-    Console.WriteLine();
-    Console.WriteLine("============================================================");
-    Console.WriteLine("  Project Nexus — Subphase 3C Encrypted Host");
-    Console.WriteLine("============================================================");
-    Console.WriteLine($"  Listening on       : {string.Join(", ", app.Urls)}");
-    Console.WriteLine($"  TLS Cert SHA-256   : {fingerprint}");
-    Console.WriteLine($"  Host Device ID     : {hostDeviceId}");
-    Console.WriteLine($"  Data Directory     : {dataDir}");
-    Console.WriteLine("------------------------------------------------------------");
-    Console.WriteLine("  Commands: pair [--terminal] | cancel | devices | revoke <id> | approve <id> | reject <id> | quit");
-    Console.WriteLine("============================================================");
-    Console.Write("> ");
+    mdnsAdvertiser.Start();
+    PrintBanner([.. app.Urls], fingerprint, hostDeviceId, dataDir);
+    _ = Task.Run(() => RunConsoleLoop(
+        () => app.Lifetime.StopApplication(),
+        () => [.. app.Urls],
+        () => (mdnsAdvertiser.IsAdvertising, mdnsAdvertiser.AdvertisedEndpoints),
+        wsHandler,
+        pairingManager,
+        qrImageManager,
+        deviceStore,
+        pendingApprovals,
+        app.Lifetime.ApplicationStopping));
+});
 
-    app.Lifetime.ApplicationStopping.Register(() => qrImageManager.Cleanup());
-    _ = Task.Run(() => RunConsoleLoop(app, wsHandler, pairingManager, qrImageManager, deviceStore, pendingApprovals));
+app.Lifetime.ApplicationStopping.Register(() =>
+{
+    mdnsAdvertiser.Dispose();
+    qrImageManager.Cleanup();
 });
 
 app.Run();
 return 0;
 
+static void PrintBanner(IReadOnlyList<string> urls, string fingerprint, string hostDeviceId, string dataDir)
+{
+    Console.WriteLine();
+    Console.WriteLine("============================================================");
+    Console.WriteLine("  Project Nexus — Subphase 3E Encrypted Host");
+    Console.WriteLine("============================================================");
+    Console.WriteLine($"  Listening on       : {(urls.Count > 0 ? string.Join(", ", urls) : "(paused — waiting for LAN)")}");
+    Console.WriteLine($"  TLS Cert SHA-256   : {fingerprint}");
+    Console.WriteLine($"  Host Device ID     : {hostDeviceId}");
+    Console.WriteLine($"  Data Directory     : {dataDir}");
+    Console.WriteLine("------------------------------------------------------------");
+    Console.WriteLine("  Commands: pair [--terminal] | cancel | discovery | devices | revoke <id> | approve <id> | reject <id> | quit");
+    Console.WriteLine("============================================================");
+    Console.Write("> ");
+}
+
 static void RunConsoleLoop(
-    WebApplication app,
+    Action requestStop,
+    Func<IReadOnlyList<string>> getUrls,
+    Func<(bool IsAdvertising, IReadOnlyList<(IPAddress Address, int Port)> Endpoints)> getDiscoveryStatus,
     SecureWebSocketHandler wsHandler,
     PairingManager pairingManager,
     PairingQrImageManager qrImageManager,
     TrustedDeviceStore store,
-    ConcurrentDictionary<string, TaskCompletionSource<bool>> pendingApprovals)
+    ConcurrentDictionary<string, TaskCompletionSource<bool>> pendingApprovals,
+    CancellationToken stoppingToken)
 {
-    while (!app.Lifetime.ApplicationStopping.IsCancellationRequested)
+    while (!stoppingToken.IsCancellationRequested)
     {
         var line = Console.ReadLine()?.Trim();
         if (line is null) break;
@@ -165,9 +248,14 @@ static void RunConsoleLoop(
         {
             case "pair":
             {
+                var endpoints = BuildWssEndpoints(getUrls());
+                if (endpoints.Count == 0)
+                {
+                    Console.WriteLine("  Cannot create pairing QR: no active listener endpoints.");
+                    break;
+                }
                 var useTerminal = string.Equals(arg, "--terminal", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(arg, "--ascii", StringComparison.OrdinalIgnoreCase);
-                var endpoints = BuildWssEndpoints(app.Urls);
                 var payload = pairingManager.CreatePairingSession(endpoints);
                 var json = JsonSerializer.Serialize(payload, ProtocolJson.Options);
 
@@ -200,6 +288,23 @@ static void RunConsoleLoop(
                 var cancelled = pairingManager.CancelActiveSession();
                 qrImageManager.Cleanup();
                 Console.WriteLine(cancelled ? "  Active pairing session cancelled and temporary QR image removed." : "  No active pairing session.");
+                break;
+            }
+            case "discovery":
+            {
+                var (isAdv, eps) = getDiscoveryStatus();
+                if (!isAdv || eps.Count == 0)
+                {
+                    Console.WriteLine("  mDNS discovery advertisement is inactive (localhost-only or no active LAN IPv4).");
+                }
+                else
+                {
+                    Console.WriteLine($"  mDNS advertising {MdnsAdvertiser.ServiceType}.local. on:");
+                    foreach (var (addr, port) in eps)
+                    {
+                        Console.WriteLine($"    - wss://{addr}:{port}/ws");
+                    }
+                }
                 break;
             }
             case "devices":
@@ -253,51 +358,36 @@ static void RunConsoleLoop(
             }
             case "quit":
             case "exit":
-                app.Lifetime.StopApplication();
+                requestStop();
                 return;
             default:
-                Console.WriteLine("  Unknown command. Use: pair | devices | revoke <id> | approve <id> | reject <id> | quit");
+                Console.WriteLine("  Unknown command. Use: pair [--terminal] | cancel | discovery | devices | revoke <id> | approve <id> | reject <id> | quit");
                 break;
         }
         Console.Write("> ");
     }
 }
 
-static IReadOnlyList<string> BuildWssEndpoints(ICollection<string> urls)
+static IReadOnlyList<string> BuildWssEndpoints(IReadOnlyList<string> urls)
 {
+    var lanEndpoints = LanAddressFilter.SelectAdvertisableEndpoints(
+        urls,
+        LanAddressFilter.GetActiveSystemLanIpv4Addresses());
+
+    if (lanEndpoints.Count > 0)
+    {
+        return [.. lanEndpoints.Select(e => $"wss://{e.Address}:{e.Port}/ws")];
+    }
+
     var list = new List<string>();
     foreach (var url in urls)
     {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) continue;
-        if (uri.Host is "0.0.0.0" or "[::]" or "*")
-        {
-            foreach (var ip in GetLanIpv4Addresses())
-            {
-                list.Add($"wss://{ip}:{uri.Port}/ws");
-            }
-        }
-        else
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
         {
             list.Add($"wss://{uri.Host}:{uri.Port}/ws");
         }
     }
     return list;
-}
-
-static IEnumerable<string> GetLanIpv4Addresses()
-{
-    foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-    {
-        if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback)
-            continue;
-        foreach (var addr in ni.GetIPProperties().UnicastAddresses)
-        {
-            if (addr.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(addr.Address))
-            {
-                yield return addr.Address.ToString();
-            }
-        }
-    }
 }
 
 static string[] ResolveConfiguredUrls(List<string> cliArgs, string defaultUrl)

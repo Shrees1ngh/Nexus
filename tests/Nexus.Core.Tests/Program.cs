@@ -1,6 +1,9 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Nexus.Core.Networking;
 using Nexus.Core.Protocol;
 using Nexus.Core.Security;
 
@@ -180,6 +183,37 @@ RunTest("crypto-interop-v1 fixture verifies HMAC and ECDSA DER signature", () =>
     var transcript = DeviceIdentity.BuildAuthResponseTranscript(
         v.SessionId, v.NonceBase64, v.HostDeviceId, v.DeviceId, v.TlsCertSha256, v.ExpiresAtUtc, v.TimestampUtc);
     Assert(DeviceIdentity.VerifyDerBase64(spkiBytes, transcript, v.AuthSignatureDerBase64), "interop ECDSA DER signature mismatch");
+});
+
+// 10. LanAddressFilter private LAN IPv4, virtual/VPN exclusion, and listener intersection
+RunTest("LanAddressFilter excludes loopback, APIPA, public, and virtual/VPN adapters", () =>
+{
+    Assert(LanAddressFilter.IsPrivateLanIpv4(IPAddress.Parse("192.168.1.42")), "192.168.x must be valid LAN");
+    Assert(LanAddressFilter.IsPrivateLanIpv4(IPAddress.Parse("10.0.0.5")), "10.x must be valid LAN");
+    Assert(LanAddressFilter.IsPrivateLanIpv4(IPAddress.Parse("172.16.5.10")), "172.16.x must be valid LAN");
+    Assert(!LanAddressFilter.IsPrivateLanIpv4(IPAddress.Parse("127.0.0.1")), "loopback must be rejected");
+    Assert(!LanAddressFilter.IsPrivateLanIpv4(IPAddress.Parse("169.254.10.2")), "APIPA must be rejected");
+    Assert(!LanAddressFilter.IsPrivateLanIpv4(IPAddress.Parse("8.8.8.8")), "public IP must be rejected");
+
+    var candidates = new[]
+    {
+        new NicAddressCandidate("Wi-Fi", "Intel Wi-Fi 6", NetworkInterfaceType.Wireless80211, OperationalStatus.Up, IPAddress.Parse("192.168.1.42")),
+        new NicAddressCandidate("vEthernet (WSL)", "Hyper-V Virtual Ethernet", NetworkInterfaceType.Ethernet, OperationalStatus.Up, IPAddress.Parse("172.25.0.1")),
+        new NicAddressCandidate("Tailscale", "Tailscale Tunnel", NetworkInterfaceType.Tunnel, OperationalStatus.Up, IPAddress.Parse("100.64.0.1")),
+        new NicAddressCandidate("Ethernet 2", "Disconnected Adapter", NetworkInterfaceType.Ethernet, OperationalStatus.Down, IPAddress.Parse("192.168.50.10"))
+    };
+    var selected = LanAddressFilter.SelectLanIpv4Addresses(candidates);
+    Assert(selected.Count == 1 && selected[0].Equals(IPAddress.Parse("192.168.1.42")), "Only active Wi-Fi LAN IPv4 should be selected");
+
+    Assert(LanAddressFilter.SelectAdvertisableEndpoints(["https://127.0.0.1:5443"], selected).Count == 0, "Localhost-only listener must not advertise");
+    var specific = LanAddressFilter.SelectAdvertisableEndpoints(["https://192.168.1.42:5443"], selected);
+    Assert(specific.Count == 1 && specific[0].Address.Equals(IPAddress.Parse("192.168.1.42")) && specific[0].Port == 5443, "Specific bound LAN IP must advertise");
+    Assert(LanAddressFilter.SelectAdvertisableEndpoints(["https://192.168.1.99:5443"], selected).Count == 0, "Unbound/missing LAN IP must not advertise");
+
+    // HaveLanAddressesChanged rebind detection
+    Assert(!LanAddressFilter.HaveLanAddressesChanged(selected, ["https://192.168.1.42:5443"], 5443), "Identical LAN IP must not trigger rebind");
+    Assert(LanAddressFilter.HaveLanAddressesChanged([IPAddress.Parse("192.168.2.55")], ["https://192.168.1.42:5443"], 5443), "Changed LAN IP must trigger rebind");
+    Assert(LanAddressFilter.HaveLanAddressesChanged([], ["https://192.168.1.42:5443"], 5443), "Lost LAN IP must trigger rebind/pause");
 });
 
 Console.WriteLine($"ALL {passed} NEXUS.CORE PROTOCOL TESTS PASSED.");

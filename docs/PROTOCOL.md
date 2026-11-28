@@ -54,7 +54,7 @@ Both peers advertise `(protocolVersion, minProtocolVersion)` in `hello` and `wel
 ## 4. Heartbeat (`ping` & `pong`), Connection States & Error Codes
 
 ### Heartbeat (`ping` & `pong`)
-- Clients send `ping` (`id` required, optional `payload`) after `hello`/`welcome` negotiation completes.
+- Clients send `ping` (`id` required, optional `payload`) after `hello`/`welcome` negotiation completes. In Subphase 3E, `PairedReady` Android sessions send an automatic `ping` every 15 seconds with a 10-second `pong` deadline (correlated via `replyTo`), complementing Windows `IdleTimeout` (60 seconds).
 - Servers reply with `pong` echoing `replyTo = ping.id` and `payload` so the client can measure actual round-trip latency (`performance.now()` or monotonic clock).
 - Sending `ping` before `hello`/`welcome` completes is an invalid state transition and is rejected with `forbidden`.
 
@@ -90,15 +90,14 @@ Distributed commits are **not** automatically atomic—a crash or Wi-Fi drop can
 
 ---
 
-## 6. Planned mDNS / DNS-SD Discovery Architecture (Subphase 3D)
+## 6. mDNS / DNS-SD Discovery Architecture (Subphase 3D)
 
 - **Service Type:** `_nexus._tcp.local.`
-- **TXT Records (non-sensitive metadata only):** `v=1`, `id=<deviceId>`, `name=<deviceName>`. Never publish tokens, secrets, or keys in mDNS TXT records.
-- **IPv4 and IPv6 Handling:**
-  - Prefer private/link-local IPv4 (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) and valid link-local/ULA IPv6 (`fe80::/10` with scope/interface awareness, `fd00::/8`).
-  - Reject public/global internet IP addresses from mDNS responses to prevent off-LAN redirection.
-  - Attempt connection to the primary address with fast fallback across resolved addresses.
-- **Zero Implicit Trust:** Discovery data and resolved IP addresses are **untrusted** until TLS certificate pinning (`tlsCertSha256`) and cryptographic challenge-response authentication succeed.
+- **TXT Records (non-sensitive metadata only):** `v=1`, `id=<deviceId>`, `name=<deviceName>`. Never publish tokens, secrets, or keys in mDNS TXT records. *(Privacy note: `id` and `name` are visible to devices on the local Wi-Fi/LAN while advertising is active.)*
+- **IPv4 and Interface Filtering:**
+  - `Nexus.Host` defaults to `https://127.0.0.1:5443` (localhost-only, no mDNS advertisement). Explicit `--lan` binds only to active non-virtual private LAN IPv4 interfaces (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`), excluding loopback, APIPA (`169.254.0.0/16`), WSL, Hyper-V, VPN, and virtual adapters.
+  - Android filters resolved addresses to private LAN IPv4s, rejecting public, loopback, and APIPA addresses.
+- **Zero Implicit Trust:** Discovery data and resolved IP addresses are **untrusted** until TLS certificate pinning (`tlsCertSha256`) and cryptographic challenge-response authentication succeed. Stored endpoints are updated only after `auth.ok`.
 
 ---
 

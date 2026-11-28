@@ -21,22 +21,32 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.discovery.NsdDiscoveryManager
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.security.AndroidDeviceIdentity
+import com.nexus.android.storage.AutoConnectPrefs
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.TrustedHostStore
 import com.nexus.android.transport.NexusWebSocketClient
@@ -45,17 +55,32 @@ import com.nexus.android.ui.QrScannerScreen
 class MainActivity : ComponentActivity() {
     private lateinit var identity: AndroidDeviceIdentity
     private lateinit var hostStore: TrustedHostStore
+    private lateinit var autoConnectPrefs: AutoConnectPrefs
     private lateinit var wsClient: NexusWebSocketClient
+    private lateinit var nsdDiscovery: NsdDiscoveryManager
     private val logs = mutableStateListOf<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         identity = AndroidDeviceIdentity()
         hostStore = TrustedHostStore(applicationContext)
+        autoConnectPrefs = AutoConnectPrefs(applicationContext)
         wsClient = NexusWebSocketClient(
             identity = identity,
             hostStore = hostStore,
             onStatusLog = { msg -> runOnUiThread { logs.add(0, msg) } }
+        )
+        nsdDiscovery = NsdDiscoveryManager(
+            context = applicationContext,
+            onStatusLog = { msg -> runOnUiThread { logs.add(0, msg) } },
+            onNetworkAvailable = {
+                val prefId = autoConnectPrefs.preferredHostDeviceId
+                val discovered = if (prefId != null) {
+                    nsdDiscovery.hosts.value.firstOrNull { it.hostDeviceId == prefId }?.endpoints ?: emptyList()
+                } else emptyList()
+                wsClient.onNetworkAvailable(discovered)
+            },
+            onNetworkLost = { wsClient.onNetworkLost() }
         )
 
         setContent {
@@ -64,7 +89,9 @@ class MainActivity : ComponentActivity() {
                     NexusTestScreen(
                         deviceId = identity.deviceId,
                         hostStore = hostStore,
+                        autoConnectPrefs = autoConnectPrefs,
                         wsClient = wsClient,
+                        nsdDiscovery = nsdDiscovery,
                         logs = logs,
                         onLog = { logs.add(0, it) }
                     )
@@ -75,7 +102,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        wsClient.disconnect()
+        nsdDiscovery.stop()
+        wsClient.shutdown()
     }
 }
 
@@ -83,17 +111,62 @@ class MainActivity : ComponentActivity() {
 private fun NexusTestScreen(
     deviceId: String,
     hostStore: TrustedHostStore,
+    autoConnectPrefs: AutoConnectPrefs,
     wsClient: NexusWebSocketClient,
+    nsdDiscovery: NsdDiscoveryManager,
     logs: List<String>,
     onLog: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by wsClient.state.collectAsState()
     val rtt by wsClient.lastRttMs.collectAsState()
+    val discoveredHosts by nsdDiscovery.hosts.collectAsState()
+    val isDiscovering by nsdDiscovery.isDiscovering.collectAsState()
+
     var manualJson by remember { mutableStateOf("") }
     var chatText by remember { mutableStateOf("") }
     var pairedHosts by remember { mutableStateOf(hostStore.listHosts()) }
     var showScanner by remember { mutableStateOf(false) }
+    var autoConnectEnabled by remember { mutableStateOf(autoConnectPrefs.isAutoConnectEnabled) }
+    var preferredHostId by remember { mutableStateOf(autoConnectPrefs.preferredHostDeviceId) }
+    var manualDisconnectActive by remember { mutableStateOf(autoConnectPrefs.isManualDisconnectActive) }
+
+    fun triggerAutoConnectIfEligible() {
+        if (!autoConnectEnabled || manualDisconnectActive) return
+        if (state != ConnectionState.Disconnected) return
+        val prefId = preferredHostId ?: return
+        val host = pairedHosts.firstOrNull { it.hostDeviceId == prefId } ?: return
+        val discoveredForHost = discoveredHosts.firstOrNull { it.hostDeviceId == prefId }?.endpoints ?: emptyList()
+        wsClient.connectToPairedHost(host, discoveredForHost, enableAutoReconnect = true)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    wsClient.setForeground(true)
+                    nsdDiscovery.start()
+                    pairedHosts = hostStore.listHosts()
+                    triggerAutoConnectIfEligible()
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    nsdDiscovery.stop()
+                    wsClient.setForeground(false)
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            nsdDiscovery.stop()
+        }
+    }
+
+    LaunchedEffect(discoveredHosts, autoConnectEnabled, manualDisconnectActive, state) {
+        triggerAutoConnectIfEligible()
+    }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -113,6 +186,8 @@ private fun NexusTestScreen(
                 if (parsed == null) {
                     onLog("Scanned QR is not a valid Nexus pairing payload.")
                 } else {
+                    autoConnectPrefs.isManualDisconnectActive = false
+                    manualDisconnectActive = false
                     wsClient.startPairing(parsed)
                 }
             },
@@ -125,18 +200,44 @@ private fun NexusTestScreen(
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Nexus 3C Test Client", style = MaterialTheme.typography.titleLarge)
+        Text("Nexus 3E Test Client", style = MaterialTheme.typography.titleLarge)
         Text("Device ID: $deviceId", style = MaterialTheme.typography.bodySmall)
         Text("State: $state" + (rtt?.let { " | RTT: ${it}ms" } ?: ""), style = MaterialTheme.typography.bodyMedium)
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Foreground Auto-Connect", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    if (preferredHostId != null) "Preferred: ${preferredHostId!!.take(18)}..." else "Select a preferred host below",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+            Switch(
+                checked = autoConnectEnabled,
+                onCheckedChange = { enabled ->
+                    autoConnectEnabled = enabled
+                    autoConnectPrefs.isAutoConnectEnabled = enabled
+                    if (enabled) {
+                        manualDisconnectActive = false
+                        autoConnectPrefs.isManualDisconnectActive = false
+                        triggerAutoConnectIfEligible()
+                    }
+                }
+            )
+        }
 
         OutlinedTextField(
             value = manualJson,
             onValueChange = { manualJson = it },
             label = { Text("Paste Pairing JSON Payload") },
             modifier = Modifier.fillMaxWidth(),
-            maxLines = 3
+            maxLines = 2
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
@@ -144,6 +245,8 @@ private fun NexusTestScreen(
                 if (parsed == null) {
                     onLog("Invalid pairing JSON format.")
                 } else {
+                    manualDisconnectActive = false
+                    autoConnectPrefs.isManualDisconnectActive = false
                     wsClient.startPairing(parsed)
                 }
             }) {
@@ -159,11 +262,15 @@ private fun NexusTestScreen(
             }) {
                 Text("Scan QR")
             }
-            OutlinedButton(onClick = {
-                wsClient.disconnect()
-                pairedHosts = hostStore.listHosts()
-            }) {
-                Text("Refresh")
+            OutlinedButton(
+                enabled = state != ConnectionState.Disconnected,
+                onClick = {
+                    manualDisconnectActive = true
+                    autoConnectPrefs.isManualDisconnectActive = true
+                    wsClient.disconnect(userInitiated = true)
+                }
+            ) {
+                Text("Disconnect")
             }
         }
 
@@ -186,20 +293,58 @@ private fun NexusTestScreen(
             }
         }
 
-        Text("Paired Hosts (${pairedHosts.size}):", style = MaterialTheme.typography.titleSmall)
-        pairedHosts.forEach { host: PairedHostRecord ->
+        Text("Discovered on LAN (${discoveredHosts.size})" + if (isDiscovering) " [Scanning]" else " [Paused]", style = MaterialTheme.typography.titleSmall)
+        discoveredHosts.forEach { d: DiscoveredHost ->
+            val matchedPaired = pairedHosts.firstOrNull { it.hostDeviceId == d.hostDeviceId }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.padding(8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(host.hostName, style = MaterialTheme.typography.bodyMedium)
+                        Text("${d.hostName} (${if (matchedPaired != null) "Paired" else "Unpaired — Scan QR"})", style = MaterialTheme.typography.bodyMedium)
+                        Text(d.endpoints.firstOrNull() ?: "", style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (matchedPaired != null) {
+                        Button(onClick = {
+                            manualDisconnectActive = false
+                            autoConnectPrefs.isManualDisconnectActive = false
+                            wsClient.connectToPairedHost(matchedPaired, d.endpoints, enableAutoReconnect = autoConnectEnabled)
+                        }) {
+                            Text("Connect")
+                        }
+                    }
+                }
+            }
+        }
+
+        Text("Saved Paired Hosts (${pairedHosts.size}):", style = MaterialTheme.typography.titleSmall)
+        pairedHosts.forEach { host: PairedHostRecord ->
+            val discoveredForHost = discoveredHosts.firstOrNull { it.hostDeviceId == host.hostDeviceId }?.endpoints ?: emptyList()
+            val isPreferred = preferredHostId == host.hostDeviceId
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.padding(8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(host.hostName + if (isPreferred) " [Preferred]" else "", style = MaterialTheme.typography.bodyMedium)
                         Text(host.hostDeviceId, style = MaterialTheme.typography.bodySmall)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Button(onClick = { wsClient.connectToPairedHost(host) }) { Text("Connect") }
+                        Button(onClick = {
+                            manualDisconnectActive = false
+                            autoConnectPrefs.isManualDisconnectActive = false
+                            wsClient.connectToPairedHost(host, discoveredForHost, enableAutoReconnect = autoConnectEnabled)
+                        }) { Text("Connect") }
                         OutlinedButton(onClick = {
+                            preferredHostId = if (isPreferred) null else host.hostDeviceId
+                            autoConnectPrefs.preferredHostDeviceId = preferredHostId
+                        }) { Text(if (isPreferred) "Unpin" else "Prefer") }
+                        OutlinedButton(onClick = {
+                            wsClient.onHostForgotten(host.hostDeviceId)
+                            autoConnectPrefs.clearForHost(host.hostDeviceId)
+                            if (preferredHostId == host.hostDeviceId) preferredHostId = null
                             hostStore.removeHost(host.hostDeviceId)
                             pairedHosts = hostStore.listHosts()
                         }) { Text("Forget") }

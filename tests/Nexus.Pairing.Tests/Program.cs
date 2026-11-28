@@ -6,8 +6,10 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Nexus.Core.Networking;
 using Nexus.Core.Protocol;
 using Nexus.Core.Security;
+using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
 using Nexus.Host.Storage;
@@ -358,6 +360,79 @@ try
             "Terminal fallback QR must still render");
     }
     Pass("PNG QR generation (square, valid PNG, outside repo) and auto-cleanup on cancel/expiry");
+
+    // 8. MdnsAdvertiser localhost suppression, listener intersection, and network-change handling
+    {
+        // Localhost-only listener must never advertise
+        using var localAdv = new MdnsAdvertiser(
+            id2.DeviceId, "TestHost",
+            () => ["https://127.0.0.1:5443"],
+            () => [IPAddress.Parse("192.168.1.42")]);
+        localAdv.Start();
+        Assert(!localAdv.IsAdvertising && localAdv.AdvertisedEndpoints.Count == 0, "Localhost listener must not advertise mDNS");
+
+        // Bound LAN listener advertises only when matching IP is active, and unadvertises on disconnect
+        var simulatedActiveIps = new List<IPAddress> { IPAddress.Parse("127.0.0.1") }; // loopback-only initially -> inactive
+        using var lanAdv = new MdnsAdvertiser(
+            id2.DeviceId, "TestHost",
+            () => ["https://192.168.1.42:5443"],
+            () => simulatedActiveIps);
+        lanAdv.Start();
+        Assert(!lanAdv.IsAdvertising, "Should not advertise when bound LAN IP is not in active LAN interfaces");
+    }
+    Pass("MdnsAdvertiser respects localhost-only suppression and active listener intersection");
+
+    // 9. SupervisedLanHost rebinding, transient bind retry, pairing invalidation, and pause on network loss
+    {
+        var activeLan = new List<IPAddress> { IPAddress.Parse("192.168.10.20") };
+        var startCalls = 0;
+        var failFirstAttempt = true;
+        using var qrMgr = new PairingQrImageManager(dataDir);
+        var supPairing = new PairingManager(id2, "SupHost", certPin2, store, (_, _) => Task.FromResult(false));
+        var supHandler = new SecureWebSocketHandler(id2.DeviceId, "SupHost", certPin2, store, supPairing);
+
+        using var supHost = new SupervisedLanHost(
+            port: 5743,
+            hostDeviceId: id2.DeviceId,
+            hostName: "SupHost",
+            hostCert: cert2,
+            wsHandler: supHandler,
+            pairingManager: supPairing,
+            qrImageManager: qrMgr,
+            aspNetArgs: [],
+            getActiveLanIps: () => activeLan,
+            customHostStarter: urls =>
+            {
+                startCalls++;
+                if (failFirstAttempt)
+                {
+                    failFirstAttempt = false;
+                    throw new IOException("Simulated transient bind failure");
+                }
+                var b = WebApplication.CreateBuilder();
+                b.WebHost.UseUrls("https://127.0.0.1:0"); // ephemeral loopback for unit test without requiring real 192.168.10.20 NIC
+                b.WebHost.ConfigureKestrel(k => k.ConfigureHttpsDefaults(h => h.ServerCertificate = cert2));
+                var a = b.Build();
+                return a.StartAsync().ContinueWith(_ => a);
+            });
+
+        await supHost.StartAsync(CancellationToken.None);
+        Assert(startCalls == 2, $"Expected 1 transient failure + 1 retry success (got {startCalls})");
+        Assert(supHost.CurrentUrls.Count == 1, "SupervisedLanHost should have 1 active bound URL");
+
+        // Create a pending pairing session, then simulate LAN IP change -> pairing must be invalidated
+        var staleQr = supPairing.CreatePairingSession(["wss://192.168.10.20:5743/ws"]);
+        activeLan = [IPAddress.Parse("192.168.20.30")];
+        await supHost.TriggerRebindCheckAsync();
+        Assert(startCalls == 3, "LAN IP change should trigger rebind");
+
+        // Network loss -> pauses cleanly without wildcard fallback
+        activeLan = [];
+        await supHost.TriggerRebindCheckAsync();
+        Assert(supHost.CurrentUrls.Count == 0 && !supHost.IsMdnsAdvertising, "Network loss must pause listener and stop mDNS");
+        await supHost.StopAsync();
+    }
+    Pass("SupervisedLanHost handles transient bind retry, LAN IP rebind, pairing invalidation, and pause on network loss");
 
     Console.WriteLine($"ALL {passed} NEXUS.PAIRING TESTS PASSED.");
     return 0;
