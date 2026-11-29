@@ -14,11 +14,15 @@ import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.security.AndroidDeviceIdentity
 import com.nexus.android.service.NexusCompanionManager
 import com.nexus.android.service.NexusConnectionService
+import com.nexus.android.service.NexusNotificationHelper
 import com.nexus.android.service.NexusSafetyNetJobService
 import com.nexus.android.storage.AutoConnectPrefs
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.storage.TrustedHostStore
+import com.nexus.android.transfers.AndroidFileTransferEnvironment
+import com.nexus.android.transfers.FileTransferManager
+import com.nexus.android.transfers.FileTransferSnapshot
 import com.nexus.android.transport.DisconnectReason
 import com.nexus.android.transport.NexusWebSocketClient
 import com.nexus.android.transport.SessionSnapshot
@@ -68,8 +72,42 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onStatusLog = { msg -> appendDiagnosticLog(msg) },
         onChatMessage = { sender, text -> _incomingMessages.value = sender to text },
         onRemoteExplicitDisconnect = { hostName -> onRemoteExplicitDisconnect(hostName) },
-        onDiscoveryRefreshRequested = { nsdDiscovery.start() }
+        onDiscoveryRefreshRequested = { nsdDiscovery.start() },
+        onFileTransferMessage = { type, payload -> fileTransferManager.handleControlMessage(type, payload) }
     )
+
+    private val fileTransferManager: FileTransferManager = FileTransferManager(
+        localDeviceId = { identity.deviceId },
+        activeConnectionInfo = { wsClient.activeTransferConnection() },
+        sendControlJson = { type, payload -> wsClient.sendControlJson(type, payload) },
+        environment = AndroidFileTransferEnvironment(context),
+        onStatusLog = { msg -> appendDiagnosticLog(msg) },
+        onTransferCompleted = { snap ->
+            val title = if (snap.direction == com.nexus.android.protocol.FileTransferDirection.AndroidToWindows) {
+                "File Sent"
+            } else {
+                "File Received"
+            }
+            NexusNotificationHelper.showFileTransferNotification(
+                context,
+                title = title,
+                text = "${snap.fileName}${snap.savedLocation?.let { " • $it" } ?: ""}"
+            )
+        },
+        onIncomingOffer = { snap ->
+            val title = if (autoConnectPrefs.autoAcceptTrustedFiles) "Receiving File from Windows" else "Incoming File from Windows"
+            val text = if (autoConnectPrefs.autoAcceptTrustedFiles) snap.fileName else "${snap.fileName} — open Nexus to accept or reject"
+            NexusNotificationHelper.showFileTransferNotification(
+                context,
+                title = title,
+                text = text
+            )
+        },
+        autoAcceptTrustedFiles = { autoConnectPrefs.autoAcceptTrustedFiles }
+    )
+
+    override val fileTransfers: StateFlow<List<FileTransferSnapshot>>
+        get() = fileTransferManager.transfersFlow
 
     private val nsdDiscovery: NsdDiscoveryManager = NsdDiscoveryManager(
         context = context,
@@ -549,6 +587,14 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun sendChatMessage(text: String): Boolean = wsClient.sendChatMessage(text)
 
     override fun sendPing(): Boolean = wsClient.sendPing()
+
+    override fun offerFile(uriString: String): Boolean = fileTransferManager.offerFile(uriString)
+
+    override fun acceptFileTransfer(transferId: String): Boolean = fileTransferManager.acceptIncoming(transferId)
+
+    override fun rejectFileTransfer(transferId: String): Boolean = fileTransferManager.rejectIncoming(transferId)
+
+    override fun cancelFileTransfer(transferId: String) = fileTransferManager.cancelTransfer(transferId)
 
     override fun appendDiagnosticLog(entry: String) {
         android.util.Log.i("Nexus", entry)

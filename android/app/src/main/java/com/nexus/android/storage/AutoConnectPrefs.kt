@@ -45,6 +45,7 @@ class AutoConnectPrefs(context: Context) {
         private const val KEY_COMPANION_LAST_DISAPPEARED_AT_MS = "companion_last_disappeared_at_ms"
         private const val KEY_USER_CLEARED_PREFERRED_HOST = "user_cleared_preferred_host"
         private const val KEY_ONBOARDING_DISMISSED = "onboarding_dismissed"
+        private const val KEY_AUTO_ACCEPT_TRUSTED_FILES = "auto_accept_trusted_files"
         const val DEFAULT_COMPANION_WAKEUP_TTL_MS = 24L * 60L * 60L * 1000L
 
         fun shouldInvalidateVerificationOnLanConnect(
@@ -152,6 +153,12 @@ class AutoConnectPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_ONBOARDING_DISMISSED, false)
         set(value) {
             prefs.edit().putBoolean(KEY_ONBOARDING_DISMISSED, value).apply()
+        }
+
+    var autoAcceptTrustedFiles: Boolean
+        get() = prefs.getBoolean(KEY_AUTO_ACCEPT_TRUSTED_FILES, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_AUTO_ACCEPT_TRUSTED_FILES, value).apply()
         }
 
     var companionLastDisappearedAtMs: Long

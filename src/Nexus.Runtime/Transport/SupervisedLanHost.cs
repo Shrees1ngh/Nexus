@@ -6,6 +6,7 @@ using Microsoft.Win32;
 using Nexus.Core.Networking;
 using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
+using Nexus.Host.Transfers;
 using Nexus.Runtime;
 
 namespace Nexus.Host.Transport;
@@ -32,6 +33,7 @@ public sealed class SupervisedLanHost : IDisposable
     private readonly Func<string[], Task<WebApplication>>? _customHostStarter;
     private readonly Func<string, Action<string>?, IBlePresenceAdvertiser>? _bleAdvertiserFactory;
     private readonly Action<string>? _log;
+    private readonly FileTransferEngine? _fileTransferEngine;
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly object _debounceLock = new();
@@ -59,7 +61,8 @@ public sealed class SupervisedLanHost : IDisposable
         Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
         Func<string[], Task<WebApplication>>? customHostStarter = null,
         Action<string>? log = null,
-        Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null)
+        Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null,
+        FileTransferEngine? fileTransferEngine = null)
     {
         _port = port;
         _hostDeviceId = hostDeviceId;
@@ -73,6 +76,7 @@ public sealed class SupervisedLanHost : IDisposable
         _customHostStarter = customHostStarter;
         _log = log;
         _bleAdvertiserFactory = bleAdvertiserFactory;
+        _fileTransferEngine = fileTransferEngine;
     }
 
     public event Action? StateChanged;
@@ -316,6 +320,13 @@ public sealed class SupervisedLanHost : IDisposable
 
         var stoppingToken = ct;
         app.Map("/ws", (HttpContext context) => _wsHandler.HandleAsync(context, stoppingToken));
+        if (_fileTransferEngine is not null)
+        {
+            app.MapPut("/api/files/upload/{transferId}", (HttpContext context, string transferId) =>
+                _fileTransferEngine.HandleUploadAsync(context, transferId, stoppingToken));
+            app.MapGet("/api/files/download/{transferId}", (HttpContext context, string transferId) =>
+                _fileTransferEngine.HandleDownloadAsync(context, transferId, stoppingToken));
+        }
 
         await app.StartAsync(ct);
         return app;

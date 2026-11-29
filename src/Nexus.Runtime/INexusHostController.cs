@@ -1,6 +1,7 @@
 using Nexus.Core.Protocol;
 using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
+using Nexus.Host.Transfers;
 
 namespace Nexus.Runtime;
 
@@ -64,6 +65,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action<string, string, string>? ChatMessageReceived; // deviceId, senderName, text
     event Action<string, long>? PongReceived; // deviceId, rttMs
     event Action<string>? LogEmitted;
+    event Action<FileTransferSnapshot>? FileTransferUpdated;
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -80,4 +82,10 @@ public interface INexusHostController : IAsyncDisposable
 
     SendMessageOutcome SendChatMessage(string deviceId, string text);
     bool SendPing(string deviceId);
+
+    IReadOnlyList<FileTransferSnapshot> GetFileTransfers() => [];
+    (bool Accepted, string? TransferId, string? ErrorMessage) OfferFile(string deviceId, string localFilePath) => (false, null, "Not supported.");
+    bool AcceptFileTransfer(string transferId, string? destinationDirectory = null) => false;
+    bool RejectFileTransfer(string transferId, string? reason = null) => false;
+    void CancelFileTransfer(string transferId, string? reason = null) { }
 }

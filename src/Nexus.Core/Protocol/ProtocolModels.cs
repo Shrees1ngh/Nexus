@@ -46,6 +46,21 @@ public static class MessageTypes
     public const string SessionDisconnect = "session.disconnect";
     public const string SessionDisconnectAck = "session.disconnect.ack";
     public const string HostStopping = "host.stopping";
+
+    // Phase 5A file transfer control plane
+    public const string FileOffer = "file.offer";
+    public const string FileAccept = "file.accept";
+    public const string FileReject = "file.reject";
+    public const string FileProgress = "file.progress";
+    public const string FileCancel = "file.cancel";
+    public const string FileComplete = "file.complete";
+    public const string FileFailed = "file.failed";
+}
+
+public static class Capabilities
+{
+    public const string ChatV1 = "chat.v1";
+    public const string FileTransferV1 = "file.transfer.v1";
 }
 
 /// <summary>
@@ -197,3 +212,59 @@ public sealed record HostStoppingPayload(
 public sealed record ChatMessagePayload(
     string Sender,
     string Text);
+
+public enum FileTransferState
+{
+    Offered,
+    Accepted,
+    Transferring,
+    Verifying,
+    Completed,
+    Rejected,
+    Cancelled,
+    Failed
+}
+
+public enum FileTransferDirection
+{
+    WindowsToAndroid,
+    AndroidToWindows
+}
+
+public sealed record FileOfferPayload(
+    string TransferId,
+    string FileName,
+    long FileSizeBytes,
+    string? MimeType = null,
+    string? Sha256Hex = null);
+
+public sealed record FileAcceptPayload(
+    string TransferId,
+    string? TransferToken = null,
+    DateTimeOffset? ExpiresAtUtc = null);
+
+public sealed record FileRejectPayload(
+    string TransferId,
+    string? Reason = null);
+
+public sealed record FileProgressPayload(
+    string TransferId,
+    long BytesTransferred,
+    long TotalBytes,
+    long SpeedBytesPerSec,
+    long? EtaSeconds = null);
+
+public sealed record FileCancelPayload(
+    string TransferId,
+    string? Reason = null);
+
+public sealed record FileCompletePayload(
+    string TransferId,
+    long BytesTransferred,
+    string Sha256Hex,
+    bool Verified = false);
+
+public sealed record FileFailedPayload(
+    string TransferId,
+    string Code,
+    string Message);

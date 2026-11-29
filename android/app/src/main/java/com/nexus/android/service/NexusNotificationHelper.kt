@@ -133,4 +133,25 @@ object NexusNotificationHelper {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
+
+    fun showFileTransferNotification(context: Context, title: String, text: String, notificationId: Int = 4002) {
+        ensureChannel(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        val openPendingIntent = PendingIntent.getActivity(
+            context,
+            REQUEST_CODE_OPEN,
+            buildOpenIntent(context),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(openPendingIntent)
+            .build()
+        runCatching { manager.notify(notificationId, notification) }
+    }
 }

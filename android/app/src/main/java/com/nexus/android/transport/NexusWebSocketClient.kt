@@ -5,6 +5,7 @@ import com.nexus.android.discovery.DiscoveredHostRegistry
 import com.nexus.android.protocol.AuthChallengePayload
 import com.nexus.android.protocol.AuthOkPayload
 import com.nexus.android.protocol.AuthResponsePayload
+import com.nexus.android.protocol.Capabilities
 import com.nexus.android.protocol.ChatMessagePayload
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.ErrorPayload
@@ -81,7 +82,8 @@ class NexusWebSocketClient(
     private val onStatusLog: (String) -> Unit = {},
     private val onChatMessage: (sender: String, text: String) -> Unit = { _, _ -> },
     private val onRemoteExplicitDisconnect: (hostName: String?) -> Unit = {},
-    private val onDiscoveryRefreshRequested: () -> Unit = {}
+    private val onDiscoveryRefreshRequested: () -> Unit = {},
+    private val onFileTransferMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -812,6 +814,31 @@ class NexusWebSocketClient(
         )
     }
 
+    fun sendControlJson(type: String, payload: kotlinx.serialization.json.JsonElement?): Boolean {
+        val ws = synchronized(stateLock) {
+            if (_state.value != ConnectionState.PairedReady) return false
+            activeWebSocket
+        } ?: return false
+        return sendEnvelopeOnSocket(
+            ws,
+            ProtocolEnvelope(
+                v = 1,
+                type = type,
+                id = UUID.randomUUID().toString(),
+                timestampUtc = Instant.now().toString(),
+                payload = payload
+            )
+        )
+    }
+
+    fun activeTransferConnection(): Triple<String, String, String>? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady) return null
+        val url = activeEndpoint ?: return null
+        val pin = activeTlsPin ?: return null
+        val hostId = targetPairedHost?.hostDeviceId ?: return null
+        Triple(url, pin, hostId)
+    }
+
     private fun sendEnvelopeOnSocket(ws: WebSocket, envelope: ProtocolEnvelope): Boolean =
         ws.send(ProtocolJson.json.encodeToString(envelope))
 
@@ -823,7 +850,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1")
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -900,6 +927,13 @@ class NexusWebSocketClient(
                     onStatusLog("${chat.sender}: ${chat.text}")
                 }
             }
+            MessageTypes.FILE_OFFER,
+            MessageTypes.FILE_ACCEPT,
+            MessageTypes.FILE_REJECT,
+            MessageTypes.FILE_PROGRESS,
+            MessageTypes.FILE_CANCEL,
+            MessageTypes.FILE_COMPLETE,
+            MessageTypes.FILE_FAILED -> onFileTransferMessage(env.type, env.payload)
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)
             MessageTypes.ERROR -> {

@@ -67,6 +67,8 @@ public sealed class SecureWebSocketHandler
     public event Action? SessionsChanged;
     public event Action<string, string, string>? ChatMessageReceived;
     public event Action<string, long>? PongReceived;
+    public event Action<string, string, JsonElement?>? FileTransferMessageReceived;
+    public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
 
@@ -132,6 +134,44 @@ public sealed class SecureWebSocketHandler
         }
 
         return new SendMessageOutcome(true);
+    }
+
+    public bool IsDeviceConnectedAndTrusted(string deviceId)
+    {
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null) return false;
+            return _activeSessions.Values.Any(s =>
+                s.State == ConnectionState.PairedReady &&
+                s.AuthenticatedDeviceId == deviceId);
+        }
+    }
+
+    public bool SendControlMessageToDevice(string deviceId, string messageType, object payload)
+    {
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null)
+            {
+                return false;
+            }
+            target = _activeSessions.Values.FirstOrDefault(s =>
+                s.State == ConnectionState.PairedReady &&
+                s.AuthenticatedDeviceId == deviceId);
+        }
+        if (target is null) return false;
+
+        var env = new ProtocolEnvelope(
+            V: 1,
+            Type: messageType,
+            Id: Guid.NewGuid().ToString("N"),
+            TimestampUtc: _utcNow(),
+            Payload: JsonSerializer.SerializeToElement(payload, ProtocolJson.Options));
+
+        return target.TryEnqueue(JsonSerializer.Serialize(env, ProtocolJson.Options));
     }
 
     public bool SendPingToDevice(string deviceId)
@@ -204,6 +244,10 @@ public sealed class SecureWebSocketHandler
         if (targets.Count > 0 || revoked)
         {
             RaiseEventSafely(SessionsChanged);
+        }
+        if (revoked)
+        {
+            DeviceRevoked?.Invoke(deviceId);
         }
 
         return revoked;
@@ -544,7 +588,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1"]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -651,6 +695,16 @@ public sealed class SecureWebSocketHandler
                     HandleChatMessage(client, env);
                     break;
 
+                case MessageTypes.FileOffer:
+                case MessageTypes.FileAccept:
+                case MessageTypes.FileReject:
+                case MessageTypes.FileProgress:
+                case MessageTypes.FileCancel:
+                case MessageTypes.FileComplete:
+                case MessageTypes.FileFailed:
+                    HandleFileTransferControlMessage(client, env);
+                    break;
+
                 case MessageTypes.SessionDisconnectAck:
                     if (client.State == ConnectionState.PairedReady && env.ReplyTo is not null)
                     {
@@ -676,6 +730,28 @@ public sealed class SecureWebSocketHandler
                     break;
             }
         }
+    }
+
+    private void HandleFileTransferControlMessage(SessionClient client, ProtocolEnvelope env)
+    {
+        TrustedDeviceRecord? currentRecord;
+        lock (_authRevokeLock)
+        {
+            if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+            {
+                client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                return;
+            }
+            currentRecord = _deviceStore.GetDevice(client.AuthenticatedDeviceId);
+            if (currentRecord is null || currentRecord.RevokedAtUtc is not null)
+            {
+                client.State = ConnectionState.Revoked;
+                client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+                client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+                return;
+            }
+        }
+        FileTransferMessageReceived?.Invoke(client.AuthenticatedDeviceId!, env.Type, env.Payload);
     }
 
     private void HandleChatMessage(SessionClient client, ProtocolEnvelope env)

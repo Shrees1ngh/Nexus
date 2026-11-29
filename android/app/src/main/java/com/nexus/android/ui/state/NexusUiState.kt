@@ -3,6 +3,7 @@ package com.nexus.android.ui.state
 import com.nexus.android.di.CompanionStandbyState
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transfers.FileTransferSnapshot
 
 enum class HostStatusCategory {
     AUTHENTICATED_ACTIVE,
@@ -76,6 +77,7 @@ data class NexusUiState(
     val discoveredHosts: List<DiscoveredHostUiItem> = emptyList(),
     val diagnosticMessages: List<DiagnosticMessageItem> = emptyList(),
     val diagnosticLogs: List<String> = emptyList(),
+    val fileTransfers: List<FileTransferSnapshot> = emptyList(),
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

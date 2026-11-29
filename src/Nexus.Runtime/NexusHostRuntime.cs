@@ -9,6 +9,7 @@ using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
 using Nexus.Host.Storage;
+using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
 
 namespace Nexus.Runtime;
@@ -74,6 +75,9 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<string, string, string>? ChatMessageReceived;
     public event Action<string, long>? PongReceived;
     public event Action<string>? LogEmitted;
+    public event Action<FileTransferSnapshot>? FileTransferUpdated;
+
+    private FileTransferEngine? _fileTransferEngine;
 
     public async Task<bool> StartAsync(int port = 5443, CancellationToken ct = default)
     {
@@ -129,6 +133,15 @@ public sealed class NexusHostRuntime : INexusHostController
                 _wsHandler.ChatMessageReceived += (devId, sender, text) => RaiseSafe(ChatMessageReceived, devId, sender, text);
                 _wsHandler.PongReceived += (devId, rtt) => RaiseSafe(PongReceived, devId, rtt);
 
+                _fileTransferEngine = new FileTransferEngine(
+                    sendControlMessage: (devId, msgType, payload) => _wsHandler?.SendControlMessageToDevice(devId, msgType, payload) ?? false,
+                    isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
+                    log: EmitLog);
+                _fileTransferEngine.TransferUpdated += snap => RaiseSafe(FileTransferUpdated, snap);
+                _wsHandler.FileTransferMessageReceived += (devId, msgType, payload) =>
+                    _fileTransferEngine?.HandleControlMessage(devId, msgType, payload);
+                _wsHandler.DeviceRevoked += devId => _fileTransferEngine?.RevokePeer(devId);
+
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 _lanHost = new SupervisedLanHost(
                     port,
@@ -142,7 +155,8 @@ public sealed class NexusHostRuntime : INexusHostController
                     _getActiveLanIps,
                     _customHostStarter,
                     EmitLog,
-                    _bleAdvertiserFactory);
+                    _bleAdvertiserFactory,
+                    _fileTransferEngine);
 
                 _lanHost.StateChanged += RefreshStatusFromLanHost;
                 PublishStatus(HostLifecycleState.Starting, null);
@@ -386,6 +400,10 @@ public sealed class NexusHostRuntime : INexusHostController
         try { _pairingManager?.CancelActiveSession(); } catch { }
         try { _qrImageManager?.Cleanup(); } catch { }
 
+        if (_fileTransferEngine is not null)
+        {
+            try { _fileTransferEngine.CancelAllActive("host_stopping"); } catch { }
+        }
         if (_wsHandler is not null)
         {
             try { await _wsHandler.NotifyHostStoppingAsync(); } catch { }
@@ -408,6 +426,7 @@ public sealed class NexusHostRuntime : INexusHostController
         _runtimeCts = null;
 
         _wsHandler = null;
+        _fileTransferEngine = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -420,6 +439,21 @@ public sealed class NexusHostRuntime : INexusHostController
         try { _ownershipGuard?.Dispose(); } catch { }
         _ownershipGuard = null;
     }
+
+    public IReadOnlyList<FileTransferSnapshot> GetFileTransfers() =>
+        _fileTransferEngine?.GetSnapshots() ?? [];
+
+    public (bool Accepted, string? TransferId, string? ErrorMessage) OfferFile(string deviceId, string localFilePath) =>
+        _fileTransferEngine?.OfferOutgoingFile(deviceId, localFilePath) ?? (false, null, "Host runtime is not running.");
+
+    public bool AcceptFileTransfer(string transferId, string? destinationDirectory = null) =>
+        _fileTransferEngine?.AcceptIncomingOffer(transferId, destinationDirectory) ?? false;
+
+    public bool RejectFileTransfer(string transferId, string? reason = null) =>
+        _fileTransferEngine?.RejectIncomingOffer(transferId, reason) ?? false;
+
+    public void CancelFileTransfer(string transferId, string? reason = null) =>
+        _fileTransferEngine?.CancelTransfer(transferId, reason);
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

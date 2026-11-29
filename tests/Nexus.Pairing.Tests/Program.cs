@@ -527,6 +527,8 @@ try
     }
     Pass("SupervisedLanHost handles transient bind retry, LAN IP rebind, pairing invalidation, and pause on network loss");
 
+    passed += await Nexus.Pairing.Tests.FileTransferTests.RunAllAsync(dataDir, Pass);
+
     Console.WriteLine($"ALL {passed} NEXUS.PAIRING TESTS PASSED.");
     return 0;
 }

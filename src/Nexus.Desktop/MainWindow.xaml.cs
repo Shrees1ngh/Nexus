@@ -27,6 +27,24 @@ public partial class MainWindow : Window
         _onFullExitRequested = onFullExitRequested ?? (() => _viewModel.DisposeAsync().AsTask());
         DataContext = _viewModel;
         _viewModel.SetHideToTrayAction(Hide);
+        _viewModel.SetTransferNoticeAction(_showTrayNotice);
+        _viewModel.SetFilePickers(
+            pickFile: () =>
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Select File to Send to Android"
+                };
+                return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+            },
+            pickFolder: () =>
+            {
+                var dlg = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Select Destination Folder for Received Files"
+                };
+                return dlg.ShowDialog(this) == true ? dlg.FolderName : null;
+            });
     }
 
     public void PrepareForExplicitExit()

@@ -36,6 +36,19 @@ object MessageTypes {
     const val SESSION_DISCONNECT = "session.disconnect"
     const val SESSION_DISCONNECT_ACK = "session.disconnect.ack"
     const val HOST_STOPPING = "host.stopping"
+
+    const val FILE_OFFER = "file.offer"
+    const val FILE_ACCEPT = "file.accept"
+    const val FILE_REJECT = "file.reject"
+    const val FILE_PROGRESS = "file.progress"
+    const val FILE_CANCEL = "file.cancel"
+    const val FILE_COMPLETE = "file.complete"
+    const val FILE_FAILED = "file.failed"
+}
+
+object Capabilities {
+    const val CHAT_V1 = "chat.v1"
+    const val FILE_TRANSFER_V1 = "file.transfer.v1"
 }
 
 object ProtocolErrorCodes {
@@ -193,4 +206,72 @@ data class SessionDisconnectPayload(
 @Serializable
 data class HostStoppingPayload(
     val reason: String? = null
+)
+
+enum class FileTransferState {
+    Offered,
+    Accepted,
+    Transferring,
+    Verifying,
+    Completed,
+    Rejected,
+    Cancelled,
+    Failed
+}
+
+enum class FileTransferDirection {
+    WindowsToAndroid,
+    AndroidToWindows
+}
+
+@Serializable
+data class FileOfferPayload(
+    val transferId: String,
+    val fileName: String,
+    val fileSizeBytes: Long,
+    val mimeType: String? = null,
+    val sha256Hex: String? = null
+)
+
+@Serializable
+data class FileAcceptPayload(
+    val transferId: String,
+    val transferToken: String? = null,
+    val expiresAtUtc: String? = null
+)
+
+@Serializable
+data class FileRejectPayload(
+    val transferId: String,
+    val reason: String? = null
+)
+
+@Serializable
+data class FileProgressPayload(
+    val transferId: String,
+    val bytesTransferred: Long,
+    val totalBytes: Long,
+    val speedBytesPerSec: Long,
+    val etaSeconds: Long? = null
+)
+
+@Serializable
+data class FileCancelPayload(
+    val transferId: String,
+    val reason: String? = null
+)
+
+@Serializable
+data class FileCompletePayload(
+    val transferId: String,
+    val bytesTransferred: Long,
+    val sha256Hex: String,
+    val verified: Boolean = false
+)
+
+@Serializable
+data class FileFailedPayload(
+    val transferId: String,
+    val code: String,
+    val message: String
 )

@@ -11,6 +11,7 @@ import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transfers.FileTransferSnapshot
 import com.nexus.android.transport.SessionSnapshot
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -127,7 +128,8 @@ class NexusMainViewModel(
         prefsFlow,
         gateway.diagnosticLogs,
         _diagnosticMessages,
-        gateway.coordinatorStatus
+        gateway.coordinatorStatus,
+        gateway.fileTransfers
     ) { arr ->
         val snap = arr[0] as SessionSnapshot
         @Suppress("UNCHECKED_CAST")
@@ -141,8 +143,10 @@ class NexusMainViewModel(
         @Suppress("UNCHECKED_CAST")
         val messages = arr[6] as List<DiagnosticMessageItem>
         val coordStatus = arr[7] as CoordinatorStatus
+        @Suppress("UNCHECKED_CAST")
+        val transfers = arr[8] as List<FileTransferSnapshot>
 
-        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus)
+        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus, transfers)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -161,7 +165,8 @@ class NexusMainViewModel(
         prefs: PrefsAndSelection,
         logs: List<String>,
         messages: List<DiagnosticMessageItem>,
-        coordStatus: CoordinatorStatus
+        coordStatus: CoordinatorStatus,
+        transfers: List<FileTransferSnapshot>
     ): NexusUiState {
         val discoveredByHostId = discovered
             .filter { !it.hostDeviceId.isNullOrBlank() }
@@ -243,6 +248,7 @@ class NexusMainViewModel(
             discoveredHosts = discoveredItems,
             diagnosticMessages = messages,
             diagnosticLogs = logs,
+            fileTransfers = transfers,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -435,6 +441,11 @@ class NexusMainViewModel(
     }
 
     fun sendPing(): Boolean = gateway.sendPing()
+
+    fun offerFile(uriString: String): Boolean = gateway.offerFile(uriString)
+    fun acceptFileTransfer(transferId: String): Boolean = gateway.acceptFileTransfer(transferId)
+    fun rejectFileTransfer(transferId: String): Boolean = gateway.rejectFileTransfer(transferId)
+    fun cancelFileTransfer(transferId: String) = gateway.cancelFileTransfer(transferId)
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode

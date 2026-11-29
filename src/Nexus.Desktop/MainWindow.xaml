@@ -59,7 +59,7 @@
                 <StackPanel DockPanel.Dock="Top">
                     <RadioButton Style="{StaticResource NavRadioStyle}" Content="Overview" IsChecked="{Binding IsOverviewSelected}" GroupName="Nav" />
                     <RadioButton Style="{StaticResource NavRadioStyle}" Content="My Devices" IsChecked="{Binding IsDevicesSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="File Transfer (Soon)" IsChecked="{Binding IsFileTransferSelected}" GroupName="Nav" />
+                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="Files" IsChecked="{Binding IsFileTransferSelected}" GroupName="Nav" />
                     <RadioButton Style="{StaticResource NavRadioStyle}" Content="Clipboard (Soon)" IsChecked="{Binding IsClipboardSelected}" GroupName="Nav" />
                     <RadioButton Style="{StaticResource NavRadioStyle}" Content="Notifications (Soon)" IsChecked="{Binding IsNotificationsSelected}" GroupName="Nav" />
                     <RadioButton Style="{StaticResource NavRadioStyle}" Content="Settings" IsChecked="{Binding IsSettingsSelected}" GroupName="Nav" />
@@ -79,7 +79,22 @@
 
         <!-- Main Content Area -->
         <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="24">
-            <Grid>
+            <StackPanel>
+                <!-- Global Incoming File Offer Banner (visible from any tab) -->
+                <Border Style="{StaticResource CardBorderStyle}" Visibility="{Binding HasPendingIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Content="Accept" Command="{Binding AcceptFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Margin="0,0,8,0" />
+                            <Button Content="Reject" Command="{Binding RejectFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Style="{StaticResource DangerButtonStyle}" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="Incoming File Offer" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
+                            <TextBlock Text="{Binding PendingIncomingOffer.FileName}" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding PendingIncomingOffer.ProgressText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <Grid>
                 <!-- OVERVIEW -->
                 <StackPanel Visibility="{Binding IsOverviewSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Overview" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
@@ -232,12 +247,77 @@
                 </StackPanel>
 
                 <!-- FUTURE FEATURE PAGES -->
-                <Border Style="{StaticResource CardBorderStyle}" Visibility="{Binding IsFileTransferSelected, Converter={StaticResource BoolToVis}}">
-                    <StackPanel>
-                        <TextBlock Text="File Transfer" FontSize="22" FontWeight="Bold" />
-                        <TextBlock Text="Coming in Phase 5+ — High-throughput encrypted local file transfer is not implemented yet." Foreground="{StaticResource TextSecondaryBrush}" Margin="0,8,0,0" />
-                    </StackPanel>
-                </Border>
+                <!-- FILES -->
+                <StackPanel Visibility="{Binding IsFileTransferSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="Files" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
+
+                    <!-- Send & Destination Card -->
+                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Send File to Selected Device" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{Binding SelectedFileToSendPath, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="True" Margin="0,0,8,0" />
+                                <Button Grid.Column="1" Content="Browse..." Command="{Binding PickFileToSendCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                                <Button Grid.Column="2" Content="Send File" Command="{Binding SendSelectedFileCommand}" />
+                            </Grid>
+
+                            <TextBlock Text="Receive Destination Folder" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,4,0,4" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{Binding ReceiveDestinationDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                <Button Grid.Column="1" Content="Choose Folder..." Command="{Binding PickReceiveFolderCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                            </Grid>
+                            <CheckBox Content="Auto-accept incoming files from trusted devices (opt-in)" IsChecked="{Binding AutoAcceptTrustedFiles}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,10,0,0" />
+                            <TextBlock Text="{Binding FileTransferStatusText}" Foreground="{StaticResource AccentBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Active & Recent Transfers -->
+                    <Border Style="{StaticResource CardBorderStyle}">
+                        <StackPanel>
+                            <TextBlock Text="Transfers" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <ItemsControl ItemsSource="{Binding FileTransfers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,8">
+                                            <StackPanel>
+                                                <DockPanel>
+                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                        <Button Content="Accept" Command="{Binding DataContext.AcceptFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,6,0" />
+                                                        <Button Content="Reject" Command="{Binding DataContext.RejectFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,0" />
+                                                        <Button Content="Cancel" Command="{Binding DataContext.CancelFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
+                                                        <Button Content="Open Folder" Command="{Binding DataContext.OpenReceivedLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FinalFilePath}" Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" />
+                                                    </StackPanel>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
+                                                        <TextBlock FontSize="12" Foreground="{StaticResource TextSecondaryBrush}">
+                                                            <Run Text="{Binding DirectionLabel, Mode=OneWay}" />
+                                                            <Run Text=" • " />
+                                                            <Run Text="{Binding StateLabel, Mode=OneWay}" />
+                                                            <Run Text=" • " />
+                                                            <Run Text="{Binding SpeedAndEtaText, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}" Height="6" Margin="0,8,0,4" />
+                                                <TextBlock Text="{Binding ProgressText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                                                <TextBlock Text="{Binding ErrorMessage}" FontSize="11" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
                 <Border Style="{StaticResource CardBorderStyle}" Visibility="{Binding IsClipboardSelected, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <TextBlock Text="Universal Clipboard" FontSize="22" FontWeight="Bold" />
@@ -290,6 +370,7 @@
                     </Border>
                 </StackPanel>
             </Grid>
+            </StackPanel>
         </ScrollViewer>
     </Grid>
 

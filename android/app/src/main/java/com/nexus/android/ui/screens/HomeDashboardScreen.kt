@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -36,6 +37,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nexus.android.protocol.ConnectionState
+import com.nexus.android.protocol.FileTransferDirection
+import com.nexus.android.protocol.FileTransferState
+import com.nexus.android.transfers.FileTransferSnapshot
 import com.nexus.android.ui.components.MetricCard
 import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.components.PlaceholderFeatureCard
@@ -56,12 +60,24 @@ fun HomeDashboardScreen(
     onEnableBackgroundConnectivity: () -> Unit = {},
     onRequestCompanionAssociation: (String, (IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
     onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
+    onOfferFile: (String) -> Boolean = { false },
+    onAcceptFileTransfer: (String) -> Boolean = { false },
+    onRejectFileTransfer: (String) -> Boolean = { false },
+    onCancelFileTransfer: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
     var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
     var companionOnboardingError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onOfferFile(uri.toString())
+        }
+    }
 
     val cdmLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -353,16 +369,53 @@ fun HomeDashboardScreen(
             }
         }
 
+        // Phase 5A File Transfer Card
+        NexusCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "File Transfer",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Button(
+                    onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                    enabled = state.connectionState == ConnectionState.PairedReady,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Send File")
+                }
+            }
+            if (state.fileTransfers.isEmpty()) {
+                Text(
+                    text = if (state.connectionState == ConnectionState.PairedReady) {
+                        "Pick any file to send to ${state.activeHostName ?: "Windows"}, or accept incoming files here."
+                    } else {
+                        "Connect to your Windows PC to send or receive files."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                state.fileTransfers.take(5).forEach { tx ->
+                    FileTransferItemRow(
+                        transfer = tx,
+                        onAccept = { onAcceptFileTransfer(tx.transferId) },
+                        onReject = { onRejectFileTransfer(tx.transferId) },
+                        onCancel = { onCancelFileTransfer(tx.transferId) }
+                    )
+                }
+            }
+        }
+
         // Future features (explicitly disabled placeholders)
         Text(
             text = "Upcoming Continuity Features",
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.semantics { heading() }
-        )
-        PlaceholderFeatureCard(
-            title = "File Transfer",
-            description = "Encrypted local file sharing with Windows is not yet enabled."
         )
         PlaceholderFeatureCard(
             title = "Clipboard Sync",
@@ -373,4 +426,73 @@ fun HomeDashboardScreen(
             description = "Phone-to-PC notification mirroring is planned for a future release."
         )
     }
+}
+
+@Composable
+private fun FileTransferItemRow(
+    transfer: FileTransferSnapshot,
+    onAccept: () -> Unit,
+    onReject: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val pct = if (transfer.totalBytes > 0L) {
+        (transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()).coerceIn(0f, 1f)
+    } else if (transfer.state == FileTransferState.Completed) 1f else 0f
+    val isIncomingOffer = transfer.direction == FileTransferDirection.WindowsToAndroid &&
+        transfer.state == FileTransferState.Offered
+    val isActive = transfer.state == FileTransferState.Offered ||
+        transfer.state == FileTransferState.Accepted ||
+        transfer.state == FileTransferState.Transferring ||
+        transfer.state == FileTransferState.Verifying
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = "${transfer.fileName} (${formatBytesForUi(transfer.totalBytes)})",
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Text(
+            text = "${if (transfer.direction == FileTransferDirection.AndroidToWindows) "Sending" else "Receiving"} • ${transfer.state.name}" +
+                if (transfer.speedBytesPerSec > 0L) " • ${formatBytesForUi(transfer.speedBytesPerSec)}/s" else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (isActive || transfer.state == FileTransferState.Completed) {
+            LinearProgressIndicator(
+                progress = { pct },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        transfer.savedLocation?.let { loc ->
+            Text(
+                text = "Saved: $loc",
+                style = MaterialTheme.typography.bodySmall,
+                color = LocalNexusSemanticColors.current.success
+            )
+        }
+        transfer.errorMessage?.let { err ->
+            Text(
+                text = err,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (isIncomingOffer) {
+                Button(onClick = onAccept, modifier = Modifier.heightIn(min = 40.dp)) { Text("Accept") }
+                OutlinedButton(onClick = onReject, modifier = Modifier.heightIn(min = 40.dp)) { Text("Reject") }
+            } else if (isActive) {
+                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) { Text("Cancel") }
+            }
+        }
+    }
+}
+
+private fun formatBytesForUi(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    if (bytes < 1024L * 1024L) return "%.1f KB".format(bytes / 1024.0)
+    if (bytes < 1024L * 1024L * 1024L) return "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    return "%.2f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
 }

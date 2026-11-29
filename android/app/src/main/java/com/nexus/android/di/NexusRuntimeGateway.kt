@@ -4,6 +4,7 @@ import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transfers.FileTransferSnapshot
 import com.nexus.android.transport.SessionSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +33,8 @@ interface NexusRuntimeGateway {
     val coordinatorStatus: StateFlow<CoordinatorStatus>
     val diagnosticLogs: StateFlow<List<String>>
     val incomingMessages: StateFlow<Pair<String, String>?>
+    val fileTransfers: StateFlow<List<FileTransferSnapshot>>
+        get() = MutableStateFlow(emptyList())
 
     var isAutoConnectEnabled: Boolean
     val isBackgroundConnectivityEnabled: Boolean
@@ -90,6 +93,11 @@ interface NexusRuntimeGateway {
     fun onHostForgotten(hostDeviceId: String)
     fun sendChatMessage(text: String): Boolean
     fun sendPing(): Boolean
+
+    fun offerFile(uriString: String): Boolean = false
+    fun acceptFileTransfer(transferId: String): Boolean = false
+    fun rejectFileTransfer(transferId: String): Boolean = false
+    fun cancelFileTransfer(transferId: String) {}
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

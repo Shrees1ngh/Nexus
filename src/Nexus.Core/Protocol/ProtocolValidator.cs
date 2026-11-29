@@ -70,6 +70,64 @@ public static class ProtocolValidator
         return ValidationResult.Ok();
     }
 
+    public static bool IsValidSha256Hex(string? hex)
+    {
+        if (string.IsNullOrEmpty(hex) || hex.Length != 64) return false;
+        foreach (var ch in hex)
+        {
+            var isHex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+            if (!isHex) return false;
+        }
+        return true;
+    }
+
+    public static ValidationResult ValidateTransferId(string? transferId)
+    {
+        if (string.IsNullOrWhiteSpace(transferId) || transferId.Length > MaxIdLength || ContainsControlCharacters(transferId))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid transferId.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateFileOffer(FileOfferPayload? offer)
+    {
+        if (offer is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "File offer payload is required.");
+        }
+        var idCheck = ValidateTransferId(offer.TransferId);
+        if (!idCheck.IsValid) return idCheck;
+        if (string.IsNullOrWhiteSpace(offer.FileName) || offer.FileName.Length > 255 || ContainsControlCharacters(offer.FileName))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid file name.");
+        }
+        if (offer.FileSizeBytes < 0)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "File size cannot be negative.");
+        }
+        if (offer.Sha256Hex is not null && !IsValidSha256Hex(offer.Sha256Hex))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid SHA-256 hex digest.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateFileComplete(FileCompletePayload? complete)
+    {
+        if (complete is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "File complete payload is required.");
+        }
+        var idCheck = ValidateTransferId(complete.TransferId);
+        if (!idCheck.IsValid) return idCheck;
+        if (complete.BytesTransferred < 0 || !IsValidSha256Hex(complete.Sha256Hex))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid completion byte count or SHA-256 digest.");
+        }
+        return ValidationResult.Ok();
+    }
+
     public static ValidationResult ValidateEnvelope(ProtocolEnvelope? envelope)
     {
         if (envelope is null)

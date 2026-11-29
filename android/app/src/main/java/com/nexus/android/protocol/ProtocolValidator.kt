@@ -62,6 +62,51 @@ object ProtocolValidator {
     const val MAX_CAPABILITIES_COUNT = 64
     const val MAX_CAPABILITY_NAME_LENGTH = 64
 
+    fun containsControlCharacters(value: String?): Boolean =
+        !value.isNullOrEmpty() && value.any { it.isISOControl() }
+
+    fun isValidSha256Hex(hex: String?): Boolean {
+        if (hex == null || hex.length != 64) return false
+        return hex.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    }
+
+    fun validateTransferId(transferId: String?): ValidationResult {
+        if (transferId.isNullOrBlank() || transferId.length > MAX_ID_LENGTH || containsControlCharacters(transferId)) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid transferId.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateFileOffer(offer: FileOfferPayload?): ValidationResult {
+        if (offer == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "File offer payload is required.")
+        }
+        val idCheck = validateTransferId(offer.transferId)
+        if (!idCheck.isValid) return idCheck
+        if (offer.fileName.isBlank() || offer.fileName.length > 255 || containsControlCharacters(offer.fileName)) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid file name.")
+        }
+        if (offer.fileSizeBytes < 0L) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "File size cannot be negative.")
+        }
+        if (offer.sha256Hex != null && !isValidSha256Hex(offer.sha256Hex)) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid SHA-256 hex digest.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateFileComplete(complete: FileCompletePayload?): ValidationResult {
+        if (complete == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "File complete payload is required.")
+        }
+        val idCheck = validateTransferId(complete.transferId)
+        if (!idCheck.isValid) return idCheck
+        if (complete.bytesTransferred < 0L || !isValidSha256Hex(complete.sha256Hex)) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid completion byte count or SHA-256 digest.")
+        }
+        return ValidationResult.ok()
+    }
+
     fun validateEnvelope(envelope: ProtocolEnvelope?): ValidationResult {
         if (envelope == null) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Envelope is required.")

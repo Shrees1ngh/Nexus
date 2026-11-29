@@ -48,7 +48,11 @@ class MainActivity : ComponentActivity() {
                     onRequestCompanionAssociation = viewModel::requestCompanionAssociation,
                     onCompanionAssociationCompleted = viewModel::onCompanionAssociationCompleted,
                     onRemoveCompanionAssociation = viewModel::removeCompanionAssociation,
-                    onSetExplicitDiscovery = container::setExplicitDiscoveryRequested
+                    onSetExplicitDiscovery = container::setExplicitDiscoveryRequested,
+                    onOfferFile = viewModel::offerFile,
+                    onAcceptFileTransfer = viewModel::acceptFileTransfer,
+                    onRejectFileTransfer = viewModel::rejectFileTransfer,
+                    onCancelFileTransfer = viewModel::cancelFileTransfer
                 )
             }
         }

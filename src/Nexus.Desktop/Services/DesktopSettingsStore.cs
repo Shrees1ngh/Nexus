@@ -10,6 +10,7 @@ public sealed record DesktopSettings(
     bool MinimizeToTray = false,
     bool CloseToTray = true,
     bool HasSeenTrayNotice = false,
+    bool AutoAcceptTrustedFiles = true,
     int SettingsVersion = 0
 )
 {

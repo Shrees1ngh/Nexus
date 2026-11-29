@@ -114,3 +114,12 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 - **Optional BLE & Companion Presence:** `BlePresenceAdvertiser` (WinRT `BluetoothLEAdvertisementPublisher`, 13-byte `NXUS\x01` + 8-byte SHA-256 prefix) and Android `NexusCompanionManager` / `NexusCompanionService` wake LAN discovery when an associated PC appears; TLS pinning and ECDSA authentication remain mandatory. Notification uses Smart Connect-style quiet states (`Nexus` / `<Host> is online` / `Disconnect`).
 
 See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PROTOCOL.md) for the Phase 3+ v1 JSON contract, [Threat Model](THREAT_MODEL.md) for the security architecture, and [Reference Projects](REFERENCE_PROJECTS.md) for architectural comparisons.
+
+
+## Phase 5A — Bidirectional File Transfer Architecture
+
+- **Windows (`src/Nexus.Runtime/Transfers/FileTransferEngine.cs`, `src/Nexus.Desktop/`):**
+  - `FileTransferEngine` manages transfer state (`Offered → Accepted → Transferring → Verifying → Completed` plus `Rejected`, `Cancelled`, `Failed`), enforces one active transfer per peer, issues constant-time-verified single-use transfer tokens, disables Kestrel's 30 MB default body cap solely on `/api/files/upload/{transferId}`, streams via `ArrayPool<byte>` (64 KB default buffer) with `IncrementalHash` SHA-256, checks `DriveInfo` free space, sanitizes filenames (`FileNameSanitizer`), and cleans up `.nexus-part-*` files on any failure, cancellation, or device revocation.
+  - `Nexus.Desktop` provides the `Files` navigation section (`MainViewModel` + `MainWindow.xaml`), native file/folder pickers, incoming offer acceptance, live progress/speed/ETA, cancellation, and Explorer folder reveal without executing received files.
+- **Android (`android/app/src/main/java/com/nexus/android/transfers/FileTransferManager.kt`):**
+  - Uses Storage Access Framework (`OpenDocument`) and `ContentResolver` for zero-copy streaming uploads over `PinnedTlsFactory` OkHttp, `StatFs` storage checks, `MediaStore.Downloads` (`IS_PENDING`) for atomic non-overwriting downloads into `Downloads/Nexus`, and `NexusNotificationHelper` completion/offer alerts.

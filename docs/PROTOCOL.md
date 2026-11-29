@@ -112,3 +112,19 @@ Nexus requests **only** permissions required for implemented features:
 | mDNS Discovery (3D) | `CHANGE_WIFI_MULTICAST_STATE` | Needed for `WifiManager.MulticastLock` / `NsdManager` on Wi-Fi. |
 | Local Network (Android 17+ / API 37+) | `ACCESS_LOCAL_NETWORK` | Runtime prompt on Android 17+ for LAN peer communication. |
 | Background Reconnect (Deferred to Phase 4) | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `POST_NOTIFICATIONS` | **Not** requested in Phase 3 minimal test client; added in Phase 4 when persistent background service is introduced. |
+
+
+## Phase 5A — File Transfer Control Plane & HTTPS Binary Streaming (`file.transfer.v1`)
+
+- **Capabilities:** Both peers advertise `"file.transfer.v1"` in `hello` / `welcome`.
+- **Control Plane (Authenticated WSS `/ws`):**
+  - `file.offer`: `{ transferId, fileName, fileSizeBytes, mimeType?, sha256Hex? }`
+  - `file.accept`: `{ transferId, transferToken?, expiresAtUtc? }` (Windows issues a 32-byte random single-use token bound to `transferId`, `deviceId`, direction, and 5-minute TTL)
+  - `file.reject`: `{ transferId, reason? }`
+  - `file.progress`: `{ transferId, bytesTransferred, totalBytes, speedBytesPerSec, etaSeconds? }`
+  - `file.cancel`: `{ transferId, reason? }`
+  - `file.complete`: `{ transferId, bytesTransferred, sha256Hex, verified }`
+  - `file.failed`: `{ transferId, code, message }`
+- **Binary Data Plane (Pinned HTTPS on Windows Host):**
+  - **Android → Windows:** `PUT /api/files/upload/{transferId}` with `X-Nexus-Device-Id` and `X-Nexus-Transfer-Token`. Streams directly to `.nexus-part-{transferId}` with incremental SHA-256 and atomic non-overwriting finalization after verification.
+  - **Windows → Android:** `GET /api/files/download/{transferId}` with `X-Nexus-Device-Id` and `X-Nexus-Transfer-Token`. Streams via Android `MediaStore.Downloads` (`IS_PENDING = 1` until SHA-256 matches) or `Downloads/Nexus` on API 26–28.

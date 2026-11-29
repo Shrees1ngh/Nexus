@@ -91,7 +91,11 @@ fun NexusAppShell(
     onRequestCompanionAssociation: (String, (android.content.IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
     onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
     onRemoveCompanionAssociation: () -> Unit = {},
-    onSetExplicitDiscovery: (Boolean) -> Unit = {}
+    onSetExplicitDiscovery: (Boolean) -> Unit = {},
+    onOfferFile: (String) -> Boolean = { false },
+    onAcceptFileTransfer: (String) -> Boolean = { false },
+    onRejectFileTransfer: (String) -> Boolean = { false },
+    onCancelFileTransfer: (String) -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -183,7 +187,11 @@ fun NexusAppShell(
                             onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) },
                             onEnableBackgroundConnectivity = { onBackgroundConnectivityChanged(true) },
                             onRequestCompanionAssociation = onRequestCompanionAssociation,
-                            onCompanionAssociationCompleted = onCompanionAssociationCompleted
+                            onCompanionAssociationCompleted = onCompanionAssociationCompleted,
+                            onOfferFile = onOfferFile,
+                            onAcceptFileTransfer = onAcceptFileTransfer,
+                            onRejectFileTransfer = onRejectFileTransfer,
+                            onCancelFileTransfer = onCancelFileTransfer
                         )
                     }
 
