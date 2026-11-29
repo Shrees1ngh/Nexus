@@ -1,32 +1,152 @@
 using System.Windows;
 using System.Windows.Threading;
+using Nexus.Desktop.Services;
 using Nexus.Desktop.ViewModels;
 using Nexus.Runtime;
 
 namespace Nexus.Desktop;
 
-public partial class App : Application
+public partial class App : System.Windows.Application
 {
+    private DesktopSingleInstance? _singleInstance;
     private MainViewModel? _mainViewModel;
+    private MainWindow? _mainWindow;
+    private TrayIconService? _trayIconService;
+    private ShutdownCoordinator? _shutdownCoordinator;
 
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnExplicitShutdown;
+
+        if (!DesktopSingleInstance.TryAcquire("NexusDesktop", out _singleInstance, out _))
+        {
+            Shutdown(0);
+            return;
+        }
+
+        var startMinimizedArg = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
 
         var controller = new NexusHostRuntime();
         var dispatcher = new WpfUiDispatcher(Dispatcher);
+        var settingsStore = new DesktopSettingsStore(controller.CurrentStatus.DataDir);
+        var startupService = new WindowsStartupService();
+
         _mainViewModel = new MainViewModel(
             controller,
             dispatcher,
-            confirmRevoke: deviceName => MessageBox.Show(
+            confirmRevoke: deviceName => System.Windows.MessageBox.Show(
                 $"Revoke '{deviceName}'?\n\nThis will immediately disconnect the device and block future connections until re-paired via QR.",
                 "Confirm Device Revocation",
                 MessageBoxButton.YesNo,
-                MessageBoxImage.Warning) == MessageBoxResult.Yes);
+                MessageBoxImage.Warning) == MessageBoxResult.Yes,
+            settingsStore: settingsStore,
+            startupService: startupService,
+            requestExit: () => _ = PerformFullExitAsync());
 
-        var window = new MainWindow(_mainViewModel);
-        MainWindow = window;
-        window.Show();
+        _trayIconService = new TrayIconService(
+            Dispatcher,
+            onOpen: RestoreMainWindow,
+            onToggleHost: () =>
+            {
+                if (_mainViewModel is null) return;
+                if (_mainViewModel.LifecycleState is HostLifecycleState.Running or HostLifecycleState.PausedNoLan)
+                {
+                    if (_mainViewModel.StopHostCommand.CanExecute(null))
+                        _mainViewModel.StopHostCommand.Execute(null);
+                }
+                else
+                {
+                    if (_mainViewModel.StartHostCommand.CanExecute(null))
+                        _mainViewModel.StartHostCommand.Execute(null);
+                }
+            },
+            onPairDevice: () =>
+            {
+                RestoreMainWindow();
+                if (_mainViewModel is null) return;
+                _mainViewModel.SelectedSection = NavSection.Overview;
+                if (_mainViewModel.StartPairingCommand.CanExecute(null))
+                {
+                    _mainViewModel.StartPairingCommand.Execute(null);
+                }
+            },
+            onOpenSettings: () =>
+            {
+                RestoreMainWindow();
+                if (_mainViewModel is not null)
+                {
+                    _mainViewModel.SelectedSection = NavSection.Settings;
+                }
+            },
+            onExit: () => _ = PerformFullExitAsync());
+
+        _shutdownCoordinator = new ShutdownCoordinator(
+            shutdownRuntimeAsync: async () =>
+            {
+                if (_mainViewModel is not null)
+                {
+                    await _mainViewModel.DisposeAsync();
+                }
+            },
+            disposeUiAndOwnership: () =>
+            {
+                _trayIconService?.Dispose();
+                _trayIconService = null;
+                _singleInstance?.Dispose();
+                _singleInstance = null;
+            });
+
+        _mainViewModel.TrayStateUpdated += (state, transitioning) =>
+        {
+            _trayIconService?.UpdateStatus(state, transitioning);
+        };
+        _trayIconService.UpdateStatus(_mainViewModel.LifecycleState, _mainViewModel.IsTransitioning);
+
+        _mainWindow = new MainWindow(
+            _mainViewModel,
+            canHideToTray: () => _trayIconService?.IsAvailable == true,
+            showTrayNotice: (title, msg) => _trayIconService?.ShowTrayBalloon(title, msg),
+            onFullExitRequested: PerformFullExitAsync);
+        MainWindow = _mainWindow;
+
+        _mainWindow.SourceInitialized += (_, _) => _trayIconService?.AttachExplorerRestartHook(_mainWindow);
+        _singleInstance?.StartActivationListener(() => dispatcher.Invoke(RestoreMainWindow));
+
+        SessionEnding += (_, _) => _shutdownCoordinator?.ExecuteForSessionEnding();
+
+        var hideOnLaunch = (startMinimizedArg || _mainViewModel.StartMinimized) && _trayIconService.IsAvailable;
+        if (!hideOnLaunch)
+        {
+            _mainWindow.Show();
+        }
+        else if (_mainViewModel.TryMarkFirstTrayNotice())
+        {
+            _trayIconService.ShowTrayBalloon("Project Nexus", "Nexus started in the system tray.");
+        }
+
+        if (_mainViewModel.AutoStartHostOnLaunch && _mainViewModel.StartHostCommand.CanExecute(null))
+        {
+            _mainViewModel.StartHostCommand.Execute(null);
+        }
+    }
+
+    private void RestoreMainWindow()
+    {
+        if (_shutdownCoordinator?.IsShuttingDown == true) return;
+        _mainWindow?.RestoreFromTray();
+    }
+
+    private async Task PerformFullExitAsync()
+    {
+        if (_shutdownCoordinator is null)
+        {
+            Shutdown(0);
+            return;
+        }
+        _mainWindow?.PrepareForExplicitExit();
+        await _shutdownCoordinator.ExecuteAsync();
+        Shutdown(0);
     }
 
     private sealed class WpfUiDispatcher : IUiDispatcher

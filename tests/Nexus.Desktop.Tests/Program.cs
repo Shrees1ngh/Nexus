@@ -7,8 +7,10 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Win32;
 using Nexus.Core.Protocol;
 using Nexus.Core.Security;
+using Nexus.Desktop.Services;
 using Nexus.Desktop.ViewModels;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
@@ -269,6 +271,138 @@ try
         }
     }
     Pass("Live bidirectional messaging, desktop ping RTT, and revocation authorization in MainViewModel");
+
+    // 6. DesktopSettingsStore defaults, atomic save/load, and corrupted settings recovery
+    {
+        var dir6 = Path.Combine(tempRoot, "settings6");
+        var store6 = new DesktopSettingsStore(dir6);
+        var (def, warn0) = store6.Load();
+        Assert(warn0 is null && !def.StartWithWindows && !def.StartMinimized && !def.AutoStartHostOnLaunch && !def.MinimizeToTray && def.CloseToTray,
+            "Default desktop settings must keep MinimizeToTray=false and CloseToTray=true");
+
+        store6.Save(def with { StartWithWindows = true, AutoStartHostOnLaunch = true, MinimizeToTray = true, CloseToTray = false });
+        var (reloaded, warn1) = store6.Load();
+        Assert(warn1 is null && reloaded.StartWithWindows && reloaded.AutoStartHostOnLaunch && reloaded.MinimizeToTray && !reloaded.CloseToTray,
+            "Saved desktop settings must round-trip atomically");
+
+        File.WriteAllText(store6.SettingsPath, """{"startWithWindows":true,"minimizeToTray":true,"closeToTray":true,"hasSeenTrayNotice":true}""");
+        var (migrated, warnMig) = store6.Load();
+        Assert(warnMig is null && migrated.StartWithWindows && !migrated.MinimizeToTray && !migrated.HasSeenTrayNotice && migrated.SettingsVersion == 2,
+            "Legacy v1 settings must migrate MinimizeToTray=false and HasSeenTrayNotice=false while keeping other prefs");
+
+        File.WriteAllText(store6.SettingsPath, "{ invalid json !!!");
+        var (recovered, warn2) = store6.Load();
+        Assert(warn2 is not null && !recovered.StartWithWindows && recovered.CloseToTray,
+            "Corrupted settings must recover to defaults with a warning");
+    }
+    Pass("DesktopSettingsStore defaults, atomic persistence, and corrupted settings recovery");
+
+    // 7. WindowsStartupService validation, quoting, and isolated HKCU registry reconciliation
+    {
+        Assert(!WindowsStartupService.IsEligibleInstalledExecutable(@"C:\Program Files\dotnet\dotnet.exe", out _),
+            "Must reject dotnet.exe");
+        Assert(!WindowsStartupService.IsEligibleInstalledExecutable(@"C:\Projects\Nexus\src\Nexus.Desktop\bin\Debug\net11.0-windows\Nexus.Desktop.exe", out _),
+            "Must reject bin\\Debug build path");
+        Assert(!WindowsStartupService.IsEligibleInstalledExecutable(@"C:\Projects\Nexus\src\Nexus.Desktop\bin\Release\net11.0-windows\Nexus.Desktop.exe", out _),
+            "Must reject bin\\Release build path");
+
+        var fakeInstallDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), $"NexusTestInstall_{Guid.NewGuid():N}", "App Space Café");
+        Directory.CreateDirectory(fakeInstallDir);
+        var fakeExe = Path.Combine(fakeInstallDir, "Nexus.Desktop.exe");
+        File.WriteAllBytes(fakeExe, [0x4D, 0x5A]);
+        var testRunKey = $@"Software\NexusTest\Run_{Guid.NewGuid():N}";
+        var testApprovedKey = $@"Software\NexusTest\Approved_{Guid.NewGuid():N}";
+        try
+        {
+            Assert(WindowsStartupService.IsEligibleInstalledExecutable(fakeExe, out _),
+                "Installed exe path with spaces and non-ASCII characters must be eligible");
+
+            var startupSvc = new WindowsStartupService(testRunKey, testApprovedKey);
+            var (okOn, errOn) = startupSvc.SetEnabled(true, startMinimized: true, currentExePath: fakeExe);
+            Assert(okOn && errOn is null, "Isolated HKCU registration should succeed");
+            var stOn = startupSvc.GetState(fakeExe);
+            Assert(stOn.IsRegistered && stOn.RegisteredCommand == $"\"{fakeExe}\" --minimized",
+                "Startup command must quote path and include --minimized when enabled");
+
+            var (okNoMin, _) = startupSvc.SetEnabled(true, startMinimized: false, currentExePath: fakeExe);
+            Assert(okNoMin && startupSvc.GetState(fakeExe).RegisteredCommand == $"\"{fakeExe}\"",
+                "Startup command must omit --minimized when StartMinimized is false");
+
+            var (okOff, _) = startupSvc.SetEnabled(false, startMinimized: false, currentExePath: fakeExe);
+            Assert(okOff && !startupSvc.GetState(fakeExe).IsRegistered,
+                "Disabling startup must remove only the Nexus entry");
+        }
+        finally
+        {
+            try { Registry.CurrentUser.DeleteSubKeyTree(testRunKey, throwOnMissingSubKey: false); } catch { }
+            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\NexusTest", throwOnMissingSubKey: false); } catch { }
+            try { Directory.Delete(Path.GetDirectoryName(fakeInstallDir)!, recursive: true); } catch { }
+        }
+    }
+    Pass("WindowsStartupService executable validation, command quoting, and isolated HKCU registration");
+
+    // 8. DesktopSingleInstance activation signaling & ShutdownCoordinator idempotency
+    {
+        var scope = $"TestScope_{Guid.NewGuid():N}";
+        Assert(DesktopSingleInstance.TryAcquire(scope, out var primary, out var signaled1) && primary is not null && !signaled1,
+            "Primary DesktopSingleInstance must acquire");
+        var restored = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        primary!.StartActivationListener(() => restored.TrySetResult(true));
+
+        Assert(!DesktopSingleInstance.TryAcquire(scope, out var secondary, out var signaled2) && secondary is null && signaled2,
+            "Secondary launch must fail acquisition and signal existing instance");
+        Assert(await Task.WhenAny(restored.Task, Task.Delay(2000)) == restored.Task,
+            "Primary instance must receive activation restore signal");
+        primary.Dispose();
+
+        int shutdownCalls = 0;
+        int disposeCalls = 0;
+        var coord = new ShutdownCoordinator(
+            async () => { Interlocked.Increment(ref shutdownCalls); await Task.Delay(20); },
+            () => Interlocked.Increment(ref disposeCalls));
+        await Task.WhenAll(coord.ExecuteAsync(), coord.ExecuteAsync());
+        Assert(shutdownCalls == 1 && disposeCalls == 1,
+            "ShutdownCoordinator must serialize and execute idempotently once");
+    }
+    Pass("DesktopSingleInstance activation signaling and ShutdownCoordinator idempotency");
+
+    // 9. MainViewModel tray/startup preferences and ExitNexusCommand
+    {
+        var dir9 = Path.Combine(tempRoot, "vm9");
+        var rt9 = new NexusHostRuntime(dir9);
+        var store9 = new DesktopSettingsStore(dir9);
+        var exited = false;
+        await using var vm9 = new MainViewModel(
+            rt9,
+            dispatcher,
+            qrRenderer: _ => null,
+            settingsStore: store9,
+            requestExit: () => exited = true);
+        Assert(vm9.TryMarkFirstTrayNotice(), "First tray notice should trigger once");
+        Assert(!vm9.TryMarkFirstTrayNotice(), "Second tray notice should be suppressed");
+
+        // In-app close-to-tray prompt workflow
+        var dir9b = Path.Combine(tempRoot, "vm9b");
+        var rt9b = new NexusHostRuntime(dir9b);
+        var store9b = new DesktopSettingsStore(dir9b);
+        var hiddenCount = 0;
+        await using var vm9b = new MainViewModel(rt9b, dispatcher, qrRenderer: _ => null, settingsStore: store9b, requestExit: () => exited = true);
+        vm9b.SetHideToTrayAction(() => hiddenCount++);
+        vm9b.ShowCloseToTrayPrompt();
+        Assert(vm9b.IsCloseToTrayPromptVisible && !vm9b.DontShowCloseToTrayPromptAgain, "Close-to-tray prompt must open");
+        vm9b.ConfirmCloseToTrayPromptCommand.Execute(null);
+        Assert(!vm9b.IsCloseToTrayPromptVisible && hiddenCount == 1 && !vm9b.HasSeenTrayNotice,
+            "Confirming without Don't show again must hide window and keep prompt enabled");
+        vm9b.ShowCloseToTrayPrompt();
+        vm9b.DontShowCloseToTrayPromptAgain = true;
+        vm9b.ConfirmCloseToTrayPromptCommand.Execute(null);
+        Assert(vm9b.HasSeenTrayNotice && hiddenCount == 2,
+            "Confirming with Don't show again must persist HasSeenTrayNotice");
+
+        vm9.ExitNexusCommand.Execute(null);
+        Assert(exited, "ExitNexusCommand must invoke exit callback");
+    }
+    Pass("MainViewModel tray notice persistence and ExitNexusCommand");
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;

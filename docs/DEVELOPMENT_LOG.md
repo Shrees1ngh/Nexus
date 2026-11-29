@@ -109,3 +109,12 @@
 - **Foreground Service & Notifications (`NexusConnectionService.kt`, `NexusNotificationHelper.kt`):** Added non-exported `connectedDevice` foreground service (`START_NOT_STICKY`), low-importance silent notification channel (`nexus_connection_channel`), `Open Nexus` and `Disconnect` immutable `PendingIntent` actions, and lock-screen-safe status strings (no message contents, IPs, keys, or secrets).
 - **Preferences & UI (`AutoConnectPrefs.kt`, `SettingsScreen.kt`, `HomeDashboardScreen.kt`):** Added opt-in `"Keep connected in background"` toggle (default `false`), `POST_NOTIFICATIONS` permission handling with Active Apps fallback explanation, and battery/Doze/Force-Stop documentation.
 - **Status:** Automated tests run below; physical Phase 4C background/lockscreen verification pending user testing.
+
+## 2026-11-28 — Phase 4C Physical Verification & Phase 4D: Windows System Tray, Startup & Packaging
+- **Phase 4C Physical Verification (User-Reported):** Passed all 10 user-reported physical tests (minimization, screen lock, background messaging/ping, host restart recovery, Wi-Fi recovery, notification disconnect, rotation, and idle connectivity). *(Dedicated background revocation, deep Doze, and long-term battery measurements were not separately verified.)*
+- **Phase 4D Implementation:**
+  - Added multi-resolution `src/Nexus.Desktop/Assets/nexus.ico`, `DesktopSettingsStore.cs`, `WindowsStartupService.cs`, `DesktopSingleInstance.cs`, `TrayIconService.cs`, and `ShutdownCoordinator.cs`.
+  - Updated `Nexus.Desktop.csproj`, `App.xaml.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, and `MainViewModel.cs` with tray/startup preferences, minimize/close-to-tray, `--minimized`, `AutoStartHostOnLaunch`, and `SessionEnding` support.
+  - Added `installer/publish-desktop.ps1` (self-contained `win-x64` Release publish + `SHA256SUMS.txt`) and `installer/Nexus.Desktop.iss` (per-user Inno Setup 6 installer preserving `%LocalAppData%\Nexus`).
+  - **Lifecycle Refinement:** Updated `MinimizeToTray` default to `false` so normal minimize keeps Nexus visible in the Windows taskbar by default while `CloseToTray` (`true` by default) shows a one-time balloon explaining that Nexus continues running in the system tray.
+- **Status:** Automated tests, self-contained publish, and Inno Setup 6 installer compilation run below; physical Phase 4D verification pending user testing.

@@ -36,7 +36,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private readonly IUiDispatcher _dispatcher;
     private readonly Func<string, bool> _confirmRevoke;
     private readonly Func<string, BitmapImage?> _qrRenderer;
-    private readonly Timer _countdownTimer;
+    private readonly DesktopSettingsStore _settingsStore;
+    private readonly IStartupRegistrationService? _startupService;
+    private readonly Action? _requestExit;
+    private readonly System.Threading.Timer _countdownTimer;
+    private DesktopSettings _desktopSettings;
+    private string? _startupStatusText;
+    private string? _settingsNotice;
+    private bool _isCloseToTrayPromptVisible;
+    private bool _dontShowCloseToTrayPromptAgain;
+    private Action? _hideToTrayAction;
 
     private NavSection _selectedSection = NavSection.Overview;
     private HostLifecycleState _lifecycleState = HostLifecycleState.Stopped;
@@ -72,12 +81,22 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         INexusHostController controller,
         IUiDispatcher dispatcher,
         Func<string, bool>? confirmRevoke = null,
-        Func<string, BitmapImage?>? qrRenderer = null)
+        Func<string, BitmapImage?>? qrRenderer = null,
+        DesktopSettingsStore? settingsStore = null,
+        IStartupRegistrationService? startupService = null,
+        Action? requestExit = null)
     {
         _controller = controller;
         _dispatcher = dispatcher;
         _confirmRevoke = confirmRevoke ?? (_ => true);
         _qrRenderer = qrRenderer ?? (json => QrBitmapRenderer.RenderInMemory(json));
+        _settingsStore = settingsStore ?? new DesktopSettingsStore(controller.CurrentStatus.DataDir);
+        _startupService = startupService;
+        _requestExit = requestExit;
+
+        var (loadedSettings, settingsWarning) = _settingsStore.Load();
+        _desktopSettings = loadedSettings;
+        _settingsNotice = settingsWarning;
 
         StartHostCommand = new AsyncRelayCommand(StartHostAsync, () => !_isTransitioning && _lifecycleState is HostLifecycleState.Stopped or HostLifecycleState.BindFailed);
         StopHostCommand = new AsyncRelayCommand(StopHostAsync, () => !_isTransitioning && _lifecycleState is not HostLifecycleState.Stopped);
@@ -88,6 +107,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RevokeDeviceCommand = new RelayCommand<DeviceViewItem>(RevokeDevice, d => d is not null && !d.IsRevoked);
         SendChatCommand = new RelayCommand(SendChatMessage, () => _selectedDevice is { IsAuthenticatedOnline: true } && !string.IsNullOrWhiteSpace(_outgoingChatText));
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
+        ExitNexusCommand = new RelayCommand(() => _requestExit?.Invoke());
+        ConfirmCloseToTrayPromptCommand = new RelayCommand(ConfirmCloseToTrayPrompt);
+        DismissCloseToTrayPromptCommand = new RelayCommand(() => IsCloseToTrayPromptVisible = false);
+
+        ReconcileStartupStatus();
 
         _controller.StatusChanged += OnStatusChanged;
         _controller.DevicesChanged += OnDevicesChanged;
@@ -97,7 +121,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.PongReceived += OnPongReceived;
         _controller.LogEmitted += OnLogEmitted;
 
-        _countdownTimer = new Timer(_ => UpdateCountdownTick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        _countdownTimer = new System.Threading.Timer(_ => UpdateCountdownTick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         ApplyStatus(_controller.CurrentStatus);
         RefreshDevices();
     }
@@ -115,6 +139,144 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<DeviceViewItem> RevokeDeviceCommand { get; }
     public RelayCommand SendChatCommand { get; }
     public RelayCommand SendPingCommand { get; }
+    public RelayCommand ExitNexusCommand { get; }
+    public RelayCommand ConfirmCloseToTrayPromptCommand { get; }
+    public RelayCommand DismissCloseToTrayPromptCommand { get; }
+
+    public event Action<HostLifecycleState, bool>? TrayStateUpdated;
+
+    public bool IsTransitioning => _isTransitioning;
+
+    public bool StartWithWindows
+    {
+        get => _desktopSettings.StartWithWindows;
+        set
+        {
+            if (_desktopSettings.StartWithWindows == value) return;
+            if (_startupService is not null)
+            {
+                var (ok, err) = _startupService.SetEnabled(value, _desktopSettings.StartMinimized);
+                if (!ok)
+                {
+                    StartupStatusText = err;
+                    OnPropertyChanged(nameof(StartWithWindows));
+                    return;
+                }
+            }
+            _desktopSettings = _desktopSettings with { StartWithWindows = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+            ReconcileStartupStatus();
+        }
+    }
+
+    public bool StartMinimized
+    {
+        get => _desktopSettings.StartMinimized;
+        set
+        {
+            if (_desktopSettings.StartMinimized == value) return;
+            _desktopSettings = _desktopSettings with { StartMinimized = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+            if (_desktopSettings.StartWithWindows && _startupService is not null)
+            {
+                var (ok, err) = _startupService.SetEnabled(true, value);
+                if (!ok) StartupStatusText = err;
+                else ReconcileStartupStatus();
+            }
+        }
+    }
+
+    public bool AutoStartHostOnLaunch
+    {
+        get => _desktopSettings.AutoStartHostOnLaunch;
+        set
+        {
+            if (_desktopSettings.AutoStartHostOnLaunch == value) return;
+            _desktopSettings = _desktopSettings with { AutoStartHostOnLaunch = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool MinimizeToTray
+    {
+        get => _desktopSettings.MinimizeToTray;
+        set
+        {
+            if (_desktopSettings.MinimizeToTray == value) return;
+            _desktopSettings = _desktopSettings with { MinimizeToTray = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool CloseToTray
+    {
+        get => _desktopSettings.CloseToTray;
+        set
+        {
+            if (_desktopSettings.CloseToTray == value) return;
+            _desktopSettings = _desktopSettings with { CloseToTray = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    public string? StartupStatusText { get => _startupStatusText; private set => SetProperty(ref _startupStatusText, value); }
+    public string? SettingsNotice { get => _settingsNotice; private set => SetProperty(ref _settingsNotice, value); }
+    public bool HasSeenTrayNotice => _desktopSettings.HasSeenTrayNotice;
+    public bool IsCloseToTrayPromptVisible { get => _isCloseToTrayPromptVisible; private set => SetProperty(ref _isCloseToTrayPromptVisible, value); }
+    public bool DontShowCloseToTrayPromptAgain { get => _dontShowCloseToTrayPromptAgain; set => SetProperty(ref _dontShowCloseToTrayPromptAgain, value); }
+
+    public void SetHideToTrayAction(Action hideToTrayAction) => _hideToTrayAction = hideToTrayAction;
+
+    public void ShowCloseToTrayPrompt()
+    {
+        DontShowCloseToTrayPromptAgain = false;
+        IsCloseToTrayPromptVisible = true;
+    }
+
+    private void ConfirmCloseToTrayPrompt()
+    {
+        if (DontShowCloseToTrayPromptAgain && !_desktopSettings.HasSeenTrayNotice)
+        {
+            _desktopSettings = _desktopSettings with { HasSeenTrayNotice = true };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged(nameof(HasSeenTrayNotice));
+        }
+        IsCloseToTrayPromptVisible = false;
+        _hideToTrayAction?.Invoke();
+    }
+
+    public bool TryMarkFirstTrayNotice()
+    {
+        if (_desktopSettings.HasSeenTrayNotice) return false;
+        _desktopSettings = _desktopSettings with { HasSeenTrayNotice = true };
+        _settingsStore.Save(_desktopSettings);
+        SettingsNotice = "Nexus has been minimized to the system tray and is still active in the background. Use 'Exit Nexus' from the tray menu or sidebar to stop the host completely.";
+        return true;
+    }
+
+    private void ReconcileStartupStatus()
+    {
+        if (_startupService is null)
+        {
+            StartupStatusText = null;
+            return;
+        }
+        var state = _startupService.GetState();
+        StartupStatusText = state.StatusMessage ?? (state.IsRegistered
+            ? $"Registered in Windows Startup ({state.RegisteredCommand})"
+            : "Not registered in Windows Startup.");
+        if (_desktopSettings.StartWithWindows && !state.IsRegistered && !state.IsExternallyDisabled)
+        {
+            _desktopSettings = _desktopSettings with { StartWithWindows = false };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged(nameof(StartWithWindows));
+        }
+    }
 
     public NavSection SelectedSection
     {
@@ -488,6 +650,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RevokeDeviceCommand.RaiseCanExecuteChanged();
         SendChatCommand.RaiseCanExecuteChanged();
         SendPingCommand.RaiseCanExecuteChanged();
+        TrayStateUpdated?.Invoke(_lifecycleState, _isTransitioning);
     }
 
     private static void AddBounded(ObservableCollection<string> target, string item, int max)

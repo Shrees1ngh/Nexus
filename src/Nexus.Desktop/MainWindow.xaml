@@ -7,6 +7,7 @@
         MinWidth="880"
         MinHeight="600"
         WindowStartupLocation="CenterScreen"
+        Icon="pack://application:,,,/Assets/nexus.ico"
         Background="{StaticResource BgWindowBrush}">
 
     <Window.Resources>
@@ -41,6 +42,7 @@
     </Window.Resources>
 
     <Grid>
+    <Grid>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="230" />
             <ColumnDefinition Width="*" />
@@ -63,12 +65,15 @@
                     <RadioButton Style="{StaticResource NavRadioStyle}" Content="Settings" IsChecked="{Binding IsSettingsSelected}" GroupName="Nav" />
                 </StackPanel>
 
-                <Border DockPanel.Dock="Bottom" Style="{StaticResource CardBorderStyle}" Padding="12">
-                    <StackPanel>
-                        <TextBlock Text="Host Status" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                        <TextBlock Text="{Binding HostStatusDisplay}" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap" />
-                    </StackPanel>
-                </Border>
+                <StackPanel DockPanel.Dock="Bottom">
+                    <Border Style="{StaticResource CardBorderStyle}" Padding="12" Margin="0,0,0,10">
+                        <StackPanel>
+                            <TextBlock Text="Host Status" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{Binding HostStatusDisplay}" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                    <Button Content="Exit Nexus" Command="{Binding ExitNexusCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                </StackPanel>
             </DockPanel>
         </Border>
 
@@ -248,6 +253,20 @@
                 <!-- SETTINGS -->
                 <StackPanel Visibility="{Binding IsSettingsSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Settings" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
+
+                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="System Tray &amp; Windows Startup" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+                            <CheckBox Content="Start Nexus with Windows (Current User)" IsChecked="{Binding StartWithWindows}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                            <CheckBox Content="Start minimized to system tray" IsChecked="{Binding StartMinimized}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                            <CheckBox Content="Automatically start LAN host on launch" IsChecked="{Binding AutoStartHostOnLaunch}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                            <CheckBox Content="Minimize to system tray" IsChecked="{Binding MinimizeToTray}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
+                            <CheckBox Content="Close window to system tray (keeps host running)" IsChecked="{Binding CloseToTray}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
+                            <TextBlock Text="{Binding StartupStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
+                            <TextBlock Text="{Binding SettingsNotice}" Foreground="{StaticResource WarningBrush}" FontSize="12" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
                             <TextBlock Text="LAN Listener Port (Applied on Start Host)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
@@ -263,11 +282,50 @@
                             <TextBlock Text="{Binding DataDir}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,14" />
 
                             <TextBlock Text="Appearance" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="Windows 11 Dark Theme (Light theme planned in future update)" Margin="0,4,0,0" />
+                            <TextBlock Text="Windows 11 Dark Theme" Margin="0,4,0,14" />
+
+                            <Button Content="Exit Nexus Completely" Command="{Binding ExitNexusCommand}" Style="{StaticResource DangerButtonStyle}" HorizontalAlignment="Left" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
             </Grid>
         </ScrollViewer>
+    </Grid>
+
+    <!-- In-App Close-to-Tray Modal Overlay -->
+    <Grid Background="#99000000" Visibility="{Binding IsCloseToTrayPromptVisible, Converter={StaticResource BoolToVis}}">
+        <Border Background="{StaticResource BgCardBrush}"
+                BorderBrush="{StaticResource BorderSubtleBrush}"
+                BorderThickness="1"
+                CornerRadius="12"
+                Width="420"
+                Padding="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center">
+            <StackPanel>
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Minimize to system tray" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Content="✕" Command="{Binding DismissCloseToTrayPromptCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" />
+                </Grid>
+                <TextBlock Text="Nexus will continue to run in the background, and your paired devices can remain connected. Use 'Exit Nexus' from the sidebar or system tray to quit completely."
+                           Foreground="{StaticResource TextSecondaryBrush}"
+                           TextWrapping="Wrap"
+                           LineHeight="20"
+                           Margin="0,0,0,14" />
+                <CheckBox Content="Don't show again"
+                          IsChecked="{Binding DontShowCloseToTrayPromptAgain}"
+                          Foreground="{StaticResource TextPrimaryBrush}"
+                          Margin="0,0,0,18" />
+                <Button Content="OK"
+                        Command="{Binding ConfirmCloseToTrayPromptCommand}"
+                        Height="38"
+                        FontSize="14" />
+            </StackPanel>
+        </Border>
+    </Grid>
     </Grid>
 </Window>

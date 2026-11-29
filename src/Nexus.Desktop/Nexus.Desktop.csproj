@@ -4,9 +4,20 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>Assets\nexus.ico</ApplicationIcon>
+    <AssemblyTitle>Project Nexus</AssemblyTitle>
+    <Product>Project Nexus</Product>
+    <Version>0.4.0</Version>
+    <FileVersion>0.4.0.0</FileVersion>
+    <AssemblyVersion>0.4.0.0</AssemblyVersion>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\nexus.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Nexus.Core\Nexus.Core.csproj" />

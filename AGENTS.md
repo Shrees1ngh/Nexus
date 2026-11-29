@@ -7,7 +7,7 @@ The project is built incrementally with beginner-friendly explanations.
 
 ## Planned Technology Stack
 
-- **Windows:** C#, .NET (`net11.0` / `net11.0-windows`), WPF (`src/Nexus.Desktop/`) + shared `Nexus.Runtime`
+- **Windows:** C#, .NET (`net11.0` / `net11.0-windows`), WPF (`src/Nexus.Desktop/`, `System.Windows.Forms.NotifyIcon` tray) + shared `Nexus.Runtime`, Inno Setup 6 (`installer/Nexus.Desktop.iss`)
 - **Android:** Kotlin, Jetpack Compose (`android/`)
 - **Networking:** HTTPS, WSS (`wss://` only in Phase 3+)
 - **Data Exchange:** JSON (`JsonSerializerDefaults.Web` camelCase)
