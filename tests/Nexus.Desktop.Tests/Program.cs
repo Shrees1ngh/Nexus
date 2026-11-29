@@ -487,22 +487,51 @@ try
     }
     Pass("BLE presence payload format and UDP subnet broadcast computation");
 
-    // 11. Phase 4E: Runtime integration of IBlePresenceAdvertiser in NexusHostRuntime
+    // 11. Phase 4E: Single authoritative BLE advertiser owned by SupervisedLanHost (no duplicate, only when Running)
     {
         var dir11 = Path.Combine(tempRoot, "rt11");
-        var fakeBle = new FakeBleAdvertiser();
-        await using var rt11 = new NexusHostRuntime(
+        var bleInstances = new List<FakeBleAdvertiser>();
+        await using var rtPaused = new NexusHostRuntime(
             dir11,
             getActiveLanIps: () => [],
-            bleAdvertiserFactory: (_, _) => fakeBle);
-        await rt11.StartAsync(5849);
-        Assert(fakeBle.StartCalls == 1 && fakeBle.IsAdvertising,
-            "NexusHostRuntime.StartAsync must instantiate and start BlePresenceAdvertiser");
-        await rt11.StopAsync();
-        Assert(fakeBle.StopCalls == 1 && fakeBle.Disposed && !fakeBle.IsAdvertising,
-            "NexusHostRuntime.StopAsync must stop and dispose BlePresenceAdvertiser");
+            bleAdvertiserFactory: (_, _) =>
+            {
+                var b = new FakeBleAdvertiser();
+                bleInstances.Add(b);
+                return b;
+            });
+        await rtPaused.StartAsync(5849);
+        Assert(rtPaused.CurrentStatus.LifecycleState == HostLifecycleState.PausedNoLan && bleInstances.Count == 0,
+            "BLE advertiser must NOT start when host is PausedNoLan");
+        await rtPaused.StopAsync();
+
+        var dir11b = Path.Combine(tempRoot, "rt11b");
+        var runningInstances = new List<FakeBleAdvertiser>();
+        await using var rtRunning = new NexusHostRuntime(
+            dir11b,
+            getActiveLanIps: () => [System.Net.IPAddress.Loopback],
+            customHostStarter: async urls =>
+            {
+                var builder = WebApplication.CreateBuilder();
+                builder.WebHost.UseUrls("https://127.0.0.1:5850");
+                var app = builder.Build();
+                await app.StartAsync();
+                return app;
+            },
+            bleAdvertiserFactory: (_, _) =>
+            {
+                var b = new FakeBleAdvertiser();
+                runningInstances.Add(b);
+                return b;
+            });
+        await rtRunning.StartAsync(5850);
+        Assert(runningInstances.Count == 1 && runningInstances[0].StartCalls == 1 && runningInstances[0].IsAdvertising,
+            "Exactly one BLE advertiser must start when SupervisedLanHost enters Running");
+        await rtRunning.StopAsync();
+        Assert(runningInstances[0].StopCalls == 1 && runningInstances[0].Disposed && !runningInstances[0].IsAdvertising,
+            "BLE advertiser must stop and dispose on StopAsync");
     }
-    Pass("NexusHostRuntime invokes BLE presence advertiser on StartAsync and StopAsync");
+    Pass("Single authoritative BLE advertiser starts only when Running and disposes on StopAsync");
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;

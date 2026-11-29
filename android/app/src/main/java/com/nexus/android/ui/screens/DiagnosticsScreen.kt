@@ -51,7 +51,7 @@ fun DiagnosticsScreen(
     onBuildExport: () -> String,
     onStartOnBootChanged: (Boolean) -> Unit = {},
     onRequestCompanionAssociation: (String, (IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
-    onCompanionAssociationCompleted: (String) -> Unit = {},
+    onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
     onRemoveCompanionAssociation: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -66,9 +66,16 @@ fun DiagnosticsScreen(
     val cdmLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
-        val hostId = state.preferredHostDeviceId
-        if (result.resultCode == Activity.RESULT_OK && hostId != null) {
-            onCompanionAssociationCompleted(hostId)
+        if (result.resultCode == Activity.RESULT_OK) {
+            val assocInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                result.data?.getParcelableExtra(
+                    android.companion.CompanionDeviceManager.EXTRA_ASSOCIATION,
+                    android.companion.AssociationInfo::class.java
+                )
+            } else null
+            val assocId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) assocInfo?.id else null
+            val mac = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) assocInfo?.deviceMacAddress?.toString() else null
+            onCompanionAssociationCompleted(assocId, mac)
             companionStatusNotice = "Companion PC associated."
         } else {
             companionStatusNotice = "Companion association cancelled."

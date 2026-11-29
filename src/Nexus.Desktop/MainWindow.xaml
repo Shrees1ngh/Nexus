@@ -53,7 +53,7 @@
             <DockPanel LastChildFill="False">
                 <StackPanel DockPanel.Dock="Top" Margin="6,0,6,20">
                     <TextBlock Text="Project Nexus" FontSize="20" FontWeight="Bold" />
-                    <TextBlock Text="Phase 4A • Local-First Host" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
+                    <TextBlock Text="{Binding AppVersionDisplay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Top">

@@ -84,7 +84,7 @@ class NexusMainViewModelTests {
     }
 
     @Test
-    fun foregroundLifecycleTriggersDiscoveryAndRespectsManualDisconnect() = runTest {
+    fun foregroundLifecycleDelegatesToCoordinatorAndRespectsManualDisconnect() = runTest {
         val gateway = FakeNexusRuntimeGateway(initialHosts = listOf(sampleHost("h1", "PC-1"))).apply {
             isAutoConnectEnabled = true
             preferredHostDeviceId = "h1"
@@ -93,18 +93,22 @@ class NexusMainViewModelTests {
         val job = launch(testDispatcher) { vm.uiState.collect() }
 
         vm.onForegroundChanged(true)
-        assertTrue(gateway.discoveryStarted)
-        assertEquals("h1", gateway.lastConnectedHostId)
+        assertTrue(gateway.foregroundUpdates.lastOrNull() == true)
+        assertEquals(0, gateway.connectCalls)
 
         vm.disconnect()
         assertTrue(vm.uiState.value.manualDisconnectActive)
-        gateway.lastConnectedHostId = null
 
         vm.onForegroundChanged(false)
-        assertTrue(gateway.discoveryStopped)
+        assertTrue(gateway.foregroundUpdates.lastOrNull() == false)
 
         vm.onForegroundChanged(true)
         assertNull(gateway.lastConnectedHostId)
+        assertEquals(0, gateway.connectCalls)
+
+        vm.connectToHost("h1")
+        assertEquals("h1", gateway.lastConnectedHostId)
+        assertEquals(1, gateway.connectCalls)
         job.cancel()
     }
 
@@ -206,12 +210,11 @@ class NexusMainViewModelTests {
         vm.onForegroundChanged(true)
         vm.onForegroundChanged(false)
         vm.onForegroundChanged(true)
-        assertEquals(2, gateway.connectCalls)
+        assertEquals(0, gateway.connectCalls)
 
-        // When already Connecting or PairedReady, duplicate foreground events do not re-dial.
         gateway.sessionSnapshotFlow.value = SessionSnapshot(state = ConnectionState.PairedReady, activeHostDeviceId = "h1")
         vm.onForegroundChanged(true)
-        assertEquals(2, gateway.connectCalls)
+        assertEquals(0, gateway.connectCalls)
         job.cancel()
     }
 
@@ -258,6 +261,7 @@ class NexusMainViewModelTests {
         var lastConnectedHostId: String? = null
         var connectCalls = 0
         var forgottenHostId: String? = null
+        val foregroundUpdates = mutableListOf<Boolean>()
 
         override fun listTrustedHosts(): List<PairedHostRecord> {
             if (throwOnList) throw IllegalStateException("Keystore read error")
@@ -274,6 +278,7 @@ class NexusMainViewModelTests {
         }
 
         override fun setForeground(foreground: Boolean) {
+            foregroundUpdates.add(foreground)
             if (!foreground) {
                 sessionSnapshotFlow.value = SessionSnapshot(state = ConnectionState.Disconnected)
             }

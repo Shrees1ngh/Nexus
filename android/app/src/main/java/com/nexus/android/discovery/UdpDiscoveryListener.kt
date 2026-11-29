@@ -34,13 +34,22 @@ class UdpDiscoveryListener(
     }
 
     private val running = AtomicBoolean(false)
+    private val generation = java.util.concurrent.atomic.AtomicLong(0L)
     private var socket: DatagramSocket? = null
     private var thread: Thread? = null
     private val lastSeenByIp = ConcurrentHashMap<String, Long>()
 
     fun start() {
-        if (!running.compareAndSet(false, true)) return
-        thread = Thread({
+        val prevThread: Thread?
+        val gen: Long
+        synchronized(this) {
+            if (running.get() && thread?.isAlive == true) return
+            prevThread = thread
+            gen = generation.incrementAndGet()
+            running.set(true)
+        }
+        runCatching { prevThread?.join(250) }
+        val newThread = Thread({
             var sock: DatagramSocket? = null
             try {
                 sock = DatagramSocket(null).apply {
@@ -48,9 +57,15 @@ class UdpDiscoveryListener(
                     soTimeout = 2000
                     bind(InetSocketAddress(ANNOUNCEMENT_PORT))
                 }
-                socket = sock
+                synchronized(this) {
+                    if (gen != generation.get() || !running.get()) {
+                        runCatching { sock.close() }
+                        return@Thread
+                    }
+                    socket = sock
+                }
                 val buf = ByteArray(MAX_PACKET_BYTES)
-                while (running.get()) {
+                while (running.get() && gen == generation.get()) {
                     val packet = DatagramPacket(buf, buf.size)
                     try {
                         sock.receive(packet)
@@ -58,27 +73,45 @@ class UdpDiscoveryListener(
                     } catch (_: java.net.SocketTimeoutException) {
                         // Periodic loop check
                     } catch (_: Exception) {
-                        if (!running.get()) break
+                        if (!running.get() || gen != generation.get()) break
                     }
                 }
             } catch (ex: Exception) {
-                onStatusLog("UDP discovery listener unavailable: ${ex.message ?: "bind error"}")
+                if (gen == generation.get()) {
+                    onStatusLog("UDP discovery listener unavailable: ${ex.message ?: "bind error"}")
+                }
             } finally {
                 runCatching { sock?.close() }
-                socket = null
-                running.set(false)
+                synchronized(this) {
+                    if (gen == generation.get()) {
+                        socket = null
+                        running.set(false)
+                        thread = null
+                    }
+                }
             }
-        }, "nexus-udp-discovery").apply {
+        }, "nexus-udp-discovery-$gen").apply {
             isDaemon = true
-            start()
+        }
+        synchronized(this) {
+            if (gen == generation.get() && running.get()) {
+                thread = newThread
+                newThread.start()
+            }
         }
     }
 
     fun stop() {
-        running.set(false)
-        runCatching { socket?.close() }
-        socket = null
-        thread = null
+        val threadToJoin: Thread?
+        synchronized(this) {
+            generation.incrementAndGet()
+            running.set(false)
+            runCatching { socket?.close() }
+            socket = null
+            threadToJoin = thread
+            thread = null
+        }
+        runCatching { threadToJoin?.join(250) }
         lastSeenByIp.clear()
     }
 

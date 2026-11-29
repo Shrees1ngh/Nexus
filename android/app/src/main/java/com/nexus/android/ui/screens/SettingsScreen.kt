@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.nexus.android.BuildConfig
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.state.NexusUiState
@@ -256,6 +257,11 @@ fun SettingsScreen(
             Text(
                 text = "Nexus — Local-first Windows & Android link",
                 style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = "Version ${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE}, commit ${BuildConfig.GIT_COMMIT})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
                 text = "Encrypted with TLS 1.2/1.3 leaf certificate pinning and ECDSA P-256 device identity. No cloud relay.",

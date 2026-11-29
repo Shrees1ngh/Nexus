@@ -77,16 +77,6 @@ class NexusMainViewModel(
                 _manualDisconnectActive.value = gateway.isManualDisconnectActive
             }
         }
-        viewModelScope.launch {
-            combine(
-                gateway.discoveredHosts,
-                _autoConnectEnabled,
-                _manualDisconnectActive,
-                gateway.sessionSnapshot
-            ) { _, _, _, _ -> Unit }.collect {
-                triggerAutoConnectIfEligible()
-            }
-        }
     }
 
     private data class PrefsAndSelection(
@@ -268,11 +258,8 @@ class NexusMainViewModel(
     fun onForegroundChanged(isForeground: Boolean) {
         if (isForeground) {
             gateway.setForeground(true)
-            gateway.startDiscovery()
             refreshTrustedHosts()
-            triggerAutoConnectIfEligible()
         } else {
-            gateway.stopDiscovery()
             gateway.setForeground(false)
         }
     }
@@ -285,21 +272,10 @@ class NexusMainViewModel(
             result.onSuccess { hosts ->
                 _pairedHosts.value = hosts
                 _storageError.value = null
-                triggerAutoConnectIfEligible()
             }.onFailure { err ->
                 _storageError.value = "Encrypted device store could not be read: ${err.message ?: "Unknown error"}"
             }
         }
-    }
-
-    private fun triggerAutoConnectIfEligible() {
-        if (!_autoConnectEnabled.value || _manualDisconnectActive.value) return
-        if (gateway.sessionSnapshot.value.state != ConnectionState.Disconnected) return
-        val prefId = _preferredHostId.value ?: return
-        val host = _pairedHosts.value.firstOrNull { it.hostDeviceId == prefId } ?: return
-        val discoveredForHost = gateway.discoveredHosts.value
-            .firstOrNull { it.hostDeviceId == prefId }?.endpoints ?: emptyList()
-        gateway.connectToPairedHost(host, discoveredForHost, enableAutoReconnect = true)
     }
 
     fun connectToHost(hostDeviceId: String) {
@@ -333,7 +309,7 @@ class NexusMainViewModel(
         if (enabled) {
             _manualDisconnectActive.value = false
             gateway.isManualDisconnectActive = false
-            triggerAutoConnectIfEligible()
+            gateway.requestAutoConnectEvaluation()
         }
     }
 
@@ -361,8 +337,8 @@ class NexusMainViewModel(
         onUnavailable: (String) -> Unit
     ) = gateway.requestCompanionAssociation(hostDeviceId, onIntentSenderReady, onUnavailable)
 
-    fun onCompanionAssociationCompleted(hostDeviceId: String) {
-        gateway.onCompanionAssociationCompleted(hostDeviceId)
+    fun onCompanionAssociationCompleted(associationId: Int? = null, macAddress: String? = null) {
+        gateway.onCompanionAssociationCompleted(associationId, macAddress)
         _companionPresenceEnabled.value = gateway.isCompanionPresenceEnabled
     }
 

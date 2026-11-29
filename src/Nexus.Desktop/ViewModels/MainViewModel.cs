@@ -316,6 +316,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     };
 
     public bool CanEditSettings => _lifecycleState == HostLifecycleState.Stopped && !_isTransitioning;
+    public string AppVersionDisplay { get; } = ResolveAppVersionDisplay();
+
+    private static string ResolveAppVersionDisplay()
+    {
+        var attr = typeof(MainViewModel).Assembly
+            .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+            .FirstOrDefault()?.InformationalVersion;
+        return string.IsNullOrWhiteSpace(attr) ? "v0.4.5" : $"v{attr}";
+    }
     public string HostDeviceId { get => _hostDeviceId; private set => SetProperty(ref _hostDeviceId, value); }
     public string HostName { get => _hostName; private set => SetProperty(ref _hostName, value); }
     public string TlsFingerprint { get => _tlsFingerprint; private set => SetProperty(ref _tlsFingerprint, value); }

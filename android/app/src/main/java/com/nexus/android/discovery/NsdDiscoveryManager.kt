@@ -69,6 +69,7 @@ class NsdDiscoveryManager(
     val isDiscovering: StateFlow<Boolean> = _isDiscovering.asStateFlow()
 
     private val discoveryGeneration = AtomicLong(0L)
+    private val callbackGeneration = AtomicLong(0L)
     private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "nexus-nsd-worker").apply { isDaemon = true }
     }
@@ -360,15 +361,15 @@ class NsdDiscoveryManager(
 
     private fun registerWifiCallback() {
         if (networkCallback != null) return
-        val gen = discoveryGeneration.get()
+        val cbGen = callbackGeneration.incrementAndGet()
         val req = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
         var lastLinkSignature: String? = null
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onLost(network: Network) {
-                runOnWorker(gen) {
-                    if (gen != discoveryGeneration.get()) return@runOnWorker
+                runOnWorker {
+                    if (cbGen != callbackGeneration.get() || currentMode == DiscoveryMode.STOPPED) return@runOnWorker
                     activeWifiNetworks.remove(network)
                     if (activeWifiNetworks.isNotEmpty() || hasActiveHotspotOrLanInterface()) {
                         return@runOnWorker
@@ -381,14 +382,15 @@ class NsdDiscoveryManager(
             }
 
             override fun onAvailable(network: Network) {
-                runOnWorker(gen) {
-                    if (gen != discoveryGeneration.get() || currentMode == DiscoveryMode.STOPPED) return@runOnWorker
+                runOnWorker {
+                    if (cbGen != callbackGeneration.get() || currentMode == DiscoveryMode.STOPPED) return@runOnWorker
                     activeWifiNetworks.add(network)
                     if (currentMode == DiscoveryMode.ACTIVE_FULL) {
                         onStatusLog("Wi-Fi connected; refreshing mDNS discovery.")
+                        val discGen = discoveryGeneration.incrementAndGet()
                         stopNsdDiscovery()
                         _hosts.value = registry.clear()
-                        startNsdDiscovery(gen)
+                        startNsdDiscovery(discGen)
                     }
                     onNetworkAvailable()
                 }
@@ -396,13 +398,16 @@ class NsdDiscoveryManager(
 
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                 val sig = linkProperties.linkAddresses.joinToString(",") { it.address?.hostAddress ?: "" }
-                runOnWorker(gen) {
-                    if (gen != discoveryGeneration.get() || !_isDiscovering.value) return@runOnWorker
+                runOnWorker {
+                    if (cbGen != callbackGeneration.get() || currentMode == DiscoveryMode.STOPPED) return@runOnWorker
                     if (lastLinkSignature != null && lastLinkSignature != sig) {
-                        onStatusLog("Wi-Fi link properties changed; refreshing mDNS discovery.")
-                        stopNsdDiscovery()
-                        _hosts.value = registry.clear()
-                        startNsdDiscovery(gen)
+                        if (currentMode == DiscoveryMode.ACTIVE_FULL) {
+                            onStatusLog("Wi-Fi link properties changed; refreshing mDNS discovery.")
+                            val discGen = discoveryGeneration.incrementAndGet()
+                            stopNsdDiscovery()
+                            _hosts.value = registry.clear()
+                            startNsdDiscovery(discGen)
+                        }
                         onNetworkAvailable()
                     }
                     lastLinkSignature = sig
@@ -414,6 +419,7 @@ class NsdDiscoveryManager(
     }
 
     private fun unregisterWifiCallback() {
+        callbackGeneration.incrementAndGet()
         networkCallback?.let { cb ->
             runCatching { connectivityManager.unregisterNetworkCallback(cb) }
         }
@@ -459,6 +465,12 @@ class NsdDiscoveryManager(
             }
             false
         }.getOrDefault(false)
+    }
+
+    private fun runOnWorker(block: () -> Unit) {
+        if (!worker.isShutdown) {
+            runCatching { worker.execute(block) }
+        }
     }
 
     private fun runOnWorker(gen: Long, block: () -> Unit) {

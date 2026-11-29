@@ -57,8 +57,9 @@ interface NexusRuntimeGateway {
     ) {
         onUnavailable("Companion association is unavailable.")
     }
-    fun onCompanionAssociationCompleted(hostDeviceId: String) {}
+    fun onCompanionAssociationCompleted(associationId: Int? = null, macAddress: String? = null) {}
     fun removeCompanionAssociation() {}
+    fun requestAutoConnectEvaluation() {}
     fun setAutoReconnectEnabled(enabled: Boolean)
     fun startPairing(qr: QrPairingPayload)
     fun connectToPairedHost(host: PairedHostRecord, discoveredEndpoints: List<String>, enableAutoReconnect: Boolean)

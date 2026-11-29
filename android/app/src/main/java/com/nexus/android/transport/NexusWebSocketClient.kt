@@ -150,6 +150,11 @@ class NexusWebSocketClient(
     private var activeHeartbeatPingId: String? = null
     private var isForeground = true
 
+    private fun transitionStateLocked(newState: ConnectionState) {
+        _state.value = newState
+        publishSnapshotLocked()
+    }
+
     fun setConnectivityActive(active: Boolean) = setForeground(active)
 
     fun setForeground(foreground: Boolean) {
@@ -167,7 +172,9 @@ class NexusWebSocketClient(
                 authChallengeOutstanding = false
                 pendingPings.clear()
                 if (!terminalSecurityFailure && _state.value != ConnectionState.Revoked && _state.value != ConnectionState.Failed) {
-                    _state.value = ConnectionState.Disconnected
+                    transitionStateLocked(ConnectionState.Disconnected)
+                } else {
+                    publishSnapshotLocked()
                 }
             }
         }
@@ -181,7 +188,7 @@ class NexusWebSocketClient(
                 reconnectFuture?.cancel(false)
                 reconnectFuture = null
                 if (_state.value == ConnectionState.Reconnecting) {
-                    _state.value = ConnectionState.Disconnected
+                    transitionStateLocked(ConnectionState.Disconnected)
                 }
             }
         }
@@ -190,7 +197,7 @@ class NexusWebSocketClient(
     fun startPairing(qr: QrPairingPayload) {
         val expires = runCatching { Instant.parse(qr.expiresAtUtc) }.getOrNull()
         if (expires == null || Instant.now().isAfter(expires)) {
-            _state.value = ConnectionState.Failed
+            synchronized(stateLock) { transitionStateLocked(ConnectionState.Failed) }
             onStatusLog("Pairing payload has expired.")
             return
         }
@@ -198,7 +205,7 @@ class NexusWebSocketClient(
         val endpoints = qr.endpoints.filter { it.startsWith("wss://", ignoreCase = true) }
             .distinct().take(MAX_CANDIDATE_ENDPOINTS).map { EndpointCandidate(it, isFromDiscovery = false) }
         if (endpoints.isEmpty()) {
-            _state.value = ConnectionState.Failed
+            synchronized(stateLock) { transitionStateLocked(ConnectionState.Failed) }
             onStatusLog("No valid wss:// endpoint in pairing payload.")
             return
         }
@@ -228,7 +235,7 @@ class NexusWebSocketClient(
             synchronized(stateLock) {
                 terminalSecurityFailure = true
                 reconnectEnabledForSession = false
-                _state.value = ConnectionState.Revoked
+                transitionStateLocked(ConnectionState.Revoked)
             }
             onStatusLog("${host.hostName} is revoked. Re-pair via QR to restore trust.")
             return
@@ -236,7 +243,7 @@ class NexusWebSocketClient(
 
         val candidates = buildBoundedCandidates(discoveredEndpoints, host.endpoints)
         if (candidates.isEmpty()) {
-            _state.value = ConnectionState.Failed
+            synchronized(stateLock) { transitionStateLocked(ConnectionState.Failed) }
             onStatusLog("No valid wss:// endpoint for ${host.hostName}.")
             return
         }
@@ -322,10 +329,10 @@ class NexusWebSocketClient(
             authChallengeOutstanding = false
             pendingPings.clear()
             if (reconnectEnabledForSession && isForeground) {
-                _state.value = ConnectionState.Reconnecting
+                transitionStateLocked(ConnectionState.Reconnecting)
                 onStatusLog("Network lost; waiting for Wi-Fi to reconnect.")
             } else {
-                _state.value = ConnectionState.Disconnected
+                transitionStateLocked(ConnectionState.Disconnected)
             }
         }
         closeSocketAsync(socketToClose, clientToShutdown, "Network lost")
@@ -551,12 +558,12 @@ class NexusWebSocketClient(
                     scheduleReconnectLocked(delay)
                 } else {
                     autoConnectRetryExhausted = true
-                    _state.value = ConnectionState.Failed
+                    transitionStateLocked(ConnectionState.Failed)
                     onStatusLog("Max reconnect attempts reached ($message). Waiting for network recovery.")
                     return
                 }
             } else {
-                _state.value = ConnectionState.Failed
+                transitionStateLocked(ConnectionState.Failed)
                 onStatusLog("Connection failed: $message")
                 return
             }
@@ -848,7 +855,7 @@ class NexusWebSocketClient(
         if (!validation.isValid || payload == null) {
             synchronized(stateLock) {
                 if (gen == sessionGeneration.get() && activeWebSocket === ws) {
-                    _state.value = ConnectionState.Failed
+                    transitionStateLocked(ConnectionState.Failed)
                 }
             }
             onStatusLog("Invalid welcome payload.")
@@ -863,7 +870,7 @@ class NexusWebSocketClient(
                 if (gen == sessionGeneration.get() && activeWebSocket === ws) {
                     terminalSecurityFailure = true
                     reconnectEnabledForSession = false
-                    _state.value = ConnectionState.Failed
+                    transitionStateLocked(ConnectionState.Failed)
                 }
             }
             onStatusLog(neg.errorMessage ?: "Incompatible protocol version.")
@@ -873,7 +880,7 @@ class NexusWebSocketClient(
         val qr: QrPairingPayload?
         synchronized(stateLock) {
             if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
-            _state.value = ConnectionState.Authenticating
+            transitionStateLocked(ConnectionState.Authenticating)
             qr = pendingPairing
         }
         onStatusLog("Welcome received from ${payload.deviceName}. Authenticating...")
@@ -883,7 +890,7 @@ class NexusWebSocketClient(
                 synchronized(stateLock) {
                     if (gen == sessionGeneration.get() && activeWebSocket === ws) {
                         terminalSecurityFailure = true
-                        _state.value = ConnectionState.Failed
+                        transitionStateLocked(ConnectionState.Failed)
                     }
                 }
                 onStatusLog("Host deviceId mismatch during pairing.")
@@ -896,7 +903,7 @@ class NexusWebSocketClient(
     private fun sendPairRequest(ws: WebSocket, qr: QrPairingPayload) {
         val secretBytes = runCatching { Base64.getUrlDecoder().decode(qr.secret) }.getOrNull()
         if (secretBytes == null) {
-            _state.value = ConnectionState.Failed
+            synchronized(stateLock) { transitionStateLocked(ConnectionState.Failed) }
             onStatusLog("Invalid pairing secret encoding.")
             return
         }
@@ -989,7 +996,7 @@ class NexusWebSocketClient(
             synchronized(stateLock) {
                 if (gen == sessionGeneration.get() && activeWebSocket === ws) {
                     terminalSecurityFailure = true
-                    _state.value = ConnectionState.Failed
+                    transitionStateLocked(ConnectionState.Failed)
                 }
             }
             onStatusLog("pair.ack host identity or public key mismatch.")
@@ -1006,7 +1013,7 @@ class NexusWebSocketClient(
             synchronized(stateLock) {
                 if (gen == sessionGeneration.get() && activeWebSocket === ws) {
                     terminalSecurityFailure = true
-                    _state.value = ConnectionState.Failed
+                    transitionStateLocked(ConnectionState.Failed)
                 }
             }
             onStatusLog("pair.ack host signature verification failed.")
@@ -1059,7 +1066,7 @@ class NexusWebSocketClient(
             synchronized(stateLock) {
                 if (gen == sessionGeneration.get() && activeWebSocket === ws) {
                     terminalSecurityFailure = true
-                    _state.value = ConnectionState.Failed
+                    transitionStateLocked(ConnectionState.Failed)
                 }
             }
             onStatusLog("auth.challenge serverDeviceId or sessionId invalid.")

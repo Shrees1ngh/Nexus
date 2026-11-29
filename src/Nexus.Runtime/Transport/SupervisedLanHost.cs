@@ -30,6 +30,7 @@ public sealed class SupervisedLanHost : IDisposable
     private readonly string[] _aspNetArgs;
     private readonly Func<IReadOnlyList<IPAddress>> _getActiveLanIps;
     private readonly Func<string[], Task<WebApplication>>? _customHostStarter;
+    private readonly Func<string, Action<string>?, IBlePresenceAdvertiser>? _bleAdvertiserFactory;
     private readonly Action<string>? _log;
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
@@ -40,7 +41,7 @@ public sealed class SupervisedLanHost : IDisposable
     private WebApplication? _currentApp;
     private MdnsAdvertiser? _currentMdns;
     private HostAnnouncementBroadcaster? _currentBroadcaster;
-    private BlePresenceAdvertiser? _currentBle;
+    private IBlePresenceAdvertiser? _currentBle;
     private CancellationTokenSource? _currentInstanceCts;
     private string[] _currentUrls = [];
     private HostLifecycleState _lifecycleState = HostLifecycleState.Stopped;
@@ -58,7 +59,8 @@ public sealed class SupervisedLanHost : IDisposable
         string[] aspNetArgs,
         Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
         Func<string[], Task<WebApplication>>? customHostStarter = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null)
     {
         _port = port;
         _hostDeviceId = hostDeviceId;
@@ -71,6 +73,7 @@ public sealed class SupervisedLanHost : IDisposable
         _getActiveLanIps = getActiveLanIps ?? LanAddressFilter.GetActiveSystemLanIpv4Addresses;
         _customHostStarter = customHostStarter;
         _log = log;
+        _bleAdvertiserFactory = bleAdvertiserFactory;
     }
 
     public event Action? StateChanged;
@@ -103,6 +106,20 @@ public sealed class SupervisedLanHost : IDisposable
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
         await RebindCoreAsync(isInitialStart: true, _appStoppingCts.Token);
+    }
+
+    public void HandlePowerSuspended()
+    {
+        var ble = _currentBle;
+        if (ble is null) return;
+        try { ble.Stop(); } catch { }
+    }
+
+    public void HandlePowerResumed()
+    {
+        var ble = _currentBle;
+        if (ble is null || LifecycleState != HostLifecycleState.Running) return;
+        try { ble.Start(); } catch { }
     }
 
     public async Task StopAsync()
@@ -239,8 +256,10 @@ public sealed class SupervisedLanHost : IDisposable
                     mdns.Start();
                     var broadcaster = new HostAnnouncementBroadcaster(_hostDeviceId, _hostName, _port, _log);
                     broadcaster.Start(lanIps);
-                    var ble = new BlePresenceAdvertiser(_hostDeviceId, _log);
-                    ble.Start();
+                    var ble = _bleAdvertiserFactory is not null
+                        ? _bleAdvertiserFactory(_hostDeviceId, _log)
+                        : new BlePresenceAdvertiser(_hostDeviceId, _log);
+                    try { ble.Start(); } catch (Exception bleEx) { _log?.Invoke($"[BLE] Start failed ({bleEx.Message}); LAN remains active."); }
 
                     _currentInstanceCts = instanceCts;
                     _currentApp = app;

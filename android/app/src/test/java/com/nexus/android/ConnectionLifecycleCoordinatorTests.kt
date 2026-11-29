@@ -299,5 +299,10 @@ class ConnectionLifecycleCoordinatorTests {
         coord.onCompanionPresenceDetected()
         assertTrue(target.serviceRunning)
         assertTrue(target.autoConnectCalls > before)
+
+        // Companion presence lost / Bluetooth disabled -> restores foreground service fallback
+        target.isCompanionPresenceObserving = false
+        coord.onCompanionPresenceLost()
+        assertTrue(target.serviceRunning)
     }
 }

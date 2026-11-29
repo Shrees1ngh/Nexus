@@ -152,7 +152,18 @@ class ConnectionLifecycleCoordinator(
     fun onCompanionPresenceLost() {
         executor.execute {
             synchronized(lock) {
-                reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = false)
+                reconcileLocked(
+                    allowServiceStart = isUiVisible || isBackgroundEnabled,
+                    triggerAutoConnect = false
+                )
+            }
+        }
+    }
+
+    fun onAutoConnectPreferencesChanged() {
+        executor.execute {
+            synchronized(lock) {
+                reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = isUiVisible)
             }
         }
     }
@@ -187,7 +198,9 @@ class ConnectionLifecycleCoordinator(
         val canUseQuietCompanionStandby = !isUiVisible &&
             !allowServiceStart &&
             target.isCompanionPresenceObserving &&
-            (connState == ConnectionState.Disconnected || target.isHostIntentionallyStopped)
+            (connState == ConnectionState.Disconnected ||
+                connState == ConnectionState.Failed ||
+                target.isHostIntentionallyStopped)
 
         val shouldServiceRun = isBackgroundEnabled && !manualDisconnect && !isTerminal &&
             !canUseQuietCompanionStandby &&

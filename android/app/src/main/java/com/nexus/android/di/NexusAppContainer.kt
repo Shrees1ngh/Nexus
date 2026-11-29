@@ -1,7 +1,10 @@
 package com.nexus.android.di
 
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import androidx.core.content.ContextCompat
 import com.nexus.android.discovery.DiscoveredHost
@@ -41,6 +44,10 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     private val companionManager = NexusCompanionManager(context)
     @Volatile
     private var companionObservingActive = false
+    @Volatile
+    private var pendingAssociationHostId: String? = null
+    @Volatile
+    private var lastCompanionPresenceError: String? = null
 
     private val _diagnosticLogs = MutableStateFlow<List<String>>(emptyList())
     override val diagnosticLogs: StateFlow<List<String>> = _diagnosticLogs.asStateFlow()
@@ -81,7 +88,10 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
         override val isCompanionPresenceObserving: Boolean
             get() = companionObservingActive &&
-                companionManager.hasActiveAssociation() &&
+                companionManager.hasAssociation(
+                    autoConnectPrefs.companionAssociationId,
+                    autoConnectPrefs.companionAssociatedMac
+                ) &&
                 companionManager.isBluetoothEnabled()
 
         override val isAutoConnectEnabled: Boolean
@@ -155,17 +165,69 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             }
         }
         refreshCompanionPresenceObservation()
+        registerBluetoothStateReceiver()
+    }
+
+    private fun registerBluetoothStateReceiver() {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
+                val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+                if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                    val wasObserving = companionObservingActive
+                    refreshCompanionPresenceObservation()
+                    if (wasObserving) {
+                        appendDiagnosticLog("Bluetooth disabled; restoring LAN fallback.")
+                        coordinator.onCompanionPresenceLost()
+                    }
+                } else if (btState == BluetoothAdapter.STATE_ON) {
+                    refreshCompanionPresenceObservation()
+                    if (companionObservingActive) {
+                        appendDiagnosticLog("Bluetooth enabled; companion presence observation active.")
+                    }
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
     }
 
     private fun refreshCompanionPresenceObservation() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        val shouldObserve = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             autoConnectPrefs.isBackgroundConnectivityEnabled &&
+            autoConnectPrefs.isAutoConnectEnabled &&
+            autoConnectPrefs.isCompanionPresenceEnabled &&
             !autoConnectPrefs.isManualDisconnectActive &&
-            companionManager.hasActiveAssociation() &&
+            companionManager.hasAssociation(
+                autoConnectPrefs.companionAssociationId,
+                autoConnectPrefs.companionAssociatedMac
+            ) &&
             companionManager.isBluetoothEnabled()
-        ) {
-            companionObservingActive = companionManager.startObservingPresence()
+
+        if (shouldObserve) {
+            val res = companionManager.startObservingPresence(
+                autoConnectPrefs.companionAssociationId,
+                autoConnectPrefs.companionAssociatedMac
+            )
+            companionObservingActive = res.success
+            lastCompanionPresenceError = if (res.success) null else res.diagnostic
+            if (!res.success) {
+                appendDiagnosticLog("Companion observation fallback: ${res.diagnostic}")
+            }
         } else {
+            if (companionObservingActive) {
+                val stopRes = companionManager.stopObservingPresence(
+                    autoConnectPrefs.companionAssociationId,
+                    autoConnectPrefs.companionAssociatedMac
+                )
+                appendDiagnosticLog(stopRes.diagnostic)
+            }
             companionObservingActive = false
         }
     }
@@ -211,10 +273,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         get() = companionManager.isSupported()
 
     override val isCompanionAssociated: Boolean
-        get() = companionManager.hasActiveAssociation()
+        get() = companionManager.hasAssociation(
+            autoConnectPrefs.companionAssociationId,
+            autoConnectPrefs.companionAssociatedMac
+        )
 
     override val isCompanionObserving: Boolean
-        get() = companionObservingActive && companionManager.hasActiveAssociation() && companionManager.isBluetoothEnabled()
+        get() = companionObservingActive && isCompanionAssociated && companionManager.isBluetoothEnabled()
 
     override val isBluetoothEnabled: Boolean
         get() = companionManager.isBluetoothEnabled()
@@ -265,6 +330,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         refreshCompanionPresenceObservation()
     }
 
+    override fun requestAutoConnectEvaluation() {
+        refreshCompanionPresenceObservation()
+        coordinator.onAutoConnectPreferencesChanged()
+    }
+
     override fun requestCompanionAssociation(
         hostDeviceId: String,
         onIntentSenderReady: (android.content.IntentSender) -> Unit,
@@ -278,25 +348,49 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             onUnavailable("Bluetooth scan permission is required for companion association.")
             return
         }
-        companionManager.requestAssociation(hostDeviceId, onIntentSenderReady, onUnavailable)
+        pendingAssociationHostId = hostDeviceId
+        companionManager.requestAssociation(
+            hostDeviceId = hostDeviceId,
+            onIntentSenderReady = onIntentSenderReady,
+            onUnavailable = { err ->
+                pendingAssociationHostId = null
+                appendDiagnosticLog("Companion association unavailable: $err")
+                onUnavailable(err)
+            }
+        )
     }
 
-    override fun onCompanionAssociationCompleted(hostDeviceId: String) {
-        autoConnectPrefs.companionAssociatedHostId = hostDeviceId
-        autoConnectPrefs.isCompanionPresenceEnabled = true
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            companionObservingActive = companionManager.startObservingPresence()
+    override fun onCompanionAssociationCompleted(associationId: Int?, macAddress: String?) {
+        val hostId = pendingAssociationHostId
+        pendingAssociationHostId = null
+        if (hostId == null) {
+            appendDiagnosticLog("Companion association completed without an active pending host.")
+            return
         }
-        appendDiagnosticLog(
-            if (companionObservingActive) "Companion association completed and OS presence observation started."
-            else "Companion association completed (foreground-service fallback active)."
-        )
-        coordinator.onUiVisibilityChanged(true)
+        val fallback = if (associationId == null && macAddress == null) companionManager.latestAssociationInfo() else null
+        val resolvedId = associationId ?: fallback?.first ?: -1
+        val resolvedMac = macAddress ?: fallback?.second
+
+        autoConnectPrefs.companionAssociatedHostId = hostId
+        autoConnectPrefs.companionAssociationId = resolvedId
+        autoConnectPrefs.companionAssociatedMac = resolvedMac
+        autoConnectPrefs.isCompanionPresenceEnabled = true
+
+        val res = companionManager.startObservingPresence(resolvedId, resolvedMac)
+        companionObservingActive = res.success
+        lastCompanionPresenceError = if (res.success) null else res.diagnostic
+        appendDiagnosticLog("Companion association bound to $hostId: ${res.diagnostic}")
+        coordinator.onAutoConnectPreferencesChanged()
     }
 
     override fun removeCompanionAssociation() {
         companionObservingActive = false
-        runCatching { companionManager.disassociateAll() }
+        runCatching {
+            companionManager.disassociate(
+                autoConnectPrefs.companionAssociationId,
+                autoConnectPrefs.companionAssociatedMac
+            )
+        }
         autoConnectPrefs.clearCompanionAssociation()
         autoConnectPrefs.isCompanionPresenceEnabled = false
         appendDiagnosticLog("Companion association removed; using LAN fallback.")
@@ -369,15 +463,37 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         coordinator.onExplicitDisconnectRequested()
     }
 
-    fun onCompanionPresenceChanged(appeared: Boolean, macAddress: String? = null) {
+    fun onCompanionPresenceChanged(appeared: Boolean, associationId: Int? = null, macAddress: String? = null) {
+        val storedId = autoConnectPrefs.companionAssociationId
+        val storedMac = autoConnectPrefs.companionAssociatedMac
+        val storedHostId = autoConnectPrefs.companionAssociatedHostId ?: return
+
+        if (associationId != null && storedId >= 0 && associationId != storedId) {
+            appendDiagnosticLog("Ignored presence event for unrelated association id=$associationId.")
+            return
+        }
+        if (associationId == null && macAddress != null && storedMac != null &&
+            !macAddress.equals(storedMac, ignoreCase = true)
+        ) {
+            appendDiagnosticLog("Ignored presence event for unrelated MAC address.")
+            return
+        }
+
+        val trustedHost = runCatching { hostStore.listHosts() }.getOrNull()
+            ?.firstOrNull { it.hostDeviceId == storedHostId && it.revokedAtUtc == null }
+        if (trustedHost == null) {
+            appendDiagnosticLog("Ignored presence event: associated host is missing or revoked.")
+            return
+        }
+
         if (!autoConnectPrefs.isAutoConnectEnabled || autoConnectPrefs.isManualDisconnectActive) {
             return
         }
         if (appeared) {
-            appendDiagnosticLog("Companion BLE presence detected (${macAddress ?: "associated PC"}); triggering authenticated LAN connect.")
+            appendDiagnosticLog("Companion BLE presence detected for ${trustedHost.hostName}; triggering authenticated LAN connect.")
             coordinator.onCompanionPresenceDetected()
         } else {
-            appendDiagnosticLog("Companion BLE presence disappeared.")
+            appendDiagnosticLog("Companion BLE presence disappeared for ${trustedHost.hostName}.")
             coordinator.onCompanionPresenceLost()
         }
     }

@@ -15,8 +15,15 @@ import androidx.core.content.ContextCompat
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
+data class CompanionOperationResult(
+    val success: Boolean,
+    val diagnostic: String,
+    val associationId: Int? = null,
+    val macAddress: String? = null
+)
+
 /**
- * Isolated feasibility wrapper for Android CompanionDeviceManager association and
+ * Isolated wrapper for Android CompanionDeviceManager association and
  * BLE presence observation. Retains LAN foreground-service fallback when unavailable.
  */
 class NexusCompanionManager(private val context: Context) {
@@ -92,7 +99,7 @@ class NexusCompanionManager(private val context: Context) {
             .addDeviceFilter(leFilter)
             .setSingleDevice(true)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestBuilder.setDeviceProfile(AssociationRequest.DEVICE_PROFILE_COMPUTER)
         }
 
@@ -130,27 +137,112 @@ class NexusCompanionManager(private val context: Context) {
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    fun startObservingPresence(): Boolean {
-        if (!isSupported() || !isBluetoothEnabled()) return false
+    fun hasAssociation(associationId: Int, macAddress: String?): Boolean {
+        if (!isSupported()) return false
         val cdm = appContext.getSystemService(CompanionDeviceManager::class.java) ?: return false
-        val first = cdm.myAssociations.firstOrNull() ?: return false
-        val mac = first.deviceMacAddress?.toString() ?: return false
-        return runCatching {
-            cdm.startObservingDevicePresence(mac)
-            true
-        }.getOrDefault(false)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            cdm.myAssociations.any { info ->
+                (associationId >= 0 && info.id == associationId) ||
+                    (macAddress != null && info.deviceMacAddress?.toString().equals(macAddress, ignoreCase = true))
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            macAddress != null && cdm.associations.any { it.equals(macAddress, ignoreCase = true) }
+        }
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    fun stopObservingPresence(): Boolean {
-        val cdm = appContext.getSystemService(CompanionDeviceManager::class.java) ?: return false
-        val first = cdm.myAssociations.firstOrNull() ?: return false
-        val mac = first.deviceMacAddress?.toString() ?: return false
-        return runCatching {
-            cdm.stopObservingDevicePresence(mac)
-            true
-        }.getOrDefault(false)
+    fun latestAssociationInfo(): Pair<Int?, String?>? {
+        if (!isSupported()) return null
+        val cdm = appContext.getSystemService(CompanionDeviceManager::class.java) ?: return null
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val info = cdm.myAssociations.lastOrNull() ?: return null
+            info.id to info.deviceMacAddress?.toString()
+        } else {
+            @Suppress("DEPRECATION")
+            val mac = cdm.associations.lastOrNull() ?: return null
+            null to mac
+        }
+    }
+
+    fun startObservingPresence(associationId: Int, macAddress: String?): CompanionOperationResult {
+        if (!isSupported()) {
+            return CompanionOperationResult(false, "CompanionDeviceManager unsupported on this device.")
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return CompanionOperationResult(false, "Presence observation requires Android 13 (API 33+); LAN fallback active.")
+        }
+        if (!isBluetoothEnabled()) {
+            return CompanionOperationResult(false, "Bluetooth is disabled; LAN fallback active.")
+        }
+        val cdm = appContext.getSystemService(CompanionDeviceManager::class.java)
+            ?: return CompanionOperationResult(false, "CompanionDeviceManager system service unavailable.")
+
+        val match = cdm.myAssociations.firstOrNull { info ->
+            (associationId >= 0 && info.id == associationId) ||
+                (macAddress != null && info.deviceMacAddress?.toString().equals(macAddress, ignoreCase = true))
+        } ?: return CompanionOperationResult(false, "No matching companion association found (id=$associationId).")
+
+        val resolvedMac = match.deviceMacAddress?.toString()
+            ?: return CompanionOperationResult(false, "Associated device has no MAC address for presence observation.")
+
+        return try {
+            @Suppress("DEPRECATION")
+            cdm.startObservingDevicePresence(resolvedMac)
+            CompanionOperationResult(
+                success = true,
+                diagnostic = "OS presence observation registered (assocId=${match.id}).",
+                associationId = match.id,
+                macAddress = resolvedMac
+            )
+        } catch (ex: Exception) {
+            CompanionOperationResult(
+                success = false,
+                diagnostic = "startObservingDevicePresence failed (${ex.javaClass.simpleName}: ${ex.message ?: "unknown"})."
+            )
+        }
+    }
+
+    fun stopObservingPresence(associationId: Int, macAddress: String?): CompanionOperationResult {
+        if (!isSupported() || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return CompanionOperationResult(false, "Presence observation not active on this API level.")
+        }
+        val cdm = appContext.getSystemService(CompanionDeviceManager::class.java)
+            ?: return CompanionOperationResult(false, "CompanionDeviceManager system service unavailable.")
+
+        val match = cdm.myAssociations.firstOrNull { info ->
+            (associationId >= 0 && info.id == associationId) ||
+                (macAddress != null && info.deviceMacAddress?.toString().equals(macAddress, ignoreCase = true))
+        } ?: return CompanionOperationResult(false, "No matching companion association to stop.")
+
+        val resolvedMac = match.deviceMacAddress?.toString()
+            ?: return CompanionOperationResult(false, "Associated device has no MAC address.")
+
+        return try {
+            @Suppress("DEPRECATION")
+            cdm.stopObservingDevicePresence(resolvedMac)
+            CompanionOperationResult(true, "Stopped OS presence observation (assocId=${match.id}).")
+        } catch (ex: Exception) {
+            CompanionOperationResult(false, "stopObservingDevicePresence failed (${ex.javaClass.simpleName}: ${ex.message ?: "unknown"}).")
+        }
+    }
+
+    fun disassociate(associationId: Int, macAddress: String?) {
+        if (!isSupported()) return
+        val cdm = appContext.getSystemService(CompanionDeviceManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val match = cdm.myAssociations.firstOrNull { info ->
+                (associationId >= 0 && info.id == associationId) ||
+                    (macAddress != null && info.deviceMacAddress?.toString().equals(macAddress, ignoreCase = true))
+            } ?: return
+            runCatching {
+                @Suppress("DEPRECATION")
+                match.deviceMacAddress?.toString()?.let { cdm.stopObservingDevicePresence(it) }
+            }
+            runCatching { cdm.disassociate(match.id) }
+        } else if (macAddress != null) {
+            @Suppress("DEPRECATION")
+            runCatching { cdm.disassociate(macAddress) }
+        }
     }
 
     fun disassociateAll() {
@@ -159,6 +251,7 @@ class NexusCompanionManager(private val context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             cdm.myAssociations.forEach { info ->
                 runCatching {
+                    @Suppress("DEPRECATION")
                     info.deviceMacAddress?.toString()?.let { cdm.stopObservingDevicePresence(it) }
                 }
                 runCatching { cdm.disassociate(info.id) }

@@ -4,6 +4,20 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+fun resolveGitCommitShort(): String {
+    return try {
+        val process = ProcessBuilder("git", "rev-parse", "--short", "HEAD")
+            .redirectErrorStream(true)
+            .start()
+        val out = process.inputStream.bufferedReader().readText().trim()
+        if (process.waitFor() == 0 && out.isNotBlank()) out else "unknown"
+    } catch (_: Exception) {
+        "unknown"
+    }
+}
+
+val nexusGitCommit = resolveGitCommitShort()
+
 android {
     namespace = "com.nexus.android"
     compileSdk = 37
@@ -12,9 +26,10 @@ android {
         applicationId = "com.nexus.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0-3c"
+        versionCode = 2
+        versionName = "0.4.5-4e"
 
+        buildConfigField("String", "GIT_COMMIT", "\"$nexusGitCommit\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -31,6 +46,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

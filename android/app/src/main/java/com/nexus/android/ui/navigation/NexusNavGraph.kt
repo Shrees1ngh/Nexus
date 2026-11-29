@@ -89,7 +89,7 @@ fun NexusAppShell(
     onClearLogs: () -> Unit,
     onBuildDiagnosticsExport: () -> String,
     onRequestCompanionAssociation: (String, (android.content.IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
-    onCompanionAssociationCompleted: (String) -> Unit = {},
+    onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
     onRemoveCompanionAssociation: () -> Unit = {}
 ) {
     val navController = rememberNavController()
