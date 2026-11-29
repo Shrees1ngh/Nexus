@@ -1,8 +1,7 @@
 package com.nexus.android.transport
 
 import com.nexus.android.protocol.ProtocolErrorCodes
-import java.security.cert.CertificateException
-import javax.net.ssl.SSLHandshakeException
+import com.nexus.android.security.PinnedCertificateMismatchException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.math.min
 import kotlin.math.pow
@@ -19,7 +18,7 @@ object FailureClassifier {
     fun classifyThrowable(t: Throwable): FailureKind {
         var cur: Throwable? = t
         while (cur != null) {
-            if (cur is CertificateException || cur is SSLHandshakeException || cur is SSLPeerUnverifiedException) {
+            if (cur is PinnedCertificateMismatchException || cur is SSLPeerUnverifiedException) {
                 return FailureKind.TlsPinOrCertMismatch
             }
             cur = cur.cause

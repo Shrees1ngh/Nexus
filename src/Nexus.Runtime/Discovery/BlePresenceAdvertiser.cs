@@ -31,29 +31,34 @@ public interface IPublisherHandle : IDisposable
 public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
 {
     public const ushort CompanyId = 0xFFFF;
-    public const int MaxRecoveryAttempts = 3;
+    public const int MaxRecoveryDelayMs = 30_000;
     public static readonly byte[] Magic = "NXUS\x01"u8.ToArray();
 
     private readonly string _hostDeviceId;
     private readonly Action<string>? _log;
     private readonly Func<bool>? _isAdapterSupported;
     private readonly Func<byte[], IPublisherHandle>? _publisherFactory;
+    private readonly Func<int, int> _recoveryDelayProvider;
     private readonly object _lock = new();
     private IPublisherHandle? _publisher;
     private long _generation;
     private int _recoveryAttempts;
+    private bool _started;
     private bool _disposed;
 
     public BlePresenceAdvertiser(
         string hostDeviceId,
         Action<string>? log = null,
         Func<bool>? isAdapterSupported = null,
-        Func<byte[], IPublisherHandle>? publisherFactory = null)
+        Func<byte[], IPublisherHandle>? publisherFactory = null,
+        Func<int, int>? recoveryDelayProvider = null)
     {
         _hostDeviceId = hostDeviceId;
         _log = log;
         _isAdapterSupported = isAdapterSupported;
         _publisherFactory = publisherFactory;
+        _recoveryDelayProvider = recoveryDelayProvider ?? (attempt =>
+            Math.Min(1000 * (1 << Math.Min(attempt - 1, 5)), MaxRecoveryDelayMs));
     }
 
     public bool IsAdvertising { get; private set; }
@@ -74,6 +79,7 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
         lock (_lock)
         {
             if (_disposed || _publisher is not null) return;
+            _started = true;
             _recoveryAttempts = 0;
             StartLocked();
         }
@@ -180,7 +186,7 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
                 _publisher = null;
                 try { source.Dispose(); } catch { }
                 _log?.Invoke($"[BLE] Advertisement aborted ({error}); LAN discovery remains active.");
-                if (_recoveryAttempts < MaxRecoveryAttempts)
+                if (_started && !_disposed)
                 {
                     _recoveryAttempts++;
                     attempt = _recoveryAttempts;
@@ -192,13 +198,13 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
 
         if (scheduleRecovery)
         {
-            var delayMs = 1000 * (1 << (attempt - 1));
+            var delayMs = Math.Max(10, _recoveryDelayProvider(attempt));
             _ = Task.Run(async () =>
             {
                 await Task.Delay(delayMs);
                 lock (_lock)
                 {
-                    if (_disposed || gen != _generation || _publisher is not null) return;
+                    if (_disposed || !_started || gen != _generation || _publisher is not null) return;
                     StartLocked();
                 }
             });
@@ -209,6 +215,7 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
     {
         lock (_lock)
         {
+            _started = false;
             _generation++;
             IsAdvertising = false;
             StatusSummary = "Stopped";

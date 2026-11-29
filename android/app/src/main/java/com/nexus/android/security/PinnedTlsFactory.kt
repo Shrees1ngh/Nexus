@@ -14,6 +14,11 @@ import javax.net.ssl.SSLSession
 import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
+class PinnedCertificateMismatchException(
+    message: String,
+    cause: Throwable? = null
+) : CertificateException(message, cause)
+
 /**
  * Enforces exact SHA-256 leaf certificate pinning and strict ECDSA P-256 server profile checks,
  * matching Nexus.Core.Security.PinnedCertificateValidator.
@@ -46,42 +51,42 @@ object PinnedTlsFactory {
         now: Date = Date()
     ) {
         val expectedHash = parseSha256Hex(expectedSha256Hex)
-            ?: throw CertificateException("Invalid or missing expected SHA-256 certificate pin.")
+            ?: throw PinnedCertificateMismatchException("Invalid or missing expected SHA-256 certificate pin.")
 
         if (cert == null) {
-            throw CertificateException("Server did not present an X.509 certificate.")
+            throw PinnedCertificateMismatchException("Server did not present an X.509 certificate.")
         }
 
         try {
             cert.checkValidity(now)
         } catch (e: Exception) {
-            throw CertificateException("Server certificate is expired or not yet valid.", e)
+            throw PinnedCertificateMismatchException("Server certificate is expired or not yet valid.", e)
         }
 
         val ecPub = cert.publicKey as? ECPublicKey
-            ?: throw CertificateException("Server certificate must use an ECDSA public key.")
+            ?: throw PinnedCertificateMismatchException("Server certificate must use an ECDSA public key.")
 
         if (ecPub.params.order.bitLength() != 256) {
-            throw CertificateException("Server certificate must use a 256-bit ECDSA (P-256) key.")
+            throw PinnedCertificateMismatchException("Server certificate must use a 256-bit ECDSA (P-256) key.")
         }
 
         if (cert.basicConstraints != -1) {
-            throw CertificateException("Server certificate must include non-CA BasicConstraints.")
+            throw PinnedCertificateMismatchException("Server certificate must include non-CA BasicConstraints.")
         }
 
         val keyUsage = cert.keyUsage
         if (keyUsage == null || keyUsage.isEmpty() || !keyUsage[0]) {
-            throw CertificateException("Server certificate must include DigitalSignature KeyUsage.")
+            throw PinnedCertificateMismatchException("Server certificate must include DigitalSignature KeyUsage.")
         }
 
         val eku = cert.extendedKeyUsage
         if (eku == null || !eku.contains(SERVER_AUTH_EKU_OID)) {
-            throw CertificateException("Server certificate must include Server Authentication EKU ($SERVER_AUTH_EKU_OID).")
+            throw PinnedCertificateMismatchException("Server certificate must include Server Authentication EKU ($SERVER_AUTH_EKU_OID).")
         }
 
         val actualHash = MessageDigest.getInstance("SHA-256").digest(cert.encoded)
         if (!MessageDigest.isEqual(actualHash, expectedHash)) {
-            throw CertificateException("Server certificate SHA-256 fingerprint does not match pinned value.")
+            throw PinnedCertificateMismatchException("Server certificate SHA-256 fingerprint does not match pinned value.")
         }
     }
 
@@ -96,7 +101,7 @@ object PinnedTlsFactory {
 
             override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
                 if (chain.isNullOrEmpty()) {
-                    throw CertificateException("Empty server certificate chain.")
+                    throw PinnedCertificateMismatchException("Empty server certificate chain.")
                 }
                 verifyLeafCertificate(chain[0], expectedSha256Hex)
             }

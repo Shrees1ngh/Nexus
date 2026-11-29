@@ -37,6 +37,20 @@ class AutoConnectPrefs(context: Context) {
         private const val KEY_COMPANION_ASSOC_ID = "companion_assoc_id"
         private const val KEY_COMPANION_ASSOC_MAC = "companion_assoc_mac"
         private const val KEY_COMPANION_WAKEUP_VERIFIED = "companion_wakeup_verified"
+        private const val KEY_COMPANION_VERIFIED_AT_MS = "companion_verified_at_ms"
+        private const val KEY_COMPANION_LAST_PRESENCE_AT_MS = "companion_last_presence_at_ms"
+        const val DEFAULT_COMPANION_WAKEUP_TTL_MS = 24L * 60L * 60L * 1000L
+
+        fun isCompanionWakeupWindowValid(
+            isVerified: Boolean,
+            verifiedAtMs: Long,
+            nowMs: Long,
+            ttlMs: Long = DEFAULT_COMPANION_WAKEUP_TTL_MS
+        ): Boolean {
+            if (!isVerified || verifiedAtMs <= 0L) return false
+            val age = nowMs - verifiedAtMs
+            return age in 0..ttlMs
+        }
     }
 
     init {
@@ -121,12 +135,51 @@ class AutoConnectPrefs(context: Context) {
             prefs.edit().putBoolean(KEY_COMPANION_WAKEUP_VERIFIED, value).apply()
         }
 
+    var companionVerifiedAtMs: Long
+        get() = prefs.getLong(KEY_COMPANION_VERIFIED_AT_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_COMPANION_VERIFIED_AT_MS, value).apply()
+        }
+
+    var companionLastPresenceAtMs: Long
+        get() = prefs.getLong(KEY_COMPANION_LAST_PRESENCE_AT_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_COMPANION_LAST_PRESENCE_AT_MS, value).apply()
+        }
+
+    fun markCompanionWakeupVerified(nowMs: Long = System.currentTimeMillis()) {
+        prefs.edit()
+            .putBoolean(KEY_COMPANION_WAKEUP_VERIFIED, true)
+            .putLong(KEY_COMPANION_VERIFIED_AT_MS, nowMs)
+            .putLong(KEY_COMPANION_LAST_PRESENCE_AT_MS, nowMs)
+            .apply()
+    }
+
+    fun invalidateCompanionWakeupVerification() {
+        prefs.edit()
+            .putBoolean(KEY_COMPANION_WAKEUP_VERIFIED, false)
+            .remove(KEY_COMPANION_VERIFIED_AT_MS)
+            .apply()
+    }
+
+    fun isCompanionWakeupValid(
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = DEFAULT_COMPANION_WAKEUP_TTL_MS
+    ): Boolean = isCompanionWakeupWindowValid(
+        isVerified = isCompanionWakeupVerified,
+        verifiedAtMs = companionVerifiedAtMs,
+        nowMs = nowMs,
+        ttlMs = ttlMs
+    )
+
     fun clearCompanionAssociation() {
         prefs.edit()
             .remove(KEY_COMPANION_ASSOC_HOST_ID)
             .remove(KEY_COMPANION_ASSOC_ID)
             .remove(KEY_COMPANION_ASSOC_MAC)
             .remove(KEY_COMPANION_WAKEUP_VERIFIED)
+            .remove(KEY_COMPANION_VERIFIED_AT_MS)
+            .remove(KEY_COMPANION_LAST_PRESENCE_AT_MS)
             .apply()
     }
 
@@ -139,6 +192,10 @@ class AutoConnectPrefs(context: Context) {
             editor.remove(KEY_COMPANION_ASSOC_HOST_ID)
             editor.remove(KEY_COMPANION_ASSOC_ID)
             editor.remove(KEY_COMPANION_ASSOC_MAC)
+            editor.remove(KEY_COMPANION_WAKEUP_VERIFIED)
+            editor.remove(KEY_COMPANION_VERIFIED_AT_MS)
+            editor.remove(KEY_COMPANION_LAST_PRESENCE_AT_MS)
+            editor.putBoolean(KEY_COMPANION_PRESENCE, false)
         }
         editor.putBoolean(KEY_MANUAL_DISCONNECT, false)
         editor.apply()

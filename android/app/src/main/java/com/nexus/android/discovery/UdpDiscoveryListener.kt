@@ -28,7 +28,9 @@ class UdpDiscoveryListener(
     private val onAnnouncement: (hostDeviceId: String, hostName: String, endpointUrl: String) -> Unit,
     private val onStatusLog: (String) -> Unit = {},
     private val maxRestartAttempts: Int = 3,
-    private val isAllowedSourceAddress: (InetAddress) -> Boolean = DiscoveredHostRegistry::isPrivateLanIpv4
+    private val isAllowedSourceAddress: (InetAddress) -> Boolean = DiscoveredHostRegistry::isPrivateLanIpv4,
+    private val validateLanEndpoint: Boolean = true,
+    private val onListening: () -> Unit = {}
 ) {
     companion object {
         const val ANNOUNCEMENT_PORT = 5444
@@ -59,9 +61,11 @@ class UdpDiscoveryListener(
             while (running.get() && gen == generation.get()) {
                 var sock: DatagramSocket? = null
                 try {
-                    sock = DatagramSocket(port, InetAddress.getByName("0.0.0.0")).apply {
+                    val bindPort = this@UdpDiscoveryListener.port
+                    sock = DatagramSocket(null as java.net.SocketAddress?).apply {
                         reuseAddress = true
                         soTimeout = 2000
+                        bind(InetSocketAddress(InetAddress.getByName("0.0.0.0"), bindPort))
                     }
                     synchronized(this) {
                         if (gen != generation.get() || !running.get()) {
@@ -71,6 +75,7 @@ class UdpDiscoveryListener(
                         socket = sock
                     }
                     attempt = 0
+                    onListening()
                     val buf = ByteArray(MAX_PACKET_BYTES)
                     while (running.get() && gen == generation.get()) {
                         val packet = DatagramPacket(buf, buf.size)
@@ -156,9 +161,7 @@ class UdpDiscoveryListener(
         if (msg.v != 1 || msg.id.isBlank() || msg.port !in 1..65535) return
 
         val endpoint = "wss://$ip:${msg.port}/ws"
-        if (!DiscoveredHostRegistry.isValidLanWssEndpoint(endpoint) &&
-            isAllowedSourceAddress === DiscoveredHostRegistry::isPrivateLanIpv4
-        ) {
+        if (validateLanEndpoint && !DiscoveredHostRegistry.isValidLanWssEndpoint(endpoint)) {
             return
         }
         onAnnouncement(msg.id.trim(), msg.name.trim().ifBlank { "Windows Host" }, endpoint)

@@ -42,6 +42,7 @@ class NexusMainViewModel(
     private val _diagnosticMessages = MutableStateFlow<List<DiagnosticMessageItem>>(emptyList())
 
     private var lastConsumedIncoming: Pair<String, String>? = null
+    private var userClearedPreferredHost = false
 
     init {
         refreshTrustedHosts()
@@ -70,7 +71,7 @@ class NexusMainViewModel(
                 if (snap.state == ConnectionState.PairedReady) {
                     _pairingFeedback.value = null
                     val activeId = snap.activeHostDeviceId
-                    if (_preferredHostId.value == null && activeId != null) {
+                    if (_preferredHostId.value == null && !userClearedPreferredHost && activeId != null) {
                         _preferredHostId.value = activeId
                         gateway.preferredHostDeviceId = activeId
                     }
@@ -264,6 +265,7 @@ class NexusMainViewModel(
 
     fun onForegroundChanged(isForeground: Boolean) {
         if (isForeground) {
+            _manualDisconnectActive.value = gateway.isManualDisconnectActive
             gateway.setForeground(true)
             refreshTrustedHosts()
         } else {
@@ -272,6 +274,7 @@ class NexusMainViewModel(
     }
 
     fun refreshTrustedHosts() {
+        _manualDisconnectActive.value = gateway.isManualDisconnectActive
         viewModelScope.launch {
             val result = withContext(ioDispatcher) {
                 runCatching { gateway.listTrustedHosts() }
@@ -302,6 +305,7 @@ class NexusMainViewModel(
     }
 
     fun setPreferredHost(hostDeviceId: String?) {
+        userClearedPreferredHost = (hostDeviceId == null)
         _preferredHostId.value = hostDeviceId
         gateway.preferredHostDeviceId = hostDeviceId
         if (hostDeviceId == null) {
@@ -356,23 +360,23 @@ class NexusMainViewModel(
 
     fun forgetHost(hostDeviceId: String) {
         gateway.onHostForgotten(hostDeviceId)
-        gateway.clearPrefsForHost(hostDeviceId)
         if (_preferredHostId.value == hostDeviceId) {
             _preferredHostId.value = null
         }
         if (_selectedHostId.value == hostDeviceId) {
             _selectedHostId.value = null
         }
-        _manualDisconnectActive.value = gateway.isManualDisconnectActive
         viewModelScope.launch {
             val result = withContext(ioDispatcher) {
                 runCatching {
                     gateway.removeTrustedHost(hostDeviceId)
+                    gateway.clearPrefsForHost(hostDeviceId)
                     gateway.listTrustedHosts()
                 }
             }
             result.onSuccess { updated ->
                 _pairedHosts.value = updated
+                _manualDisconnectActive.value = gateway.isManualDisconnectActive
                 _storageError.value = null
             }.onFailure { err ->
                 _storageError.value = "Failed to remove device from encrypted store: ${err.message ?: "Unknown error"}"

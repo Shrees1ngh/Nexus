@@ -81,6 +81,9 @@ class NexusWebSocketClient(
         const val HEARTBEAT_TIMEOUT_MS = 10_000L
         const val MAX_PENDING_PINGS = 32
         const val MAX_CANDIDATE_ENDPOINTS = 4
+        // A single stored-IP pin mismatch can happen when hotspot/LAN DHCP reassigns an IP;
+        // 3 consecutive mismatches across backoff attempts indicate a persistent mismatch.
+        const val MAX_CONSECUTIVE_STORED_PIN_MISMATCHES = 3
 
         /**
          * Builds a bounded candidate list reserving space for at least one previously trusted
@@ -151,6 +154,7 @@ class NexusWebSocketClient(
         get() = synchronized(stateLock) { hostIntentionallyStopped }
     private var autoConnectRetryExhausted = false
     private var reconnectAttempt = 0
+    private var consecutiveStoredPinMismatches = 0
     private var reconnectFuture: ScheduledFuture<*>? = null
     private var heartbeatFuture: ScheduledFuture<*>? = null
     private var heartbeatDeadlineFuture: ScheduledFuture<*>? = null
@@ -576,14 +580,34 @@ class NexusWebSocketClient(
                 nextCandidateUrl = candidateEndpoints[candidateIndex].url
                 nextPin = activeTlsPin
                 fallbackGen = newGen
+            } else if (failureKind == FailureKind.TlsPinOrCertMismatch &&
+                currentCandidate?.isFromDiscovery != true &&
+                reconnectEnabledForSession &&
+                targetPairedHost != null &&
+                consecutiveStoredPinMismatches + 1 < MAX_CONSECUTIVE_STORED_PIN_MISMATCHES
+            ) {
+                consecutiveStoredPinMismatches++
+                val delay = reconnectPolicy.nextDelayMs(reconnectAttempt)
+                if (delay != null) {
+                    reconnectAttempt++
+                    candidateIndex = 0
+                    transitionStateLocked(ConnectionState.Reconnecting)
+                    scheduledDelay = delay
+                    scheduleReconnectLocked(delay, newGen)
+                } else {
+                    autoConnectRetryExhausted = true
+                    transitionStateLocked(ConnectionState.Failed)
+                    onStatusLog("Max reconnect attempts reached ($message). Waiting for network recovery.")
+                    return
+                }
             } else if (FailureClassifier.isTerminalSecurityFailure(failureKind)) {
                 terminalSecurityFailure = true
                 reconnectEnabledForSession = false
-                _state.value = if (failureKind == FailureKind.DeviceRevoked) ConnectionState.Revoked else ConnectionState.Failed
-                publishSnapshotLocked()
+                transitionStateLocked(if (failureKind == FailureKind.DeviceRevoked) ConnectionState.Revoked else ConnectionState.Failed)
                 onStatusLog("Stopped retrying ($failureKind): $message")
                 return
             } else if (reconnectEnabledForSession && targetPairedHost != null) {
+                consecutiveStoredPinMismatches = 0
                 val delay = reconnectPolicy.nextDelayMs(reconnectAttempt)
                 if (delay != null) {
                     reconnectAttempt++
@@ -1165,6 +1189,7 @@ class NexusWebSocketClient(
                 targetPairedHost = updated
             }
             reconnectAttempt = 0
+            consecutiveStoredPinMismatches = 0
             autoConnectRetryExhausted = false
             terminalSecurityFailure = false
             _state.value = ConnectionState.PairedReady

@@ -41,7 +41,6 @@ public sealed class SupervisedLanHost : IDisposable
     private WebApplication? _currentApp;
     private MdnsAdvertiser? _currentMdns;
     private HostAnnouncementBroadcaster? _currentBroadcaster;
-    private IBlePresenceAdvertiser? _currentBle;
     private CancellationTokenSource? _currentInstanceCts;
     private string[] _currentUrls = [];
     private HostLifecycleState _lifecycleState = HostLifecycleState.Stopped;
@@ -106,20 +105,6 @@ public sealed class SupervisedLanHost : IDisposable
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
         await RebindCoreAsync(isInitialStart: true, _appStoppingCts.Token);
-    }
-
-    public void HandlePowerSuspended()
-    {
-        var ble = _currentBle;
-        if (ble is null) return;
-        try { ble.Stop(); } catch { }
-    }
-
-    public void HandlePowerResumed()
-    {
-        var ble = _currentBle;
-        if (ble is null || LifecycleState != HostLifecycleState.Running) return;
-        try { ble.Start(); } catch { }
     }
 
     public async Task StopAsync()
@@ -243,6 +228,8 @@ public sealed class SupervisedLanHost : IDisposable
             {
                 ct.ThrowIfCancellationRequested();
                 WebApplication? app = null;
+                MdnsAdvertiser? mdns = null;
+                HostAnnouncementBroadcaster? broadcaster = null;
                 CancellationTokenSource? instanceCts = null;
                 try
                 {
@@ -252,20 +239,15 @@ public sealed class SupervisedLanHost : IDisposable
                         : await BuildAndStartKestrelAsync(targetUrls, instanceCts.Token);
 
                     var boundUrls = app.Urls.Count > 0 ? app.Urls.ToArray() : targetUrls;
-                    var mdns = new MdnsAdvertiser(_hostDeviceId, _hostName, () => boundUrls, _getActiveLanIps, _log);
+                    mdns = new MdnsAdvertiser(_hostDeviceId, _hostName, () => boundUrls, _getActiveLanIps, _log);
                     mdns.Start();
-                    var broadcaster = new HostAnnouncementBroadcaster(_hostDeviceId, _hostName, _port, _log);
+                    broadcaster = new HostAnnouncementBroadcaster(_hostDeviceId, _hostName, _port, _log);
                     broadcaster.Start(lanIps);
-                    var ble = _bleAdvertiserFactory is not null
-                        ? _bleAdvertiserFactory(_hostDeviceId, _log)
-                        : new BlePresenceAdvertiser(_hostDeviceId, _log);
-                    try { ble.Start(); } catch (Exception bleEx) { _log?.Invoke($"[BLE] Start failed ({bleEx.Message}); LAN remains active."); }
 
                     _currentInstanceCts = instanceCts;
                     _currentApp = app;
                     _currentMdns = mdns;
                     _currentBroadcaster = broadcaster;
-                    _currentBle = ble;
                     lock (_debounceLock) { _currentUrls = boundUrls; }
 
                     _log?.Invoke($"[Host] Listening on: {string.Join(", ", boundUrls)}");
@@ -274,12 +256,16 @@ public sealed class SupervisedLanHost : IDisposable
                 }
                 catch (OperationCanceledException)
                 {
+                    try { broadcaster?.Dispose(); } catch { }
+                    try { mdns?.Dispose(); } catch { }
                     instanceCts?.Dispose();
                     if (app is not null) await DisposeAppSafelyAsync(app);
                     throw;
                 }
                 catch (Exception ex)
                 {
+                    try { broadcaster?.Dispose(); } catch { }
+                    try { mdns?.Dispose(); } catch { }
                     instanceCts?.Dispose();
                     if (app is not null) await DisposeAppSafelyAsync(app);
                     if (attempt < retryDelaysMs.Length)
@@ -350,10 +336,6 @@ public sealed class SupervisedLanHost : IDisposable
         var broadcaster = _currentBroadcaster;
         _currentBroadcaster = null;
         try { broadcaster?.Dispose(); } catch { }
-
-        var ble = _currentBle;
-        _currentBle = null;
-        try { ble?.Dispose(); } catch { }
 
         var app = _currentApp;
         _currentApp = null;

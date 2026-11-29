@@ -45,6 +45,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     @Volatile
     private var companionObservingActive = false
     @Volatile
+    private var remoteDisconnectSuppressed = false
+    @Volatile
     private var pendingAssociationHostId: String? = null
     @Volatile
     private var lastCompanionPresenceError: String? = null
@@ -88,7 +90,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
         override val isCompanionWakeupVerified: Boolean
             get() = companionObservingActive &&
-                autoConnectPrefs.isCompanionWakeupVerified &&
+                autoConnectPrefs.isCompanionWakeupValid(System.currentTimeMillis()) &&
                 companionManager.hasAssociation(
                     autoConnectPrefs.companionAssociationId,
                     autoConnectPrefs.companionAssociatedMac
@@ -109,6 +111,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
         override fun setManualDisconnectActive(active: Boolean) {
             autoConnectPrefs.isManualDisconnectActive = active
+        }
+
+        override val isRemoteDisconnectActive: Boolean
+            get() = remoteDisconnectSuppressed
+
+        override fun setRemoteDisconnectActive(active: Boolean) {
+            remoteDisconnectSuppressed = active
         }
 
         override fun setTransportConnectivityActive(active: Boolean) {
@@ -164,12 +173,46 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     init {
         containerScope.launch {
             wsClient.sessionSnapshot.collect { snap ->
+                if (snap.state == ConnectionState.PairedReady) {
+                    val now = System.currentTimeMillis()
+                    val lastPresence = autoConnectPrefs.companionLastPresenceAtMs
+                    if (autoConnectPrefs.isCompanionWakeupVerified &&
+                        (lastPresence <= 0L || now - lastPresence > 120_000L)
+                    ) {
+                        autoConnectPrefs.invalidateCompanionWakeupVerification()
+                        appendDiagnosticLog("LAN connected without recent companion BLE event; re-arming LAN fallback.")
+                        coordinator.onCompanionUnavailable()
+                    }
+                }
                 coordinator.onConnectionStateChanged(snap.state)
             }
         }
         containerScope.launch {
             nsdDiscovery.hosts.collect { hosts ->
-                coordinator.onDiscoveredHostsChanged(hosts.mapNotNull { it.hostDeviceId }.toSet())
+                val ids = hosts.mapNotNull { it.hostDeviceId }.toSet()
+                val prefId = autoConnectPrefs.preferredHostDeviceId
+                if (remoteDisconnectSuppressed && prefId != null && ids.contains(prefId) && autoConnectPrefs.isAutoConnectEnabled) {
+                    remoteDisconnectSuppressed = false
+                }
+                coordinator.onDiscoveredHostsChanged(ids)
+            }
+        }
+        containerScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(15L * 60L * 1000L)
+                val now = System.currentTimeMillis()
+                if (autoConnectPrefs.isCompanionWakeupVerified &&
+                    (!autoConnectPrefs.isCompanionWakeupValid(now) ||
+                        !companionManager.hasAssociation(
+                            autoConnectPrefs.companionAssociationId,
+                            autoConnectPrefs.companionAssociatedMac
+                        ))
+                ) {
+                    autoConnectPrefs.invalidateCompanionWakeupVerification()
+                    companionObservingActive = false
+                    appendDiagnosticLog("Companion wake-up verification expired or association missing; re-arming LAN fallback.")
+                    coordinator.onCompanionUnavailable()
+                }
             }
         }
         refreshCompanionPresenceObservation()
@@ -182,11 +225,12 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 if (intent?.action != BluetoothAdapter.ACTION_STATE_CHANGED) return
                 val btState = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
                 if (btState == BluetoothAdapter.STATE_OFF || btState == BluetoothAdapter.STATE_TURNING_OFF) {
+                    autoConnectPrefs.invalidateCompanionWakeupVerification()
                     val wasObserving = companionObservingActive
                     refreshCompanionPresenceObservation()
                     if (wasObserving) {
                         appendDiagnosticLog("Bluetooth disabled; restoring LAN fallback.")
-                        coordinator.onCompanionPresenceLost()
+                        coordinator.onCompanionUnavailable()
                     }
                 } else if (btState == BluetoothAdapter.STATE_ON) {
                     refreshCompanionPresenceObservation()
@@ -291,7 +335,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override val isCompanionWakeupVerified: Boolean
         get() = isCompanionObserving &&
-            autoConnectPrefs.isCompanionWakeupVerified &&
+            autoConnectPrefs.isCompanionWakeupValid(System.currentTimeMillis()) &&
             autoConnectPrefs.companionAssociatedHostId == autoConnectPrefs.preferredHostDeviceId
 
     override val companionStandbyState: CompanionStandbyState
@@ -429,7 +473,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         autoConnectPrefs.clearCompanionAssociation()
         autoConnectPrefs.isCompanionPresenceEnabled = false
         appendDiagnosticLog("Companion association removed; using LAN fallback.")
-        coordinator.onCompanionPresenceLost()
+        coordinator.onCompanionUnavailable()
     }
 
     override fun setAutoReconnectEnabled(enabled: Boolean) = wsClient.setAutoReconnectEnabled(enabled)
@@ -493,9 +537,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     }
 
     private fun onRemoteExplicitDisconnect(hostName: String?) {
-        autoConnectPrefs.isManualDisconnectActive = true
-        appendDiagnosticLog("${hostName ?: "Windows host"} disconnected; auto-reconnect paused until manual Connect.")
-        coordinator.onExplicitDisconnectRequested()
+        appendDiagnosticLog("${hostName ?: "Windows host"} disconnected; pausing until host restarts or manual Connect.")
+        coordinator.onRemoteExplicitDisconnectRequested()
     }
 
     fun onCompanionPresenceChanged(appeared: Boolean, associationId: Int? = null, macAddress: String? = null) {
@@ -521,16 +564,16 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             return
         }
 
-        if (!autoConnectPrefs.isAutoConnectEnabled || autoConnectPrefs.isManualDisconnectActive) {
+        if (!autoConnectPrefs.isAutoConnectEnabled || autoConnectPrefs.isManualDisconnectActive || remoteDisconnectSuppressed) {
             return
         }
         if (appeared) {
-            autoConnectPrefs.isCompanionWakeupVerified = true
+            autoConnectPrefs.markCompanionWakeupVerified(System.currentTimeMillis())
             appendDiagnosticLog("Companion BLE presence detected for ${trustedHost.hostName}; triggering authenticated LAN connect.")
             coordinator.onCompanionPresenceDetected(trustedHost.hostDeviceId)
         } else {
             appendDiagnosticLog("Companion BLE presence disappeared for ${trustedHost.hostName}.")
-            coordinator.onCompanionPresenceLost()
+            coordinator.onCompanionDisappeared()
         }
     }
 
@@ -541,13 +584,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         ) {
             return
         }
-        appendDiagnosticLog("Boot/update event received; attempting background service startup.")
-        val started = connectivityTarget.startBackgroundService()
-        if (started) {
-            coordinator.onServiceStarted()
-            wsClient.setConnectivityActive(true)
-            nsdDiscovery.start()
-            connectivityTarget.attemptPreferredAutoConnect()
-        }
+        appendDiagnosticLog("Boot/update event received; delegating startup to lifecycle coordinator.")
+        coordinator.onBootRequested()
     }
 }

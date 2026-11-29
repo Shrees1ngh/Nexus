@@ -36,6 +36,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private PairingManager? _pairingManager;
     private SecureWebSocketHandler? _wsHandler;
     private SupervisedLanHost? _lanHost;
+    private IBlePresenceAdvertiser? _bleAdvertiser;
     private CancellationTokenSource? _runtimeCts;
     private int _port = 5443;
     private bool _disposed;
@@ -147,6 +148,12 @@ public sealed class NexusHostRuntime : INexusHostController
                 PublishStatus(HostLifecycleState.Starting, null);
 
                 await _lanHost.StartAsync(_runtimeCts.Token);
+
+                // Long-lived BLE wake beacon owned by NexusHostRuntime (independent of LAN rebind/PausedNoLan).
+                _bleAdvertiser = _bleAdvertiserFactory is not null
+                    ? _bleAdvertiserFactory(_hostIdentity.DeviceId, EmitLog)
+                    : new BlePresenceAdvertiser(_hostIdentity.DeviceId, EmitLog);
+                try { _bleAdvertiser.Start(); } catch (Exception bleEx) { EmitLog($"[BLE] Start failed ({bleEx.Message}); LAN remains active."); }
                 try { SystemEvents.PowerModeChanged += OnPowerModeChanged; } catch { }
 
                 RefreshStatusFromLanHost();
@@ -385,6 +392,8 @@ public sealed class NexusHostRuntime : INexusHostController
         }
 
         try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+        try { _bleAdvertiser?.Dispose(); } catch { }
+        _bleAdvertiser = null;
 
         if (_lanHost is not null)
         {
@@ -414,16 +423,16 @@ public sealed class NexusHostRuntime : INexusHostController
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
-        var lanHost = _lanHost;
-        if (lanHost is null || _disposed) return;
+        var ble = _bleAdvertiser;
+        if (ble is null || _disposed) return;
 
         if (e.Mode == PowerModes.Suspend)
         {
-            lanHost.HandlePowerSuspended();
+            try { ble.Stop(); } catch { }
         }
-        else if (e.Mode == PowerModes.Resume)
+        else if (e.Mode == PowerModes.Resume && _lanHost is not null)
         {
-            lanHost.HandlePowerResumed();
+            try { ble.Start(); } catch { }
         }
     }
 

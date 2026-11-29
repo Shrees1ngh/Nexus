@@ -1,6 +1,7 @@
 package com.nexus.android
 
 import com.nexus.android.protocol.ProtocolErrorCodes
+import com.nexus.android.security.PinnedCertificateMismatchException
 import com.nexus.android.transport.FailureClassifier
 import com.nexus.android.transport.FailureKind
 import com.nexus.android.transport.NexusWebSocketClient
@@ -34,10 +35,31 @@ class ReconnectPolicyTests {
     }
 
     @Test
-    fun failureClassifierStopsOnSecurityFailuresAndRetriesTransientNetworkErrors() {
-        assertEquals(FailureKind.TlsPinOrCertMismatch, FailureClassifier.classifyThrowable(CertificateException("pin mismatch")))
-        assertEquals(FailureKind.TlsPinOrCertMismatch, FailureClassifier.classifyThrowable(SSLHandshakeException("handshake failed")))
-        assertEquals(FailureKind.TlsPinOrCertMismatch, FailureClassifier.classifyThrowable(RuntimeException(SSLPeerUnverifiedException("bad peer"))))
+    fun failureClassifierStopsOnExplicitPinMismatchAndTreatsGenericHandshakeErrorsAsTransient() {
+        assertEquals(
+            FailureKind.TlsPinOrCertMismatch,
+            FailureClassifier.classifyThrowable(PinnedCertificateMismatchException("pin mismatch"))
+        )
+        assertEquals(
+            FailureKind.TlsPinOrCertMismatch,
+            FailureClassifier.classifyThrowable(
+                SSLHandshakeException("wrapper").apply {
+                    initCause(PinnedCertificateMismatchException("pin mismatch"))
+                }
+            )
+        )
+        assertEquals(
+            FailureKind.TlsPinOrCertMismatch,
+            FailureClassifier.classifyThrowable(RuntimeException(SSLPeerUnverifiedException("bad peer")))
+        )
+        assertEquals(
+            FailureKind.TransientNetwork,
+            FailureClassifier.classifyThrowable(SSLHandshakeException("handshake reset"))
+        )
+        assertEquals(
+            FailureKind.TransientNetwork,
+            FailureClassifier.classifyThrowable(CertificateException("generic"))
+        )
 
         assertEquals(FailureKind.TransientNetwork, FailureClassifier.classifyThrowable(ConnectException("refused")))
         assertEquals(FailureKind.TransientNetwork, FailureClassifier.classifyThrowable(SocketTimeoutException("timeout")))

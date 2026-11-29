@@ -22,8 +22,11 @@ class ConnectionLifecycleCoordinatorTests {
         override var preferredHostDeviceId: String? = "host-1"
         var lastAutoConnectedHostId: String? = null
         private var manualDisconnect = false
+        private var remoteDisconnect = false
         override val isManualDisconnectActive: Boolean
             get() = manualDisconnect
+        override val isRemoteDisconnectActive: Boolean
+            get() = remoteDisconnect
 
         var connectivityActive = false
         var discoveryActive = false
@@ -37,6 +40,10 @@ class ConnectionLifecycleCoordinatorTests {
 
         override fun setManualDisconnectActive(active: Boolean) {
             manualDisconnect = active
+        }
+
+        override fun setRemoteDisconnectActive(active: Boolean) {
+            remoteDisconnect = active
         }
 
         override fun setTransportConnectivityActive(active: Boolean) {
@@ -312,8 +319,67 @@ class ConnectionLifecycleCoordinatorTests {
 
         // Companion presence lost / Bluetooth disabled -> restores foreground service fallback
         target.isCompanionWakeupVerified = false
-        coord.onCompanionPresenceLost()
+        coord.onCompanionUnavailable()
         assertTrue(target.serviceRunning)
+    }
+
+    @Test
+    fun companionDisappearedInQuietStandbyDoesNotStartForegroundService() {
+        val target = FakeTarget().apply {
+            isCompanionWakeupVerified = true
+            companionAssociatedHostId = "host-1"
+            preferredHostDeviceId = "host-1"
+        }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        target.currentConnectionState = ConnectionState.Disconnected
+        coord.onUiVisibilityChanged(false)
+        assertFalse(target.serviceRunning)
+
+        // PC disappears while verified & in quiet standby -> must NOT start service or discovery
+        coord.onCompanionDisappeared()
+        assertFalse(target.serviceRunning)
+        assertFalse(target.discoveryActive)
+
+        // Bluetooth off / unavailable -> clears verification and restores foreground-service fallback
+        target.isCompanionWakeupVerified = false
+        coord.onCompanionUnavailable()
+        assertTrue(target.serviceRunning)
+    }
+
+    @Test
+    fun bootRequestedRoutesThroughCoordinatorAndRespectsManualDisconnect() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onBootRequested()
+        assertTrue(target.serviceRunning)
+        assertEquals(1, target.autoConnectCalls)
+
+        coord.onExplicitDisconnectRequested()
+        assertFalse(target.serviceRunning)
+        coord.onBootRequested()
+        assertFalse(target.serviceRunning)
+        assertEquals(1, target.autoConnectCalls)
+    }
+
+    @Test
+    fun remoteExplicitDisconnectDoesNotSetManualDisconnectFlag() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        assertTrue(target.serviceRunning)
+
+        coord.onRemoteExplicitDisconnectRequested()
+        assertFalse(target.isManualDisconnectActive)
+        assertTrue(target.isRemoteDisconnectActive)
+        assertFalse(target.serviceRunning)
+        assertFalse(target.discoveryActive)
+
+        coord.onExplicitConnectRequested()
+        assertFalse(target.isRemoteDisconnectActive)
     }
 
     @Test

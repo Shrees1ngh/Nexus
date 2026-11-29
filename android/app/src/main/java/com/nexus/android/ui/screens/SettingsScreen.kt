@@ -68,7 +68,11 @@ fun SettingsScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         notificationPermissionDenied = !granted
-        onBackgroundConnectivityChanged(true)
+        if (granted) {
+            onBackgroundConnectivityChanged(true)
+        } else {
+            onBackgroundConnectivityChanged(false)
+        }
     }
 
     val notificationOnlyLauncher = rememberLauncherForActivityResult(

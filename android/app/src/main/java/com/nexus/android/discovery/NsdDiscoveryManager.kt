@@ -17,8 +17,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.net.InetAddress
 import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 enum class DiscoveryMode {
@@ -57,7 +59,8 @@ class NsdDiscoveryManager(
                     serviceName = hostName,
                     hostDeviceId = hostDeviceId,
                     hostName = hostName,
-                    endpoints = listOf(endpointUrl)
+                    endpoints = listOf(endpointUrl),
+                    source = DiscoverySource.UDP
                 )
             }
         },
@@ -71,9 +74,10 @@ class NsdDiscoveryManager(
 
     private val discoveryGeneration = AtomicLong(0L)
     private val callbackGeneration = AtomicLong(0L)
-    private val worker: ExecutorService = Executors.newSingleThreadExecutor { r ->
+    private val worker: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "nexus-nsd-worker").apply { isDaemon = true }
     }
+    private var pruneFuture: ScheduledFuture<*>? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
@@ -131,12 +135,14 @@ class NsdDiscoveryManager(
                 startNsdDiscovery(gen)
             }
             udpListener.start()
+            ensurePruneTimerLocked()
         }
     }
 
     private fun startPassiveInternal(gen: Long) {
         synchronized(lock) {
             if (gen != discoveryGeneration.get()) return
+            if (currentMode == DiscoveryMode.PASSIVE_UDP_ONLY) return
             currentMode = DiscoveryMode.PASSIVE_UDP_ONLY
             _isDiscovering.value = false
             stopNsdDiscovery()
@@ -146,6 +152,7 @@ class NsdDiscoveryManager(
             _hosts.value = registry.clear()
             registerWifiCallback()
             udpListener.start()
+            ensurePruneTimerLocked()
         }
     }
 
@@ -154,6 +161,8 @@ class NsdDiscoveryManager(
             if (gen != discoveryGeneration.get()) return
             currentMode = DiscoveryMode.STOPPED
             _isDiscovering.value = false
+            pruneFuture?.cancel(false)
+            pruneFuture = null
             udpListener.stop()
             unregisterWifiCallback()
             stopNsdDiscovery()
@@ -163,6 +172,15 @@ class NsdDiscoveryManager(
             isResolvingLegacy = false
             _hosts.value = registry.clear()
         }
+    }
+
+    private fun ensurePruneTimerLocked() {
+        if (pruneFuture != null) return
+        pruneFuture = worker.scheduleWithFixedDelay({
+            if (currentMode != DiscoveryMode.STOPPED) {
+                _hosts.value = registry.pruneStale()
+            }
+        }, 15L, 15L, TimeUnit.SECONDS)
     }
 
     private fun startNsdDiscovery(gen: Long) {

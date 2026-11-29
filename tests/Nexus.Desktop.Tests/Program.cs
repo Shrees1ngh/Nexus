@@ -487,7 +487,7 @@ try
     }
     Pass("BLE presence payload format and UDP subnet broadcast computation");
 
-    // 11. Phase 4E: Single authoritative BLE advertiser owned by SupervisedLanHost (no duplicate, only when Running)
+    // 11. Phase 4E: Long-lived BLE advertiser owned by NexusHostRuntime (independent of LAN rebind/PausedNoLan)
     {
         var dir11 = Path.Combine(tempRoot, "rt11");
         var bleInstances = new List<FakeBleAdvertiser>();
@@ -501,39 +501,16 @@ try
                 return b;
             });
         await rtPaused.StartAsync(5849);
-        Assert(rtPaused.CurrentStatus.LifecycleState == HostLifecycleState.PausedNoLan && bleInstances.Count == 0,
-            "BLE advertiser must NOT start when host is PausedNoLan");
+        Assert(rtPaused.CurrentStatus.LifecycleState == HostLifecycleState.PausedNoLan &&
+               bleInstances.Count == 1 && bleInstances[0].StartCalls == 1 && bleInstances[0].IsAdvertising,
+            "Long-lived BLE advertiser must start once in NexusHostRuntime even during PausedNoLan");
         await rtPaused.StopAsync();
-
-        var dir11b = Path.Combine(tempRoot, "rt11b");
-        var runningInstances = new List<FakeBleAdvertiser>();
-        await using var rtRunning = new NexusHostRuntime(
-            dir11b,
-            getActiveLanIps: () => [System.Net.IPAddress.Loopback],
-            customHostStarter: async urls =>
-            {
-                var builder = WebApplication.CreateBuilder();
-                builder.WebHost.UseUrls("https://127.0.0.1:5850");
-                var app = builder.Build();
-                await app.StartAsync();
-                return app;
-            },
-            bleAdvertiserFactory: (_, _) =>
-            {
-                var b = new FakeBleAdvertiser();
-                runningInstances.Add(b);
-                return b;
-            });
-        await rtRunning.StartAsync(5850);
-        Assert(runningInstances.Count == 1 && runningInstances[0].StartCalls == 1 && runningInstances[0].IsAdvertising,
-            "Exactly one BLE advertiser must start when SupervisedLanHost enters Running");
-        await rtRunning.StopAsync();
-        Assert(runningInstances[0].StopCalls == 1 && runningInstances[0].Disposed && !runningInstances[0].IsAdvertising,
-            "BLE advertiser must stop and dispose on StopAsync");
+        Assert(bleInstances[0].StopCalls == 1 && bleInstances[0].Disposed,
+            "Long-lived BLE advertiser must stop and dispose on StopAsync");
     }
-    Pass("Single authoritative BLE advertiser starts only when Running and disposes on StopAsync");
+    Pass("Long-lived BLE advertiser owned by NexusHostRuntime survives PausedNoLan and disposes on StopAsync");
 
-    // 12. Phase 4E: BLE publisher Aborted recovery & stale callback isolation
+    // 12. Phase 4E: BLE publisher persistent bounded recovery (>3 attempts) and stale callback isolation
     {
         var pubs = new List<FakePublisherHandle>();
         using var ble12 = new BlePresenceAdvertiser(
@@ -544,21 +521,20 @@ try
                 var p = new FakePublisherHandle();
                 pubs.Add(p);
                 return p;
-            });
+            },
+            recoveryDelayProvider: _ => 15);
 
         ble12.Start();
         Assert(pubs.Count == 1 && !ble12.IsAdvertising, "IsAdvertising must remain false until publisher reaches Started");
 
-        pubs[0].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Started);
-        Assert(ble12.IsAdvertising, "IsAdvertising must become true on Started");
-
-        pubs[0].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Aborted, Windows.Devices.Bluetooth.BluetoothError.RadioNotAvailable);
-        Assert(!ble12.IsAdvertising, "IsAdvertising must become false on Aborted");
-
-        // Wait for bounded recovery (1s) to spawn replacement publisher
-        await Task.Delay(1300);
-        Assert(pubs.Count == 2, "Aborted publisher must trigger bounded recovery");
-        pubs[1].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Started);
+        for (int i = 0; i < 4; i++)
+        {
+            pubs[i].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Aborted,
+                Windows.Devices.Bluetooth.BluetoothError.RadioNotAvailable);
+            await Task.Delay(60);
+        }
+        Assert(pubs.Count == 5, "Persistent bounded recovery must continue beyond 3 Aborted events while not disposed");
+        pubs[4].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Started);
         Assert(ble12.IsAdvertising, "Replacement publisher Started must restore IsAdvertising=true");
 
         // Stale callback from first publisher must not affect replacement publisher
@@ -566,7 +542,7 @@ try
         Assert(ble12.IsAdvertising, "Stale publisher callback must be ignored");
         ble12.Stop();
     }
-    Pass("BLE publisher recovers from Aborted and ignores stale callbacks");
+    Pass("BLE publisher performs persistent bounded recovery (>3 attempts) and ignores stale callbacks");
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;

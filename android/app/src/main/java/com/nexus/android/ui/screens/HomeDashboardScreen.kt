@@ -61,6 +61,7 @@ fun HomeDashboardScreen(
     val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
     var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
+    var companionOnboardingError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val cdmLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
@@ -81,10 +82,11 @@ fun HomeDashboardScreen(
     val startCompanionSetup = {
         val hostId = state.preferredHostDeviceId ?: state.activeHostDeviceId
         if (hostId != null && state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled) {
+            companionOnboardingError = null
             onRequestCompanionAssociation(
                 hostId,
                 { sender -> cdmLauncher.launch(IntentSenderRequest.Builder(sender).build()) },
-                { _ -> }
+                { err -> companionOnboardingError = err }
             )
         }
     }
@@ -92,12 +94,20 @@ fun HomeDashboardScreen(
     val btScanLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        if (granted) startCompanionSetup()
+        if (granted) {
+            startCompanionSetup()
+        } else {
+            companionOnboardingError = "Bluetooth scan permission denied; LAN foreground fallback will be used."
+        }
     }
 
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { _ ->
+    ) { granted ->
+        if (!granted) {
+            companionOnboardingError = "Notification permission is required for background connectivity."
+            return@rememberLauncherForActivityResult
+        }
         onEnableBackgroundConnectivity()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED
@@ -163,6 +173,13 @@ fun HomeDashboardScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (companionOnboardingError != null) {
+                    Text(
+                        text = companionOnboardingError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.warning
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {

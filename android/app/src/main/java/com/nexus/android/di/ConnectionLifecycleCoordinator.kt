@@ -29,6 +29,9 @@ interface ConnectivityTarget {
     val preferredHostDeviceId: String?
     val isManualDisconnectActive: Boolean
     fun setManualDisconnectActive(active: Boolean)
+    val isRemoteDisconnectActive: Boolean
+        get() = false
+    fun setRemoteDisconnectActive(active: Boolean) {}
 
     fun setTransportConnectivityActive(active: Boolean)
     fun disconnectTransport(userInitiated: Boolean)
@@ -133,6 +136,7 @@ class ConnectionLifecycleCoordinator(
         executor.execute {
             synchronized(lock) {
                 target.setManualDisconnectActive(false)
+                target.setRemoteDisconnectActive(false)
                 lastServiceStartError = null
                 reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = false)
             }
@@ -153,11 +157,40 @@ class ConnectionLifecycleCoordinator(
         }
     }
 
+    fun onRemoteExplicitDisconnectRequested() {
+        executor.execute {
+            synchronized(lock) {
+                isExplicitDiscoveryRequested = false
+                target.setRemoteDisconnectActive(true)
+                target.disconnectTransport(userInitiated = true)
+                serviceGeneration++
+                isServiceRunning = false
+                target.stopBackgroundService()
+                reconcileLocked(allowServiceStart = false, triggerAutoConnect = false)
+            }
+        }
+    }
+
+    fun onBootRequested() {
+        executor.execute {
+            synchronized(lock) {
+                if (!isBackgroundEnabled || !target.isAutoConnectEnabled ||
+                    target.isManualDisconnectActive || target.isRemoteDisconnectActive ||
+                    target.isTerminalSecurityFailure
+                ) {
+                    return@execute
+                }
+                reconcileLocked(allowServiceStart = true, triggerAutoConnect = true)
+            }
+        }
+    }
+
     fun onCompanionPresenceDetected(associatedHostId: String? = null) {
         executor.execute {
             synchronized(lock) {
                 if (!isBackgroundEnabled || !target.isAutoConnectEnabled ||
-                    target.isManualDisconnectActive || target.isTerminalSecurityFailure
+                    target.isManualDisconnectActive || target.isRemoteDisconnectActive ||
+                    target.isTerminalSecurityFailure
                 ) {
                     return@execute
                 }
@@ -173,7 +206,18 @@ class ConnectionLifecycleCoordinator(
         }
     }
 
-    fun onCompanionPresenceLost() {
+    fun onCompanionDisappeared() {
+        executor.execute {
+            synchronized(lock) {
+                reconcileLocked(
+                    allowServiceStart = isUiVisible,
+                    triggerAutoConnect = false
+                )
+            }
+        }
+    }
+
+    fun onCompanionUnavailable() {
         executor.execute {
             synchronized(lock) {
                 reconcileLocked(
@@ -217,7 +261,7 @@ class ConnectionLifecycleCoordinator(
         val connState = target.currentConnectionState
         val isTerminal = connState == ConnectionState.Revoked ||
             (connState == ConnectionState.Failed && target.isTerminalSecurityFailure)
-        val manualDisconnect = target.isManualDisconnectActive
+        val manualDisconnect = target.isManualDisconnectActive || target.isRemoteDisconnectActive
 
         val companionMatchesPreferred = target.companionAssociatedHostId != null &&
             target.companionAssociatedHostId == target.preferredHostDeviceId

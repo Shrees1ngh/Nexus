@@ -125,6 +125,28 @@ class NexusMainViewModelTests {
         assertEquals("h1", gateway.forgottenHostId)
         assertNull(vm.uiState.value.preferredHostDeviceId)
         assertTrue(vm.uiState.value.trustedHosts.isEmpty())
+        assertTrue(gateway.callLog.indexOf("removeTrustedHost:h1") < gateway.callLog.indexOf("clearPrefsForHost:h1"))
+        job.cancel()
+    }
+
+    @Test
+    fun clearingPreferredHostPreventsAutoReselectOnPairedReady() = runTest {
+        val gateway = FakeNexusRuntimeGateway(initialHosts = listOf(sampleHost("h1", "PC-1")))
+        val vm = NexusMainViewModel(gateway, testDispatcher)
+        val job = launch(testDispatcher) { vm.uiState.collect() }
+
+        vm.setPreferredHost("h1")
+        assertEquals("h1", vm.uiState.value.preferredHostDeviceId)
+
+        vm.setPreferredHost(null)
+        assertNull(vm.uiState.value.preferredHostDeviceId)
+
+        gateway.sessionSnapshotFlow.value = SessionSnapshot(
+            state = ConnectionState.PairedReady,
+            activeHostDeviceId = "h1",
+            activeHostName = "PC-1"
+        )
+        assertNull(vm.uiState.value.preferredHostDeviceId)
         job.cancel()
     }
 
@@ -262,6 +284,7 @@ class NexusMainViewModelTests {
         var connectCalls = 0
         var forgottenHostId: String? = null
         val foregroundUpdates = mutableListOf<Boolean>()
+        val callLog = mutableListOf<String>()
 
         override fun listTrustedHosts(): List<PairedHostRecord> {
             if (throwOnList) throw IllegalStateException("Keystore read error")
@@ -269,10 +292,12 @@ class NexusMainViewModelTests {
         }
 
         override fun removeTrustedHost(hostDeviceId: String) {
+            callLog.add("removeTrustedHost:$hostDeviceId")
             hosts.removeAll { it.hostDeviceId == hostDeviceId }
         }
 
         override fun clearPrefsForHost(hostDeviceId: String) {
+            callLog.add("clearPrefsForHost:$hostDeviceId")
             if (preferredHostDeviceId == hostDeviceId) preferredHostDeviceId = null
             isManualDisconnectActive = false
         }

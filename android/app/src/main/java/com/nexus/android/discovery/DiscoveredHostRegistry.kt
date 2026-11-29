@@ -4,6 +4,11 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URI
 
+enum class DiscoverySource {
+    MDNS,
+    UDP
+}
+
 data class DiscoveredHost(
     val key: String,
     val serviceName: String,
@@ -14,13 +19,36 @@ data class DiscoveredHost(
 )
 
 /**
- * Pure-Kotlin bounded registry for mDNS-discovered hosts, handling deduplication,
- * strict numeric LAN-only IPv4 filtering (without DNS resolution), and service removal.
+ * Pure-Kotlin bounded registry for mDNS/UDP-discovered hosts, handling per-source endpoint
+ * merging, per-source stale expiry, deduplication, and strict numeric LAN-only IPv4 filtering.
  */
 class DiscoveredHostRegistry(
     private val maxEntries: Int = MAX_DISCOVERED_HOSTS
 ) {
-    private val entries = LinkedHashMap<String, DiscoveredHost>()
+    private data class HostEntryState(
+        val key: String,
+        val serviceName: String,
+        val hostDeviceId: String?,
+        val hostName: String,
+        val endpointsBySource: MutableMap<DiscoverySource, List<String>> = mutableMapOf(),
+        val lastSeenBySource: MutableMap<DiscoverySource, Long> = mutableMapOf()
+    ) {
+        fun toDiscoveredHost(): DiscoveredHost {
+            val merged = (endpointsBySource[DiscoverySource.MDNS].orEmpty() +
+                endpointsBySource[DiscoverySource.UDP].orEmpty()).distinct()
+            val latestSeen = lastSeenBySource.values.maxOrNull() ?: 0L
+            return DiscoveredHost(
+                key = key,
+                serviceName = serviceName,
+                hostDeviceId = hostDeviceId,
+                hostName = hostName,
+                endpoints = merged,
+                lastSeenAtMs = latestSeen
+            )
+        }
+    }
+
+    private val entries = LinkedHashMap<String, HostEntryState>()
 
     companion object {
         const val MAX_DISCOVERED_HOSTS = 32
@@ -74,7 +102,8 @@ class DiscoveredHostRegistry(
         hostDeviceId: String?,
         hostName: String,
         endpoints: List<String>,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        source: DiscoverySource = DiscoverySource.MDNS
     ): List<DiscoveredHost> {
         val validEndpoints = endpoints.distinct().filter { isValidLanWssEndpoint(it) }
         if (validEndpoints.isEmpty()) return snapshot()
@@ -89,20 +118,33 @@ class DiscoveredHostRegistry(
         }
 
         if (!entries.containsKey(key) && entries.size >= maxEntries) {
-            val oldestKey = entries.values.minByOrNull { it.lastSeenAtMs }?.key
+            val oldestKey = entries.values.minByOrNull { it.lastSeenBySource.values.maxOrNull() ?: 0L }?.key
             if (oldestKey != null) {
                 entries.remove(oldestKey)
             }
         }
 
-        entries[key] = DiscoveredHost(
-            key = key,
-            serviceName = serviceName,
-            hostDeviceId = hostDeviceId?.takeIf { it.isNotBlank() },
-            hostName = hostName.ifBlank { serviceName },
-            endpoints = validEndpoints,
-            lastSeenAtMs = nowMs
-        )
+        val current = entries[key]
+        val state = if (current != null) {
+            HostEntryState(
+                key = key,
+                serviceName = serviceName,
+                hostDeviceId = hostDeviceId?.takeIf { it.isNotBlank() } ?: current.hostDeviceId,
+                hostName = hostName.ifBlank { current.hostName },
+                endpointsBySource = current.endpointsBySource.toMutableMap(),
+                lastSeenBySource = current.lastSeenBySource.toMutableMap()
+            )
+        } else {
+            HostEntryState(
+                key = key,
+                serviceName = serviceName,
+                hostDeviceId = hostDeviceId?.takeIf { it.isNotBlank() },
+                hostName = hostName.ifBlank { serviceName }
+            )
+        }
+        state.endpointsBySource[source] = validEndpoints
+        state.lastSeenBySource[source] = nowMs
+        entries[key] = state
         return snapshot()
     }
 
@@ -110,8 +152,13 @@ class DiscoveredHostRegistry(
     fun removeByServiceName(serviceName: String): List<DiscoveredHost> {
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
-            if (iter.next().value.serviceName == serviceName) {
-                iter.remove()
+            val state = iter.next().value
+            if (state.serviceName == serviceName) {
+                state.endpointsBySource.remove(DiscoverySource.MDNS)
+                state.lastSeenBySource.remove(DiscoverySource.MDNS)
+                if (state.endpointsBySource.isEmpty()) {
+                    iter.remove()
+                }
             }
         }
         return snapshot()
@@ -125,7 +172,16 @@ class DiscoveredHostRegistry(
         val cutoff = nowMs - maxAgeMs
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
-            if (iter.next().value.lastSeenAtMs < cutoff) {
+            val state = iter.next().value
+            val expiredSources = state.lastSeenBySource
+                .filterValues { it < cutoff }
+                .keys
+                .toList()
+            for (src in expiredSources) {
+                state.lastSeenBySource.remove(src)
+                state.endpointsBySource.remove(src)
+            }
+            if (state.endpointsBySource.isEmpty()) {
                 iter.remove()
             }
         }
@@ -139,5 +195,5 @@ class DiscoveredHostRegistry(
     }
 
     @Synchronized
-    fun snapshot(): List<DiscoveredHost> = entries.values.toList()
+    fun snapshot(): List<DiscoveredHost> = entries.values.map { it.toDiscoveredHost() }
 }
