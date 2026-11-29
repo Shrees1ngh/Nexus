@@ -31,11 +31,16 @@ data class PairedHostRecord(
  * with unique 12-byte IVs and atomic file replacement. Fails closed on corruption or decryption
  * error without silently overwriting existing encrypted data.
  */
+interface HostTrustStore {
+    fun upsertHost(record: PairedHostRecord)
+    fun markHostRevoked(hostDeviceId: String, revokedAtUtc: String)
+}
+
 class TrustedHostStore(
     context: Context,
     private val keyAlias: String = DEFAULT_KEY_ALIAS,
     private val fileName: String = "paired_hosts.enc"
-) {
+) : HostTrustStore {
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val DEFAULT_KEY_ALIAS = "nexus_storage_aes256_gcm"
@@ -61,14 +66,14 @@ class TrustedHostStore(
     }
 
     @Synchronized
-    fun upsertHost(record: PairedHostRecord) {
+    override fun upsertHost(record: PairedHostRecord) {
         val current = listHosts()
             .filterNot { it.hostDeviceId == record.hostDeviceId } + record
         writeAtomic(current)
     }
 
     @Synchronized
-    fun markHostRevoked(hostDeviceId: String, revokedAtUtc: String) {
+    override fun markHostRevoked(hostDeviceId: String, revokedAtUtc: String) {
         val current = listHosts()
         val existing = current.firstOrNull { it.hostDeviceId == hostDeviceId } ?: return
         val updated = current.filterNot { it.hostDeviceId == hostDeviceId } + existing.copy(revokedAtUtc = revokedAtUtc)

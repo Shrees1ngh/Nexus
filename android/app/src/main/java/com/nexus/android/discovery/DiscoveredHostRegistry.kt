@@ -15,12 +15,14 @@ data class DiscoveredHost(
     val hostDeviceId: String?,
     val hostName: String,
     val endpoints: List<String>,
-    val lastSeenAtMs: Long
+    val lastSeenAtMs: Long,
+    val instanceId: String? = null
 )
 
 /**
  * Pure-Kotlin bounded registry for mDNS/UDP-discovered hosts, handling per-source endpoint
- * merging, per-source stale expiry, deduplication, and strict numeric LAN-only IPv4 filtering.
+ * merging, independent per-source service names and lifetimes (UDP age-pruned, mDNS removed onServiceLost),
+ * deduplication, and strict numeric LAN-only IPv4 filtering.
  */
 class DiscoveredHostRegistry(
     private val maxEntries: Int = MAX_DISCOVERED_HOSTS
@@ -31,19 +33,29 @@ class DiscoveredHostRegistry(
         val hostDeviceId: String?,
         val hostName: String,
         val endpointsBySource: MutableMap<DiscoverySource, List<String>> = mutableMapOf(),
-        val lastSeenBySource: MutableMap<DiscoverySource, Long> = mutableMapOf()
+        val lastSeenBySource: MutableMap<DiscoverySource, Long> = mutableMapOf(),
+        val serviceNameBySource: MutableMap<DiscoverySource, String> = mutableMapOf(),
+        val instanceIdBySource: MutableMap<DiscoverySource, String> = mutableMapOf()
     ) {
         fun toDiscoveredHost(): DiscoveredHost {
             val merged = (endpointsBySource[DiscoverySource.MDNS].orEmpty() +
                 endpointsBySource[DiscoverySource.UDP].orEmpty()).distinct()
             val latestSeen = lastSeenBySource.values.maxOrNull() ?: 0L
+            val latestSource = lastSeenBySource.maxByOrNull { it.value }?.key
+            val resolvedInstanceId = latestSource?.let { instanceIdBySource[it] }
+                ?: instanceIdBySource[DiscoverySource.UDP]
+                ?: instanceIdBySource[DiscoverySource.MDNS]
+            val resolvedServiceName = serviceNameBySource[DiscoverySource.MDNS]
+                ?: serviceNameBySource[DiscoverySource.UDP]
+                ?: serviceName
             return DiscoveredHost(
                 key = key,
-                serviceName = serviceName,
+                serviceName = resolvedServiceName,
                 hostDeviceId = hostDeviceId,
                 hostName = hostName,
                 endpoints = merged,
-                lastSeenAtMs = latestSeen
+                lastSeenAtMs = latestSeen,
+                instanceId = resolvedInstanceId
             )
         }
     }
@@ -103,7 +115,8 @@ class DiscoveredHostRegistry(
         hostName: String,
         endpoints: List<String>,
         nowMs: Long = System.currentTimeMillis(),
-        source: DiscoverySource = DiscoverySource.MDNS
+        source: DiscoverySource = DiscoverySource.MDNS,
+        instanceId: String? = null
     ): List<DiscoveredHost> {
         val validEndpoints = endpoints.distinct().filter { isValidLanWssEndpoint(it) }
         if (validEndpoints.isEmpty()) return snapshot()
@@ -112,7 +125,9 @@ class DiscoveredHostRegistry(
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
             val existing = iter.next()
-            if (existing.key != key && existing.value.serviceName == serviceName) {
+            if (existing.key != key &&
+                (existing.value.serviceNameBySource[source] == serviceName || existing.value.serviceName == serviceName)
+            ) {
                 iter.remove()
             }
         }
@@ -128,11 +143,13 @@ class DiscoveredHostRegistry(
         val state = if (current != null) {
             HostEntryState(
                 key = key,
-                serviceName = serviceName,
+                serviceName = if (source == DiscoverySource.MDNS) serviceName else current.serviceName,
                 hostDeviceId = hostDeviceId?.takeIf { it.isNotBlank() } ?: current.hostDeviceId,
                 hostName = hostName.ifBlank { current.hostName },
                 endpointsBySource = current.endpointsBySource.toMutableMap(),
-                lastSeenBySource = current.lastSeenBySource.toMutableMap()
+                lastSeenBySource = current.lastSeenBySource.toMutableMap(),
+                serviceNameBySource = current.serviceNameBySource.toMutableMap(),
+                instanceIdBySource = current.instanceIdBySource.toMutableMap()
             )
         } else {
             HostEntryState(
@@ -144,6 +161,11 @@ class DiscoveredHostRegistry(
         }
         state.endpointsBySource[source] = validEndpoints
         state.lastSeenBySource[source] = nowMs
+        state.serviceNameBySource[source] = serviceName
+        val cleanInstanceId = instanceId?.trim()?.takeIf { it.isNotBlank() }
+        if (cleanInstanceId != null) {
+            state.instanceIdBySource[source] = cleanInstanceId
+        }
         entries[key] = state
         return snapshot()
     }
@@ -153,9 +175,13 @@ class DiscoveredHostRegistry(
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
             val state = iter.next().value
-            if (state.serviceName == serviceName) {
+            val matchesMdns = state.serviceNameBySource[DiscoverySource.MDNS] == serviceName ||
+                (!state.serviceNameBySource.containsKey(DiscoverySource.MDNS) && state.serviceName == serviceName)
+            if (matchesMdns) {
                 state.endpointsBySource.remove(DiscoverySource.MDNS)
                 state.lastSeenBySource.remove(DiscoverySource.MDNS)
+                state.serviceNameBySource.remove(DiscoverySource.MDNS)
+                state.instanceIdBySource.remove(DiscoverySource.MDNS)
                 if (state.endpointsBySource.isEmpty()) {
                     iter.remove()
                 }
@@ -173,13 +199,16 @@ class DiscoveredHostRegistry(
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
             val state = iter.next().value
+            // mDNS entries are removed explicitly via onServiceLost; only age-prune UDP entries.
             val expiredSources = state.lastSeenBySource
-                .filterValues { it < cutoff }
+                .filter { (src, ts) -> src != DiscoverySource.MDNS && ts < cutoff }
                 .keys
                 .toList()
             for (src in expiredSources) {
                 state.lastSeenBySource.remove(src)
                 state.endpointsBySource.remove(src)
+                state.serviceNameBySource.remove(src)
+                state.instanceIdBySource.remove(src)
             }
             if (state.endpointsBySource.isEmpty()) {
                 iter.remove()

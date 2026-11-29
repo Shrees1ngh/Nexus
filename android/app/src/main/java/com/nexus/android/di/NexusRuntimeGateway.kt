@@ -5,6 +5,7 @@ import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.transport.SessionSnapshot
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 enum class CompanionStandbyState {
@@ -49,6 +50,14 @@ interface NexusRuntimeGateway {
         get() = false
     var preferredHostDeviceId: String?
     var isManualDisconnectActive: Boolean
+    val manualDisconnectFlow: StateFlow<Boolean>
+        get() = MutableStateFlow(isManualDisconnectActive)
+    var userClearedPreferredHost: Boolean
+        get() = false
+        set(_) {}
+    var isOnboardingDismissed: Boolean
+        get() = false
+        set(_) {}
     var themeMode: ThemeMode
 
     fun listTrustedHosts(): List<PairedHostRecord>

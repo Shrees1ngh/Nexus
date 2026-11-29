@@ -2,6 +2,9 @@ package com.nexus.android.storage
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode(val storageValue: String) {
     SYSTEM("system"),
@@ -39,7 +42,21 @@ class AutoConnectPrefs(context: Context) {
         private const val KEY_COMPANION_WAKEUP_VERIFIED = "companion_wakeup_verified"
         private const val KEY_COMPANION_VERIFIED_AT_MS = "companion_verified_at_ms"
         private const val KEY_COMPANION_LAST_PRESENCE_AT_MS = "companion_last_presence_at_ms"
+        private const val KEY_COMPANION_LAST_DISAPPEARED_AT_MS = "companion_last_disappeared_at_ms"
+        private const val KEY_USER_CLEARED_PREFERRED_HOST = "user_cleared_preferred_host"
+        private const val KEY_ONBOARDING_DISMISSED = "onboarding_dismissed"
         const val DEFAULT_COMPANION_WAKEUP_TTL_MS = 24L * 60L * 60L * 1000L
+
+        fun shouldInvalidateVerificationOnLanConnect(
+            isVerified: Boolean,
+            lastDisappearedAtMs: Long,
+            lastAppearedAtMs: Long
+        ): Boolean {
+            if (!isVerified) return false
+            // Only invalidate on concrete evidence BLE missed a transition:
+            // a BLE disappeared event occurred and LAN reconnected with no subsequent BLE appeared event.
+            return lastDisappearedAtMs > 0L && lastDisappearedAtMs > lastAppearedAtMs
+        }
 
         fun isCompanionWakeupWindowValid(
             isVerified: Boolean,
@@ -104,11 +121,43 @@ class AutoConnectPrefs(context: Context) {
             prefs.edit().putString(KEY_PREFERRED_HOST_ID, value).apply()
         }
 
+    private val _manualDisconnectFlow = MutableStateFlow(prefs.getBoolean(KEY_MANUAL_DISCONNECT, false))
+    val manualDisconnectFlow: StateFlow<Boolean> = _manualDisconnectFlow.asStateFlow()
+
+    private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == KEY_MANUAL_DISCONNECT || key == null) {
+            _manualDisconnectFlow.value = prefs.getBoolean(KEY_MANUAL_DISCONNECT, false)
+        }
+    }
+
+    init {
+        prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+    }
+
     var isManualDisconnectActive: Boolean
         get() = prefs.getBoolean(KEY_MANUAL_DISCONNECT, false)
         set(value) {
             // Commit synchronously so explicit disconnect survives immediate process kill/restart.
             prefs.edit().putBoolean(KEY_MANUAL_DISCONNECT, value).commit()
+            _manualDisconnectFlow.value = value
+        }
+
+    var userClearedPreferredHost: Boolean
+        get() = prefs.getBoolean(KEY_USER_CLEARED_PREFERRED_HOST, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_USER_CLEARED_PREFERRED_HOST, value).apply()
+        }
+
+    var isOnboardingDismissed: Boolean
+        get() = prefs.getBoolean(KEY_ONBOARDING_DISMISSED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ONBOARDING_DISMISSED, value).apply()
+        }
+
+    var companionLastDisappearedAtMs: Long
+        get() = prefs.getLong(KEY_COMPANION_LAST_DISAPPEARED_AT_MS, 0L)
+        set(value) {
+            prefs.edit().putLong(KEY_COMPANION_LAST_DISAPPEARED_AT_MS, value).apply()
         }
 
     var companionAssociatedHostId: String?
@@ -180,6 +229,7 @@ class AutoConnectPrefs(context: Context) {
             .remove(KEY_COMPANION_WAKEUP_VERIFIED)
             .remove(KEY_COMPANION_VERIFIED_AT_MS)
             .remove(KEY_COMPANION_LAST_PRESENCE_AT_MS)
+            .remove(KEY_COMPANION_LAST_DISAPPEARED_AT_MS)
             .apply()
     }
 
@@ -187,6 +237,7 @@ class AutoConnectPrefs(context: Context) {
         val editor = prefs.edit()
         if (preferredHostDeviceId == hostDeviceId) {
             editor.remove(KEY_PREFERRED_HOST_ID)
+            editor.remove(KEY_USER_CLEARED_PREFERRED_HOST)
         }
         if (companionAssociatedHostId == hostDeviceId) {
             editor.remove(KEY_COMPANION_ASSOC_HOST_ID)
@@ -195,9 +246,11 @@ class AutoConnectPrefs(context: Context) {
             editor.remove(KEY_COMPANION_WAKEUP_VERIFIED)
             editor.remove(KEY_COMPANION_VERIFIED_AT_MS)
             editor.remove(KEY_COMPANION_LAST_PRESENCE_AT_MS)
+            editor.remove(KEY_COMPANION_LAST_DISAPPEARED_AT_MS)
             editor.putBoolean(KEY_COMPANION_PRESENCE, false)
         }
         editor.putBoolean(KEY_MANUAL_DISCONNECT, false)
         editor.apply()
+        _manualDisconnectFlow.value = false
     }
 }

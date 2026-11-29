@@ -99,41 +99,48 @@ class NexusCompanionManager(private val context: Context) {
             .addDeviceFilter(leFilter)
             .setSingleDevice(true)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        val hasComputerProfilePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            appContext.checkSelfPermission("android.permission.REQUEST_COMPANION_PROFILE_COMPUTER") ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasComputerProfilePermission) {
             requestBuilder.setDeviceProfile(AssociationRequest.DEVICE_PROFILE_COMPUTER)
         }
 
         val request = requestBuilder.build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            cdm.associate(
-                request,
-                Executors.newSingleThreadExecutor(),
-                object : CompanionDeviceManager.Callback() {
-                    override fun onAssociationPending(intentSender: IntentSender) {
-                        onIntentSenderReady(intentSender)
-                    }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                cdm.associate(
+                    request,
+                    Executors.newSingleThreadExecutor(),
+                    object : CompanionDeviceManager.Callback() {
+                        override fun onAssociationPending(intentSender: IntentSender) {
+                            onIntentSenderReady(intentSender)
+                        }
 
-                    override fun onFailure(error: CharSequence?) {
-                        onUnavailable(error?.toString() ?: "Companion association failed.")
+                        override fun onFailure(error: CharSequence?) {
+                            onUnavailable(error?.toString() ?: "Companion association failed.")
+                        }
                     }
-                }
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            cdm.associate(
-                request,
-                object : CompanionDeviceManager.Callback() {
-                    @Suppress("OVERRIDE_DEPRECATION")
-                    override fun onDeviceFound(chooserLauncher: IntentSender) {
-                        onIntentSenderReady(chooserLauncher)
-                    }
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                cdm.associate(
+                    request,
+                    object : CompanionDeviceManager.Callback() {
+                        @Suppress("OVERRIDE_DEPRECATION")
+                        override fun onDeviceFound(chooserLauncher: IntentSender) {
+                            onIntentSenderReady(chooserLauncher)
+                        }
 
-                    override fun onFailure(error: CharSequence?) {
-                        onUnavailable(error?.toString() ?: "Companion association failed.")
-                    }
-                },
-                null
-            )
+                        override fun onFailure(error: CharSequence?) {
+                            onUnavailable(error?.toString() ?: "Companion association failed.")
+                        }
+                    },
+                    null
+                )
+            }
+        } catch (ex: Exception) {
+            onUnavailable("Companion association unavailable: ${ex.message ?: ex::class.java.simpleName}")
         }
     }
 

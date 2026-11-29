@@ -1,7 +1,9 @@
 package com.nexus.android
 
+import com.nexus.android.di.CompanionPresenceState
 import com.nexus.android.di.ConnectionLifecycleCoordinator
 import com.nexus.android.di.ConnectivityTarget
+import com.nexus.android.di.DiscoveredHostSnapshot
 import com.nexus.android.protocol.ConnectionState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -375,8 +377,9 @@ class ConnectionLifecycleCoordinatorTests {
         coord.onRemoteExplicitDisconnectRequested()
         assertFalse(target.isManualDisconnectActive)
         assertTrue(target.isRemoteDisconnectActive)
-        assertFalse(target.serviceRunning)
+        assertTrue("Service stays alive for passive discovery unless quiet standby applies", target.serviceRunning)
         assertFalse(target.discoveryActive)
+        assertTrue(coord.status.value.isPassiveDiscoveryActive)
 
         coord.onExplicitConnectRequested()
         assertFalse(target.isRemoteDisconnectActive)
@@ -448,5 +451,130 @@ class ConnectionLifecycleCoordinatorTests {
 
         coord.setExplicitDiscoveryRequested(false)
         assertFalse(target.discoveryActive)
+    }
+
+    @Test
+    fun lanFailureWhileBleRemainsPresentKeepsRecoveryActiveAndDoesNotDropToQuietStandby() {
+        val target = FakeTarget().apply {
+            isCompanionWakeupVerified = true
+            companionAssociatedHostId = "host-1"
+            preferredHostDeviceId = "host-1"
+        }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        // Companion appearance received -> LAN connects
+        coord.onCompanionPresenceDetected("host-1")
+        assertEquals(CompanionPresenceState.PRESENT, coord.status.value.companionPresence)
+        assertTrue(target.serviceRunning)
+
+        target.currentConnectionState = ConnectionState.PairedReady
+        coord.onConnectionStateChanged(ConnectionState.PairedReady)
+
+        // Subsequent recoverable LAN failure + retry exhaustion (Failed, non-terminal)
+        target.currentConnectionState = ConnectionState.Failed
+        target.isTerminalSecurityFailure = false
+        coord.onConnectionStateChanged(ConnectionState.Failed)
+
+        // While BLE remains PRESENT, coordinator must NOT stop service/discovery into quiet standby!
+        assertTrue("Foreground service must stay running while BLE is PRESENT and LAN failed", target.serviceRunning)
+        assertTrue("Discovery must stay active while BLE is PRESENT and LAN failed", target.discoveryActive)
+    }
+
+    @Test
+    fun remoteDisconnectKeepsPassiveDiscoveryAndDoesNotReconnectOnSameInstanceId() {
+        val target = FakeTarget()
+        var fakeNow = 10_000L
+        val coord = ConnectionLifecycleCoordinator(
+            target,
+            initialBackgroundEnabled = true,
+            executor = directExecutor,
+            clockMs = { fakeNow }
+        )
+
+        coord.onUiVisibilityChanged(true)
+        coord.onDiscoveredHostsUpdated(listOf(DiscoveredHostSnapshot("host-1", "inst-1")))
+        val beforeConnects = target.autoConnectCalls
+
+        // Remote explicit disconnect -> keeps passive discovery alive and prevents moto_freezer process freeze
+        coord.onRemoteExplicitDisconnectRequested()
+        assertFalse(target.isManualDisconnectActive)
+        assertTrue(target.isRemoteDisconnectActive)
+        assertTrue(target.serviceRunning)
+        assertTrue(coord.status.value.isPassiveDiscoveryActive)
+
+        // Host keeps announcing every 10s with the SAME instanceId -> NO reconnect!
+        repeat(4) {
+            fakeNow += 10_000L
+            coord.onDiscoveredHostsUpdated(listOf(DiscoveredHostSnapshot("host-1", "inst-1")))
+        }
+        assertTrue(target.isRemoteDisconnectActive)
+        assertEquals(beforeConnects, target.autoConnectCalls)
+
+        // Also verify baselining when discovery was stopped prior to remote disconnect (instanceId initially null)
+        coord.onExplicitConnectRequested()
+        coord.onDiscoveredHostsUpdated(emptyList())
+        coord.onRemoteExplicitDisconnectRequested()
+        val baselineCalls = target.autoConnectCalls
+        // First announcement baselines inst-a without reconnecting
+        coord.onDiscoveredHostsUpdated(listOf(DiscoveredHostSnapshot("host-1", "inst-a")))
+        assertTrue(target.isRemoteDisconnectActive)
+        assertEquals(baselineCalls, target.autoConnectCalls)
+        // New instanceId inst-b after host restart triggers reconnect!
+        coord.onDiscoveredHostsUpdated(listOf(DiscoveredHostSnapshot("host-1", "inst-b")))
+        assertFalse(target.isRemoteDisconnectActive)
+        assertEquals(baselineCalls + 1, target.autoConnectCalls)
+    }
+
+    @Test
+    fun remoteDisconnectRecoversOnNewInstanceIdOrAbsenceThenReappearOrBleCycle() {
+        val target = FakeTarget()
+        var fakeNow = 10_000L
+        val coord = ConnectionLifecycleCoordinator(
+            target,
+            initialBackgroundEnabled = true,
+            executor = directExecutor,
+            clockMs = { fakeNow }
+        )
+
+        // 1) New instanceId signal clears remote disconnect and triggers auto-connect
+        coord.onUiVisibilityChanged(true)
+        coord.onDiscoveredHostsUpdated(listOf(DiscoveredHostSnapshot("host-1", "inst-1")))
+        val baseCalls = target.autoConnectCalls
+        coord.onRemoteExplicitDisconnectRequested()
+        coord.onDiscoveredHostsUpdated(listOf(DiscoveredHostSnapshot("host-1", "inst-2")))
+        assertFalse(target.isRemoteDisconnectActive)
+        assertEquals(baseCalls + 1, target.autoConnectCalls)
+
+        // 2) Host without instanceId: absent >= 25s then reappears -> clears remote disconnect
+        coord.onRemoteExplicitDisconnectRequested()
+        assertTrue(target.isRemoteDisconnectActive)
+        coord.onDiscoveredHostsUpdated(emptyList())
+        fakeNow += 30_000L
+        coord.onDiscoveredHostsUpdated(emptyList())
+        coord.onDiscoveredHostsUpdated(listOf(DiscoveredHostSnapshot("host-1", null)))
+        assertFalse(target.isRemoteDisconnectActive)
+        assertEquals(baseCalls + 2, target.autoConnectCalls)
+
+        // 3) BLE disappeared -> BLE reappeared -> clears remote disconnect
+        coord.onRemoteExplicitDisconnectRequested()
+        assertTrue(target.isRemoteDisconnectActive)
+        coord.onCompanionDisappeared()
+        coord.onCompanionPresenceDetected("host-1")
+        assertFalse(target.isRemoteDisconnectActive)
+        assertEquals(baseCalls + 3, target.autoConnectCalls)
+    }
+
+    @Test
+    fun bootRequestedHonoursQuietCompanionStandbyWhenVerifiedAndMatching() {
+        val target = FakeTarget().apply {
+            isCompanionWakeupVerified = true
+            companionAssociatedHostId = "host-1"
+            preferredHostDeviceId = "host-1"
+        }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onBootRequested()
+        assertFalse("Boot with verified matching companion should stay in quiet standby", target.serviceRunning)
+        assertEquals(0, target.autoConnectCalls)
     }
 }

@@ -42,10 +42,14 @@ class NexusMainViewModel(
     private val _diagnosticMessages = MutableStateFlow<List<DiagnosticMessageItem>>(emptyList())
 
     private var lastConsumedIncoming: Pair<String, String>? = null
-    private var userClearedPreferredHost = false
 
     init {
         refreshTrustedHosts()
+        viewModelScope.launch {
+            gateway.manualDisconnectFlow.collect { active ->
+                _manualDisconnectActive.value = active
+            }
+        }
         viewModelScope.launch {
             gateway.incomingMessages.collect { incoming ->
                 if (incoming != null && incoming !== lastConsumedIncoming) {
@@ -71,7 +75,7 @@ class NexusMainViewModel(
                 if (snap.state == ConnectionState.PairedReady) {
                     _pairingFeedback.value = null
                     val activeId = snap.activeHostDeviceId
-                    if (_preferredHostId.value == null && !userClearedPreferredHost && activeId != null) {
+                    if (_preferredHostId.value == null && !gateway.userClearedPreferredHost && activeId != null) {
                         _preferredHostId.value = activeId
                         gateway.preferredHostDeviceId = activeId
                     }
@@ -305,7 +309,7 @@ class NexusMainViewModel(
     }
 
     fun setPreferredHost(hostDeviceId: String?) {
-        userClearedPreferredHost = (hostDeviceId == null)
+        gateway.userClearedPreferredHost = (hostDeviceId == null)
         _preferredHostId.value = hostDeviceId
         gateway.preferredHostDeviceId = hostDeviceId
         if (hostDeviceId == null) {

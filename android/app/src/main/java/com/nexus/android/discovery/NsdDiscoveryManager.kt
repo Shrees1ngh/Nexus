@@ -37,7 +37,8 @@ class NsdDiscoveryManager(
     context: Context,
     private val onStatusLog: (String) -> Unit = {},
     private val onNetworkAvailable: () -> Unit = {},
-    private val onNetworkLost: () -> Unit = {}
+    private val onNetworkLost: () -> Unit = {},
+    private val onTerminalDiscoveryFailure: (String) -> Unit = {}
 ) {
     companion object {
         const val SERVICE_TYPE = "_nexus._tcp."
@@ -51,7 +52,8 @@ class NsdDiscoveryManager(
 
     private val registry = DiscoveredHostRegistry()
     private val udpListener = UdpDiscoveryListener(
-        onAnnouncement = { hostDeviceId, hostName, endpointUrl ->
+        onStatusLog = onStatusLog,
+        onInstanceAnnouncement = { hostDeviceId, hostName, endpointUrl, instanceId ->
             runOnWorker {
                 if (currentMode == DiscoveryMode.STOPPED) return@runOnWorker
                 registry.pruneStale()
@@ -60,11 +62,12 @@ class NsdDiscoveryManager(
                     hostDeviceId = hostDeviceId,
                     hostName = hostName,
                     endpoints = listOf(endpointUrl),
-                    source = DiscoverySource.UDP
+                    source = DiscoverySource.UDP,
+                    instanceId = instanceId
                 )
             }
         },
-        onStatusLog = onStatusLog
+        onTerminalFailure = onTerminalDiscoveryFailure
     )
     private val _hosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
     val hosts: StateFlow<List<DiscoveredHost>> = _hosts.asStateFlow()
@@ -369,12 +372,15 @@ class NsdDiscoveryManager(
         val attrs = info.attributes
         val deviceId = attrs["id"]?.toString(Charsets.UTF_8)?.trim()
         val hostName = attrs["name"]?.toString(Charsets.UTF_8)?.trim() ?: info.serviceName
+        val instanceId = attrs["instanceId"]?.toString(Charsets.UTF_8)?.trim()?.takeIf { it.isNotBlank() }
 
         _hosts.value = registry.upsert(
             serviceName = info.serviceName,
             hostDeviceId = deviceId,
             hostName = hostName,
-            endpoints = endpoints
+            endpoints = endpoints,
+            source = DiscoverySource.MDNS,
+            instanceId = instanceId
         )
     }
 

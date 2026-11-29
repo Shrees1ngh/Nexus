@@ -239,9 +239,10 @@ public sealed class SupervisedLanHost : IDisposable
                         : await BuildAndStartKestrelAsync(targetUrls, instanceCts.Token);
 
                     var boundUrls = app.Urls.Count > 0 ? app.Urls.ToArray() : targetUrls;
-                    mdns = new MdnsAdvertiser(_hostDeviceId, _hostName, () => boundUrls, _getActiveLanIps, _log);
+                    var instanceId = Guid.NewGuid().ToString("N")[..12];
+                    mdns = new MdnsAdvertiser(_hostDeviceId, _hostName, () => boundUrls, _getActiveLanIps, _log, instanceId);
                     mdns.Start();
-                    broadcaster = new HostAnnouncementBroadcaster(_hostDeviceId, _hostName, _port, _log);
+                    broadcaster = new HostAnnouncementBroadcaster(_hostDeviceId, _hostName, _port, _log, instanceId);
                     broadcaster.Start(lanIps);
 
                     _currentInstanceCts = instanceCts;

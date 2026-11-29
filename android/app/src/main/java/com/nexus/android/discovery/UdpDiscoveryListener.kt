@@ -15,7 +15,8 @@ private data class UdpHostAnnouncement(
     val v: Int = 1,
     val id: String = "",
     val name: String = "",
-    val port: Int = 0
+    val port: Int = 0,
+    val instanceId: String = ""
 )
 
 /**
@@ -25,12 +26,14 @@ private data class UdpHostAnnouncement(
  */
 class UdpDiscoveryListener(
     private val port: Int = ANNOUNCEMENT_PORT,
-    private val onAnnouncement: (hostDeviceId: String, hostName: String, endpointUrl: String) -> Unit,
+    private val onAnnouncement: (hostDeviceId: String, hostName: String, endpointUrl: String) -> Unit = { _, _, _ -> },
     private val onStatusLog: (String) -> Unit = {},
     private val maxRestartAttempts: Int = 3,
     private val isAllowedSourceAddress: (InetAddress) -> Boolean = DiscoveredHostRegistry::isPrivateLanIpv4,
     private val validateLanEndpoint: Boolean = true,
-    private val onListening: () -> Unit = {}
+    private val onListening: () -> Unit = {},
+    private val onInstanceAnnouncement: ((hostDeviceId: String, hostName: String, endpointUrl: String, instanceId: String?) -> Unit)? = null,
+    private val onTerminalFailure: (String) -> Unit = {}
 ) {
     companion object {
         const val ANNOUNCEMENT_PORT = 5444
@@ -74,16 +77,17 @@ class UdpDiscoveryListener(
                         }
                         socket = sock
                     }
-                    attempt = 0
                     onListening()
                     val buf = ByteArray(MAX_PACKET_BYTES)
                     while (running.get() && gen == generation.get()) {
                         val packet = DatagramPacket(buf, buf.size)
                         try {
                             sock.receive(packet)
+                            attempt = 0
                             handlePacket(packet)
                         } catch (_: java.net.SocketTimeoutException) {
                             // Periodic loop check
+                            attempt = 0
                         } catch (rxEx: Exception) {
                             if (!running.get() || gen != generation.get()) break
                             onStatusLog("UDP discovery receive error: ${rxEx.message ?: "socket closed"}")
@@ -106,7 +110,9 @@ class UdpDiscoveryListener(
                 if (!running.get() || gen != generation.get()) break
                 attempt++
                 if (attempt > maxRestartAttempts) {
-                    onStatusLog("UDP discovery listener exhausted restart attempts.")
+                    val failureMsg = "UDP discovery listener exhausted restart attempts."
+                    onStatusLog(failureMsg)
+                    onTerminalFailure(failureMsg)
                     break
                 }
                 runCatching { Thread.sleep((attempt * 1000L).coerceAtMost(3000L)) }
@@ -164,6 +170,10 @@ class UdpDiscoveryListener(
         if (validateLanEndpoint && !DiscoveredHostRegistry.isValidLanWssEndpoint(endpoint)) {
             return
         }
-        onAnnouncement(msg.id.trim(), msg.name.trim().ifBlank { "Windows Host" }, endpoint)
+        val hostId = msg.id.trim()
+        val hostName = msg.name.trim().ifBlank { "Windows Host" }
+        val instanceId = msg.instanceId.trim().takeIf { it.isNotBlank() }
+        onAnnouncement(hostId, hostName, endpoint)
+        onInstanceAnnouncement?.invoke(hostId, hostName, endpoint, instanceId)
     }
 }

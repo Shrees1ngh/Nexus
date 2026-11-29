@@ -16,6 +16,7 @@ public sealed class MdnsAdvertiser : IDisposable
 
     private readonly string _hostDeviceId;
     private readonly string _hostName;
+    private readonly string _instanceId;
     private readonly Func<IReadOnlyList<string>> _getBoundUrls;
     private readonly Func<IReadOnlyList<IPAddress>> _getActiveLanIps;
     private readonly Action<string>? _log;
@@ -35,10 +36,12 @@ public sealed class MdnsAdvertiser : IDisposable
         string hostName,
         Func<IReadOnlyList<string>> getBoundUrls,
         Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        string? instanceId = null)
     {
         _hostDeviceId = hostDeviceId;
         _hostName = hostName;
+        _instanceId = string.IsNullOrWhiteSpace(instanceId) ? Guid.NewGuid().ToString("N")[..12] : instanceId;
         _getBoundUrls = getBoundUrls;
         _getActiveLanIps = getActiveLanIps ?? LanAddressFilter.GetActiveSystemLanIpv4Addresses;
         _log = log;
@@ -118,6 +121,7 @@ public sealed class MdnsAdvertiser : IDisposable
                 profile.AddProperty("v", "1");
                 profile.AddProperty("id", _hostDeviceId);
                 profile.AddProperty("name", _hostName);
+                profile.AddProperty("instanceId", _instanceId);
 
                 mdns.Start();
                 sd.Advertise(profile);

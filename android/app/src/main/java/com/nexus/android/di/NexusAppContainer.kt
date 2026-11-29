@@ -14,10 +14,12 @@ import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.security.AndroidDeviceIdentity
 import com.nexus.android.service.NexusCompanionManager
 import com.nexus.android.service.NexusConnectionService
+import com.nexus.android.service.NexusSafetyNetJobService
 import com.nexus.android.storage.AutoConnectPrefs
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.storage.TrustedHostStore
+import com.nexus.android.transport.DisconnectReason
 import com.nexus.android.transport.NexusWebSocketClient
 import com.nexus.android.transport.SessionSnapshot
 import com.nexus.android.ui.state.DiagnosticLogSanitizer
@@ -57,12 +59,16 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     private val _incomingMessages = MutableStateFlow<Pair<String, String>?>(null)
     override val incomingMessages: StateFlow<Pair<String, String>?> = _incomingMessages.asStateFlow()
 
+    private var lastPresenceEventKey: String? = null
+    private var lastPresenceEventAtMs: Long = 0L
+
     private val wsClient: NexusWebSocketClient = NexusWebSocketClient(
         identity = identity,
         hostStore = hostStore,
         onStatusLog = { msg -> appendDiagnosticLog(msg) },
         onChatMessage = { sender, text -> _incomingMessages.value = sender to text },
-        onRemoteExplicitDisconnect = { hostName -> onRemoteExplicitDisconnect(hostName) }
+        onRemoteExplicitDisconnect = { hostName -> onRemoteExplicitDisconnect(hostName) },
+        onDiscoveryRefreshRequested = { nsdDiscovery.start() }
     )
 
     private val nsdDiscovery: NsdDiscoveryManager = NsdDiscoveryManager(
@@ -75,7 +81,10 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             } else emptyList()
             wsClient.onNetworkAvailable(discovered)
         },
-        onNetworkLost = { wsClient.onNetworkLost() }
+        onNetworkLost = { wsClient.onNetworkLost() },
+        onTerminalDiscoveryFailure = { err ->
+            appendDiagnosticLog("Discovery listener failed: $err")
+        }
     )
 
     private val connectivityTarget = object : ConnectivityTarget {
@@ -128,6 +137,10 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             wsClient.disconnect(userInitiated = userInitiated)
         }
 
+        override fun disconnectTransport(reason: DisconnectReason) {
+            wsClient.disconnect(reason)
+        }
+
         override fun attemptPreferredAutoConnect() {
             val prefId = autoConnectPrefs.preferredHostDeviceId ?: return
             attemptAutoConnectToHost(prefId)
@@ -173,50 +186,63 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     init {
         containerScope.launch {
             wsClient.sessionSnapshot.collect { snap ->
-                if (snap.state == ConnectionState.PairedReady) {
-                    val now = System.currentTimeMillis()
-                    val lastPresence = autoConnectPrefs.companionLastPresenceAtMs
-                    if (autoConnectPrefs.isCompanionWakeupVerified &&
-                        (lastPresence <= 0L || now - lastPresence > 120_000L)
-                    ) {
-                        autoConnectPrefs.invalidateCompanionWakeupVerification()
-                        appendDiagnosticLog("LAN connected without recent companion BLE event; re-arming LAN fallback.")
-                        coordinator.onCompanionUnavailable()
-                    }
+                if (snap.state == ConnectionState.PairedReady &&
+                    AutoConnectPrefs.shouldInvalidateVerificationOnLanConnect(
+                        isVerified = autoConnectPrefs.isCompanionWakeupVerified,
+                        lastDisappearedAtMs = autoConnectPrefs.companionLastDisappearedAtMs,
+                        lastAppearedAtMs = autoConnectPrefs.companionLastPresenceAtMs
+                    )
+                ) {
+                    autoConnectPrefs.invalidateCompanionWakeupVerification()
+                    appendDiagnosticLog("LAN reconnected after BLE disappeared without BLE appeared event; re-arming LAN fallback.")
+                    coordinator.onCompanionUnavailable()
                 }
                 coordinator.onConnectionStateChanged(snap.state)
             }
         }
         containerScope.launch {
             nsdDiscovery.hosts.collect { hosts ->
-                val ids = hosts.mapNotNull { it.hostDeviceId }.toSet()
-                val prefId = autoConnectPrefs.preferredHostDeviceId
-                if (remoteDisconnectSuppressed && prefId != null && ids.contains(prefId) && autoConnectPrefs.isAutoConnectEnabled) {
-                    remoteDisconnectSuppressed = false
+                val snapshots = hosts.mapNotNull { h ->
+                    h.hostDeviceId?.let { DiscoveredHostSnapshot(it, h.instanceId) }
                 }
-                coordinator.onDiscoveredHostsChanged(ids)
+                coordinator.onDiscoveredHostsUpdated(snapshots)
             }
         }
-        containerScope.launch {
-            while (true) {
-                kotlinx.coroutines.delay(15L * 60L * 1000L)
-                val now = System.currentTimeMillis()
-                if (autoConnectPrefs.isCompanionWakeupVerified &&
-                    (!autoConnectPrefs.isCompanionWakeupValid(now) ||
-                        !companionManager.hasAssociation(
-                            autoConnectPrefs.companionAssociationId,
-                            autoConnectPrefs.companionAssociatedMac
-                        ))
-                ) {
-                    autoConnectPrefs.invalidateCompanionWakeupVerification()
-                    companionObservingActive = false
-                    appendDiagnosticLog("Companion wake-up verification expired or association missing; re-arming LAN fallback.")
-                    coordinator.onCompanionUnavailable()
-                }
-            }
-        }
+        refreshSafetyNetJobSchedule()
         refreshCompanionPresenceObservation()
         registerBluetoothStateReceiver()
+    }
+
+    private fun refreshSafetyNetJobSchedule() {
+        if (autoConnectPrefs.isBackgroundConnectivityEnabled && autoConnectPrefs.isAutoConnectEnabled) {
+            NexusSafetyNetJobService.schedule(context)
+        } else {
+            NexusSafetyNetJobService.cancel(context)
+        }
+    }
+
+    fun onSafetyNetJobTriggered() {
+        if (!autoConnectPrefs.isBackgroundConnectivityEnabled ||
+            !autoConnectPrefs.isAutoConnectEnabled ||
+            autoConnectPrefs.isManualDisconnectActive ||
+            remoteDisconnectSuppressed
+        ) {
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (autoConnectPrefs.isCompanionWakeupVerified &&
+            (!autoConnectPrefs.isCompanionWakeupValid(now) ||
+                !companionManager.hasAssociation(
+                    autoConnectPrefs.companionAssociationId,
+                    autoConnectPrefs.companionAssociatedMac
+                ) ||
+                !companionManager.isBluetoothEnabled())
+        ) {
+            autoConnectPrefs.invalidateCompanionWakeupVerification()
+            companionObservingActive = false
+            appendDiagnosticLog("Safety-net job: companion verification expired or unavailable; re-arming LAN fallback.")
+            coordinator.onCompanionUnavailable()
+        }
     }
 
     private fun registerBluetoothStateReceiver() {
@@ -363,6 +389,17 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         get() = autoConnectPrefs.isManualDisconnectActive
         set(value) { autoConnectPrefs.isManualDisconnectActive = value }
 
+    override val manualDisconnectFlow: StateFlow<Boolean>
+        get() = autoConnectPrefs.manualDisconnectFlow
+
+    override var userClearedPreferredHost: Boolean
+        get() = autoConnectPrefs.userClearedPreferredHost
+        set(value) { autoConnectPrefs.userClearedPreferredHost = value }
+
+    override var isOnboardingDismissed: Boolean
+        get() = autoConnectPrefs.isOnboardingDismissed
+        set(value) { autoConnectPrefs.isOnboardingDismissed = value }
+
     override var themeMode: ThemeMode
         get() = autoConnectPrefs.themeMode
         set(value) { autoConnectPrefs.themeMode = value }
@@ -394,6 +431,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun setBackgroundConnectivityEnabled(enabled: Boolean) {
         autoConnectPrefs.isBackgroundConnectivityEnabled = enabled
+        refreshSafetyNetJobSchedule()
         refreshCompanionPresenceObservation()
         coordinator.setBackgroundEnabled(enabled)
     }
@@ -464,11 +502,16 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun removeCompanionAssociation() {
         companionObservingActive = false
-        runCatching {
+        val disassociateResult = runCatching {
             companionManager.disassociate(
                 autoConnectPrefs.companionAssociationId,
                 autoConnectPrefs.companionAssociatedMac
             )
+        }
+        if (disassociateResult.isFailure) {
+            val err = disassociateResult.exceptionOrNull()?.message ?: "unknown error"
+            lastCompanionPresenceError = "Companion disassociate failed: $err"
+            appendDiagnosticLog("Companion disassociate warning: $err")
         }
         autoConnectPrefs.clearCompanionAssociation()
         autoConnectPrefs.isCompanionPresenceEnabled = false
@@ -508,6 +551,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun sendPing(): Boolean = wsClient.sendPing()
 
     override fun appendDiagnosticLog(entry: String) {
+        android.util.Log.i("Nexus", entry)
         _diagnosticLogs.update { current -> DiagnosticLogSanitizer.appendBounded(current, entry) }
     }
 
@@ -542,6 +586,16 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     }
 
     fun onCompanionPresenceChanged(appeared: Boolean, associationId: Int? = null, macAddress: String? = null) {
+        val now = System.currentTimeMillis()
+        val dedupeKey = "${associationId ?: macAddress ?: "unknown"}:$appeared"
+        synchronized(this) {
+            if (dedupeKey == lastPresenceEventKey && (now - lastPresenceEventAtMs) in 0..500L) {
+                return
+            }
+            lastPresenceEventKey = dedupeKey
+            lastPresenceEventAtMs = now
+        }
+
         val storedId = autoConnectPrefs.companionAssociationId
         val storedMac = autoConnectPrefs.companionAssociatedMac
         val storedHostId = autoConnectPrefs.companionAssociatedHostId ?: return
@@ -564,14 +618,15 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             return
         }
 
-        if (!autoConnectPrefs.isAutoConnectEnabled || autoConnectPrefs.isManualDisconnectActive || remoteDisconnectSuppressed) {
+        if (!autoConnectPrefs.isAutoConnectEnabled || autoConnectPrefs.isManualDisconnectActive) {
             return
         }
         if (appeared) {
-            autoConnectPrefs.markCompanionWakeupVerified(System.currentTimeMillis())
+            autoConnectPrefs.markCompanionWakeupVerified(now)
             appendDiagnosticLog("Companion BLE presence detected for ${trustedHost.hostName}; triggering authenticated LAN connect.")
             coordinator.onCompanionPresenceDetected(trustedHost.hostDeviceId)
         } else {
+            autoConnectPrefs.companionLastDisappearedAtMs = now
             appendDiagnosticLog("Companion BLE presence disappeared for ${trustedHost.hostName}.")
             coordinator.onCompanionDisappeared()
         }

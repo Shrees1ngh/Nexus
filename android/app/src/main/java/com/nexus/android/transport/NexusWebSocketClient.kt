@@ -22,11 +22,11 @@ import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.protocol.SessionDisconnectPayload
 import com.nexus.android.protocol.VersionRange
 import com.nexus.android.protocol.WelcomePayload
-import com.nexus.android.security.AndroidDeviceIdentity
+import com.nexus.android.security.DeviceIdentityProvider
 import com.nexus.android.security.PinnedTlsFactory
 import com.nexus.android.security.Transcripts
+import com.nexus.android.storage.HostTrustStore
 import com.nexus.android.storage.PairedHostRecord
-import com.nexus.android.storage.TrustedHostStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -57,6 +57,12 @@ enum class ConnectIntent {
     AUTO_RECONNECT
 }
 
+enum class DisconnectReason {
+    USER,
+    REMOTE,
+    SYSTEM
+}
+
 data class SessionSnapshot(
     val state: ConnectionState = ConnectionState.Disconnected,
     val activeHostDeviceId: String? = null,
@@ -68,13 +74,14 @@ data class SessionSnapshot(
 )
 
 class NexusWebSocketClient(
-    private val identity: AndroidDeviceIdentity,
-    private val hostStore: TrustedHostStore,
+    private val identity: DeviceIdentityProvider,
+    private val hostStore: HostTrustStore,
     private val localDeviceName: String = Build.MODEL ?: "Android",
     private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
     private val onStatusLog: (String) -> Unit = {},
     private val onChatMessage: (sender: String, text: String) -> Unit = { _, _ -> },
-    private val onRemoteExplicitDisconnect: (hostName: String?) -> Unit = {}
+    private val onRemoteExplicitDisconnect: (hostName: String?) -> Unit = {},
+    private val onDiscoveryRefreshRequested: () -> Unit = {}
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -155,6 +162,8 @@ class NexusWebSocketClient(
     private var autoConnectRetryExhausted = false
     private var reconnectAttempt = 0
     private var consecutiveStoredPinMismatches = 0
+    internal fun currentGenerationForTest(): Long = sessionGeneration.get()
+    internal fun consecutiveStoredPinMismatchesForTest(): Int = synchronized(stateLock) { consecutiveStoredPinMismatches }
     private var reconnectFuture: ScheduledFuture<*>? = null
     private var heartbeatFuture: ScheduledFuture<*>? = null
     private var heartbeatDeadlineFuture: ScheduledFuture<*>? = null
@@ -234,6 +243,7 @@ class NexusWebSocketClient(
             hostIntentionallyStopped = false
             autoConnectRetryExhausted = false
             reconnectAttempt = 0
+            consecutiveStoredPinMismatches = 0
             candidateEndpoints = endpoints
             candidateIndex = 0
         }
@@ -282,6 +292,7 @@ class NexusWebSocketClient(
             hostIntentionallyStopped = false
             autoConnectRetryExhausted = false
             reconnectAttempt = 0
+            consecutiveStoredPinMismatches = 0
             candidateEndpoints = candidates
             candidateIndex = 0
         }
@@ -365,6 +376,12 @@ class NexusWebSocketClient(
     }
 
     fun disconnect(userInitiated: Boolean = true) {
+        disconnect(if (userInitiated) DisconnectReason.USER else DisconnectReason.SYSTEM)
+    }
+
+    fun disconnect(reason: DisconnectReason) {
+        val isUser = reason == DisconnectReason.USER
+        val clearSession = reason == DisconnectReason.USER || reason == DisconnectReason.REMOTE
         var socketToClose: WebSocket? = null
         var clientToShutdown: OkHttpClient? = null
         var sendDisconnectNotice = false
@@ -373,14 +390,16 @@ class NexusWebSocketClient(
             cancelTimersLocked()
             socketToClose = activeWebSocket
             clientToShutdown = activeClient
-            sendDisconnectNotice = userInitiated && _state.value == ConnectionState.PairedReady && socketToClose != null
+            sendDisconnectNotice = isUser && _state.value == ConnectionState.PairedReady && socketToClose != null
             activeWebSocket = null
             activeClient = null
             authChallengeOutstanding = false
             pendingPings.clear()
-            if (userInitiated) {
+            if (clearSession) {
                 reconnectEnabledForSession = false
-                manualDisconnectSuppressed = true
+                if (isUser) {
+                    manualDisconnectSuppressed = true
+                }
                 hostIntentionallyStopped = false
                 pendingPairing = null
                 targetPairedHost = null
@@ -538,9 +557,9 @@ class NexusWebSocketClient(
         }
     }
 
-    private fun handleTransportDrop(
+    internal fun handleTransportDrop(
         gen: Long,
-        originatingSocket: WebSocket,
+        originatingSocket: WebSocket?,
         isLocalIntentional: Boolean,
         failureKind: FailureKind,
         message: String
@@ -549,10 +568,11 @@ class NexusWebSocketClient(
         var nextPin: String? = null
         var fallbackGen: Long? = null
         var scheduledDelay: Long? = null
+        var refreshDiscovery = false
 
         synchronized(stateLock) {
             if (gen != sessionGeneration.get()) return
-            if (activeWebSocket != null && activeWebSocket !== originatingSocket) return
+            if (originatingSocket != null && activeWebSocket != null && activeWebSocket !== originatingSocket) return
 
             val newGen = sessionGeneration.incrementAndGet()
             cancelHeartbeatLocked()
@@ -572,33 +592,36 @@ class NexusWebSocketClient(
 
             val currentCandidate = candidateEndpoints.getOrNull(candidateIndex)
             val canTryNextCandidate = candidateIndex + 1 < candidateEndpoints.size && activeTlsPin != null &&
-                (failureKind == FailureKind.TransientNetwork ||
-                    (failureKind == FailureKind.TlsPinOrCertMismatch && currentCandidate?.isFromDiscovery == true))
+                (failureKind == FailureKind.TransientNetwork || failureKind == FailureKind.TlsPinOrCertMismatch)
 
             if (canTryNextCandidate && !manualDisconnectSuppressed) {
                 candidateIndex++
                 nextCandidateUrl = candidateEndpoints[candidateIndex].url
                 nextPin = activeTlsPin
                 fallbackGen = newGen
-            } else if (failureKind == FailureKind.TlsPinOrCertMismatch &&
-                currentCandidate?.isFromDiscovery != true &&
-                reconnectEnabledForSession &&
-                targetPairedHost != null &&
-                consecutiveStoredPinMismatches + 1 < MAX_CONSECUTIVE_STORED_PIN_MISMATCHES
-            ) {
-                consecutiveStoredPinMismatches++
-                val delay = reconnectPolicy.nextDelayMs(reconnectAttempt)
-                if (delay != null) {
-                    reconnectAttempt++
-                    candidateIndex = 0
-                    transitionStateLocked(ConnectionState.Reconnecting)
-                    scheduledDelay = delay
-                    scheduleReconnectLocked(delay, newGen)
+            } else if (failureKind == FailureKind.TlsPinOrCertMismatch && targetPairedHost != null) {
+                // Stored-endpoint or spoofed-discovery pin mismatch must NEVER permanently brick a paired host.
+                if (currentCandidate?.isFromDiscovery != true) {
+                    consecutiveStoredPinMismatches++
+                }
+                refreshDiscovery = true
+                if (reconnectEnabledForSession) {
+                    val rawDelay = reconnectPolicy.nextDelayMs(reconnectAttempt)
+                    if (rawDelay != null) {
+                        val cappedDelay = rawDelay.coerceAtMost(30_000L)
+                        reconnectAttempt++
+                        candidateIndex = 0
+                        transitionStateLocked(ConnectionState.Reconnecting)
+                        scheduledDelay = cappedDelay
+                        scheduleReconnectLocked(cappedDelay, newGen)
+                    } else {
+                        autoConnectRetryExhausted = true
+                        transitionStateLocked(ConnectionState.Failed)
+                        onStatusLog("Endpoint certificate mismatch ($message). Waiting for host rediscovery.")
+                    }
                 } else {
-                    autoConnectRetryExhausted = true
                     transitionStateLocked(ConnectionState.Failed)
-                    onStatusLog("Max reconnect attempts reached ($message). Waiting for network recovery.")
-                    return
+                    onStatusLog("Endpoint certificate mismatch ($message); rediscovery requested.")
                 }
             } else if (FailureClassifier.isTerminalSecurityFailure(failureKind)) {
                 terminalSecurityFailure = true
@@ -629,6 +652,9 @@ class NexusWebSocketClient(
             }
         }
 
+        if (refreshDiscovery) {
+            onDiscoveryRefreshRequested()
+        }
         if (nextCandidateUrl != null && nextPin != null && fallbackGen != null) {
             onStatusLog("Endpoint failed ($message); trying fallback $nextCandidateUrl...")
             beginConnectAttempt(nextCandidateUrl!!, nextPin!!, fallbackGen, ConnectIntent.AUTO_RECONNECT)

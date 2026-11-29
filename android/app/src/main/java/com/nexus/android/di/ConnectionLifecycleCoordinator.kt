@@ -1,11 +1,23 @@
 package com.nexus.android.di
 
 import com.nexus.android.protocol.ConnectionState
+import com.nexus.android.transport.DisconnectReason
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+
+enum class CompanionPresenceState {
+    UNKNOWN,
+    PRESENT,
+    ABSENT
+}
+
+data class DiscoveredHostSnapshot(
+    val hostDeviceId: String,
+    val instanceId: String? = null
+)
 
 data class CoordinatorStatus(
     val isUiVisible: Boolean = false,
@@ -13,6 +25,8 @@ data class CoordinatorStatus(
     val isServiceRunning: Boolean = false,
     val isConnectivityActive: Boolean = false,
     val isDiscoveryActive: Boolean = false,
+    val isPassiveDiscoveryActive: Boolean = false,
+    val companionPresence: CompanionPresenceState = CompanionPresenceState.UNKNOWN,
     val lastServiceStartError: String? = null
 )
 
@@ -35,6 +49,7 @@ interface ConnectivityTarget {
 
     fun setTransportConnectivityActive(active: Boolean)
     fun disconnectTransport(userInitiated: Boolean)
+    fun disconnectTransport(reason: DisconnectReason) = disconnectTransport(reason == DisconnectReason.USER)
     fun attemptPreferredAutoConnect()
     fun attemptAutoConnectToHost(hostDeviceId: String) = attemptPreferredAutoConnect()
     fun startDiscovery()
@@ -53,8 +68,13 @@ class ConnectionLifecycleCoordinator(
     initialBackgroundEnabled: Boolean,
     private val executor: Executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "nexus-lifecycle-coord").apply { isDaemon = true }
-    }
+    },
+    private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
+    companion object {
+        const val REMOTE_DISCONNECT_ABSENCE_THRESHOLD_MS = 25_000L
+    }
+
     private val lock = Any()
     private val _status = MutableStateFlow(
         CoordinatorStatus(isBackgroundEnabled = initialBackgroundEnabled)
@@ -68,6 +88,11 @@ class ConnectionLifecycleCoordinator(
     private var isDiscoveryActive = false
     private var isPassiveDiscoveryActive = false
     private var isExplicitDiscoveryRequested = false
+    private var companionPresence = CompanionPresenceState.UNKNOWN
+    private var remoteDisconnectInstanceId: String? = null
+    private var remoteDisconnectAbsentSinceMs: Long? = null
+    private var wasHostAbsentLongEnough = false
+    private var latestDiscoveredInstances: Map<String, String?> = emptyMap()
     private var serviceGeneration = 0L
     private var lastServiceStartError: String? = null
 
@@ -118,10 +143,59 @@ class ConnectionLifecycleCoordinator(
     }
 
     fun onDiscoveredHostsChanged(discoveredHostIds: Set<String>) {
+        onDiscoveredHostsUpdated(discoveredHostIds.map { DiscoveredHostSnapshot(it) })
+    }
+
+    fun onDiscoveredHostsUpdated(hosts: List<DiscoveredHostSnapshot>) {
         executor.execute {
             synchronized(lock) {
+                val now = clockMs()
+                latestDiscoveredInstances = hosts.associate {
+                    it.hostDeviceId to it.instanceId?.takeIf { id -> id.isNotBlank() }
+                }
                 val prefId = target.preferredHostDeviceId ?: return@execute
-                if (!discoveredHostIds.contains(prefId)) return@execute
+                val host = hosts.firstOrNull { it.hostDeviceId == prefId }
+
+                if (target.isRemoteDisconnectActive) {
+                    if (host == null) {
+                        if (remoteDisconnectAbsentSinceMs == null) {
+                            remoteDisconnectAbsentSinceMs = now
+                        } else if (now - remoteDisconnectAbsentSinceMs!! >= REMOTE_DISCONNECT_ABSENCE_THRESHOLD_MS) {
+                            wasHostAbsentLongEnough = true
+                        }
+                        return@execute
+                    }
+
+                    remoteDisconnectAbsentSinceMs = null
+                    val newInstanceId = host.instanceId?.takeIf { it.isNotBlank() }
+                    if (remoteDisconnectInstanceId == null && newInstanceId != null && !wasHostAbsentLongEnough) {
+                        // Discovery is suspended while PairedReady in background; baseline the still-running
+                        // host's instanceId on its first post-disconnect announcement without reconnecting.
+                        remoteDisconnectInstanceId = newInstanceId
+                        return@execute
+                    }
+                    val instanceChanged = newInstanceId != null &&
+                        remoteDisconnectInstanceId != null &&
+                        newInstanceId != remoteDisconnectInstanceId
+
+                    if (!instanceChanged && !wasHostAbsentLongEnough) {
+                        // Still-running host periodic announcement: keep remote-disconnect suppression active.
+                        return@execute
+                    }
+
+                    target.setRemoteDisconnectActive(false)
+                    remoteDisconnectInstanceId = null
+                    remoteDisconnectAbsentSinceMs = null
+                    wasHostAbsentLongEnough = false
+                    if (!target.isAutoConnectEnabled || target.isManualDisconnectActive || target.isTerminalSecurityFailure) {
+                        reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = false)
+                        return@execute
+                    }
+                    reconcileLocked(allowServiceStart = isUiVisible || isBackgroundEnabled, triggerAutoConnect = true)
+                    return@execute
+                }
+
+                if (host == null) return@execute
                 if (!target.isAutoConnectEnabled || target.isManualDisconnectActive) return@execute
                 if (target.isTerminalSecurityFailure) return@execute
                 val state = target.currentConnectionState
@@ -137,6 +211,9 @@ class ConnectionLifecycleCoordinator(
             synchronized(lock) {
                 target.setManualDisconnectActive(false)
                 target.setRemoteDisconnectActive(false)
+                remoteDisconnectInstanceId = null
+                remoteDisconnectAbsentSinceMs = null
+                wasHostAbsentLongEnough = false
                 lastServiceStartError = null
                 reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = false)
             }
@@ -148,7 +225,7 @@ class ConnectionLifecycleCoordinator(
             synchronized(lock) {
                 isExplicitDiscoveryRequested = false
                 target.setManualDisconnectActive(true)
-                target.disconnectTransport(userInitiated = true)
+                target.disconnectTransport(DisconnectReason.USER)
                 serviceGeneration++
                 isServiceRunning = false
                 target.stopBackgroundService()
@@ -161,11 +238,11 @@ class ConnectionLifecycleCoordinator(
         executor.execute {
             synchronized(lock) {
                 isExplicitDiscoveryRequested = false
+                remoteDisconnectInstanceId = target.preferredHostDeviceId?.let { latestDiscoveredInstances[it] }
+                remoteDisconnectAbsentSinceMs = null
+                wasHostAbsentLongEnough = false
                 target.setRemoteDisconnectActive(true)
-                target.disconnectTransport(userInitiated = true)
-                serviceGeneration++
-                isServiceRunning = false
-                target.stopBackgroundService()
+                target.disconnectTransport(DisconnectReason.REMOTE)
                 reconcileLocked(allowServiceStart = false, triggerAutoConnect = false)
             }
         }
@@ -180,7 +257,15 @@ class ConnectionLifecycleCoordinator(
                 ) {
                     return@execute
                 }
-                reconcileLocked(allowServiceStart = true, triggerAutoConnect = true)
+                val companionMatchesPreferred = target.companionAssociatedHostId != null &&
+                    target.companionAssociatedHostId == target.preferredHostDeviceId
+                val useQuietStandby = target.isCompanionWakeupVerified &&
+                    companionMatchesPreferred &&
+                    companionPresence != CompanionPresenceState.PRESENT
+                reconcileLocked(
+                    allowServiceStart = !useQuietStandby,
+                    triggerAutoConnect = !useQuietStandby
+                )
             }
         }
     }
@@ -188,10 +273,19 @@ class ConnectionLifecycleCoordinator(
     fun onCompanionPresenceDetected(associatedHostId: String? = null) {
         executor.execute {
             synchronized(lock) {
+                val wasAbsent = companionPresence == CompanionPresenceState.ABSENT
+                companionPresence = CompanionPresenceState.PRESENT
+                if (wasAbsent && target.isRemoteDisconnectActive) {
+                    target.setRemoteDisconnectActive(false)
+                    remoteDisconnectInstanceId = null
+                    remoteDisconnectAbsentSinceMs = null
+                    wasHostAbsentLongEnough = false
+                }
                 if (!isBackgroundEnabled || !target.isAutoConnectEnabled ||
                     target.isManualDisconnectActive || target.isRemoteDisconnectActive ||
                     target.isTerminalSecurityFailure
                 ) {
+                    publishLocked()
                     return@execute
                 }
                 reconcileLocked(allowServiceStart = true, triggerAutoConnect = false)
@@ -209,6 +303,7 @@ class ConnectionLifecycleCoordinator(
     fun onCompanionDisappeared() {
         executor.execute {
             synchronized(lock) {
+                companionPresence = CompanionPresenceState.ABSENT
                 reconcileLocked(
                     allowServiceStart = isUiVisible,
                     triggerAutoConnect = false
@@ -220,6 +315,7 @@ class ConnectionLifecycleCoordinator(
     fun onCompanionUnavailable() {
         executor.execute {
             synchronized(lock) {
+                companionPresence = CompanionPresenceState.UNKNOWN
                 reconcileLocked(
                     allowServiceStart = isUiVisible || isBackgroundEnabled,
                     triggerAutoConnect = false
@@ -261,24 +357,37 @@ class ConnectionLifecycleCoordinator(
         val connState = target.currentConnectionState
         val isTerminal = connState == ConnectionState.Revoked ||
             (connState == ConnectionState.Failed && target.isTerminalSecurityFailure)
-        val manualDisconnect = target.isManualDisconnectActive || target.isRemoteDisconnectActive
+        val localManualDisconnect = target.isManualDisconnectActive
+        val remoteDisconnect = target.isRemoteDisconnectActive
 
         val companionMatchesPreferred = target.companionAssociatedHostId != null &&
             target.companionAssociatedHostId == target.preferredHostDeviceId
 
+        // Quiet companion standby is only safe when the companion is NOT currently known to be present
+        // on a recoverable LAN failure; while BLE reports PRESENT, keep recovery active.
         val canUseQuietCompanionStandby = !isUiVisible &&
             !allowServiceStart &&
             target.isCompanionWakeupVerified &&
             companionMatchesPreferred &&
+            companionPresence != CompanionPresenceState.PRESENT &&
             (connState == ConnectionState.Disconnected ||
                 connState == ConnectionState.Failed ||
                 target.isHostIntentionallyStopped)
 
-        val shouldServiceRun = isBackgroundEnabled && !manualDisconnect && !isTerminal &&
-            !canUseQuietCompanionStandby &&
-            (isServiceRunning || allowServiceStart)
+        val effectiveAllowServiceStart = allowServiceStart ||
+            (isBackgroundEnabled &&
+                companionPresence == CompanionPresenceState.PRESENT &&
+                !localManualDisconnect &&
+                !remoteDisconnect &&
+                !isTerminal &&
+                !target.isHostIntentionallyStopped &&
+                (connState == ConnectionState.Disconnected || connState == ConnectionState.Failed))
 
-        if (shouldServiceRun && !isServiceRunning && allowServiceStart) {
+        val shouldServiceRun = isBackgroundEnabled && !localManualDisconnect && !isTerminal &&
+            !canUseQuietCompanionStandby &&
+            (isServiceRunning || effectiveAllowServiceStart)
+
+        if (shouldServiceRun && !isServiceRunning && effectiveAllowServiceStart) {
             val started = target.startBackgroundService()
             if (started) {
                 serviceGeneration++
@@ -293,7 +402,8 @@ class ConnectionLifecycleCoordinator(
             target.stopBackgroundService()
         }
 
-        val shouldConnectivityBeActive = isUiVisible || (isBackgroundEnabled && isServiceRunning && !manualDisconnect && !isTerminal)
+        val shouldConnectivityBeActive = isUiVisible ||
+            (isBackgroundEnabled && isServiceRunning && !localManualDisconnect && !remoteDisconnect && !isTerminal)
 
         if (shouldConnectivityBeActive && !isConnectivityActive) {
             isConnectivityActive = true
@@ -304,23 +414,24 @@ class ConnectionLifecycleCoordinator(
         }
 
         // Discovery battery optimization:
-        // - Run full discovery when explicitly requested in UI, or when UI is visible without manual disconnect.
+        // - Run full discovery when explicitly requested in UI, or when UI is visible without manual/remote disconnect.
         // - In background, suspend active mDNS/MulticastLock when PairedReady or host intentionally stopped,
-        //   but retain lightweight passive UDP listening while waiting for a stopped host to start again.
+        //   but retain lightweight passive UDP listening while waiting for a stopped or remotely-disconnected host.
         val shouldDiscover = (isExplicitDiscoveryRequested && isUiVisible) ||
-            (isUiVisible && !manualDisconnect && !isTerminal) ||
+            (isUiVisible && !localManualDisconnect && !remoteDisconnect && !isTerminal) ||
             (shouldConnectivityBeActive &&
                 connState != ConnectionState.PairedReady &&
                 !target.isHostIntentionallyStopped &&
-                !manualDisconnect &&
+                !localManualDisconnect &&
+                !remoteDisconnect &&
                 !isTerminal)
 
         val shouldPassiveDiscover = !shouldDiscover &&
-            shouldConnectivityBeActive &&
-            target.isHostIntentionallyStopped &&
+            !localManualDisconnect &&
+            !isTerminal &&
             target.isAutoConnectEnabled &&
-            !manualDisconnect &&
-            !isTerminal
+            ((remoteDisconnect && (isUiVisible || isBackgroundEnabled)) ||
+                (shouldConnectivityBeActive && target.isHostIntentionallyStopped))
 
         if (shouldDiscover && !isDiscoveryActive) {
             isDiscoveryActive = true
@@ -339,7 +450,7 @@ class ConnectionLifecycleCoordinator(
         val canAutoConnectFromState = connState == ConnectionState.Disconnected ||
             (connState == ConnectionState.Failed && !isTerminal)
         if (triggerAutoConnect && shouldConnectivityBeActive &&
-            target.isAutoConnectEnabled && !manualDisconnect &&
+            target.isAutoConnectEnabled && !localManualDisconnect && !remoteDisconnect &&
             canAutoConnectFromState && target.preferredHostDeviceId != null
         ) {
             target.attemptPreferredAutoConnect()
@@ -355,6 +466,8 @@ class ConnectionLifecycleCoordinator(
             isServiceRunning = isServiceRunning,
             isConnectivityActive = isConnectivityActive,
             isDiscoveryActive = isDiscoveryActive,
+            isPassiveDiscoveryActive = isPassiveDiscoveryActive,
+            companionPresence = companionPresence,
             lastServiceStartError = lastServiceStartError
         )
     }

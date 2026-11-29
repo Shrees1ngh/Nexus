@@ -41,6 +41,10 @@
                 <action android:name="android.companion.CompanionDeviceService" />
             </intent-filter>
         </service>
+        <service
+            android:name=".service.NexusSafetyNetJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver
             android:name=".service.NexusNotificationActionReceiver"
             android:exported="false" />

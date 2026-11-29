@@ -274,6 +274,8 @@ class NexusMainViewModelTests {
         override val isCompanionSupported: Boolean = true
         override var preferredHostDeviceId: String? = null
         override var isManualDisconnectActive: Boolean = false
+        override var userClearedPreferredHost: Boolean = false
+        override var isOnboardingDismissed: Boolean = false
         override var themeMode: ThemeMode = ThemeMode.SYSTEM
 
         private val hosts = initialHosts.toMutableList()

@@ -85,10 +85,13 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
         }
     }
 
+    private CancellationTokenSource? _recoveryCts;
+
     private void StartLocked()
     {
-        if (_disposed || _publisher is not null) return;
+        if (_disposed || !_started || _publisher is not null) return;
         var gen = ++_generation;
+        IPublisherHandle? pub = null;
         try
         {
             if (_isAdapterSupported is not null)
@@ -96,9 +99,10 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
                 if (!_isAdapterSupported())
                 {
                     IsAdvertising = false;
-                    StatusSummary = "Unsupported (BLE peripheral role unavailable)";
-                    _log?.Invoke("[BLE] Adapter does not support BLE peripheral advertising; continuing with LAN discovery.");
+                    StatusSummary = "Unavailable (BLE adapter unavailable)";
+                    _log?.Invoke("[BLE] Adapter unavailable for BLE peripheral advertising; scheduling bounded recovery while LAN remains active.");
                     StatusUpdated?.Invoke();
+                    ScheduleRecoveryLocked(gen);
                     return;
                 }
             }
@@ -109,8 +113,9 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
                 {
                     IsAdvertising = false;
                     StatusSummary = "Unavailable (no Bluetooth adapter)";
-                    _log?.Invoke("[BLE] No Bluetooth adapter found; continuing with LAN discovery.");
+                    _log?.Invoke("[BLE] No Bluetooth adapter found; scheduling bounded recovery while LAN remains active.");
                     StatusUpdated?.Invoke();
+                    ScheduleRecoveryLocked(gen);
                     return;
                 }
                 if (!adapter.IsLowEnergySupported || !adapter.IsPeripheralRoleSupported)
@@ -124,7 +129,7 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
             }
 
             var payload = BuildManufacturerPayload(_hostDeviceId);
-            var pub = _publisherFactory is not null
+            pub = _publisherFactory is not null
                 ? _publisherFactory(payload)
                 : new WinRtPublisherHandle(payload);
 
@@ -135,6 +140,7 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
             StatusSummary = IsAdvertising ? "Advertising (NXUS v1)" : $"Starting ({pub.Status})";
             if (IsAdvertising)
             {
+                _recoveryAttempts = 0;
                 _log?.Invoke("[BLE] Presence beacon started (NXUS v1).");
             }
             StatusUpdated?.Invoke();
@@ -142,11 +148,53 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
         catch (Exception ex)
         {
             IsAdvertising = false;
-            _publisher = null;
+            if (ReferenceEquals(_publisher, pub))
+            {
+                _publisher = null;
+            }
+            if (pub is not null)
+            {
+                try { pub.Stop(); } catch { }
+                try { pub.Dispose(); } catch { }
+            }
             StatusSummary = $"Unavailable ({ex.Message})";
-            _log?.Invoke($"[BLE] Presence beacon unavailable ({ex.Message}); continuing with LAN discovery.");
+            _log?.Invoke($"[BLE] Presence beacon unavailable ({ex.Message}); scheduling bounded recovery while LAN remains active.");
             StatusUpdated?.Invoke();
+            ScheduleRecoveryLocked(gen);
         }
+    }
+
+    private void ScheduleRecoveryLocked(long gen)
+    {
+        if (_disposed || !_started || gen != _generation || _publisher is not null) return;
+        _recoveryAttempts++;
+        var attempt = _recoveryAttempts;
+        var delayMs = Math.Max(10, _recoveryDelayProvider(attempt));
+        try { _recoveryCts?.Cancel(); } catch { }
+        try { _recoveryCts?.Dispose(); } catch { }
+        var cts = new CancellationTokenSource();
+        _recoveryCts = cts;
+        var token = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(delayMs, token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            lock (_lock)
+            {
+                if (_disposed || !_started || gen != _generation || _publisher is not null || token.IsCancellationRequested)
+                {
+                    return;
+                }
+                StartLocked();
+            }
+        }, token);
     }
 
     private void HandlePublisherStatusChanged(
@@ -156,7 +204,6 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
         BluetoothError error)
     {
         var scheduleRecovery = false;
-        int attempt = 0;
 
         lock (_lock)
         {
@@ -188,26 +235,14 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
                 _log?.Invoke($"[BLE] Advertisement aborted ({error}); LAN discovery remains active.");
                 if (_started && !_disposed)
                 {
-                    _recoveryAttempts++;
-                    attempt = _recoveryAttempts;
                     scheduleRecovery = true;
                 }
             }
             StatusUpdated?.Invoke();
-        }
-
-        if (scheduleRecovery)
-        {
-            var delayMs = Math.Max(10, _recoveryDelayProvider(attempt));
-            _ = Task.Run(async () =>
+            if (scheduleRecovery)
             {
-                await Task.Delay(delayMs);
-                lock (_lock)
-                {
-                    if (_disposed || !_started || gen != _generation || _publisher is not null) return;
-                    StartLocked();
-                }
-            });
+                ScheduleRecoveryLocked(gen);
+            }
         }
     }
 
@@ -217,6 +252,9 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
         {
             _started = false;
             _generation++;
+            try { _recoveryCts?.Cancel(); } catch { }
+            try { _recoveryCts?.Dispose(); } catch { }
+            _recoveryCts = null;
             IsAdvertising = false;
             StatusSummary = "Stopped";
             var pub = _publisher;

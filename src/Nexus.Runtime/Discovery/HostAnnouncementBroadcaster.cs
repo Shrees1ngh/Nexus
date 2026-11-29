@@ -19,6 +19,7 @@ public sealed class HostAnnouncementBroadcaster : IDisposable
     private readonly string _hostDeviceId;
     private readonly string _hostName;
     private readonly int _wssPort;
+    private readonly string _instanceId;
     private readonly Action<string>? _log;
     private readonly object _lock = new();
     private CancellationTokenSource? _cts;
@@ -29,11 +30,13 @@ public sealed class HostAnnouncementBroadcaster : IDisposable
         string hostDeviceId,
         string hostName,
         int wssPort,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        string? instanceId = null)
     {
         _hostDeviceId = hostDeviceId;
         _hostName = hostName;
         _wssPort = wssPort;
+        _instanceId = string.IsNullOrWhiteSpace(instanceId) ? Guid.NewGuid().ToString("N")[..12] : instanceId;
         _log = log;
     }
 
@@ -75,7 +78,8 @@ public sealed class HostAnnouncementBroadcaster : IDisposable
             v = 1,
             id = _hostDeviceId,
             name = _hostName,
-            port = _wssPort
+            port = _wssPort,
+            instanceId = _instanceId
         });
 
         var loggedFailure = false;

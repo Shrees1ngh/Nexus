@@ -66,12 +66,13 @@ class NexusWebSocketAndUdpTests {
     fun discoveredHostRegistryMergesEndpointsPerSourceAndPrunesIndependently() {
         val registry = DiscoveredHostRegistry()
         registry.upsert(
-            serviceName = "ASPIRE7",
+            serviceName = "ASPIRE7 (abcd1234)",
             hostDeviceId = "h1",
             hostName = "ASPIRE7",
             endpoints = listOf("wss://192.168.1.10:5443/ws", "wss://192.168.43.10:5443/ws"),
             nowMs = 1_000L,
-            source = DiscoverySource.MDNS
+            source = DiscoverySource.MDNS,
+            instanceId = "inst-mdns"
         )
         val merged = registry.upsert(
             serviceName = "ASPIRE7",
@@ -79,18 +80,28 @@ class NexusWebSocketAndUdpTests {
             hostName = "ASPIRE7",
             endpoints = listOf("wss://192.168.43.10:5443/ws"),
             nowMs = 50_000L,
-            source = DiscoverySource.UDP
+            source = DiscoverySource.UDP,
+            instanceId = "inst-udp"
         )
         assertEquals(2, merged.single().endpoints.size)
 
-        // Prune at 55s with 45s TTL -> MDNS (1s) expires, UDP (50s) remains!
-        val afterPartialPrune = registry.pruneStale(maxAgeMs = 45_000L, nowMs = 55_000L)
-        assertEquals(1, afterPartialPrune.size)
-        assertEquals(listOf("wss://192.168.43.10:5443/ws"), afterPartialPrune.single().endpoints)
+        // Prune at 100s with 45s TTL -> UDP (50s) expires, MDNS (1s) MUST NOT age-prune!
+        val afterPrune = registry.pruneStale(maxAgeMs = 45_000L, nowMs = 100_000L)
+        assertEquals(1, afterPrune.size)
+        assertEquals(2, afterPrune.single().endpoints.size)
 
-        // Prune at 100s -> UDP also expires
-        val afterFullPrune = registry.pruneStale(maxAgeMs = 45_000L, nowMs = 100_000L)
-        assertTrue(afterFullPrune.isEmpty())
+        // Re-add UDP, then removeByServiceName for mDNS service name -> removes ONLY MDNS, preserves UDP!
+        registry.upsert(
+            serviceName = "ASPIRE7",
+            hostDeviceId = "h1",
+            hostName = "ASPIRE7",
+            endpoints = listOf("wss://192.168.43.10:5443/ws"),
+            nowMs = 105_000L,
+            source = DiscoverySource.UDP
+        )
+        val afterMdnsLost = registry.removeByServiceName("ASPIRE7 (abcd1234)")
+        assertEquals(1, afterMdnsLost.size)
+        assertEquals(listOf("wss://192.168.43.10:5443/ws"), afterMdnsLost.single().endpoints)
     }
 
     @Test
@@ -105,5 +116,52 @@ class NexusWebSocketAndUdpTests {
         fakeNow += 1L
         assertFalse(AutoConnectPrefs.isCompanionWakeupWindowValid(true, verifiedAt, fakeNow, ttl))
         assertFalse(AutoConnectPrefs.isCompanionWakeupWindowValid(false, verifiedAt, 1_000_000L, ttl))
+    }
+
+    @Test
+    fun companionVerificationStaysValidAcrossLongSessionAndWifiFlapsWithFakeClock() {
+        var fakeNow = 10_000L
+        val appearedAt = fakeNow
+        // Long session (>120s) + Wi-Fi flap + reconnect without new BLE event -> MUST stay valid
+        fakeNow += 600_000L
+        assertTrue(AutoConnectPrefs.isCompanionWakeupWindowValid(true, appearedAt, fakeNow))
+        assertFalse(
+            AutoConnectPrefs.shouldInvalidateVerificationOnLanConnect(
+                isVerified = true,
+                lastDisappearedAtMs = 0L,
+                lastAppearedAtMs = appearedAt
+            )
+        )
+
+        // Concrete evidence: BLE disappeared AFTER last appeared, then LAN reconnected with no BLE appeared
+        val disappearedAt = fakeNow
+        assertTrue(
+            AutoConnectPrefs.shouldInvalidateVerificationOnLanConnect(
+                isVerified = true,
+                lastDisappearedAtMs = disappearedAt,
+                lastAppearedAtMs = appearedAt
+            )
+        )
+    }
+
+    @Test
+    fun udpDiscoveryListenerNotifiesTerminalFailureWhenBindExhaustsRetries() {
+        val terminalLatch = CountDownLatch(1)
+        val blocker = DatagramSocket(0)
+        val port = blocker.localPort
+        // Occupy port without SO_REUSEADDR? On Windows, test invalid port or closed/exhausted budget:
+        // Use invalid privileged/impossible bind or check onTerminalFailure with maxRestartAttempts = 0.
+        blocker.close()
+
+        val logs = mutableListOf<String>()
+        val listener = UdpDiscoveryListener(
+            port = -1, // triggers immediate IllegalArgumentException on InetSocketAddress -> no socket bind reset!
+            onStatusLog = { logs.add(it) },
+            maxRestartAttempts = 0,
+            onTerminalFailure = { terminalLatch.countDown() }
+        )
+        listener.start()
+        assertTrue("Listener must notify terminal failure when retries exhaust", terminalLatch.await(2, TimeUnit.SECONDS))
+        listener.stop()
     }
 }

@@ -14,17 +14,23 @@ import java.util.Base64
  * Persistent ECDSA P-256 device identity backed by Android Keystore.
  * Attempts StrongBox hardware backing on API 28+ and falls back safely to standard Keystore.
  */
+interface DeviceIdentityProvider {
+    val publicKeySpkiBase64: String
+    val deviceId: String
+    fun signDerBase64(transcript: ByteArray): String
+}
+
 class AndroidDeviceIdentity(
     private val alias: String = DEFAULT_ALIAS
-) {
+) : DeviceIdentityProvider {
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val DEFAULT_ALIAS = "nexus_device_identity_p256"
     }
 
     val publicKeySpkiBytes: ByteArray
-    val publicKeySpkiBase64: String
-    val deviceId: String
+    override val publicKeySpkiBase64: String
+    override val deviceId: String
 
     init {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -38,7 +44,7 @@ class AndroidDeviceIdentity(
         deviceId = Transcripts.deriveDeviceId(publicKeySpkiBytes)
     }
 
-    fun signDerBase64(transcript: ByteArray): String {
+    override fun signDerBase64(transcript: ByteArray): String {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val privateKey = keyStore.getKey(alias, null) as? PrivateKey
             ?: error("AndroidKeyStore missing private key for alias '$alias'.")

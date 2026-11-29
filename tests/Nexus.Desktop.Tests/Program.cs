@@ -544,6 +544,40 @@ try
     }
     Pass("BLE publisher performs persistent bounded recovery (>3 attempts) and ignores stale callbacks");
 
+    // 13. BLE advertiser recovers from missing adapter and Start() exception without leaking publisher
+    {
+        var adapterReady = false;
+        var created = new List<(IPublisherHandle Pub, bool ThrowOnStart, Action MarkDisposed, Func<bool> IsDisposed)>();
+        var pubAttempt = 0;
+        using var ble13 = new BlePresenceAdvertiser(
+            "host-ble-13",
+            isAdapterSupported: () => adapterReady,
+            publisherFactory: _ =>
+            {
+                pubAttempt++;
+                var shouldThrow = pubAttempt == 1;
+                var disposed = false;
+                var inner = new FakePublisherHandle();
+                var wrapper = new TrackingBlePublisher(inner, shouldThrow, () => disposed = true);
+                created.Add((wrapper, shouldThrow, () => disposed = true, () => disposed));
+                return wrapper;
+            },
+            recoveryDelayProvider: _ => 15);
+
+        ble13.Start();
+        Assert(!ble13.IsAdvertising && created.Count == 0, "Missing adapter must not create publisher yet");
+
+        adapterReady = true;
+        await Task.Delay(120);
+        Assert(created.Count >= 2, $"Expected retry after Start() exception, got {created.Count}");
+        Assert(created[0].IsDisposed(), "Failed Start() publisher must be disposed without leaking");
+        ble13.Stop();
+        var countAtStop = created.Count;
+        await Task.Delay(60);
+        Assert(created.Count == countAtStop, "Stop() must cancel any further BLE recovery retries");
+    }
+    Pass("BLE advertiser recovers from missing adapter and Start() exception without leaking and stops on Stop()");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }
@@ -650,4 +684,33 @@ sealed class TestHandlerController : INexusHostController
     public SendMessageOutcome SendChatMessage(string deviceId, string text) => _handler.SendChatMessageToDevice(deviceId, text);
     public bool SendPing(string deviceId) => _handler.SendPingToDevice(deviceId);
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+sealed class TrackingBlePublisher : IPublisherHandle
+{
+    private readonly FakePublisherHandle _inner;
+    private readonly bool _throwOnStart;
+    private readonly Action _onDispose;
+
+    public TrackingBlePublisher(FakePublisherHandle inner, bool throwOnStart, Action onDispose)
+    {
+        _inner = inner;
+        _throwOnStart = throwOnStart;
+        _onDispose = onDispose;
+        _inner.StatusChanged += (s, e) => StatusChanged?.Invoke(s, e);
+    }
+
+    public Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus Status => _inner.Status;
+    public event Action<Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus, Windows.Devices.Bluetooth.BluetoothError>? StatusChanged;
+    public void Start()
+    {
+        if (_throwOnStart) throw new InvalidOperationException("Simulated WinRT Start failure");
+        _inner.Start();
+    }
+    public void Stop() => _inner.Stop();
+    public void Dispose()
+    {
+        _onDispose();
+        _inner.Dispose();
+    }
 }
