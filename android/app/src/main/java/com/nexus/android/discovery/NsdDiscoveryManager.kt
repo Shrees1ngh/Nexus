@@ -21,6 +21,12 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
+enum class DiscoveryMode {
+    STOPPED,
+    PASSIVE_UDP_ONLY,
+    ACTIVE_FULL
+}
+
 /**
  * Discovers _nexus._tcp.local. hosts using Android's native NsdManager with lifecycle-generation
  * protection, bounded resolution queues, and reliable MulticastLock / callback cleanup.
@@ -45,7 +51,7 @@ class NsdDiscoveryManager(
     private val udpListener = UdpDiscoveryListener(
         onAnnouncement = { hostDeviceId, hostName, endpointUrl ->
             runOnWorker(discoveryGeneration.get()) {
-                if (!_isDiscovering.value) return@runOnWorker
+                if (currentMode == DiscoveryMode.STOPPED) return@runOnWorker
                 _hosts.value = registry.upsert(
                     serviceName = hostName,
                     hostDeviceId = hostDeviceId,
@@ -73,12 +79,22 @@ class NsdDiscoveryManager(
     private val resolveQueue = ArrayDeque<NsdServiceInfo>()
     private val activeWifiNetworks = HashSet<Network>()
     private var isResolvingLegacy = false
+    @Volatile
+    private var currentMode = DiscoveryMode.STOPPED
     private val lock = Any()
 
     fun start() {
         val gen = discoveryGeneration.incrementAndGet()
         runCatching {
             worker.execute { startInternal(gen) }
+        }
+    }
+
+    fun startPassive() {
+        val gen = discoveryGeneration.incrementAndGet()
+        _isDiscovering.value = false
+        runCatching {
+            worker.execute { startPassiveInternal(gen) }
         }
     }
 
@@ -104,11 +120,29 @@ class NsdDiscoveryManager(
     private fun startInternal(gen: Long) {
         synchronized(lock) {
             if (gen != discoveryGeneration.get()) return
-            if (discoveryListener != null) return
+            if (currentMode == DiscoveryMode.ACTIVE_FULL && discoveryListener != null) return
+            currentMode = DiscoveryMode.ACTIVE_FULL
             _isDiscovering.value = true
             acquireMulticastLockIfNeeded()
             registerWifiCallback()
-            startNsdDiscovery(gen)
+            if (discoveryListener == null) {
+                startNsdDiscovery(gen)
+            }
+            udpListener.start()
+        }
+    }
+
+    private fun startPassiveInternal(gen: Long) {
+        synchronized(lock) {
+            if (gen != discoveryGeneration.get()) return
+            currentMode = DiscoveryMode.PASSIVE_UDP_ONLY
+            _isDiscovering.value = false
+            stopNsdDiscovery()
+            releaseMulticastLock()
+            resolveQueue.clear()
+            isResolvingLegacy = false
+            _hosts.value = registry.clear()
+            registerWifiCallback()
             udpListener.start()
         }
     }
@@ -116,6 +150,7 @@ class NsdDiscoveryManager(
     private fun stopInternal(gen: Long) {
         synchronized(lock) {
             if (gen != discoveryGeneration.get()) return
+            currentMode = DiscoveryMode.STOPPED
             _isDiscovering.value = false
             udpListener.stop()
             unregisterWifiCallback()
@@ -347,12 +382,14 @@ class NsdDiscoveryManager(
 
             override fun onAvailable(network: Network) {
                 runOnWorker(gen) {
-                    if (gen != discoveryGeneration.get() || !_isDiscovering.value) return@runOnWorker
+                    if (gen != discoveryGeneration.get() || currentMode == DiscoveryMode.STOPPED) return@runOnWorker
                     activeWifiNetworks.add(network)
-                    onStatusLog("Wi-Fi connected; refreshing mDNS discovery.")
-                    stopNsdDiscovery()
-                    _hosts.value = registry.clear()
-                    startNsdDiscovery(gen)
+                    if (currentMode == DiscoveryMode.ACTIVE_FULL) {
+                        onStatusLog("Wi-Fi connected; refreshing mDNS discovery.")
+                        stopNsdDiscovery()
+                        _hosts.value = registry.clear()
+                        startNsdDiscovery(gen)
+                    }
                     onNetworkAvailable()
                 }
             }

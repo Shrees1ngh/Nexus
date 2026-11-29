@@ -15,6 +15,8 @@ class ConnectionLifecycleCoordinatorTests {
     private class FakeTarget : ConnectivityTarget {
         override var currentConnectionState: ConnectionState = ConnectionState.Disconnected
         override var isTerminalSecurityFailure: Boolean = false
+        override var isHostIntentionallyStopped: Boolean = false
+        override var isCompanionPresenceObserving: Boolean = false
         override var isAutoConnectEnabled: Boolean = true
         override var preferredHostDeviceId: String? = "host-1"
         private var manualDisconnect = false
@@ -23,6 +25,7 @@ class ConnectionLifecycleCoordinatorTests {
 
         var connectivityActive = false
         var discoveryActive = false
+        var passiveDiscoveryActive = false
         var serviceRunning = false
         var startServiceCalls = 0
         var stopServiceCalls = 0
@@ -51,10 +54,17 @@ class ConnectionLifecycleCoordinatorTests {
 
         override fun startDiscovery() {
             discoveryActive = true
+            passiveDiscoveryActive = false
+        }
+
+        override fun startPassiveDiscovery() {
+            discoveryActive = false
+            passiveDiscoveryActive = true
         }
 
         override fun stopDiscovery() {
             discoveryActive = false
+            passiveDiscoveryActive = false
         }
 
         override fun startBackgroundService(): Boolean {
@@ -234,5 +244,60 @@ class ConnectionLifecycleCoordinatorTests {
         coord.onCompanionPresenceDetected()
         assertTrue(target.serviceRunning)
         assertTrue(target.autoConnectCalls > autoCallsBefore)
+    }
+
+    @Test
+    fun hostStoppingSuspendsBackgroundDiscoveryWithoutSettingManualDisconnect() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        coord.onConnectionStateChanged(ConnectionState.PairedReady)
+        coord.onUiVisibilityChanged(false)
+        assertTrue(target.serviceRunning)
+        assertFalse(target.discoveryActive)
+
+        // Windows Stop Host -> hostIntentionallyStopped = true, state = Disconnected
+        target.isHostIntentionallyStopped = true
+        target.currentConnectionState = ConnectionState.Disconnected
+        coord.onConnectionStateChanged(ConnectionState.Disconnected)
+
+        assertFalse(target.isManualDisconnectActive)
+        assertFalse(target.discoveryActive)
+        assertTrue(target.passiveDiscoveryActive)
+
+        // When host restarts and is discovered (or UI returns), auto-connect resumes
+        target.isHostIntentionallyStopped = false
+        coord.onConnectionStateChanged(ConnectionState.Disconnected)
+        assertTrue(target.discoveryActive)
+        assertFalse(target.passiveDiscoveryActive)
+        val before = target.autoConnectCalls
+        coord.onDiscoveredHostsChanged(setOf("host-1"))
+        assertEquals(before + 1, target.autoConnectCalls)
+    }
+
+    @Test
+    fun companionStandbyStopsForegroundServiceWhenIdleAndResumesOnAppearance() {
+        val target = FakeTarget().apply {
+            isCompanionPresenceObserving = true
+        }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        // UI visible -> service starts and connects
+        coord.onUiVisibilityChanged(true)
+        assertTrue(target.serviceRunning)
+
+        // Host stops / goes offline while in background -> quiet standby stops foreground service
+        target.isHostIntentionallyStopped = true
+        target.currentConnectionState = ConnectionState.Disconnected
+        coord.onUiVisibilityChanged(false)
+        assertFalse(target.serviceRunning)
+
+        // Companion presence appears -> wakes service and attempts auto-connect
+        target.isHostIntentionallyStopped = false
+        val before = target.autoConnectCalls
+        coord.onCompanionPresenceDetected()
+        assertTrue(target.serviceRunning)
+        assertTrue(target.autoConnectCalls > before)
     }
 }

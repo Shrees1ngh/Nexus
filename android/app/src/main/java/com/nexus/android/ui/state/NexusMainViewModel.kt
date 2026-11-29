@@ -229,6 +229,9 @@ class NexusMainViewModel(
             startOnBootEnabled = _startOnBootEnabled.value,
             companionPresenceEnabled = _companionPresenceEnabled.value,
             isCompanionSupported = gateway.isCompanionSupported,
+            isCompanionAssociated = gateway.isCompanionAssociated,
+            isCompanionObserving = gateway.isCompanionObserving,
+            isBluetoothEnabled = gateway.isBluetoothEnabled,
             preferredHostDeviceId = prefs.preferredHostId,
             preferredHostName = preferredHostName,
             manualDisconnectActive = prefs.manualDisconnect,
@@ -350,6 +353,22 @@ class NexusMainViewModel(
     fun setCompanionPresenceEnabled(enabled: Boolean) {
         _companionPresenceEnabled.value = enabled
         gateway.setCompanionPresenceEnabled(enabled)
+    }
+
+    fun requestCompanionAssociation(
+        hostDeviceId: String,
+        onIntentSenderReady: (android.content.IntentSender) -> Unit,
+        onUnavailable: (String) -> Unit
+    ) = gateway.requestCompanionAssociation(hostDeviceId, onIntentSenderReady, onUnavailable)
+
+    fun onCompanionAssociationCompleted(hostDeviceId: String) {
+        gateway.onCompanionAssociationCompleted(hostDeviceId)
+        _companionPresenceEnabled.value = gateway.isCompanionPresenceEnabled
+    }
+
+    fun removeCompanionAssociation() {
+        gateway.removeCompanionAssociation()
+        _companionPresenceEnabled.value = false
     }
 
     fun forgetHost(hostDeviceId: String) {

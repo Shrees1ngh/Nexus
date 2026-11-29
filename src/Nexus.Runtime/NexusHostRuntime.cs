@@ -2,8 +2,10 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.Versioning;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.Win32;
 using Nexus.Core.Networking;
 using Nexus.Core.Protocol;
+using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
 using Nexus.Host.Storage;
@@ -22,6 +24,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private readonly string _dataDir;
     private readonly Func<IReadOnlyList<IPAddress>>? _getActiveLanIps;
     private readonly Func<string[], Task<WebApplication>>? _customHostStarter;
+    private readonly Func<string, Action<string>?, IBlePresenceAdvertiser>? _bleAdvertiserFactory;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingApprovals = new();
 
@@ -33,6 +36,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private PairingManager? _pairingManager;
     private SecureWebSocketHandler? _wsHandler;
     private SupervisedLanHost? _lanHost;
+    private IBlePresenceAdvertiser? _bleAdvertiser;
     private CancellationTokenSource? _runtimeCts;
     private int _port = 5443;
     private bool _disposed;
@@ -40,11 +44,13 @@ public sealed class NexusHostRuntime : INexusHostController
     public NexusHostRuntime(
         string? dataDir = null,
         Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
-        Func<string[], Task<WebApplication>>? customHostStarter = null)
+        Func<string[], Task<WebApplication>>? customHostStarter = null,
+        Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null)
     {
         _dataDir = dataDir ?? CertificateManager.GetDefaultDataDir();
         _getActiveLanIps = getActiveLanIps;
         _customHostStarter = customHostStarter;
+        _bleAdvertiserFactory = bleAdvertiserFactory;
 
         CurrentStatus = new HostStatusSnapshot(
             LifecycleState: HostLifecycleState.Stopped,
@@ -141,6 +147,14 @@ public sealed class NexusHostRuntime : INexusHostController
                 PublishStatus(HostLifecycleState.Starting, null);
 
                 await _lanHost.StartAsync(_runtimeCts.Token);
+
+                // Start optional BLE presence beacon (never blocks LAN connectivity if unavailable).
+                _bleAdvertiser = _bleAdvertiserFactory is not null
+                    ? _bleAdvertiserFactory(_hostIdentity.DeviceId, EmitLog)
+                    : new BlePresenceAdvertiser(_hostIdentity.DeviceId, EmitLog);
+                try { _bleAdvertiser.Start(); } catch { }
+                try { SystemEvents.PowerModeChanged += OnPowerModeChanged; } catch { }
+
                 RefreshStatusFromLanHost();
                 RaiseSafe(DevicesChanged);
 
@@ -371,6 +385,16 @@ public sealed class NexusHostRuntime : INexusHostController
         try { _pairingManager?.CancelActiveSession(); } catch { }
         try { _qrImageManager?.Cleanup(); } catch { }
 
+        if (_wsHandler is not null)
+        {
+            try { await _wsHandler.NotifyHostStoppingAsync(); } catch { }
+        }
+
+        try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
+        try { _bleAdvertiser?.Stop(); } catch { }
+        try { _bleAdvertiser?.Dispose(); } catch { }
+        _bleAdvertiser = null;
+
         if (_lanHost is not null)
         {
             _lanHost.StateChanged -= RefreshStatusFromLanHost;
@@ -395,6 +419,21 @@ public sealed class NexusHostRuntime : INexusHostController
 
         try { _ownershipGuard?.Dispose(); } catch { }
         _ownershipGuard = null;
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        var ble = _bleAdvertiser;
+        if (ble is null || _disposed) return;
+
+        if (e.Mode == PowerModes.Suspend)
+        {
+            try { ble.Stop(); } catch { }
+        }
+        else if (e.Mode == PowerModes.Resume && _lanHost is not null)
+        {
+            try { ble.Start(); } catch { }
+        }
     }
 
     private void EmitLog(string message) => RaiseSafe(LogEmitted, message);

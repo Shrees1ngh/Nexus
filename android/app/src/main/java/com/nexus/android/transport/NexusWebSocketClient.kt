@@ -57,7 +57,8 @@ data class SessionSnapshot(
     val activeHostName: String? = null,
     val activeEndpoint: String? = null,
     val lastRttMs: Long? = null,
-    val isPairing: Boolean = false
+    val isPairing: Boolean = false,
+    val hostIntentionallyStopped: Boolean = false
 )
 
 class NexusWebSocketClient(
@@ -138,6 +139,9 @@ class NexusWebSocketClient(
     private var terminalSecurityFailure = false
     val isTerminalSecurityFailure: Boolean
         get() = synchronized(stateLock) { terminalSecurityFailure }
+    private var hostIntentionallyStopped = false
+    val isHostIntentionallyStopped: Boolean
+        get() = synchronized(stateLock) { hostIntentionallyStopped }
     private var autoConnectRetryExhausted = false
     private var reconnectAttempt = 0
     private var reconnectFuture: ScheduledFuture<*>? = null
@@ -206,6 +210,7 @@ class NexusWebSocketClient(
             authChallengeOutstanding = false
             reconnectEnabledForSession = false
             terminalSecurityFailure = false
+            hostIntentionallyStopped = false
             autoConnectRetryExhausted = false
             reconnectAttempt = 0
             candidateEndpoints = endpoints
@@ -243,6 +248,7 @@ class NexusWebSocketClient(
             authChallengeOutstanding = false
             reconnectEnabledForSession = enableAutoReconnect
             terminalSecurityFailure = false
+            hostIntentionallyStopped = false
             autoConnectRetryExhausted = false
             reconnectAttempt = 0
             candidateEndpoints = candidates
@@ -341,6 +347,7 @@ class NexusWebSocketClient(
             pendingPings.clear()
             if (userInitiated) {
                 reconnectEnabledForSession = false
+                hostIntentionallyStopped = false
                 pendingPairing = null
                 targetPairedHost = null
                 activeTlsPin = null
@@ -388,7 +395,8 @@ class NexusWebSocketClient(
             activeHostName = activeHost?.hostName ?: pairing?.hostName,
             activeEndpoint = if (isActiveOrConnecting) activeEndpoint else null,
             lastRttMs = if (currentState == ConnectionState.PairedReady) _lastRttMs.value else null,
-            isPairing = pairing != null
+            isPairing = pairing != null,
+            hostIntentionallyStopped = hostIntentionallyStopped
         )
     }
 
@@ -797,6 +805,7 @@ class NexusWebSocketClient(
                 }
             }
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
+            MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)
             MessageTypes.ERROR -> {
                 val err = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<ErrorPayload>(it) }.getOrNull() }
                 if (err != null) {
@@ -1195,6 +1204,38 @@ class NexusWebSocketClient(
             }
             onRemoteExplicitDisconnect(hostName)
         }
+    }
+
+    private fun handleHostStopping(gen: Long, ws: WebSocket, env: ProtocolEnvelope) {
+        var socketToClose: WebSocket? = null
+        var clientToShutdown: OkHttpClient? = null
+        var hostName: String? = null
+        var accepted = false
+
+        synchronized(stateLock) {
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            if (_state.value != ConnectionState.PairedReady) return
+
+            accepted = true
+            hostName = targetPairedHost?.hostName
+            hostIntentionallyStopped = true
+            sessionGeneration.incrementAndGet()
+            cancelTimersLocked()
+            socketToClose = activeWebSocket
+            clientToShutdown = activeClient
+            activeWebSocket = null
+            activeClient = null
+            authChallengeOutstanding = false
+            pendingPings.clear()
+            autoConnectRetryExhausted = false
+            _state.value = ConnectionState.Disconnected
+            _lastRttMs.value = null
+            publishSnapshotLocked()
+        }
+
+        if (!accepted) return
+        onStatusLog("${hostName ?: "Windows host"} stopped intentionally; active retries suspended until host restarts.")
+        closeSocketAsync(socketToClose, clientToShutdown, "Host stopping")
     }
 
     private fun closeSocketAsync(ws: WebSocket?, client: OkHttpClient?, reason: String) {

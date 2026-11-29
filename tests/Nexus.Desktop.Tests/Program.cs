@@ -316,6 +316,16 @@ try
             // Reconnect once more for revocation test
             using var ws3 = await ConnectAuthedAsync("c");
 
+            // HostStopping notification before shutdown
+            using (var wsStop = await ConnectAuthedAsync("stop"))
+            {
+                await wsHandler5.NotifyHostStoppingAsync(TimeSpan.FromMilliseconds(50));
+                var stopBuf = new byte[16384];
+                var stopRes = await wsStop.ReceiveAsync(stopBuf, CancellationToken.None);
+                var stopMsg = JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(stopBuf, 0, stopRes.Count), ProtocolJson.Options)!;
+                Assert(stopMsg.Type == MessageTypes.HostStopping, "Client must receive host.stopping on Stop Host");
+            }
+
             // Revoke -> immediate device_revoked + outgoing blocked
             vm5.RevokeDeviceCommand.Execute(vm5.SelectedDevice);
             var revBuf = new byte[16384];
@@ -477,6 +487,23 @@ try
     }
     Pass("BLE presence payload format and UDP subnet broadcast computation");
 
+    // 11. Phase 4E: Runtime integration of IBlePresenceAdvertiser in NexusHostRuntime
+    {
+        var dir11 = Path.Combine(tempRoot, "rt11");
+        var fakeBle = new FakeBleAdvertiser();
+        await using var rt11 = new NexusHostRuntime(
+            dir11,
+            getActiveLanIps: () => [],
+            bleAdvertiserFactory: (_, _) => fakeBle);
+        await rt11.StartAsync(5849);
+        Assert(fakeBle.StartCalls == 1 && fakeBle.IsAdvertising,
+            "NexusHostRuntime.StartAsync must instantiate and start BlePresenceAdvertiser");
+        await rt11.StopAsync();
+        Assert(fakeBle.StopCalls == 1 && fakeBle.Disposed && !fakeBle.IsAdvertising,
+            "NexusHostRuntime.StopAsync must stop and dispose BlePresenceAdvertiser");
+    }
+    Pass("NexusHostRuntime invokes BLE presence advertiser on StartAsync and StopAsync");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }
@@ -488,6 +515,29 @@ finally
 sealed class ImmediateUiDispatcher : IUiDispatcher
 {
     public void Invoke(Action action) => action();
+}
+
+sealed class FakeBleAdvertiser : IBlePresenceAdvertiser
+{
+    public bool IsAdvertising { get; private set; }
+    public string StatusSummary => IsAdvertising ? "Advertising" : "Stopped";
+    public int StartCalls { get; private set; }
+    public int StopCalls { get; private set; }
+    public bool Disposed { get; private set; }
+
+    public void Start()
+    {
+        StartCalls++;
+        IsAdvertising = true;
+    }
+
+    public void Stop()
+    {
+        StopCalls++;
+        IsAdvertising = false;
+    }
+
+    public void Dispose() => Disposed = true;
 }
 
 sealed class TestHandlerController : INexusHostController

@@ -15,13 +15,25 @@ class NexusCompanionService : CompanionDeviceService() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onDeviceAppeared(associationInfo: AssociationInfo) {
         super.onDeviceAppeared(associationInfo)
-        (application as? NexusApplication)?.container?.onCompanionPresenceChanged(appeared = true)
+        val mac = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            associationInfo.deviceMacAddress?.toString()
+        } else null
+        (application as? NexusApplication)?.container?.onCompanionPresenceChanged(
+            appeared = true,
+            macAddress = mac
+        )
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onDeviceDisappeared(associationInfo: AssociationInfo) {
         super.onDeviceDisappeared(associationInfo)
-        (application as? NexusApplication)?.container?.onCompanionPresenceChanged(appeared = false)
+        val mac = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            associationInfo.deviceMacAddress?.toString()
+        } else null
+        (application as? NexusApplication)?.container?.onCompanionPresenceChanged(
+            appeared = false,
+            macAddress = mac
+        )
     }
 
     override fun onDevicePresenceEvent(event: DevicePresenceEvent) {

@@ -1,5 +1,13 @@
 package com.nexus.android.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,9 +32,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.state.NexusUiState
@@ -38,13 +49,59 @@ fun DiagnosticsScreen(
     onSendMessage: (String) -> Boolean,
     onClearLogs: () -> Unit,
     onBuildExport: () -> String,
+    onStartOnBootChanged: (Boolean) -> Unit = {},
+    onRequestCompanionAssociation: (String, (IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
+    onCompanionAssociationCompleted: (String) -> Unit = {},
+    onRemoveCompanionAssociation: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
     val clipboard = LocalClipboardManager.current
     var messageInput by remember { mutableStateOf("") }
     var copiedNotice by remember { mutableStateOf(false) }
+    var companionStatusNotice by remember { mutableStateOf<String?>(null) }
     val isReady = state.connectionState == ConnectionState.PairedReady
+
+    val cdmLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val hostId = state.preferredHostDeviceId
+        if (result.resultCode == Activity.RESULT_OK && hostId != null) {
+            onCompanionAssociationCompleted(hostId)
+            companionStatusNotice = "Companion PC associated."
+        } else {
+            companionStatusNotice = "Companion association cancelled."
+        }
+    }
+
+    val startCompanionFlow = {
+        val hostId = state.preferredHostDeviceId
+        if (hostId == null) {
+            companionStatusNotice = "Select a preferred trusted PC in My Devices first."
+        } else {
+            companionStatusNotice = "Scanning for nearby Windows BLE beacon..."
+            onRequestCompanionAssociation(
+                hostId,
+                { intentSender ->
+                    cdmLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                },
+                { err ->
+                    companionStatusNotice = err
+                }
+            )
+        }
+    }
+
+    val btScanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startCompanionFlow()
+        } else {
+            companionStatusNotice = "Bluetooth scan permission denied; using LAN foreground service fallback."
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -53,6 +110,102 @@ fun DiagnosticsScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            NexusCard {
+                Text("Advanced Connectivity & Identity", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Background service: " + if (state.isBackgroundServiceRunning) "Running" else "Stopped",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (state.isBackgroundServiceRunning) semantic.success else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    "Companion association: " + when {
+                        !state.isCompanionSupported -> "Not supported on this device"
+                        state.isCompanionAssociated && state.isCompanionObserving -> "Associated · OS presence observing"
+                        state.isCompanionAssociated -> "Associated · Standby fallback active"
+                        else -> "Not associated (using foreground service fallback)"
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
+                    "BLE & Bluetooth status: " + when {
+                        !state.isCompanionSupported -> "Unavailable · Foreground service fallback active"
+                        !state.isBluetoothEnabled -> "Bluetooth disabled · LAN fallback active"
+                        state.isCompanionObserving -> "Bluetooth enabled · Companion presence active"
+                        else -> "Bluetooth enabled · Awaiting companion association"
+                    },
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (state.isCompanionSupported) {
+                    if (state.isCompanionAssociated) {
+                        OutlinedButton(
+                            onClick = {
+                                onRemoveCompanionAssociation()
+                                companionStatusNotice = "Companion association removed."
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Remove Companion Association")
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    btScanLauncher.launch(Manifest.permission.BLUETOOTH_SCAN)
+                                } else {
+                                    startCompanionFlow()
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Set up Companion Presence")
+                        }
+                    }
+                    if (companionStatusNotice != null) {
+                        Text(
+                            text = companionStatusNotice!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    "Discovery: " + if (state.isDiscovering) "Active (mDNS + UDP)" else "Paused / Idle",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Start after device reboot", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "Resume background connectivity after reboot when Android permits.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.startOnBootEnabled,
+                        onCheckedChange = onStartOnBootChanged
+                    )
+                }
+                Text(
+                    "Device Identity",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    state.localDeviceId,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+
         item {
             NexusCard {
                 Text("Session Telemetry", style = MaterialTheme.typography.titleMedium)

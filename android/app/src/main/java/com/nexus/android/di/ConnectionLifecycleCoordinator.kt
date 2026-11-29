@@ -19,6 +19,10 @@ data class CoordinatorStatus(
 interface ConnectivityTarget {
     val currentConnectionState: ConnectionState
     val isTerminalSecurityFailure: Boolean
+    val isHostIntentionallyStopped: Boolean
+        get() = false
+    val isCompanionPresenceObserving: Boolean
+        get() = false
     val isAutoConnectEnabled: Boolean
     val preferredHostDeviceId: String?
     val isManualDisconnectActive: Boolean
@@ -28,6 +32,7 @@ interface ConnectivityTarget {
     fun disconnectTransport(userInitiated: Boolean)
     fun attemptPreferredAutoConnect()
     fun startDiscovery()
+    fun startPassiveDiscovery() {}
     fun stopDiscovery()
     fun startBackgroundService(): Boolean
     fun stopBackgroundService()
@@ -55,6 +60,7 @@ class ConnectionLifecycleCoordinator(
     private var isServiceRunning = false
     private var isConnectivityActive = false
     private var isDiscoveryActive = false
+    private var isPassiveDiscoveryActive = false
     private var serviceGeneration = 0L
     private var lastServiceStartError: String? = null
 
@@ -122,11 +128,9 @@ class ConnectionLifecycleCoordinator(
             synchronized(lock) {
                 target.setManualDisconnectActive(true)
                 target.disconnectTransport(userInitiated = true)
-                if (isServiceRunning) {
-                    serviceGeneration++
-                    isServiceRunning = false
-                    target.stopBackgroundService()
-                }
+                serviceGeneration++
+                isServiceRunning = false
+                target.stopBackgroundService()
                 reconcileLocked(allowServiceStart = false, triggerAutoConnect = false)
             }
         }
@@ -141,6 +145,14 @@ class ConnectionLifecycleCoordinator(
                     return@execute
                 }
                 reconcileLocked(allowServiceStart = true, triggerAutoConnect = true)
+            }
+        }
+    }
+
+    fun onCompanionPresenceLost() {
+        executor.execute {
+            synchronized(lock) {
+                reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = false)
             }
         }
     }
@@ -172,7 +184,13 @@ class ConnectionLifecycleCoordinator(
             (connState == ConnectionState.Failed && target.isTerminalSecurityFailure)
         val manualDisconnect = target.isManualDisconnectActive
 
+        val canUseQuietCompanionStandby = !isUiVisible &&
+            !allowServiceStart &&
+            target.isCompanionPresenceObserving &&
+            (connState == ConnectionState.Disconnected || target.isHostIntentionallyStopped)
+
         val shouldServiceRun = isBackgroundEnabled && !manualDisconnect && !isTerminal &&
+            !canUseQuietCompanionStandby &&
             (isServiceRunning || allowServiceStart)
 
         if (shouldServiceRun && !isServiceRunning && allowServiceStart) {
@@ -201,16 +219,34 @@ class ConnectionLifecycleCoordinator(
         }
 
         // Discovery battery optimization:
-        // - Always discover while UI is visible.
-        // - In background, only discover while not already PairedReady so endpoints can be recovered if needed.
+        // - Always run full discovery while UI is visible.
+        // - In background, suspend active mDNS/MulticastLock when PairedReady or host intentionally stopped,
+        //   but retain lightweight passive UDP listening while waiting for a stopped host to start again.
         val shouldDiscover = isUiVisible ||
-            (shouldConnectivityBeActive && connState != ConnectionState.PairedReady && !manualDisconnect && !isTerminal)
+            (shouldConnectivityBeActive &&
+                connState != ConnectionState.PairedReady &&
+                !target.isHostIntentionallyStopped &&
+                !manualDisconnect &&
+                !isTerminal)
+
+        val shouldPassiveDiscover = !shouldDiscover &&
+            shouldConnectivityBeActive &&
+            target.isHostIntentionallyStopped &&
+            target.isAutoConnectEnabled &&
+            !manualDisconnect &&
+            !isTerminal
 
         if (shouldDiscover && !isDiscoveryActive) {
             isDiscoveryActive = true
+            isPassiveDiscoveryActive = false
             target.startDiscovery()
-        } else if (!shouldDiscover && isDiscoveryActive) {
+        } else if (shouldPassiveDiscover && !isPassiveDiscoveryActive) {
             isDiscoveryActive = false
+            isPassiveDiscoveryActive = true
+            target.startPassiveDiscovery()
+        } else if (!shouldDiscover && !shouldPassiveDiscover && (isDiscoveryActive || isPassiveDiscoveryActive)) {
+            isDiscoveryActive = false
+            isPassiveDiscoveryActive = false
             target.stopDiscovery()
         }
 

@@ -136,6 +136,7 @@ class NexusConnectionService : Service() {
             !container.isBackgroundConnectivityEnabled ||
             container.isTerminalSecurityFailure
         ) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
             getSystemService(NotificationManager::class.java)?.cancel(NexusNotificationHelper.NOTIFICATION_ID)
         }
         container?.onServiceDestroyedFromSystem(serviceGeneration)

@@ -1,5 +1,7 @@
 package com.nexus.android.service
 
+import android.Manifest
+import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanFilter
 import android.companion.AssociationRequest
 import android.companion.BluetoothLeDeviceFilter
@@ -9,6 +11,7 @@ import android.content.IntentSender
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.core.content.ContextCompat
 import java.security.MessageDigest
 import java.util.concurrent.Executors
 
@@ -33,6 +36,20 @@ class NexusCompanionManager(private val context: Context) {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             appContext.packageManager.hasSystemFeature(PackageManager.FEATURE_COMPANION_DEVICE_SETUP) &&
             appContext.getSystemService(CompanionDeviceManager::class.java) != null
+    }
+
+    fun isBluetoothEnabled(): Boolean {
+        val btManager = appContext.getSystemService(BluetoothManager::class.java) ?: return false
+        return runCatching { btManager.adapter?.isEnabled == true }.getOrDefault(false)
+    }
+
+    fun hasBluetoothScanPermission(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.BLUETOOTH_SCAN) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
     }
 
     fun hasActiveAssociation(): Boolean {
@@ -115,11 +132,43 @@ class NexusCompanionManager(private val context: Context) {
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     fun startObservingPresence(): Boolean {
+        if (!isSupported() || !isBluetoothEnabled()) return false
         val cdm = appContext.getSystemService(CompanionDeviceManager::class.java) ?: return false
         val first = cdm.myAssociations.firstOrNull() ?: return false
+        val mac = first.deviceMacAddress?.toString() ?: return false
         return runCatching {
-            cdm.startObservingDevicePresence(first.deviceMacAddress?.toString() ?: return false)
+            cdm.startObservingDevicePresence(mac)
             true
         }.getOrDefault(false)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    fun stopObservingPresence(): Boolean {
+        val cdm = appContext.getSystemService(CompanionDeviceManager::class.java) ?: return false
+        val first = cdm.myAssociations.firstOrNull() ?: return false
+        val mac = first.deviceMacAddress?.toString() ?: return false
+        return runCatching {
+            cdm.stopObservingDevicePresence(mac)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun disassociateAll() {
+        if (!isSupported()) return
+        val cdm = appContext.getSystemService(CompanionDeviceManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            cdm.myAssociations.forEach { info ->
+                runCatching {
+                    info.deviceMacAddress?.toString()?.let { cdm.stopObservingDevicePresence(it) }
+                }
+                runCatching { cdm.disassociate(info.id) }
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            cdm.associations.forEach { mac ->
+                @Suppress("DEPRECATION")
+                runCatching { cdm.disassociate(mac) }
+            }
+        }
     }
 }

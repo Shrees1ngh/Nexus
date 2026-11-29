@@ -299,6 +299,65 @@ public sealed class SecureWebSocketHandler
             Message: msg);
     }
 
+    /// <summary>
+    /// Best-effort authenticated notification to connected clients that the host is stopping
+    /// intentionally (e.g. Stop Host), so peers can suspend active retries without treating it
+    /// as permanent manual disconnection or revocation.
+    /// </summary>
+    public async Task NotifyHostStoppingAsync(TimeSpan? flushDelay = null)
+    {
+        List<SessionClient> targets;
+        lock (_authRevokeLock)
+        {
+            targets = _activeSessions.Values
+                .Where(c => c.State == ConnectionState.PairedReady && c.AuthenticatedDeviceId is not null)
+                .ToList();
+        }
+
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        var env = new ProtocolEnvelope(
+            V: 1,
+            Type: MessageTypes.HostStopping,
+            Id: Guid.NewGuid().ToString("N"),
+            TimestampUtc: _utcNow(),
+            Payload: JsonSerializer.SerializeToElement(
+                new HostStoppingPayload("host_stopped"),
+                ProtocolJson.Options));
+        var json = JsonSerializer.Serialize(env, ProtocolJson.Options);
+
+        var anyQueued = false;
+        foreach (var client in targets)
+        {
+            try
+            {
+                if (client.TryEnqueue(json))
+                {
+                    anyQueued = true;
+                }
+            }
+            catch
+            {
+                // Best-effort only; never block host shutdown if a peer is unreachable.
+            }
+        }
+
+        if (anyQueued)
+        {
+            try
+            {
+                await Task.Delay(flushDelay ?? TimeSpan.FromMilliseconds(150));
+            }
+            catch
+            {
+                // Ignore delay errors during shutdown.
+            }
+        }
+    }
+
     public async Task HandleAsync(HttpContext context, CancellationToken appStoppingToken)
     {
         if (!context.Request.IsHttps)

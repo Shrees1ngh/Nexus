@@ -28,6 +28,12 @@ interface NexusRuntimeGateway {
     val isStartOnBootEnabled: Boolean
     val isCompanionPresenceEnabled: Boolean
     val isCompanionSupported: Boolean
+    val isCompanionAssociated: Boolean
+        get() = false
+    val isCompanionObserving: Boolean
+        get() = false
+    val isBluetoothEnabled: Boolean
+        get() = false
     var preferredHostDeviceId: String?
     var isManualDisconnectActive: Boolean
     var themeMode: ThemeMode
@@ -44,6 +50,15 @@ interface NexusRuntimeGateway {
     fun setBackgroundConnectivityEnabled(enabled: Boolean)
     fun setStartOnBootEnabled(enabled: Boolean)
     fun setCompanionPresenceEnabled(enabled: Boolean)
+    fun requestCompanionAssociation(
+        hostDeviceId: String,
+        onIntentSenderReady: (android.content.IntentSender) -> Unit,
+        onUnavailable: (String) -> Unit
+    ) {
+        onUnavailable("Companion association is unavailable.")
+    }
+    fun onCompanionAssociationCompleted(hostDeviceId: String) {}
+    fun removeCompanionAssociation() {}
     fun setAutoReconnectEnabled(enabled: Boolean)
     fun startPairing(qr: QrPairingPayload)
     fun connectToPairedHost(host: PairedHostRecord, discoveredEndpoints: List<String>, enableAutoReconnect: Boolean)

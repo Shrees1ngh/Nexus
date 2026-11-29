@@ -44,7 +44,10 @@ class MainActivity : ComponentActivity() {
                     onSendPing = { viewModel.sendPing() },
                     onSendDiagnosticMessage = viewModel::sendDiagnosticMessage,
                     onClearLogs = viewModel::clearDiagnosticLogs,
-                    onBuildDiagnosticsExport = viewModel::buildSanitizedDiagnosticsExport
+                    onBuildDiagnosticsExport = viewModel::buildSanitizedDiagnosticsExport,
+                    onRequestCompanionAssociation = viewModel::requestCompanionAssociation,
+                    onCompanionAssociationCompleted = viewModel::onCompanionAssociationCompleted,
+                    onRemoveCompanionAssociation = viewModel::removeCompanionAssociation
                 )
             }
         }

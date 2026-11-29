@@ -35,6 +35,7 @@ object MessageTypes {
 
     const val SESSION_DISCONNECT = "session.disconnect"
     const val SESSION_DISCONNECT_ACK = "session.disconnect.ack"
+    const val HOST_STOPPING = "host.stopping"
 }
 
 object ProtocolErrorCodes {
@@ -187,4 +188,9 @@ data class ChatMessagePayload(
 data class SessionDisconnectPayload(
     val reason: String? = null,
     val suppressAutoReconnect: Boolean = true
+)
+
+@Serializable
+data class HostStoppingPayload(
+    val reason: String? = null
 )

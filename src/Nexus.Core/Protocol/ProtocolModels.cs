@@ -45,6 +45,7 @@ public static class MessageTypes
     // Explicit session control
     public const string SessionDisconnect = "session.disconnect";
     public const string SessionDisconnectAck = "session.disconnect.ack";
+    public const string HostStopping = "host.stopping";
 }
 
 /// <summary>
@@ -189,6 +190,9 @@ public sealed record QrPairingPayload(
 public sealed record SessionDisconnectPayload(
     string? Reason = null,
     bool SuppressAutoReconnect = true);
+
+public sealed record HostStoppingPayload(
+    string? Reason = null);
 
 public sealed record ChatMessagePayload(
     string Sender,

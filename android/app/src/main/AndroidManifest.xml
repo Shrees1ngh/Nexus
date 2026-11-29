@@ -41,6 +41,9 @@
             </intent-filter>
         </service>
         <receiver
+            android:name=".service.NexusNotificationActionReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".service.NexusBootReceiver"
             android:exported="false">
             <intent-filter>

@@ -87,7 +87,10 @@ fun NexusAppShell(
     onSendPing: () -> Unit,
     onSendDiagnosticMessage: (String) -> Boolean,
     onClearLogs: () -> Unit,
-    onBuildDiagnosticsExport: () -> String
+    onBuildDiagnosticsExport: () -> String,
+    onRequestCompanionAssociation: (String, (android.content.IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
+    onCompanionAssociationCompleted: (String) -> Unit = {},
+    onRemoveCompanionAssociation: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -104,7 +107,7 @@ fun NexusAppShell(
 
     val topTitle = when {
         currentRoute == NexusRoutes.PAIRING -> "Pair Windows PC"
-        currentRoute == NexusRoutes.DIAGNOSTICS -> "Connection Diagnostics"
+        currentRoute == NexusRoutes.DIAGNOSTICS -> "Advanced & Diagnostics"
         currentRoute?.startsWith("device_details") == true -> "Device Details"
         else -> null
     }
@@ -232,7 +235,11 @@ fun NexusAppShell(
                             onSendPing = onSendPing,
                             onSendMessage = onSendDiagnosticMessage,
                             onClearLogs = onClearLogs,
-                            onBuildExport = onBuildDiagnosticsExport
+                            onBuildExport = onBuildDiagnosticsExport,
+                            onStartOnBootChanged = onStartOnBootChanged,
+                            onRequestCompanionAssociation = onRequestCompanionAssociation,
+                            onCompanionAssociationCompleted = onCompanionAssociationCompleted,
+                            onRemoveCompanionAssociation = onRemoveCompanionAssociation
                         )
                     }
 

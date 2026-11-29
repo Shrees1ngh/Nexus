@@ -39,6 +39,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     private val hostStore = TrustedHostStore(context)
     private val autoConnectPrefs = AutoConnectPrefs(context)
     private val companionManager = NexusCompanionManager(context)
+    @Volatile
+    private var companionObservingActive = false
 
     private val _diagnosticLogs = MutableStateFlow<List<String>>(emptyList())
     override val diagnosticLogs: StateFlow<List<String>> = _diagnosticLogs.asStateFlow()
@@ -74,6 +76,14 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         override val isTerminalSecurityFailure: Boolean
             get() = wsClient.isTerminalSecurityFailure
 
+        override val isHostIntentionallyStopped: Boolean
+            get() = wsClient.isHostIntentionallyStopped
+
+        override val isCompanionPresenceObserving: Boolean
+            get() = companionObservingActive &&
+                companionManager.hasActiveAssociation() &&
+                companionManager.isBluetoothEnabled()
+
         override val isAutoConnectEnabled: Boolean
             get() = autoConnectPrefs.isAutoConnectEnabled
 
@@ -104,6 +114,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         }
 
         override fun startDiscovery() = nsdDiscovery.start()
+
+        override fun startPassiveDiscovery() = nsdDiscovery.startPassive()
 
         override fun stopDiscovery() = nsdDiscovery.stop()
 
@@ -141,6 +153,20 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             nsdDiscovery.hosts.collect { hosts ->
                 coordinator.onDiscoveredHostsChanged(hosts.mapNotNull { it.hostDeviceId }.toSet())
             }
+        }
+        refreshCompanionPresenceObservation()
+    }
+
+    private fun refreshCompanionPresenceObservation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            autoConnectPrefs.isBackgroundConnectivityEnabled &&
+            !autoConnectPrefs.isManualDisconnectActive &&
+            companionManager.hasActiveAssociation() &&
+            companionManager.isBluetoothEnabled()
+        ) {
+            companionObservingActive = companionManager.startObservingPresence()
+        } else {
+            companionObservingActive = false
         }
     }
 
@@ -184,6 +210,15 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override val isCompanionSupported: Boolean
         get() = companionManager.isSupported()
 
+    override val isCompanionAssociated: Boolean
+        get() = companionManager.hasActiveAssociation()
+
+    override val isCompanionObserving: Boolean
+        get() = companionObservingActive && companionManager.hasActiveAssociation() && companionManager.isBluetoothEnabled()
+
+    override val isBluetoothEnabled: Boolean
+        get() = companionManager.isBluetoothEnabled()
+
     override var preferredHostDeviceId: String?
         get() = autoConnectPrefs.preferredHostDeviceId
         set(value) { autoConnectPrefs.preferredHostDeviceId = value }
@@ -198,7 +233,12 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun listTrustedHosts(): List<PairedHostRecord> = hostStore.listHosts()
 
-    override fun removeTrustedHost(hostDeviceId: String) = hostStore.removeHost(hostDeviceId)
+    override fun removeTrustedHost(hostDeviceId: String) {
+        if (autoConnectPrefs.companionAssociatedHostId == hostDeviceId) {
+            removeCompanionAssociation()
+        }
+        hostStore.removeHost(hostDeviceId)
+    }
 
     override fun clearPrefsForHost(hostDeviceId: String) = autoConnectPrefs.clearForHost(hostDeviceId)
 
@@ -212,6 +252,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun setBackgroundConnectivityEnabled(enabled: Boolean) {
         autoConnectPrefs.isBackgroundConnectivityEnabled = enabled
+        refreshCompanionPresenceObservation()
         coordinator.setBackgroundEnabled(enabled)
     }
 
@@ -221,6 +262,45 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun setCompanionPresenceEnabled(enabled: Boolean) {
         autoConnectPrefs.isCompanionPresenceEnabled = enabled
+        refreshCompanionPresenceObservation()
+    }
+
+    override fun requestCompanionAssociation(
+        hostDeviceId: String,
+        onIntentSenderReady: (android.content.IntentSender) -> Unit,
+        onUnavailable: (String) -> Unit
+    ) {
+        if (!companionManager.isBluetoothEnabled()) {
+            onUnavailable("Bluetooth is disabled. Enable Bluetooth to associate a companion PC.")
+            return
+        }
+        if (!companionManager.hasBluetoothScanPermission()) {
+            onUnavailable("Bluetooth scan permission is required for companion association.")
+            return
+        }
+        companionManager.requestAssociation(hostDeviceId, onIntentSenderReady, onUnavailable)
+    }
+
+    override fun onCompanionAssociationCompleted(hostDeviceId: String) {
+        autoConnectPrefs.companionAssociatedHostId = hostDeviceId
+        autoConnectPrefs.isCompanionPresenceEnabled = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            companionObservingActive = companionManager.startObservingPresence()
+        }
+        appendDiagnosticLog(
+            if (companionObservingActive) "Companion association completed and OS presence observation started."
+            else "Companion association completed (foreground-service fallback active)."
+        )
+        coordinator.onUiVisibilityChanged(true)
+    }
+
+    override fun removeCompanionAssociation() {
+        companionObservingActive = false
+        runCatching { companionManager.disassociateAll() }
+        autoConnectPrefs.clearCompanionAssociation()
+        autoConnectPrefs.isCompanionPresenceEnabled = false
+        appendDiagnosticLog("Companion association removed; using LAN fallback.")
+        coordinator.onCompanionPresenceLost()
     }
 
     override fun setAutoReconnectEnabled(enabled: Boolean) = wsClient.setAutoReconnectEnabled(enabled)
@@ -241,6 +321,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun disconnect(userInitiated: Boolean) {
         if (userInitiated) {
+            autoConnectPrefs.isManualDisconnectActive = true
             coordinator.onExplicitDisconnectRequested()
         } else {
             wsClient.disconnect(userInitiated = false)
@@ -288,18 +369,16 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         coordinator.onExplicitDisconnectRequested()
     }
 
-    fun onCompanionPresenceChanged(appeared: Boolean) {
-        if (!autoConnectPrefs.isCompanionPresenceEnabled ||
-            !autoConnectPrefs.isAutoConnectEnabled ||
-            autoConnectPrefs.isManualDisconnectActive
-        ) {
+    fun onCompanionPresenceChanged(appeared: Boolean, macAddress: String? = null) {
+        if (!autoConnectPrefs.isAutoConnectEnabled || autoConnectPrefs.isManualDisconnectActive) {
             return
         }
         if (appeared) {
-            appendDiagnosticLog("Companion BLE presence detected; checking LAN endpoint.")
+            appendDiagnosticLog("Companion BLE presence detected (${macAddress ?: "associated PC"}); triggering authenticated LAN connect.")
             coordinator.onCompanionPresenceDetected()
         } else {
             appendDiagnosticLog("Companion BLE presence disappeared.")
+            coordinator.onCompanionPresenceLost()
         }
     }
 

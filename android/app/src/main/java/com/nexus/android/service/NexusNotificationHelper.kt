@@ -20,6 +20,20 @@ data class NexusNotificationContent(
 object NexusNotificationHelper {
     const val CHANNEL_ID = "nexus_connection_channel"
     const val NOTIFICATION_ID = 4001
+    const val REQUEST_CODE_OPEN = 1001
+    const val REQUEST_CODE_DISCONNECT = 1002
+
+    fun buildOpenIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            `package` = context.packageName
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+    fun buildDisconnectIntent(context: Context): Intent =
+        Intent(context, NexusNotificationActionReceiver::class.java).apply {
+            `package` = context.packageName
+            action = NexusNotificationActionReceiver.ACTION_NOTIFICATION_DISCONNECT
+        }
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -54,12 +68,26 @@ object NexusNotificationHelper {
                 title = "Nexus",
                 text = "Access revoked — open Nexus to review"
             )
+            ConnectionState.Disconnected -> if (snapshot.hostIntentionallyStopped) {
+                NexusNotificationContent(
+                    title = "Nexus",
+                    text = "${preferredHostName ?: "PC"} is offline"
+                )
+            } else {
+                NexusNotificationContent(
+                    title = "Nexus",
+                    text = if (preferredHostName != null) {
+                        "Waiting for $preferredHostName"
+                    } else {
+                        "Waiting for paired PC"
+                    }
+                )
+            }
             ConnectionState.Connecting,
             ConnectionState.PinningVerified,
             ConnectionState.Authenticating,
             ConnectionState.Reconnecting,
             ConnectionState.Discovering,
-            ConnectionState.Disconnected,
             ConnectionState.Failed -> NexusNotificationContent(
                 title = "Nexus",
                 text = if (preferredHostName != null) {
@@ -77,23 +105,17 @@ object NexusNotificationHelper {
     ): Notification {
         ensureChannel(context)
 
-        val openIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
         val openPendingIntent = PendingIntent.getActivity(
             context,
-            1,
-            openIntent,
+            REQUEST_CODE_OPEN,
+            buildOpenIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val disconnectIntent = Intent(context, NexusConnectionService::class.java).apply {
-            action = NexusConnectionService.ACTION_DISCONNECT
-        }
-        val disconnectPendingIntent = PendingIntent.getService(
+        val disconnectPendingIntent = PendingIntent.getBroadcast(
             context,
-            2,
-            disconnectIntent,
+            REQUEST_CODE_DISCONNECT,
+            buildDisconnectIntent(context),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 

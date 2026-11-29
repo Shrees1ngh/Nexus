@@ -1,10 +1,12 @@
 package com.nexus.android
 
 import com.nexus.android.protocol.ConnectionState
+import com.nexus.android.service.NexusNotificationActionReceiver
 import com.nexus.android.service.NexusNotificationHelper
 import com.nexus.android.transport.SessionSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class NexusNotificationHelperTests {
@@ -40,5 +42,28 @@ class NexusNotificationHelperTests {
         )
         assertEquals("Nexus", reconnecting.title)
         assertEquals("Waiting for ASPIRE7", reconnecting.text)
+
+        val hostStopped = NexusNotificationHelper.buildContent(
+            snapshot = SessionSnapshot(
+                state = ConnectionState.Disconnected,
+                hostIntentionallyStopped = true
+            ),
+            isDiscovering = false,
+            preferredHostName = "ASPIRE7"
+        )
+        assertEquals("Nexus", hostStopped.title)
+        assertEquals("ASPIRE7 is offline", hostStopped.text)
+    }
+
+    @Test
+    fun notificationActionConstantsAndRequestCodesAreDistinct() {
+        assertNotEquals(
+            NexusNotificationHelper.REQUEST_CODE_OPEN,
+            NexusNotificationHelper.REQUEST_CODE_DISCONNECT
+        )
+        assertEquals(
+            "com.nexus.android.action.NOTIFICATION_DISCONNECT",
+            NexusNotificationActionReceiver.ACTION_NOTIFICATION_DISCONNECT
+        )
     }
 }
