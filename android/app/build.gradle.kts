@@ -26,8 +26,8 @@ android {
         applicationId = "com.nexus.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.5.0-5a"
+        versionCode = 5
+        versionName = "0.5.1-5b"
 
         buildConfigField("String", "GIT_COMMIT", "\"$nexusGitCommit\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

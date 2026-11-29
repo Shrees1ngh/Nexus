@@ -3,7 +3,9 @@ package com.nexus.android.ui.state
 import com.nexus.android.di.CompanionStandbyState
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transfers.BatchProgressSnapshot
 import com.nexus.android.transfers.FileTransferSnapshot
+import com.nexus.android.transfers.TransferHistoryEntry
 
 enum class HostStatusCategory {
     AUTHENTICATED_ACTIVE,
@@ -34,6 +36,12 @@ data class DiscoveredHostUiItem(
     val endpoints: List<String>,
     val isPaired: Boolean,
     val isRevoked: Boolean
+)
+
+data class SelectedAndroidFile(
+    val uriString: String,
+    val fileName: String,
+    val sizeBytes: Long
 )
 
 data class DiagnosticMessageItem(
@@ -77,7 +85,11 @@ data class NexusUiState(
     val discoveredHosts: List<DiscoveredHostUiItem> = emptyList(),
     val diagnosticMessages: List<DiagnosticMessageItem> = emptyList(),
     val diagnosticLogs: List<String> = emptyList(),
+    val selectedFilesToSend: List<SelectedAndroidFile> = emptyList(),
     val fileTransfers: List<FileTransferSnapshot> = emptyList(),
+    val batchProgress: BatchProgressSnapshot = BatchProgressSnapshot(),
+    val transferHistory: List<TransferHistoryEntry> = emptyList(),
+    val autoAcceptForActiveHost: Boolean = false,
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

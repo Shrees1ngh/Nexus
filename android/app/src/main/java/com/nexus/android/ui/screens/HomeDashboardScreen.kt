@@ -2,9 +2,12 @@ package com.nexus.android.ui.screens
 
 import android.Manifest
 import android.app.Activity
+import android.content.Intent
 import android.content.IntentSender
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -26,10 +29,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +46,8 @@ import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.FileTransferDirection
 import com.nexus.android.protocol.FileTransferState
 import com.nexus.android.transfers.FileTransferSnapshot
+import com.nexus.android.transfers.TransferHistoryEntry
+import com.nexus.android.ui.state.SelectedAndroidFile
 import com.nexus.android.ui.components.MetricCard
 import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.components.PlaceholderFeatureCard
@@ -61,9 +69,20 @@ fun HomeDashboardScreen(
     onRequestCompanionAssociation: (String, (IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
     onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
     onOfferFile: (String) -> Boolean = { false },
+    onAddSelectedFiles: (List<SelectedAndroidFile>) -> Unit = {},
+    onRemoveSelectedFile: (String) -> Unit = {},
+    onClearSelectedFiles: () -> Unit = {},
+    onSendSelectedFilesBatch: () -> Int = { 0 },
     onAcceptFileTransfer: (String) -> Boolean = { false },
     onRejectFileTransfer: (String) -> Boolean = { false },
     onCancelFileTransfer: (String) -> Unit = {},
+    onRemoveQueuedTransfer: (String) -> Boolean = { false },
+    onRetryTransfer: (String) -> Boolean = { false },
+    onCancelAllTransfers: () -> Unit = {},
+    onAcceptIncomingBatch: (String) -> Unit = {},
+    onRejectIncomingBatch: (String) -> Unit = {},
+    onClearTransferHistory: () -> Unit = {},
+    onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -72,10 +91,37 @@ fun HomeDashboardScreen(
     var companionOnboardingError by rememberSaveable { mutableStateOf<String?>(null) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            onOfferFile(uri.toString())
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val selected = uris.map { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                var name = uri.lastPathSegment ?: "file"
+                var size = 0L
+                runCatching {
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (nameIdx >= 0 && !cursor.isNull(nameIdx)) name = cursor.getString(nameIdx)
+                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                        }
+                    }
+                }
+                SelectedAndroidFile(uriString = uri.toString(), fileName = name, sizeBytes = size)
+            }
+            onAddSelectedFiles(selected)
         }
     }
 
@@ -385,13 +431,128 @@ fun HomeDashboardScreen(
                     enabled = state.connectionState == ConnectionState.PairedReady,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Send File")
+                    Text("Pick Files")
                 }
             }
-            if (state.fileTransfers.isEmpty()) {
+
+            // Per-device opt-in auto-accept (disabled by default)
+            if (state.activeHostDeviceId != null || state.selectedHostDeviceId != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Auto-accept from ${state.activeHostName ?: "trusted host"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = state.autoAcceptForActiveHost,
+                        onCheckedChange = onAutoAcceptForActiveHostChanged
+                    )
+                }
+            }
+
+            // Selected files preview before sending batch
+            if (state.selectedFilesToSend.isNotEmpty()) {
+                val totalSelectedBytes = state.selectedFilesToSend.sumOf { it.sizeBytes }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Selected (${state.selectedFilesToSend.size} files • ${formatBytesForUi(totalSelectedBytes)})",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    state.selectedFilesToSend.forEach { file ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${file.fileName} (${formatBytesForUi(file.sizeBytes)})",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { onRemoveSelectedFile(file.uriString) }) {
+                                Text("Remove")
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onSendSelectedFilesBatch() },
+                            enabled = state.connectionState == ConnectionState.PairedReady
+                        ) {
+                            Text("Send Batch")
+                        }
+                        OutlinedButton(onClick = onClearSelectedFiles) {
+                            Text("Clear")
+                        }
+                    }
+                }
+            }
+
+            // Batch incoming banner
+            val pendingIncomingBatchId = state.fileTransfers
+                .firstOrNull {
+                    it.direction == FileTransferDirection.WindowsToAndroid &&
+                        it.state == FileTransferState.Offered &&
+                        !it.batchId.isNullOrBlank()
+                }?.batchId
+            if (pendingIncomingBatchId != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(onClick = { onAcceptIncomingBatch(pendingIncomingBatchId) }) {
+                        Text("Accept All")
+                    }
+                    OutlinedButton(onClick = { onRejectIncomingBatch(pendingIncomingBatchId) }) {
+                        Text("Reject All")
+                    }
+                }
+            }
+
+            // Aggregate batch progress + Cancel All
+            val hasActiveOrQueued = state.fileTransfers.any {
+                it.state == FileTransferState.Queued ||
+                    it.state == FileTransferState.Offered ||
+                    it.state == FileTransferState.Accepted ||
+                    it.state == FileTransferState.Transferring ||
+                    it.state == FileTransferState.Verifying
+            }
+            if (state.batchProgress.totalFiles > 0 && (state.batchProgress.totalFiles > 1 || hasActiveOrQueued)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Batch: ${state.batchProgress.completedFiles}/${state.batchProgress.totalFiles} • " +
+                                "${formatBytesForUi(state.batchProgress.bytesTransferred)} / ${formatBytesForUi(state.batchProgress.totalBytes)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (hasActiveOrQueued) {
+                            TextButton(onClick = onCancelAllTransfers) {
+                                Text("Cancel All")
+                            }
+                        }
+                    }
+                    LinearProgressIndicator(
+                        progress = { state.batchProgress.percent.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            if (state.fileTransfers.isEmpty() && state.selectedFilesToSend.isEmpty()) {
                 Text(
                     text = if (state.connectionState == ConnectionState.PairedReady) {
-                        "Pick any file to send to ${state.activeHostName ?: "Windows"}, or accept incoming files here."
+                        "Pick one or more files to send to ${state.activeHostName ?: "Windows"}, or accept incoming files here."
                     } else {
                         "Connect to your Windows PC to send or receive files."
                     },
@@ -399,12 +560,47 @@ fun HomeDashboardScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
-                state.fileTransfers.take(5).forEach { tx ->
+                state.fileTransfers.take(10).forEach { tx ->
                     FileTransferItemRow(
                         transfer = tx,
                         onAccept = { onAcceptFileTransfer(tx.transferId) },
                         onReject = { onRejectFileTransfer(tx.transferId) },
-                        onCancel = { onCancelFileTransfer(tx.transferId) }
+                        onCancel = { onCancelFileTransfer(tx.transferId) },
+                        onRemove = { onRemoveQueuedTransfer(tx.transferId) },
+                        onRetry = { onRetryTransfer(tx.transferId) }
+                    )
+                }
+            }
+
+            // Persistent Transfer History
+            if (state.transferHistory.isNotEmpty()) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Transfer History",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    TextButton(onClick = onClearTransferHistory) {
+                        Text("Clear History")
+                    }
+                }
+                state.transferHistory.take(10).forEach { entry ->
+                    TransferHistoryItemRow(
+                        entry = entry,
+                        onOpen = { uriStr ->
+                            runCatching {
+                                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(Uri.parse(uriStr), "*/*")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                context.startActivity(viewIntent)
+                            }
+                        },
+                        onRetry = { onRetryTransfer(entry.transferId) }
                     )
                 }
             }
@@ -433,17 +629,24 @@ private fun FileTransferItemRow(
     transfer: FileTransferSnapshot,
     onAccept: () -> Unit,
     onReject: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onRemove: () -> Unit,
+    onRetry: () -> Unit
 ) {
     val pct = if (transfer.totalBytes > 0L) {
         (transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()).coerceIn(0f, 1f)
     } else if (transfer.state == FileTransferState.Completed) 1f else 0f
     val isIncomingOffer = transfer.direction == FileTransferDirection.WindowsToAndroid &&
         transfer.state == FileTransferState.Offered
+    val isQueued = transfer.state == FileTransferState.Queued
     val isActive = transfer.state == FileTransferState.Offered ||
         transfer.state == FileTransferState.Accepted ||
         transfer.state == FileTransferState.Transferring ||
         transfer.state == FileTransferState.Verifying
+    val canRetry = (transfer.state == FileTransferState.Failed ||
+        transfer.state == FileTransferState.Rejected ||
+        transfer.state == FileTransferState.Cancelled ||
+        transfer.state == FileTransferState.Interrupted) && transfer.sourceUri != null
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -453,9 +656,11 @@ private fun FileTransferItemRow(
             text = "${transfer.fileName} (${formatBytesForUi(transfer.totalBytes)})",
             style = MaterialTheme.typography.bodyMedium
         )
+        val queueLabel = if (transfer.totalInBatch > 1) " • #${transfer.queuePosition}/${transfer.totalInBatch}" else ""
+        val speedLabel = if (transfer.speedBytesPerSec > 0L) " • ${formatBytesForUi(transfer.speedBytesPerSec)}/s" else ""
+        val etaLabel = transfer.etaSeconds?.takeIf { it > 0 }?.let { " • ETA ${it}s" } ?: ""
         Text(
-            text = "${if (transfer.direction == FileTransferDirection.AndroidToWindows) "Sending" else "Receiving"} • ${transfer.state.name}" +
-                if (transfer.speedBytesPerSec > 0L) " • ${formatBytesForUi(transfer.speedBytesPerSec)}/s" else "",
+            text = "${if (transfer.direction == FileTransferDirection.AndroidToWindows) "Sending" else "Receiving"} • ${transfer.state.name}$queueLabel$speedLabel$etaLabel",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -485,6 +690,45 @@ private fun FileTransferItemRow(
                 OutlinedButton(onClick = onReject, modifier = Modifier.heightIn(min = 40.dp)) { Text("Reject") }
             } else if (isActive) {
                 OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) { Text("Cancel") }
+            } else if (isQueued) {
+                OutlinedButton(onClick = onRemove, modifier = Modifier.heightIn(min = 40.dp)) { Text("Remove") }
+            } else if (canRetry) {
+                OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) { Text("Retry") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransferHistoryItemRow(
+    entry: TransferHistoryEntry,
+    onOpen: (String) -> Unit,
+    onRetry: () -> Unit
+) {
+    val directionLabel = if (entry.direction == FileTransferDirection.AndroidToWindows) "Sent" else "Received"
+    val canRetry = entry.finalStatus != FileTransferState.Completed && !entry.sourceUri.isNullOrBlank()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${entry.fileName} (${formatBytesForUi(entry.fileSizeBytes)})",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Text(
+                text = "$directionLabel • ${entry.peerDeviceName} • ${entry.finalStatus.name}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            entry.savedContentUri?.let { uriStr ->
+                TextButton(onClick = { onOpen(uriStr) }) { Text("Open") }
+            }
+            if (canRetry) {
+                TextButton(onClick = onRetry) { Text("Retry") }
             }
         }
     }

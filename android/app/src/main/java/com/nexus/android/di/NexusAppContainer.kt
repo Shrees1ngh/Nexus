@@ -21,8 +21,11 @@ import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.storage.TrustedHostStore
 import com.nexus.android.transfers.AndroidFileTransferEnvironment
+import com.nexus.android.transfers.AndroidTransferHistoryStore
+import com.nexus.android.transfers.BatchProgressSnapshot
 import com.nexus.android.transfers.FileTransferManager
 import com.nexus.android.transfers.FileTransferSnapshot
+import com.nexus.android.transfers.TransferHistoryEntry
 import com.nexus.android.transport.DisconnectReason
 import com.nexus.android.transport.NexusWebSocketClient
 import com.nexus.android.transport.SessionSnapshot
@@ -95,19 +98,34 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             )
         },
         onIncomingOffer = { snap ->
-            val title = if (autoConnectPrefs.autoAcceptTrustedFiles) "Receiving File from Windows" else "Incoming File from Windows"
-            val text = if (autoConnectPrefs.autoAcceptTrustedFiles) snap.fileName else "${snap.fileName} — open Nexus to accept or reject"
+            val hostId = wsClient.activeTransferConnection()?.third
+            val autoAccept = hostId != null && autoConnectPrefs.isAutoAcceptEnabledForHost(hostId)
+            val title = if (autoAccept) "Receiving File from Windows" else "Incoming File from Windows"
+            val text = if (autoAccept) snap.fileName else "${snap.fileName} — open Nexus to accept or reject"
             NexusNotificationHelper.showFileTransferNotification(
                 context,
                 title = title,
                 text = text
             )
         },
-        autoAcceptTrustedFiles = { autoConnectPrefs.autoAcceptTrustedFiles }
+        autoAcceptTrustedFiles = {
+            val hostId = wsClient.activeTransferConnection()?.third
+            hostId != null && autoConnectPrefs.isAutoAcceptEnabledForHost(hostId)
+        },
+        historyStore = AndroidTransferHistoryStore(context),
+        peerDisplayName = { hostId ->
+            hostStore.listHosts().firstOrNull { it.hostDeviceId == hostId }?.hostName ?: "Windows"
+        }
     )
 
     override val fileTransfers: StateFlow<List<FileTransferSnapshot>>
         get() = fileTransferManager.transfersFlow
+
+    override val batchProgress: StateFlow<BatchProgressSnapshot>
+        get() = fileTransferManager.batchProgressFlow
+
+    override val transferHistory: StateFlow<List<TransferHistoryEntry>>
+        get() = fileTransferManager.historyFlow
 
     private val nsdDiscovery: NsdDiscoveryManager = NsdDiscoveryManager(
         context = context,
@@ -240,6 +258,12 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         }
         containerScope.launch {
             nsdDiscovery.hosts.collect { hosts ->
+                hosts.forEach { h ->
+                    val id = h.hostDeviceId
+                    if (!id.isNullOrBlank() && h.endpoints.isNotEmpty()) {
+                        wsClient.refreshDiscoveredEndpoints(id, h.endpoints)
+                    }
+                }
                 val snapshots = hosts.mapNotNull { h ->
                     h.hostDeviceId?.let { DiscoveredHostSnapshot(it, h.instanceId) }
                 }
@@ -590,11 +614,31 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun offerFile(uriString: String): Boolean = fileTransferManager.offerFile(uriString)
 
+    override fun enqueueFiles(uriStrings: List<String>): Int = fileTransferManager.enqueueOutgoingFiles(uriStrings)
+
     override fun acceptFileTransfer(transferId: String): Boolean = fileTransferManager.acceptIncoming(transferId)
 
     override fun rejectFileTransfer(transferId: String): Boolean = fileTransferManager.rejectIncoming(transferId)
 
     override fun cancelFileTransfer(transferId: String) = fileTransferManager.cancelTransfer(transferId)
+
+    override fun removeQueuedTransfer(transferId: String): Boolean = fileTransferManager.removeQueuedTransfer(transferId)
+
+    override fun retryTransfer(transferId: String): Boolean = fileTransferManager.retryTransfer(transferId)
+
+    override fun cancelAllTransfers() = fileTransferManager.cancelAllTransfers()
+
+    override fun acceptIncomingBatch(batchId: String) = fileTransferManager.acceptBatch(batchId)
+
+    override fun rejectIncomingBatch(batchId: String) = fileTransferManager.rejectBatch(batchId)
+
+    override fun clearTransferHistory() = fileTransferManager.clearHistory()
+
+    override fun isAutoAcceptEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isAutoAcceptEnabledForHost(hostId)
+
+    override fun setAutoAcceptForHost(hostId: String, enabled: Boolean) =
+        autoConnectPrefs.setAutoAcceptForHost(hostId, enabled)
 
     override fun appendDiagnosticLog(entry: String) {
         android.util.Log.i("Nexus", entry)

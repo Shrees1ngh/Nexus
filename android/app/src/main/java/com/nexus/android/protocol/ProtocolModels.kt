@@ -209,6 +209,7 @@ data class HostStoppingPayload(
 )
 
 enum class FileTransferState {
+    Queued,
     Offered,
     Accepted,
     Transferring,
@@ -216,7 +217,8 @@ enum class FileTransferState {
     Completed,
     Rejected,
     Cancelled,
-    Failed
+    Failed,
+    Interrupted
 }
 
 enum class FileTransferDirection {
@@ -230,7 +232,11 @@ data class FileOfferPayload(
     val fileName: String,
     val fileSizeBytes: Long,
     val mimeType: String? = null,
-    val sha256Hex: String? = null
+    val sha256Hex: String? = null,
+    val batchId: String? = null,
+    val batchIndex: Int? = null,
+    val batchTotalFiles: Int? = null,
+    val batchTotalBytes: Long? = null
 )
 
 @Serializable

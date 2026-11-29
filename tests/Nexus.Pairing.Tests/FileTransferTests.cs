@@ -275,6 +275,164 @@ internal static class FileTransferTests
         }
         RecordPass("FileTransferEngine checks available storage before accepting large transfers");
 
+        // 4. Phase 5B: TransferHistoryStore persistence, Interrupted on restart, Clear preserves received files
+        {
+            var historyDir = Path.Combine(tempRoot, "ft-history");
+            var receivedDir = Path.Combine(tempRoot, "ft-history-rx");
+            Directory.CreateDirectory(historyDir);
+            Directory.CreateDirectory(receivedDir);
+            var receivedFile = Path.Combine(receivedDir, "keep-me.txt");
+            await File.WriteAllTextAsync(receivedFile, "important");
+
+            var store1 = new TransferHistoryStore(historyDir);
+            store1.RecordOrUpdate(new TransferHistoryEntry(
+                "tx-h1", "keep-me.txt", 9, FileTransferDirection.AndroidToWindows, "android-1", "Pixel",
+                DateTimeOffset.UtcNow, FileTransferState.Completed, receivedFile, null));
+            store1.RecordOrUpdate(new TransferHistoryEntry(
+                "tx-h2", "unfinished.bin", 100, FileTransferDirection.WindowsToAndroid, "android-1", "Pixel",
+                DateTimeOffset.UtcNow, FileTransferState.Transferring, null, null));
+
+            var store2 = new TransferHistoryStore(historyDir);
+            var loaded = store2.GetEntries();
+            Assert(loaded.Count == 2, "History entries must persist across store instances");
+            Assert(loaded.First(e => e.TransferId == "tx-h1").FinalStatus == FileTransferState.Completed, "Completed stays Completed");
+            var interrupted = loaded.First(e => e.TransferId == "tx-h2");
+            Assert(interrupted.FinalStatus == FileTransferState.Interrupted, "Active transfer on restart must be marked Interrupted");
+
+            store2.Clear();
+            Assert(store2.GetEntries().Count == 0, "ClearHistory must empty entries");
+            Assert(File.Exists(receivedFile), "Clearing history must NOT delete received files");
+        }
+        RecordPass("TransferHistoryStore persists entries, marks incomplete transfers Interrupted on restart, and preserves received files on Clear");
+
+        // 5. Phase 5B: TransferQueueManager sequential execution, cancel queued/active, cancel all, continue after failure, retry
+        {
+            var qDir = Path.Combine(tempRoot, "ft-queue");
+            var hDir = Path.Combine(tempRoot, "ft-queue-hist");
+            Directory.CreateDirectory(qDir);
+            Directory.CreateDirectory(hDir);
+
+            var f1 = Path.Combine(qDir, "one.txt");
+            var f2 = Path.Combine(qDir, "two.txt");
+            var f3 = Path.Combine(qDir, "three.txt");
+            await File.WriteAllTextAsync(f1, "111");
+            await File.WriteAllTextAsync(f2, "2222");
+            await File.WriteAllTextAsync(f3, "33333");
+
+            var sentOffers = new List<(string Type, string? TransferId, string? FileName)>();
+            var engine = new FileTransferEngine(
+                (_, type, payload) =>
+                {
+                    if (type == MessageTypes.FileOffer)
+                    {
+                        var offer = JsonSerializer.Deserialize<FileOfferPayload>(JsonSerializer.Serialize(payload, ProtocolJson.Options), ProtocolJson.Options)!;
+                        sentOffers.Add((type, offer.TransferId, offer.FileName));
+                    }
+                    else
+                    {
+                        sentOffers.Add((type, null, null));
+                    }
+                    return true;
+                },
+                _ => true,
+                new FileTransferOptions());
+
+            var queue = new TransferQueueManager(engine, new TransferHistoryStore(hDir), _ => "Phone", () => qDir);
+            var (queuedCount, errors) = queue.EnqueueOutgoingFiles("android-1", [f1, f2, f3]);
+            Assert(queuedCount == 3 && errors.Count == 0, "All 3 valid files should enqueue");
+
+            // Only first file should be offered immediately (sequential execution)
+            Assert(sentOffers.Count == 1 && sentOffers[0].FileName == "one.txt", "Queue must offer only one file at a time");
+            var items = queue.GetQueueItems();
+            Assert(items.Count == 3, "Queue should contain 3 items");
+            Assert(items.First(i => i.FileName == "two.txt").State == FileTransferState.Queued &&
+                   items.First(i => i.FileName == "three.txt").State == FileTransferState.Queued,
+                "Remaining items stay Queued");
+
+            // Remove second queued item before it starts
+            Assert(queue.RemoveQueuedItem(items.First(i => i.FileName == "two.txt").QueueId), "Queued item must be removable");
+            Assert(queue.GetQueueItems().Count == 2, "Queue should now have 2 items");
+
+            // Reject first file -> queue must advance automatically to third file ("three.txt")
+            var firstTxId = sentOffers[0].TransferId!;
+            engine.HandleControlMessage("android-1", MessageTypes.FileReject,
+                JsonSerializer.SerializeToElement(new FileRejectPayload(firstTxId, "Declined"), ProtocolJson.Options));
+            Assert(sentOffers.Count == 2 && sentOffers[1].FileName == "three.txt", "Queue must continue to next file after individual failure/rejection");
+
+            // Retry rejected first item -> re-enqueues and stays Queued while three.txt is Offered
+            Assert(queue.RetryItem(items.First(i => i.FileName == "one.txt").QueueId), "Failed/Rejected item with valid source file must be retryable");
+            Assert(queue.GetQueueItems().Count(i => i.State == FileTransferState.Queued) == 1, "Retried item enters Queued state");
+
+            // CancelAll cancels active and queued items (already-terminal items remain terminal)
+            queue.CancelAll();
+            Assert(queue.GetQueueItems().All(i => i.State is FileTransferState.Cancelled or FileTransferState.Rejected),
+                "CancelAll must cancel active and queued items");
+            Assert(queue.GetQueueItems().Count(i => i.State == FileTransferState.Cancelled) == 2,
+                "Both active and queued items must transition to Cancelled");
+        }
+        RecordPass("TransferQueueManager enforces sequential execution, queued removal, progression after failure, retry, and CancelAll");
+
+        // 6. Phase 5B: Incoming batch accept/reject, aggregate summary, per-device auto-accept (off by default + storage check), peer disconnect
+        {
+            var bDir = Path.Combine(tempRoot, "ft-batch");
+            var bHist = Path.Combine(tempRoot, "ft-batch-hist");
+            Directory.CreateDirectory(bDir);
+            Directory.CreateDirectory(bHist);
+
+            var engine = new FileTransferEngine(
+                (_, _, _) => true,
+                _ => true,
+                new FileTransferOptions { AvailableBytesProvider = _ => 50_000 });
+            var queue = new TransferQueueManager(engine, new TransferHistoryStore(bHist), _ => "Phone", () => bDir);
+
+            Assert(!queue.IsAutoAcceptEnabledForDevice("android-1"), "Per-device auto-accept must be disabled by default");
+
+            // Incoming batch offer (1 active offer at a time per peer, carrying batch metadata)
+            engine.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-b1", "dup.txt", 1000, BatchId: "batch-1", BatchIndex: 1, BatchTotalFiles: 2, BatchTotalBytes: 3000), ProtocolJson.Options));
+
+            var summary = queue.GetBatchSummary();
+            Assert(summary.TotalFiles == 2 && summary.TotalBytes == 3000, "Aggregate batch summary must track total files and bytes");
+
+            // Rejecting batch rejects current offer and auto-rejects subsequent offers in same batch
+            queue.RejectIncomingBatch("batch-1");
+            Assert(engine.GetSnapshot("tx-b1")?.State == FileTransferState.Rejected,
+                "RejectIncomingBatch must reject offered file in batch");
+            engine.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-b2", "dup.txt", 2000, BatchId: "batch-1", BatchIndex: 2, BatchTotalFiles: 2, BatchTotalBytes: 3000), ProtocolJson.Options));
+            Assert(engine.GetSnapshot("tx-b2")?.State == FileTransferState.Rejected,
+                "Subsequent offer in rejected batch must be auto-rejected");
+
+            // Accepting batch accepts current offer and auto-accepts subsequent offers in same batch
+            engine.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-b3", "dup.txt", 1000, BatchId: "batch-2", BatchIndex: 1, BatchTotalFiles: 2, BatchTotalBytes: 2000), ProtocolJson.Options));
+            queue.AcceptIncomingBatch("batch-2", bDir);
+            Assert(engine.GetSnapshot("tx-b3")?.State == FileTransferState.Accepted, "AcceptIncomingBatch must accept first file in batch");
+            engine.CancelTransfer("tx-b3", "done_sim");
+            engine.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-b4", "dup.txt", 1000, BatchId: "batch-2", BatchIndex: 2, BatchTotalFiles: 2, BatchTotalBytes: 2000), ProtocolJson.Options));
+            Assert(engine.GetSnapshot("tx-b4")?.State == FileTransferState.Accepted, "AcceptIncomingBatch must auto-accept subsequent file in batch");
+            engine.CancelTransfer("tx-b4", "done_sim");
+
+            // Enable per-device auto-accept; valid small offer auto-accepts, oversized offer is still blocked by storage check
+            queue.SetAutoAcceptForDevice("android-1", true);
+            Assert(queue.IsAutoAcceptEnabledForDevice("android-1"), "Per-device auto-accept opt-in should be enabled");
+
+            engine.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-auto-ok", "small.txt", 100), ProtocolJson.Options));
+            Assert(engine.GetSnapshot("tx-auto-ok")?.State == FileTransferState.Accepted, "Auto-accept should accept valid incoming offer");
+
+            // Peer disconnect/revocation cancels active transfer
+            engine.RevokePeer("android-1");
+            Assert(engine.GetSnapshot("tx-auto-ok")?.State == FileTransferState.Cancelled, "Peer disconnect/revocation must cancel active transfer");
+
+            // With peer clear again, oversized offer under auto-accept must still be blocked by storage validation
+            engine.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-auto-big", "huge.iso", 10_000_000), ProtocolJson.Options));
+            Assert(engine.GetSnapshot("tx-auto-big")?.ErrorCode == "insufficient_storage", "Auto-accept must still enforce storage validation");
+        }
+        RecordPass("TransferQueueManager handles incoming batches, aggregate progress, per-device auto-accept with storage guard, and peer disconnect");
+
         return count;
     }
 }

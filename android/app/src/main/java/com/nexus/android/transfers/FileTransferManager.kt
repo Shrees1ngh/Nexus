@@ -2,6 +2,7 @@ package com.nexus.android.transfers
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -59,6 +60,8 @@ data class LocalFileMetadata(
 
 interface PendingReceiveTarget {
     val displayLocation: String
+    val contentUriString: String?
+        get() = null
     fun openOutputStream(): OutputStream
 }
 
@@ -80,6 +83,7 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
         override val displayLocation: String,
         private val context: Context
     ) : PendingReceiveTarget {
+        override val contentUriString: String = uri.toString()
         override fun openOutputStream(): OutputStream =
             context.contentResolver.openOutputStream(uri)
                 ?: throw IllegalStateException("Unable to open MediaStore output stream.")
@@ -94,6 +98,9 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
 
     override fun queryFileMetadata(uriString: String): LocalFileMetadata? {
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        runCatching {
+            appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
         val mime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull()
         var name: String? = null
         var size: Long = -1L
@@ -200,7 +207,25 @@ data class FileTransferSnapshot(
     val state: FileTransferState = FileTransferState.Offered,
     val savedLocation: String? = null,
     val errorCode: String? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val batchId: String? = null,
+    val queuePosition: Int = 1,
+    val totalInBatch: Int = 1,
+    val mimeType: String? = null,
+    val sourceUri: String? = null,
+    val savedContentUri: String? = null
+)
+
+data class BatchProgressSnapshot(
+    val totalFiles: Int = 0,
+    val completedFiles: Int = 0,
+    val activeOrQueuedFiles: Int = 0,
+    val bytesTransferred: Long = 0L,
+    val totalBytes: Long = 0L,
+    val percent: Float = 0f,
+    val smoothedSpeedBytesPerSec: Long = 0L,
+    val etaSeconds: Long? = null,
+    val currentBatchId: String? = null
 )
 
 class FileTransferManager(
@@ -214,6 +239,8 @@ class FileTransferManager(
     private val onTransferCompleted: (FileTransferSnapshot) -> Unit = {},
     private val onIncomingOffer: (FileTransferSnapshot) -> Unit = {},
     private val autoAcceptTrustedFiles: () -> Boolean = { false },
+    private val historyStore: TransferHistoryStorage? = null,
+    private val peerDisplayName: (String) -> String = { it },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
     companion object {
@@ -239,12 +266,18 @@ class FileTransferManager(
         val sourceUri: String? = null,
         var state: FileTransferState = FileTransferState.Offered,
         var bytesTransferred: Long = 0L,
+        var smoothedSpeed: Double = 0.0,
         var speedBytesPerSec: Long = 0L,
         var etaSeconds: Long? = null,
         var expectedSha256Hex: String? = null,
         var savedLocation: String? = null,
+        var savedContentUri: String? = null,
         var errorCode: String? = null,
         var errorMessage: String? = null,
+        val batchId: String? = null,
+        val queuePosition: Int = 1,
+        val totalInBatch: Int = 1,
+        val batchTotalBytes: Long = totalBytes,
         val cancelled: AtomicBoolean = AtomicBoolean(false),
         var activeCall: Call? = null,
         var remoteCompleteDeferred: CompletableDeferred<FileCompletePayload>? = null
@@ -260,14 +293,30 @@ class FileTransferManager(
             state = state,
             savedLocation = savedLocation,
             errorCode = errorCode,
-            errorMessage = errorMessage
+            errorMessage = errorMessage,
+            batchId = batchId,
+            queuePosition = queuePosition,
+            totalInBatch = totalInBatch,
+            mimeType = mimeType,
+            sourceUri = sourceUri,
+            savedContentUri = savedContentUri
         )
     }
 
     private val lock = Any()
     private val transfers = LinkedHashMap<String, InternalTransfer>()
+    private val rejectedBatchIds = HashSet<String>()
     private val _transfersFlow = MutableStateFlow<List<FileTransferSnapshot>>(emptyList())
     val transfersFlow: StateFlow<List<FileTransferSnapshot>> = _transfersFlow.asStateFlow()
+
+    private val _batchProgressFlow = MutableStateFlow(BatchProgressSnapshot())
+    val batchProgressFlow: StateFlow<BatchProgressSnapshot> = _batchProgressFlow.asStateFlow()
+
+    private val _historyFlow = MutableStateFlow(historyStore?.getEntries().orEmpty())
+    val historyFlow: StateFlow<List<TransferHistoryEntry>> = _historyFlow.asStateFlow()
+
+    private fun hasActiveNonQueuedTransferLocked(): Boolean =
+        transfers.values.any { it.state != FileTransferState.Queued && !isTerminal(it.state) }
 
     private fun hasActiveTransferLocked(): Boolean =
         transfers.values.any { !isTerminal(it.state) }
@@ -276,57 +325,206 @@ class FileTransferManager(
         state == FileTransferState.Completed ||
             state == FileTransferState.Rejected ||
             state == FileTransferState.Cancelled ||
-            state == FileTransferState.Failed
+            state == FileTransferState.Failed ||
+            state == FileTransferState.Interrupted
 
     private fun publishLocked() {
-        _transfersFlow.value = transfers.values.map { it.toSnapshot() }.reversed()
+        val list = transfers.values.map { it.toSnapshot() }.reversed()
+        _transfersFlow.value = list
+
+        val activeOrQueued = transfers.values.filter { !isTerminal(it.state) }
+        val targetBatchId = activeOrQueued.firstOrNull()?.batchId ?: transfers.values.lastOrNull()?.batchId
+        val scopeItems = if (targetBatchId != null) {
+            transfers.values.filter { it.batchId == targetBatchId }
+        } else {
+            transfers.values.toList()
+        }
+        if (scopeItems.isEmpty()) {
+            _batchProgressFlow.value = BatchProgressSnapshot()
+        } else {
+            val totalFiles = scopeItems.size
+            val completedFiles = scopeItems.count { it.state == FileTransferState.Completed }
+            val activeCount = scopeItems.count { !isTerminal(it.state) }
+            val totalBytes = scopeItems.sumOf { it.totalBytes }
+            val bytesTransferred = scopeItems.sumOf {
+                if (it.state == FileTransferState.Completed) it.totalBytes else it.bytesTransferred
+            }
+            val currentActive = scopeItems.firstOrNull {
+                it.state == FileTransferState.Transferring || it.state == FileTransferState.Verifying
+            }
+            val speed = currentActive?.speedBytesPerSec ?: 0L
+            val eta = if (speed > 0L && totalBytes > bytesTransferred) (totalBytes - bytesTransferred) / speed else null
+            val pct = if (totalBytes > 0L) (bytesTransferred.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            else if (completedFiles == totalFiles && totalFiles > 0) 1f else 0f
+            _batchProgressFlow.value = BatchProgressSnapshot(
+                totalFiles = totalFiles,
+                completedFiles = completedFiles,
+                activeOrQueuedFiles = activeCount,
+                bytesTransferred = bytesTransferred,
+                totalBytes = totalBytes,
+                percent = pct,
+                smoothedSpeedBytesPerSec = speed,
+                etaSeconds = eta,
+                currentBatchId = targetBatchId
+            )
+        }
     }
 
-    fun offerFile(uriString: String): Boolean {
+    private fun recordHistoryLocked(item: InternalTransfer) {
+        val store = historyStore ?: return
+        val hostId = activeConnectionInfo()?.third ?: "windows"
+        store.recordOrUpdate(
+            TransferHistoryEntry(
+                transferId = item.transferId,
+                fileName = item.fileName,
+                fileSizeBytes = item.totalBytes,
+                direction = item.direction,
+                peerDeviceId = hostId,
+                peerDeviceName = peerDisplayName(hostId),
+                timestampUtc = java.time.Instant.now().toString(),
+                finalStatus = item.state,
+                savedLocation = item.savedContentUri ?: item.savedLocation,
+                sourceUri = item.sourceUri,
+                mimeType = item.mimeType,
+                errorMessage = item.errorMessage
+            )
+        )
+        _historyFlow.value = store.getEntries()
+    }
+
+    fun clearHistory() {
+        historyStore?.clear()
+        _historyFlow.value = emptyList()
+    }
+
+    fun enqueueOutgoingFiles(uriStrings: List<String>): Int {
         if (activeConnectionInfo() == null) {
             onStatusLog("Connect to a Windows PC before sending files.")
-            return false
+            return 0
         }
-        val meta = environment.queryFileMetadata(uriString)
-        if (meta == null) {
-            onStatusLog("Unable to read selected file metadata.")
-            return false
-        }
-        val transferId = UUID.randomUUID().toString().replace("-", "")
-        val item = InternalTransfer(
-            transferId = transferId,
-            direction = FileTransferDirection.AndroidToWindows,
-            fileName = meta.fileName,
-            totalBytes = meta.sizeBytes,
-            mimeType = meta.mimeType,
-            sourceUri = uriString,
-            state = FileTransferState.Offered
-        )
-
-        synchronized(lock) {
-            if (hasActiveTransferLocked()) {
-                onStatusLog("Another file transfer is already active.")
-                return false
+        val metas = mutableListOf<Pair<String, LocalFileMetadata>>()
+        for (uri in uriStrings) {
+            val meta = environment.queryFileMetadata(uri)
+            if (meta == null) {
+                onStatusLog("Skipped unreadable file URI.")
+                continue
             }
-            transfers[transferId] = item
+            metas.add(uri to meta)
+        }
+        if (metas.isEmpty()) return 0
+
+        val batchId = UUID.randomUUID().toString().replace("-", "").take(12)
+        val batchTotalBytes = metas.sumOf { it.second.sizeBytes }
+        synchronized(lock) {
+            metas.forEachIndexed { idx, (uri, meta) ->
+                val transferId = UUID.randomUUID().toString().replace("-", "")
+                transfers[transferId] = InternalTransfer(
+                    transferId = transferId,
+                    direction = FileTransferDirection.AndroidToWindows,
+                    fileName = meta.fileName,
+                    totalBytes = meta.sizeBytes,
+                    mimeType = meta.mimeType,
+                    sourceUri = uri,
+                    state = FileTransferState.Queued,
+                    batchId = batchId,
+                    queuePosition = idx + 1,
+                    totalInBatch = metas.size,
+                    batchTotalBytes = batchTotalBytes
+                )
+            }
             publishLocked()
+        }
+        pumpNextOutgoing()
+        return metas.size
+    }
+
+    fun removeQueuedTransfer(transferId: String): Boolean {
+        val removed = synchronized(lock) {
+            val t = transfers[transferId] ?: return false
+            if (t.state != FileTransferState.Queued && !isTerminal(t.state)) return false
+            transfers.remove(transferId)
+            publishLocked()
+            true
+        }
+        return removed
+    }
+
+    fun retryTransfer(transferId: String): Boolean {
+        val uri = synchronized(lock) {
+            val t = transfers[transferId]
+            if (t != null && t.direction == FileTransferDirection.AndroidToWindows &&
+                (t.state == FileTransferState.Failed || t.state == FileTransferState.Cancelled ||
+                    t.state == FileTransferState.Rejected || t.state == FileTransferState.Interrupted)
+            ) {
+                t.sourceUri
+            } else {
+                historyStore?.getEntries()?.firstOrNull {
+                    it.transferId == transferId && it.direction == FileTransferDirection.AndroidToWindows
+                }?.sourceUri
+            }
+        } ?: return false
+        return enqueueOutgoingFiles(listOf(uri)) > 0
+    }
+
+    fun acceptBatch(batchId: String) {
+        val ids = synchronized(lock) {
+            transfers.values
+                .filter {
+                    it.batchId == batchId &&
+                        it.direction == FileTransferDirection.WindowsToAndroid &&
+                        it.state == FileTransferState.Offered
+                }
+                .map { it.transferId }
+        }
+        ids.forEach { acceptIncoming(it) }
+    }
+
+    fun rejectBatch(batchId: String) {
+        val ids = synchronized(lock) {
+            rejectedBatchIds.add(batchId)
+            transfers.values
+                .filter {
+                    it.batchId == batchId &&
+                        it.direction == FileTransferDirection.WindowsToAndroid &&
+                        it.state == FileTransferState.Offered
+                }
+                .map { it.transferId }
+        }
+        ids.forEach { rejectIncoming(it, "batch_rejected_by_user") }
+    }
+
+    private fun pumpNextOutgoing() {
+        val next = synchronized(lock) {
+            if (hasActiveNonQueuedTransferLocked()) return
+            val candidate = transfers.values.firstOrNull {
+                it.direction == FileTransferDirection.AndroidToWindows && it.state == FileTransferState.Queued
+            } ?: return
+            candidate.state = FileTransferState.Offered
+            publishLocked()
+            candidate
         }
 
         val offer = FileOfferPayload(
-            transferId = transferId,
-            fileName = meta.fileName,
-            fileSizeBytes = meta.sizeBytes,
-            mimeType = meta.mimeType,
-            sha256Hex = null
+            transferId = next.transferId,
+            fileName = next.fileName,
+            fileSizeBytes = next.totalBytes,
+            mimeType = next.mimeType,
+            sha256Hex = null,
+            batchId = next.batchId,
+            batchIndex = next.queuePosition,
+            batchTotalFiles = next.totalInBatch,
+            batchTotalBytes = next.batchTotalBytes
         )
         val sent = sendControlJson(MessageTypes.FILE_OFFER, ProtocolJson.json.encodeToJsonElement(offer))
         if (!sent) {
-            failTransfer(transferId, "transport_unavailable", "Failed to send file offer.", notifyPeer = false)
-            return false
+            failTransfer(next.transferId, "transport_unavailable", "Failed to send file offer.", notifyPeer = false)
+            pumpNextOutgoing()
+        } else {
+            onStatusLog("Offered '${next.fileName}' (${next.totalBytes} bytes) to Windows.")
         }
-        onStatusLog("Offered '${meta.fileName}' (${meta.sizeBytes} bytes) to Windows.")
-        return true
     }
+
+    fun offerFile(uriString: String): Boolean = enqueueOutgoingFiles(listOf(uriString)) > 0
 
     fun acceptIncoming(transferId: String): Boolean {
         val item = synchronized(lock) {
@@ -382,17 +580,20 @@ class FileTransferManager(
 
     fun cancelTransfer(transferId: String, reason: String? = null) {
         val callToCancel: Call?
+        val wasActiveOfferedOrRunning: Boolean
         val shouldNotify = synchronized(lock) {
             val t = transfers[transferId] ?: return
             if (isTerminal(t.state)) return
+            wasActiveOfferedOrRunning = t.state != FileTransferState.Queued
             t.cancelled.set(true)
             t.state = FileTransferState.Cancelled
             t.errorCode = "cancelled"
             t.errorMessage = reason ?: "Cancelled."
             callToCancel = t.activeCall
             t.remoteCompleteDeferred?.cancel()
+            recordHistoryLocked(t)
             publishLocked()
-            true
+            wasActiveOfferedOrRunning
         }
         callToCancel?.cancel()
         if (shouldNotify) {
@@ -401,7 +602,10 @@ class FileTransferManager(
                 ProtocolJson.json.encodeToJsonElement(FileCancelPayload(transferId, reason ?: "cancelled"))
             )
         }
+        pumpNextOutgoing()
     }
+
+    fun cancelAllTransfers() = cancelAllActive("cancelled_by_user")
 
     fun cancelAllActive(reason: String = "disconnected") {
         val ids = synchronized(lock) {
@@ -444,9 +648,14 @@ class FileTransferManager(
             totalBytes = offer.fileSizeBytes,
             mimeType = offer.mimeType,
             expectedSha256Hex = offer.sha256Hex?.lowercase(),
-            state = FileTransferState.Offered
+            state = FileTransferState.Offered,
+            batchId = offer.batchId,
+            queuePosition = offer.batchIndex ?: 1,
+            totalInBatch = offer.batchTotalFiles ?: 1,
+            batchTotalBytes = offer.batchTotalBytes ?: offer.fileSizeBytes
         )
 
+        var shouldRejectBatch = false
         val snap = synchronized(lock) {
             if (transfers.containsKey(offer.transferId)) {
                 sendControlJson(
@@ -457,16 +666,23 @@ class FileTransferManager(
                 )
                 return
             }
-            if (hasActiveTransferLocked()) {
+            if (hasActiveNonQueuedTransferLocked()) {
                 sendControlJson(
                     MessageTypes.FILE_REJECT,
                     ProtocolJson.json.encodeToJsonElement(FileRejectPayload(offer.transferId, "transfer_busy"))
                 )
                 return
             }
+            if (offer.batchId != null && offer.batchId in rejectedBatchIds) {
+                shouldRejectBatch = true
+            }
             transfers[offer.transferId] = item
             publishLocked()
             item.toSnapshot()
+        }
+        if (shouldRejectBatch) {
+            rejectIncoming(offer.transferId, "batch_rejected_by_user")
+            return
         }
         onStatusLog("Incoming file offer: '$sanitized' (${offer.fileSizeBytes} bytes).")
         onIncomingOffer(snap)
@@ -501,8 +717,10 @@ class FileTransferManager(
             if (isTerminal(t.state)) return
             t.state = FileTransferState.Rejected
             t.errorMessage = reject.reason ?: "Rejected by Windows."
+            recordHistoryLocked(t)
             publishLocked()
         }
+        pumpNextOutgoing()
     }
 
     private fun handleRemoteProgress(payload: JsonElement?) {
@@ -512,7 +730,11 @@ class FileTransferManager(
             val t = transfers[progress.transferId] ?: return
             if (isTerminal(t.state) || t.direction == FileTransferDirection.WindowsToAndroid) return
             t.bytesTransferred = progress.bytesTransferred.coerceIn(0L, maxOf(0L, t.totalBytes))
-            t.speedBytesPerSec = maxOf(0L, progress.speedBytesPerSec)
+            val inst = maxOf(0L, progress.speedBytesPerSec).toDouble()
+            if (inst > 0.0) {
+                t.smoothedSpeed = if (t.smoothedSpeed <= 0.0) inst else (0.3 * inst + 0.7 * t.smoothedSpeed)
+            }
+            t.speedBytesPerSec = t.smoothedSpeed.toLong()
             t.etaSeconds = progress.etaSeconds
             publishLocked()
         }
@@ -531,9 +753,11 @@ class FileTransferManager(
             t.errorMessage = cancel.reason ?: "Cancelled by peer."
             callToCancel = t.activeCall
             t.remoteCompleteDeferred?.cancel()
+            recordHistoryLocked(t)
             publishLocked()
         }
         callToCancel?.cancel()
+        pumpNextOutgoing()
     }
 
     private fun handleRemoteComplete(payload: JsonElement?) {
@@ -553,6 +777,7 @@ class FileTransferManager(
                 t.state = FileTransferState.Completed
                 t.bytesTransferred = t.totalBytes
                 t.etaSeconds = 0L
+                recordHistoryLocked(t)
                 publishLocked()
                 completedSnap = t.toSnapshot()
             }
@@ -560,6 +785,7 @@ class FileTransferManager(
         if (completedSnap != null) {
             onStatusLog("Sent '${completedSnap!!.fileName}' successfully.")
             onTransferCompleted(completedSnap!!)
+            pumpNextOutgoing()
         }
     }
 
@@ -576,9 +802,11 @@ class FileTransferManager(
             t.errorMessage = failed.message
             callToCancel = t.activeCall
             t.remoteCompleteDeferred?.completeExceptionally(IllegalStateException(failed.message))
+            recordHistoryLocked(t)
             publishLocked()
         }
         callToCancel?.cancel()
+        pumpNextOutgoing()
     }
 
     private fun executeUpload(item: InternalTransfer, token: String) {
@@ -786,7 +1014,9 @@ class FileTransferManager(
             val completedSnap = synchronized(lock) {
                 item.state = FileTransferState.Completed
                 item.savedLocation = pendingTarget.displayLocation
+                item.savedContentUri = pendingTarget.contentUriString
                 item.etaSeconds = 0L
+                recordHistoryLocked(item)
                 publishLocked()
                 item.toSnapshot()
             }
@@ -809,15 +1039,19 @@ class FileTransferManager(
 
     private fun updateProgress(item: InternalTransfer, transferred: Long, elapsedMs: Long, notifyPeer: Boolean) {
         val secs = maxOf(0.001, elapsedMs / 1000.0)
-        val speed = (transferred / secs).toLong()
-        val eta = if (speed > 0L && item.totalBytes > transferred) {
-            (item.totalBytes - transferred) / speed
-        } else 0L
+        val instSpeed = (transferred / secs).toDouble()
 
+        val smoothed: Long
+        val eta: Long
         synchronized(lock) {
             if (isTerminal(item.state)) return
+            item.smoothedSpeed = if (item.smoothedSpeed <= 0.0) instSpeed else (0.3 * instSpeed + 0.7 * item.smoothedSpeed)
+            smoothed = item.smoothedSpeed.toLong()
+            eta = if (smoothed > 0L && item.totalBytes > transferred) {
+                (item.totalBytes - transferred) / smoothed
+            } else 0L
             item.bytesTransferred = transferred
-            item.speedBytesPerSec = speed
+            item.speedBytesPerSec = smoothed
             item.etaSeconds = eta
             publishLocked()
         }
@@ -826,7 +1060,7 @@ class FileTransferManager(
             sendControlJson(
                 MessageTypes.FILE_PROGRESS,
                 ProtocolJson.json.encodeToJsonElement(
-                    FileProgressPayload(item.transferId, transferred, item.totalBytes, speed, eta)
+                    FileProgressPayload(item.transferId, transferred, item.totalBytes, smoothed, eta)
                 )
             )
         }
@@ -841,6 +1075,7 @@ class FileTransferManager(
             t.errorCode = code
             t.errorMessage = message
             t.remoteCompleteDeferred?.completeExceptionally(IllegalStateException(message))
+            recordHistoryLocked(t)
             publishLocked()
         }
         if (notifyPeer) {
@@ -849,6 +1084,7 @@ class FileTransferManager(
                 ProtocolJson.json.encodeToJsonElement(FileFailedPayload(transferId, code, message))
             )
         }
+        pumpNextOutgoing()
     }
 }
 

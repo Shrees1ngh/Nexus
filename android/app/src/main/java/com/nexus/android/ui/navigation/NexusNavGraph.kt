@@ -93,9 +93,20 @@ fun NexusAppShell(
     onRemoveCompanionAssociation: () -> Unit = {},
     onSetExplicitDiscovery: (Boolean) -> Unit = {},
     onOfferFile: (String) -> Boolean = { false },
+    onAddSelectedFiles: (List<com.nexus.android.ui.state.SelectedAndroidFile>) -> Unit = {},
+    onRemoveSelectedFile: (String) -> Unit = {},
+    onClearSelectedFiles: () -> Unit = {},
+    onSendSelectedFilesBatch: () -> Int = { 0 },
     onAcceptFileTransfer: (String) -> Boolean = { false },
     onRejectFileTransfer: (String) -> Boolean = { false },
-    onCancelFileTransfer: (String) -> Unit = {}
+    onCancelFileTransfer: (String) -> Unit = {},
+    onRemoveQueuedTransfer: (String) -> Boolean = { false },
+    onRetryTransfer: (String) -> Boolean = { false },
+    onCancelAllTransfers: () -> Unit = {},
+    onAcceptIncomingBatch: (String) -> Unit = {},
+    onRejectIncomingBatch: (String) -> Unit = {},
+    onClearTransferHistory: () -> Unit = {},
+    onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -189,9 +200,20 @@ fun NexusAppShell(
                             onRequestCompanionAssociation = onRequestCompanionAssociation,
                             onCompanionAssociationCompleted = onCompanionAssociationCompleted,
                             onOfferFile = onOfferFile,
+                            onAddSelectedFiles = onAddSelectedFiles,
+                            onRemoveSelectedFile = onRemoveSelectedFile,
+                            onClearSelectedFiles = onClearSelectedFiles,
+                            onSendSelectedFilesBatch = onSendSelectedFilesBatch,
                             onAcceptFileTransfer = onAcceptFileTransfer,
                             onRejectFileTransfer = onRejectFileTransfer,
-                            onCancelFileTransfer = onCancelFileTransfer
+                            onCancelFileTransfer = onCancelFileTransfer,
+                            onRemoveQueuedTransfer = onRemoveQueuedTransfer,
+                            onRetryTransfer = onRetryTransfer,
+                            onCancelAllTransfers = onCancelAllTransfers,
+                            onAcceptIncomingBatch = onAcceptIncomingBatch,
+                            onRejectIncomingBatch = onRejectIncomingBatch,
+                            onClearTransferHistory = onClearTransferHistory,
+                            onAutoAcceptForActiveHostChanged = onAutoAcceptForActiveHostChanged
                         )
                     }
 

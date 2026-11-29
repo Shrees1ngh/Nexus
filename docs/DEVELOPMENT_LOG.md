@@ -135,3 +135,18 @@
   - **Windows (`FileTransferEngine.cs`, `SupervisedLanHost.cs`, `NexusHostRuntime.cs`, `Nexus.Desktop`):** Implemented Kestrel HTTPS streaming endpoints (`PUT /api/files/upload/{transferId}`, `GET /api/files/download/{transferId}`), single-use peer-bound tokens, 64 KB `ArrayPool` streaming with incremental SHA-256, `DriveInfo` space checks, temp-file cleanup, revocation/exit cancellation, and WPF `Files` UI.
   - **Android (`FileTransferManager.kt`, `NexusWebSocketClient.kt`, `NexusAppContainer.kt`, `HomeDashboardScreen.kt`):** Implemented SAF `OpenDocument` streaming upload, `MediaStore.Downloads` (`IS_PENDING`) streaming download with incremental SHA-256 verification, `StatFs` check, cancellation, and notifications.
   - **Status:** Automated .NET and Android tests/builds run below; physical hotspot transfer benchmarking (small, 100 MB, 1 GB, 5 GB) next.
+
+## 2026-11-29 — Phase 5B: File Transfer UI and Queue Management (`0.5.1` / `0.5.1-5b`)
+- **Windows (`Nexus.Core`, `Nexus.Runtime`, `Nexus.Desktop`):**
+  - Added `Queued` and `Interrupted` transfer states and optional batch metadata (`BatchId`, `BatchIndex`, `BatchTotalFiles`, `BatchTotalBytes`) to `FileOfferPayload`.
+  - Implemented `TransferHistoryStore.cs` (`transfer-history.json`, `Interrupted` on restart, `Clear` preserves received files) and `TransferQueueManager.cs` (sequential queue, EMA speed smoothing, `Cancel All`, `RemoveQueuedItem`, `RetryItem`, `AcceptIncomingBatch`/`RejectIncomingBatch`, per-device auto-accept disabled by default).
+  - Updated `MainWindow.xaml`, `MainWindow.xaml.cs`, and `MainViewModel.cs` with multi-file `OpenFileDialog`, drag-and-drop (`DataFormats.FileDrop`), selected-batch preview, aggregate batch progress, queue item actions (`Accept`, `Reject`, `Cancel`, `Remove`, `Retry`, `Open File`, `Open Folder`), per-device auto-accept checkbox, and Transfer History UI.
+- **Android (`android/`):**
+  - Implemented `TransferHistoryStore.kt` (`transfer_history.json`), per-device `AutoConnectPrefs.isAutoAcceptEnabledForHost` (off by default), and sequential queue/batch/history/EMA-smoothing in `FileTransferManager.kt`.
+  - Updated `NexusRuntimeGateway.kt`, `NexusAppContainer.kt`, `NexusUiState.kt`, `NexusMainViewModel.kt`, `NexusNavGraph.kt`, `MainActivity.kt`, and `HomeDashboardScreen.kt` with SAF `OpenMultipleDocuments`, persistable URI permissions, selected-files preview, batch progress, `Cancel All`, `Accept All`/`Reject All`, per-device auto-accept switch, and Transfer History (`Open`, `Retry`, `Clear History`).
+- **Status:** Automated .NET (`Nexus.Core.Tests`, `Nexus.TlsClient.Tests`, `Nexus.Pairing.Tests`, `Nexus.Desktop.Tests`) and Android (`testDebugUnitTest` — 60 tests) suites passed; self-contained Windows EXE (`0.5.1`), Android debug APK (`0.5.1-5b`), and Inno Setup installer (`ProjectNexus-Setup-0.5.1-win-x64.exe` with scoped `TCP 5443` / `UDP 5353` `LocalSubnet` firewall rules) built.
+- **Physical Verification & Stabilization (Acer Aspire 7 + Motorola Edge 50 Fusion):**
+  - Fixed `SupervisedLanHost` debounce-token cancellation and per-IP bind resilience (`CanBindTcp`), plus bounded `%LocalAppData%\Nexus\host-runtime.log` diagnostics.
+  - Wired `nsdDiscovery.hosts` → `wsClient.refreshDiscoveredEndpoints(...)` in `NexusAppContainer.kt`, added same-subnet `/24` endpoint prioritization in `NexusWebSocketClient.kt`, and reduced local LAN `connectTimeout` to `3s` in `PinnedTlsFactory.kt`.
+  - Fixed `StackOverflowException` (`0xc00000fd`) caused by `RefreshTransferQueueAndHistory()` calling `SyncAutoAcceptToController()` → `SetAutoAcceptForDevice()` → `QueueChanged` recursion.
+  - **User-Verified Result:** Single-file and multi-file transfers passed in both directions (Windows → Android and Android → Windows).

@@ -183,7 +183,7 @@ public sealed class SupervisedLanHost : IDisposable
             try
             {
                 await Task.Delay(RebindDebounce, token);
-                await RebindCoreAsync(isInitialStart: false, token);
+                await RebindCoreAsync(isInitialStart: false, stoppingToken);
             }
             catch (OperationCanceledException)
             {
@@ -200,7 +200,7 @@ public sealed class SupervisedLanHost : IDisposable
             if (_disposed || ct.IsCancellationRequested) return;
 
             var lanIps = _getActiveLanIps();
-            if (!isInitialStart && !LanAddressFilter.HaveLanAddressesChanged(lanIps, _currentUrls, _port))
+            if (!isInitialStart && _currentApp is not null && !LanAddressFilter.HaveLanAddressesChanged(lanIps, _currentUrls, _port))
             {
                 return;
             }
@@ -223,6 +223,15 @@ public sealed class SupervisedLanHost : IDisposable
                 _log?.Invoke("[Host] No active non-virtual private LAN IPv4 interface; listener paused (will resume on Wi-Fi/LAN recovery).");
                 UpdateState(HostLifecycleState.PausedNoLan, null);
                 return;
+            }
+
+            var bindableIps = lanIps.Where(ip => CanBindTcp(ip, _port)).ToList();
+            if (bindableIps.Count > 0 && bindableIps.Count < lanIps.Count)
+            {
+                var skipped = lanIps.Where(ip => !bindableIps.Contains(ip)).Select(ip => ip.ToString());
+                _log?.Invoke($"[Host] Skipping unready interface IP(s): {string.Join(", ", skipped)}; scheduling recheck.");
+                OnNetworkAddressChanged(this, EventArgs.Empty);
+                lanIps = bindableIps;
             }
 
             var targetUrls = lanIps.Select(ip => $"https://{ip}:{_port}").ToArray();
@@ -290,6 +299,20 @@ public sealed class SupervisedLanHost : IDisposable
         finally
         {
             _lifecycleLock.Release();
+        }
+    }
+
+    private static bool CanBindTcp(IPAddress ip, int port)
+    {
+        try
+        {
+            using var socket = new System.Net.Sockets.Socket(ip.AddressFamily, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Tcp);
+            socket.Bind(new IPEndPoint(ip, port));
+            return true;
+        }
+        catch
+        {
+            return false;
         }
     }
 

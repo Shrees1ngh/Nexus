@@ -50,9 +50,20 @@ class MainActivity : ComponentActivity() {
                     onRemoveCompanionAssociation = viewModel::removeCompanionAssociation,
                     onSetExplicitDiscovery = container::setExplicitDiscoveryRequested,
                     onOfferFile = viewModel::offerFile,
+                    onAddSelectedFiles = viewModel::addSelectedFiles,
+                    onRemoveSelectedFile = viewModel::removeSelectedFile,
+                    onClearSelectedFiles = viewModel::clearSelectedFiles,
+                    onSendSelectedFilesBatch = viewModel::sendSelectedFilesBatch,
                     onAcceptFileTransfer = viewModel::acceptFileTransfer,
                     onRejectFileTransfer = viewModel::rejectFileTransfer,
-                    onCancelFileTransfer = viewModel::cancelFileTransfer
+                    onCancelFileTransfer = viewModel::cancelFileTransfer,
+                    onRemoveQueuedTransfer = viewModel::removeQueuedTransfer,
+                    onRetryTransfer = viewModel::retryTransfer,
+                    onCancelAllTransfers = viewModel::cancelAllTransfers,
+                    onAcceptIncomingBatch = viewModel::acceptIncomingBatch,
+                    onRejectIncomingBatch = viewModel::rejectIncomingBatch,
+                    onClearTransferHistory = viewModel::clearTransferHistory,
+                    onAutoAcceptForActiveHostChanged = viewModel::setAutoAcceptForActiveHost
                 )
             }
         }

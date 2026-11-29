@@ -35,7 +35,11 @@ public sealed record FileTransferSnapshot(
     FileTransferState State,
     string? FinalFilePath = null,
     string? ErrorCode = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    string? BatchId = null,
+    int? BatchIndex = null,
+    int? BatchTotalFiles = null,
+    long? BatchTotalBytes = null);
 
 internal sealed class TransferAuthorization
 {
@@ -67,6 +71,10 @@ internal sealed class TransferSession
     public FileTransferState State { get; set; } = FileTransferState.Offered;
     public string? ErrorCode { get; set; }
     public string? ErrorMessage { get; set; }
+    public string? BatchId { get; init; }
+    public int? BatchIndex { get; init; }
+    public int? BatchTotalFiles { get; init; }
+    public long? BatchTotalBytes { get; init; }
     public CancellationTokenSource Cts { get; } = new();
     public TaskCompletionSource<FileCompletePayload>? RemoteCompleteTcs { get; set; }
 
@@ -82,7 +90,11 @@ internal sealed class TransferSession
         State,
         FinalFilePath,
         ErrorCode,
-        ErrorMessage);
+        ErrorMessage,
+        BatchId,
+        BatchIndex,
+        BatchTotalFiles,
+        BatchTotalBytes);
 }
 
 /// <summary>
@@ -140,7 +152,11 @@ public sealed class FileTransferEngine
 
     public (bool Accepted, string? TransferId, string? ErrorMessage) OfferOutgoingFile(
         string peerDeviceId,
-        string localFilePath)
+        string localFilePath,
+        string? batchId = null,
+        int? batchIndex = null,
+        int? batchTotalFiles = null,
+        long? batchTotalBytes = null)
     {
         if (!_isDeviceAuthorized(peerDeviceId))
         {
@@ -172,7 +188,11 @@ public sealed class FileTransferEngine
             SanitizedFileName = sanitizedName,
             TotalBytes = fi.Length,
             LocalSourcePath = fi.FullName,
-            State = FileTransferState.Offered
+            State = FileTransferState.Offered,
+            BatchId = batchId,
+            BatchIndex = batchIndex,
+            BatchTotalFiles = batchTotalFiles,
+            BatchTotalBytes = batchTotalBytes
         };
 
         lock (_lock)
@@ -190,7 +210,11 @@ public sealed class FileTransferEngine
             FileName: sanitizedName,
             FileSizeBytes: fi.Length,
             MimeType: null,
-            Sha256Hex: null);
+            Sha256Hex: null,
+            BatchId: batchId,
+            BatchIndex: batchIndex,
+            BatchTotalFiles: batchTotalFiles,
+            BatchTotalBytes: batchTotalBytes);
 
         if (!_sendControlMessage(peerDeviceId, MessageTypes.FileOffer, offer))
         {
@@ -408,7 +432,11 @@ public sealed class FileTransferEngine
             SanitizedFileName = sanitizedName,
             TotalBytes = offer.FileSizeBytes,
             ExpectedSha256Hex = offer.Sha256Hex?.ToLowerInvariant(),
-            State = FileTransferState.Offered
+            State = FileTransferState.Offered,
+            BatchId = offer.BatchId,
+            BatchIndex = offer.BatchIndex,
+            BatchTotalFiles = offer.BatchTotalFiles,
+            BatchTotalBytes = offer.BatchTotalBytes
         };
 
         lock (_lock)

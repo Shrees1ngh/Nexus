@@ -76,8 +76,11 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<string, long>? PongReceived;
     public event Action<string>? LogEmitted;
     public event Action<FileTransferSnapshot>? FileTransferUpdated;
+    public event Action? TransferQueueChanged;
 
     private FileTransferEngine? _fileTransferEngine;
+    private TransferHistoryStore? _transferHistoryStore;
+    private TransferQueueManager? _transferQueueManager;
 
     public async Task<bool> StartAsync(int port = 5443, CancellationToken ct = default)
     {
@@ -137,6 +140,12 @@ public sealed class NexusHostRuntime : INexusHostController
                     sendControlMessage: (devId, msgType, payload) => _wsHandler?.SendControlMessageToDevice(devId, msgType, payload) ?? false,
                     isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
                     log: EmitLog);
+                _transferHistoryStore = new TransferHistoryStore(_dataDir);
+                _transferQueueManager = new TransferQueueManager(
+                    _fileTransferEngine,
+                    _transferHistoryStore,
+                    resolvePeerName: devId => _deviceStore?.GetDevice(devId)?.DeviceName ?? devId);
+                _transferQueueManager.QueueChanged += () => RaiseSafe(TransferQueueChanged);
                 _fileTransferEngine.TransferUpdated += snap => RaiseSafe(FileTransferUpdated, snap);
                 _wsHandler.FileTransferMessageReceived += (devId, msgType, payload) =>
                     _fileTransferEngine?.HandleControlMessage(devId, msgType, payload);
@@ -400,6 +409,10 @@ public sealed class NexusHostRuntime : INexusHostController
         try { _pairingManager?.CancelActiveSession(); } catch { }
         try { _qrImageManager?.Cleanup(); } catch { }
 
+        if (_transferQueueManager is not null)
+        {
+            try { _transferQueueManager.CancelAll(); } catch { }
+        }
         if (_fileTransferEngine is not null)
         {
             try { _fileTransferEngine.CancelAllActive("host_stopping"); } catch { }
@@ -427,6 +440,7 @@ public sealed class NexusHostRuntime : INexusHostController
 
         _wsHandler = null;
         _fileTransferEngine = null;
+        _transferQueueManager = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -452,8 +466,50 @@ public sealed class NexusHostRuntime : INexusHostController
     public bool RejectFileTransfer(string transferId, string? reason = null) =>
         _fileTransferEngine?.RejectIncomingOffer(transferId, reason) ?? false;
 
-    public void CancelFileTransfer(string transferId, string? reason = null) =>
-        _fileTransferEngine?.CancelTransfer(transferId, reason);
+    public void CancelFileTransfer(string transferId, string? reason = null)
+    {
+        if (_transferQueueManager is not null) _transferQueueManager.CancelItem(transferId);
+        else _fileTransferEngine?.CancelTransfer(transferId, reason);
+    }
+
+    public (int QueuedCount, IReadOnlyList<string> Errors) EnqueueFiles(string deviceId, IReadOnlyList<string> filePaths) =>
+        _transferQueueManager?.EnqueueOutgoingFiles(deviceId, filePaths) ?? (0, ["Host runtime is not running."]);
+
+    public IReadOnlyList<QueuedTransferView> GetTransferQueue() =>
+        _transferQueueManager?.GetQueueItems() ?? [];
+
+    public TransferBatchSummary GetTransferBatchSummary() =>
+        _transferQueueManager?.GetBatchSummary() ?? new(0, 0, 0, 0, 0, 0, 0, null, null);
+
+    public bool RemoveQueuedTransfer(string queueId) =>
+        _transferQueueManager?.RemoveQueuedItem(queueId) ?? false;
+
+    public void CancelAllTransfers() =>
+        _transferQueueManager?.CancelAll();
+
+    public bool RetryTransfer(string idOrTransferId) =>
+        _transferQueueManager?.RetryItem(idOrTransferId) ?? false;
+
+    public void AcceptIncomingBatch(string batchId, string? destinationDirectory = null) =>
+        _transferQueueManager?.AcceptIncomingBatch(batchId, destinationDirectory);
+
+    public void RejectIncomingBatch(string batchId) =>
+        _transferQueueManager?.RejectIncomingBatch(batchId);
+
+    public void SetAutoAcceptForDevice(string deviceId, bool enabled) =>
+        _transferQueueManager?.SetAutoAcceptForDevice(deviceId, enabled);
+
+    public bool IsAutoAcceptEnabledForDevice(string deviceId) =>
+        _transferQueueManager?.IsAutoAcceptEnabledForDevice(deviceId) ?? false;
+
+    public IReadOnlyList<TransferHistoryEntry> GetTransferHistory() =>
+        (_transferQueueManager?.GetHistory() ?? new TransferHistoryStore(_dataDir).GetEntries());
+
+    public void ClearTransferHistory()
+    {
+        if (_transferQueueManager is not null) _transferQueueManager.ClearHistory();
+        else new TransferHistoryStore(_dataDir).Clear();
+    }
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {
@@ -470,7 +526,32 @@ public sealed class NexusHostRuntime : INexusHostController
         }
     }
 
-    private void EmitLog(string message) => RaiseSafe(LogEmitted, message);
+    private readonly object _logFileLock = new();
+
+    private void EmitLog(string message)
+    {
+        RaiseSafe(LogEmitted, message);
+        try
+        {
+            var logPath = Path.Combine(_dataDir, "host-runtime.log");
+            var line = $"[{DateTimeOffset.Now:HH:mm:ss.fff}] {message}{Environment.NewLine}";
+            lock (_logFileLock)
+            {
+                if (File.Exists(logPath) && new FileInfo(logPath).Length > 256 * 1024)
+                {
+                    File.WriteAllText(logPath, line);
+                }
+                else
+                {
+                    File.AppendAllText(logPath, line);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore file-logging I/O errors.
+        }
+    }
 
     private static void RaiseSafe(Action? handler)
     {

@@ -4,7 +4,9 @@ import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transfers.BatchProgressSnapshot
 import com.nexus.android.transfers.FileTransferSnapshot
+import com.nexus.android.transfers.TransferHistoryEntry
 import com.nexus.android.transport.SessionSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +36,10 @@ interface NexusRuntimeGateway {
     val diagnosticLogs: StateFlow<List<String>>
     val incomingMessages: StateFlow<Pair<String, String>?>
     val fileTransfers: StateFlow<List<FileTransferSnapshot>>
+        get() = MutableStateFlow(emptyList())
+    val batchProgress: StateFlow<BatchProgressSnapshot>
+        get() = MutableStateFlow(BatchProgressSnapshot())
+    val transferHistory: StateFlow<List<TransferHistoryEntry>>
         get() = MutableStateFlow(emptyList())
 
     var isAutoConnectEnabled: Boolean
@@ -95,9 +101,18 @@ interface NexusRuntimeGateway {
     fun sendPing(): Boolean
 
     fun offerFile(uriString: String): Boolean = false
+    fun enqueueFiles(uriStrings: List<String>): Int = 0
     fun acceptFileTransfer(transferId: String): Boolean = false
     fun rejectFileTransfer(transferId: String): Boolean = false
     fun cancelFileTransfer(transferId: String) {}
+    fun removeQueuedTransfer(transferId: String): Boolean = false
+    fun retryTransfer(transferId: String): Boolean = false
+    fun cancelAllTransfers() {}
+    fun acceptIncomingBatch(batchId: String) {}
+    fun rejectIncomingBatch(batchId: String) {}
+    fun clearTransferHistory() {}
+    fun isAutoAcceptEnabledForHost(hostId: String): Boolean = false
+    fun setAutoAcceptForHost(hostId: String, enabled: Boolean) {}
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

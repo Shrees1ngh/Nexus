@@ -30,18 +30,44 @@ public sealed record DeviceViewItem(
     bool IsRevoked,
     string LastSeenDisplay);
 
+public sealed record SelectedFileItem(
+    string FullPath,
+    string FileName,
+    long SizeBytes,
+    string SizeDisplay);
+
+public sealed record TransferHistoryViewItem(
+    string TransferId,
+    string FileName,
+    string SizeDisplay,
+    string DirectionLabel,
+    string PeerDeviceName,
+    string TimestampDisplay,
+    string FinalStatusLabel,
+    bool CanOpenFile,
+    bool CanOpenFolder,
+    bool CanRetry,
+    string? SavedFilePath,
+    string? ErrorMessage);
+
 public sealed record FileTransferViewItem(
     string TransferId,
     string FileName,
+    string FileTypeLabel,
+    string PeerDeviceName,
     string DirectionLabel,
     double ProgressPercent,
     string ProgressText,
     string SpeedAndEtaText,
     FileTransferState State,
     string StateLabel,
+    string QueuePositionLabel,
     bool IsIncomingOffer,
+    bool IsQueued,
     bool IsActive,
+    bool CanRetry,
     bool IsCompleted,
+    string? BatchId,
     string? FinalFilePath,
     string? ErrorMessage);
 
@@ -127,12 +153,21 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         SendChatCommand = new RelayCommand(SendChatMessage, () => _selectedDevice is { IsAuthenticatedOnline: true } && !string.IsNullOrWhiteSpace(_outgoingChatText));
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
         PickFileToSendCommand = new RelayCommand(PickFileToSend);
-        SendSelectedFileCommand = new RelayCommand(SendSelectedFile, () => _selectedDevice is { IsAuthenticatedOnline: true } && !string.IsNullOrWhiteSpace(_selectedFileToSendPath));
+        SendSelectedFileCommand = new RelayCommand(SendSelectedFile, () => _selectedDevice is { IsAuthenticatedOnline: true } && (SelectedFilesToSend.Count > 0 || !string.IsNullOrWhiteSpace(_selectedFileToSendPath)));
+        ClearSelectedFilesCommand = new RelayCommand(ClearSelectedFiles, () => SelectedFilesToSend.Count > 0);
+        RemoveSelectedFileCommand = new RelayCommand<string>(RemoveSelectedFile);
         PickReceiveFolderCommand = new RelayCommand(PickReceiveFolder);
         AcceptFileTransferCommand = new RelayCommand<string>(AcceptFileTransfer);
         RejectFileTransferCommand = new RelayCommand<string>(RejectFileTransfer);
+        AcceptIncomingBatchCommand = new RelayCommand<string>(AcceptIncomingBatch);
+        RejectIncomingBatchCommand = new RelayCommand<string>(RejectIncomingBatch);
         CancelFileTransferCommand = new RelayCommand<string>(CancelFileTransfer);
+        CancelAllTransfersCommand = new RelayCommand(CancelAllTransfers, () => FileTransfers.Any(t => t.IsActive || t.IsQueued));
+        RemoveQueuedTransferCommand = new RelayCommand<string>(RemoveQueuedTransfer);
+        RetryTransferCommand = new RelayCommand<string>(RetryTransfer);
+        OpenReceivedFileCommand = new RelayCommand<string>(OpenReceivedFile);
         OpenReceivedLocationCommand = new RelayCommand<string>(OpenReceivedLocation);
+        ClearTransferHistoryCommand = new RelayCommand(ClearTransferHistory);
         ExitNexusCommand = new RelayCommand(() => _requestExit?.Invoke());
         ConfirmCloseToTrayPromptCommand = new RelayCommand(ConfirmCloseToTrayPrompt);
         DismissCloseToTrayPromptCommand = new RelayCommand(() => IsCloseToTrayPromptVisible = false);
@@ -147,16 +182,20 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.PongReceived += OnPongReceived;
         _controller.LogEmitted += OnLogEmitted;
         _controller.FileTransferUpdated += OnFileTransferUpdated;
+        _controller.TransferQueueChanged += OnTransferQueueChanged;
 
         _countdownTimer = new System.Threading.Timer(_ => UpdateCountdownTick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         ApplyStatus(_controller.CurrentStatus);
         RefreshDevices();
+        RefreshTransferQueueAndHistory();
     }
 
     public ObservableCollection<DeviceViewItem> Devices { get; } = [];
     public ObservableCollection<string> DiagnosticLogs { get; } = [];
     public ObservableCollection<string> ChatMessages { get; } = [];
+    public ObservableCollection<SelectedFileItem> SelectedFilesToSend { get; } = [];
     public ObservableCollection<FileTransferViewItem> FileTransfers { get; } = [];
+    public ObservableCollection<TransferHistoryViewItem> TransferHistory { get; } = [];
 
     public AsyncRelayCommand StartHostCommand { get; }
     public AsyncRelayCommand StopHostCommand { get; }
@@ -170,11 +209,20 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand SendPingCommand { get; }
     public RelayCommand PickFileToSendCommand { get; }
     public RelayCommand SendSelectedFileCommand { get; }
+    public RelayCommand ClearSelectedFilesCommand { get; }
+    public RelayCommand<string> RemoveSelectedFileCommand { get; }
     public RelayCommand PickReceiveFolderCommand { get; }
     public RelayCommand<string> AcceptFileTransferCommand { get; }
     public RelayCommand<string> RejectFileTransferCommand { get; }
+    public RelayCommand<string> AcceptIncomingBatchCommand { get; }
+    public RelayCommand<string> RejectIncomingBatchCommand { get; }
     public RelayCommand<string> CancelFileTransferCommand { get; }
+    public RelayCommand CancelAllTransfersCommand { get; }
+    public RelayCommand<string> RemoveQueuedTransferCommand { get; }
+    public RelayCommand<string> RetryTransferCommand { get; }
+    public RelayCommand<string> OpenReceivedFileCommand { get; }
     public RelayCommand<string> OpenReceivedLocationCommand { get; }
+    public RelayCommand ClearTransferHistoryCommand { get; }
     public RelayCommand ExitNexusCommand { get; }
     public RelayCommand ConfirmCloseToTrayPromptCommand { get; }
     public RelayCommand DismissCloseToTrayPromptCommand { get; }
@@ -384,6 +432,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 SendChatCommand.RaiseCanExecuteChanged();
                 SendPingCommand.RaiseCanExecuteChanged();
                 SendSelectedFileCommand.RaiseCanExecuteChanged();
+                OnPropertyChanged(nameof(AutoAcceptForSelectedDevice));
             }
         }
     }
@@ -743,6 +792,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.PongReceived -= OnPongReceived;
         _controller.LogEmitted -= OnLogEmitted;
         _controller.FileTransferUpdated -= OnFileTransferUpdated;
+        _controller.TransferQueueChanged -= OnTransferQueueChanged;
 
         await _controller.DisposeAsync();
     }
@@ -754,7 +804,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         "Nexus");
     private string? _fileTransferStatusText;
     private FileTransferViewItem? _pendingIncomingOffer;
-    private Func<string?>? _pickFileAction;
+    private double _batchProgressPercent;
+    private string _batchProgressText = string.Empty;
+    private bool _hasBatchProgress;
+    private string? _pendingIncomingBatchId;
+    private Func<IReadOnlyList<string>>? _pickFilesAction;
     private Func<string?>? _pickFolderAction;
     private Action<string, string>? _showTransferNoticeAction;
 
@@ -767,6 +821,45 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _desktopSettings = _desktopSettings with { AutoAcceptTrustedFiles = value };
             _settingsStore.Save(_desktopSettings);
             OnPropertyChanged();
+            SyncAutoAcceptToController();
+        }
+    }
+
+    public bool AutoAcceptForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return false;
+            return _desktopSettings.AutoAcceptDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var list = (_desktopSettings.AutoAcceptDeviceIds ?? []).ToList();
+            if (value)
+            {
+                if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
+            }
+            else
+            {
+                list.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            _desktopSettings = _desktopSettings with { AutoAcceptDeviceIds = list };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetAutoAcceptForDevice(dev.DeviceId, value);
+            OnPropertyChanged();
+        }
+    }
+
+    private void SyncAutoAcceptToController()
+    {
+        foreach (var dev in Devices)
+        {
+            var enabled = AutoAcceptTrustedFiles ||
+                _desktopSettings.AutoAcceptDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+            _controller.SetAutoAcceptForDevice(dev.DeviceId, enabled);
         }
     }
 
@@ -774,6 +867,23 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         _showTransferNoticeAction = showNotice;
     }
+
+    public string SelectedBatchSummaryText
+    {
+        get
+        {
+            if (SelectedFilesToSend.Count == 0) return "No files selected (drag & drop or browse)";
+            var total = SelectedFilesToSend.Sum(f => f.SizeBytes);
+            return $"{SelectedFilesToSend.Count} file(s) selected • Total {FormatBytes(total)}";
+        }
+    }
+
+    public bool HasSelectedFiles => SelectedFilesToSend.Count > 0;
+    public double BatchProgressPercent { get => _batchProgressPercent; private set => SetProperty(ref _batchProgressPercent, value); }
+    public string BatchProgressText { get => _batchProgressText; private set => SetProperty(ref _batchProgressText, value); }
+    public bool HasBatchProgress { get => _hasBatchProgress; private set => SetProperty(ref _hasBatchProgress, value); }
+    public string? PendingIncomingBatchId { get => _pendingIncomingBatchId; private set { if (SetProperty(ref _pendingIncomingBatchId, value)) OnPropertyChanged(nameof(HasPendingIncomingBatch)); } }
+    public bool HasPendingIncomingBatch => !string.IsNullOrEmpty(_pendingIncomingBatchId);
 
     public string? SelectedFileToSendPath
     {
@@ -815,17 +925,70 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     public void SetFilePickers(Func<string?> pickFile, Func<string?> pickFolder)
     {
-        _pickFileAction = pickFile;
+        _pickFilesAction = () =>
+        {
+            var single = pickFile();
+            return string.IsNullOrWhiteSpace(single) ? [] : [single];
+        };
         _pickFolderAction = pickFolder;
+    }
+
+    public void SetMultiFilePickers(Func<IReadOnlyList<string>> pickFiles, Func<string?> pickFolder)
+    {
+        _pickFilesAction = pickFiles;
+        _pickFolderAction = pickFolder;
+    }
+
+    public void AddFilesToSend(IEnumerable<string> paths)
+    {
+        foreach (var raw in paths)
+        {
+            if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw)) continue;
+            var full = Path.GetFullPath(raw);
+            if (SelectedFilesToSend.Any(f => string.Equals(f.FullPath, full, StringComparison.OrdinalIgnoreCase))) continue;
+            try
+            {
+                var fi = new FileInfo(full);
+                SelectedFilesToSend.Add(new SelectedFileItem(full, fi.Name, fi.Length, FormatBytes(fi.Length)));
+            }
+            catch { }
+        }
+        SelectedFileToSendPath = SelectedFilesToSend.FirstOrDefault()?.FullPath;
+        OnPropertyChanged(nameof(SelectedBatchSummaryText));
+        OnPropertyChanged(nameof(HasSelectedFiles));
+        SendSelectedFileCommand.RaiseCanExecuteChanged();
+        ClearSelectedFilesCommand.RaiseCanExecuteChanged();
     }
 
     private void PickFileToSend()
     {
-        var path = _pickFileAction?.Invoke();
-        if (!string.IsNullOrWhiteSpace(path))
+        var paths = _pickFilesAction?.Invoke();
+        if (paths is { Count: > 0 })
         {
-            SelectedFileToSendPath = path;
+            AddFilesToSend(paths);
         }
+    }
+
+    private void ClearSelectedFiles()
+    {
+        SelectedFilesToSend.Clear();
+        SelectedFileToSendPath = null;
+        OnPropertyChanged(nameof(SelectedBatchSummaryText));
+        OnPropertyChanged(nameof(HasSelectedFiles));
+        SendSelectedFileCommand.RaiseCanExecuteChanged();
+        ClearSelectedFilesCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RemoveSelectedFile(string? fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath)) return;
+        var item = SelectedFilesToSend.FirstOrDefault(f => string.Equals(f.FullPath, fullPath, StringComparison.OrdinalIgnoreCase));
+        if (item is not null) SelectedFilesToSend.Remove(item);
+        SelectedFileToSendPath = SelectedFilesToSend.FirstOrDefault()?.FullPath;
+        OnPropertyChanged(nameof(SelectedBatchSummaryText));
+        OnPropertyChanged(nameof(HasSelectedFiles));
+        SendSelectedFileCommand.RaiseCanExecuteChanged();
+        ClearSelectedFilesCommand.RaiseCanExecuteChanged();
     }
 
     private void PickReceiveFolder()
@@ -840,12 +1003,22 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private void SendSelectedFile()
     {
         var dev = _selectedDevice;
-        var path = _selectedFileToSendPath;
-        if (dev is null || !dev.IsAuthenticatedOnline || string.IsNullOrWhiteSpace(path)) return;
-        var (accepted, _, err) = _controller.OfferFile(dev.DeviceId, path);
-        FileTransferStatusText = accepted
-            ? $"Offered {Path.GetFileName(path)} to {dev.DeviceName}."
-            : err ?? "Unable to send file.";
+        if (dev is null || !dev.IsAuthenticatedOnline) return;
+        var paths = SelectedFilesToSend.Count > 0
+            ? SelectedFilesToSend.Select(f => f.FullPath).ToList()
+            : (!string.IsNullOrWhiteSpace(_selectedFileToSendPath) ? [_selectedFileToSendPath] : new List<string>());
+        if (paths.Count == 0) return;
+
+        var (queued, errs) = _controller.EnqueueFiles(dev.DeviceId, paths);
+        if (queued > 0)
+        {
+            FileTransferStatusText = $"Queued {queued} file(s) for {dev.DeviceName}.";
+            ClearSelectedFiles();
+        }
+        else
+        {
+            FileTransferStatusText = errs.FirstOrDefault() ?? "Unable to queue selected files.";
+        }
     }
 
     private void AcceptFileTransfer(string? transferId)
@@ -860,10 +1033,51 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.RejectFileTransfer(transferId, "rejected_by_user");
     }
 
+    private void AcceptIncomingBatch(string? batchId)
+    {
+        if (string.IsNullOrWhiteSpace(batchId)) return;
+        _controller.AcceptIncomingBatch(batchId, ReceiveDestinationDirectory);
+    }
+
+    private void RejectIncomingBatch(string? batchId)
+    {
+        if (string.IsNullOrWhiteSpace(batchId)) return;
+        _controller.RejectIncomingBatch(batchId);
+    }
+
     private void CancelFileTransfer(string? transferId)
     {
         if (string.IsNullOrWhiteSpace(transferId)) return;
         _controller.CancelFileTransfer(transferId, "cancelled_by_user");
+    }
+
+    private void CancelAllTransfers() => _controller.CancelAllTransfers();
+
+    private void RemoveQueuedTransfer(string? queueId)
+    {
+        if (string.IsNullOrWhiteSpace(queueId)) return;
+        _controller.RemoveQueuedTransfer(queueId);
+    }
+
+    private void RetryTransfer(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        if (!_controller.RetryTransfer(id))
+        {
+            FileTransferStatusText = "Cannot retry: source file is no longer accessible or device is offline.";
+        }
+    }
+
+    private void ClearTransferHistory() => _controller.ClearTransferHistory();
+
+    private static void OpenReceivedFile(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
+        }
+        catch { }
     }
 
     private static void OpenReceivedLocation(string? filePath)
@@ -876,81 +1090,116 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         catch { }
     }
 
+    private void OnTransferQueueChanged()
+    {
+        _dispatcher.Invoke(RefreshTransferQueueAndHistory);
+    }
+
+    private void RefreshTransferQueueAndHistory()
+    {
+        var queue = _controller.GetTransferQueue();
+        FileTransfers.Clear();
+        foreach (var q in queue.Take(50))
+        {
+            FileTransfers.Add(ToTransferViewItem(q));
+        }
+
+        var summary = _controller.GetTransferBatchSummary();
+        HasBatchProgress = summary.TotalFiles > 0;
+        BatchProgressPercent = summary.Percent;
+        BatchProgressText = summary.TotalFiles > 0
+            ? $"Batch: {summary.CompletedFiles}/{summary.TotalFiles} files • {FormatBytes(summary.BytesTransferred)} / {FormatBytes(summary.TotalBytes)} ({summary.Percent:F1}%)" +
+              (summary.SmoothedSpeedBytesPerSec > 0 ? $" • {FormatBytes(summary.SmoothedSpeedBytesPerSec)}/s" : "") +
+              (summary.EtaSeconds is > 0 ? $" • ETA {summary.EtaSeconds}s" : "")
+            : string.Empty;
+
+        PendingIncomingOffer = FileTransfers.FirstOrDefault(t => t.IsIncomingOffer);
+        PendingIncomingBatchId = FileTransfers.Count(t => t.IsIncomingOffer && !string.IsNullOrEmpty(t.BatchId)) > 1
+            ? PendingIncomingOffer?.BatchId
+            : null;
+        CancelAllTransfersCommand.RaiseCanExecuteChanged();
+
+        TransferHistory.Clear();
+        foreach (var h in _controller.GetTransferHistory().Take(50))
+        {
+            var exists = !string.IsNullOrEmpty(h.SavedFilePath) && File.Exists(h.SavedFilePath);
+            var canRetry = h.Direction == FileTransferDirection.WindowsToAndroid &&
+                h.FinalStatus is FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted &&
+                !string.IsNullOrEmpty(h.SourceFilePath) && File.Exists(h.SourceFilePath);
+            TransferHistory.Add(new TransferHistoryViewItem(
+                h.TransferId,
+                h.FileName,
+                FormatBytes(h.FileSizeBytes),
+                h.Direction == FileTransferDirection.WindowsToAndroid ? "Sent" : "Received",
+                h.PeerDeviceName,
+                h.TimestampUtc.ToLocalTime().ToString("g"),
+                h.FinalStatus.ToString(),
+                CanOpenFile: exists,
+                CanOpenFolder: exists,
+                CanRetry: canRetry,
+                h.SavedFilePath,
+                h.ErrorMessage));
+        }
+    }
+
     private void OnFileTransferUpdated(FileTransferSnapshot snap)
     {
         _dispatcher.Invoke(() =>
         {
-            var item = ToTransferViewItem(snap);
-            var existingIdx = -1;
-            for (var i = 0; i < FileTransfers.Count; i++)
+            if (snap.State == FileTransferState.Completed)
             {
-                if (FileTransfers[i].TransferId == item.TransferId)
-                {
-                    existingIdx = i;
-                    break;
-                }
-            }
-            if (existingIdx >= 0)
-            {
-                FileTransfers[existingIdx] = item;
-            }
-            else
-            {
-                FileTransfers.Insert(0, item);
-                while (FileTransfers.Count > 50)
-                {
-                    FileTransfers.RemoveAt(FileTransfers.Count - 1);
-                }
-            }
-            PendingIncomingOffer = FileTransfers.FirstOrDefault(t => t.IsIncomingOffer);
-            if (item.IsIncomingOffer && AutoAcceptTrustedFiles)
-            {
-                _showTransferNoticeAction?.Invoke("Receiving File", $"{item.FileName} ({FormatBytes(snap.TotalBytes)})");
-                _controller.AcceptFileTransfer(item.TransferId, ReceiveDestinationDirectory);
-                return;
-            }
-            if (item.State == FileTransferState.Completed)
-            {
-                FileTransferStatusText = $"Completed: {item.FileName}";
+                FileTransferStatusText = $"Completed: {snap.FileName}";
                 var verb = snap.Direction == FileTransferDirection.AndroidToWindows ? "Received" : "Sent";
-                _showTransferNoticeAction?.Invoke($"File {verb}", $"{item.FileName} ({FormatBytes(snap.TotalBytes)})");
+                _showTransferNoticeAction?.Invoke($"File {verb}", $"{snap.FileName} ({FormatBytes(snap.TotalBytes)})");
             }
-            else if (item.State == FileTransferState.Failed)
+            else if (snap.State == FileTransferState.Failed)
             {
-                FileTransferStatusText = $"Failed ({item.FileName}): {item.ErrorMessage}";
-                _showTransferNoticeAction?.Invoke("File Transfer Failed", $"{item.FileName}: {item.ErrorMessage}");
+                FileTransferStatusText = $"Failed ({snap.FileName}): {snap.ErrorMessage}";
+                _showTransferNoticeAction?.Invoke("File Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}");
             }
         });
     }
 
-    private static FileTransferViewItem ToTransferViewItem(FileTransferSnapshot snap)
+    private static FileTransferViewItem ToTransferViewItem(QueuedTransferView q)
     {
-        var pct = snap.TotalBytes > 0
-            ? Math.Clamp(snap.BytesTransferred * 100.0 / snap.TotalBytes, 0.0, 100.0)
-            : (snap.State == FileTransferState.Completed ? 100.0 : 0.0);
-        var dirLabel = snap.Direction == FileTransferDirection.WindowsToAndroid ? "To Android" : "From Android";
-        var progressText = $"{FormatBytes(snap.BytesTransferred)} / {FormatBytes(snap.TotalBytes)} ({pct:F1}%)";
-        var speedText = snap.SpeedBytesPerSec > 0
-            ? $"{FormatBytes(snap.SpeedBytesPerSec)}/s" + (snap.EtaSeconds is > 0 ? $" • ETA {snap.EtaSeconds}s" : "")
-            : snap.State.ToString();
-        var isIncomingOffer = snap.Direction == FileTransferDirection.AndroidToWindows && snap.State == FileTransferState.Offered;
-        var isActive = snap.State is FileTransferState.Offered or FileTransferState.Accepted or FileTransferState.Transferring or FileTransferState.Verifying;
-        var isCompleted = snap.State == FileTransferState.Completed && !string.IsNullOrEmpty(snap.FinalFilePath);
+        var pct = q.TotalBytes > 0
+            ? Math.Clamp(q.BytesTransferred * 100.0 / q.TotalBytes, 0.0, 100.0)
+            : (q.State == FileTransferState.Completed ? 100.0 : 0.0);
+        var dirLabel = q.Direction == FileTransferDirection.WindowsToAndroid ? $"To {q.PeerDeviceName}" : $"From {q.PeerDeviceName}";
+        var ext = Path.GetExtension(q.FileName).TrimStart('.').ToUpperInvariant();
+        var fileType = string.IsNullOrEmpty(ext) ? "FILE" : ext;
+        var progressText = $"{FormatBytes(q.BytesTransferred)} / {FormatBytes(q.TotalBytes)} ({pct:F1}%)";
+        var speedText = q.SmoothedSpeedBytesPerSec > 0
+            ? $"{FormatBytes(q.SmoothedSpeedBytesPerSec)}/s" + (q.EtaSeconds is > 0 ? $" • ETA {q.EtaSeconds}s" : "")
+            : q.State.ToString();
+        var isIncomingOffer = q.Direction == FileTransferDirection.AndroidToWindows && q.State == FileTransferState.Offered;
+        var isQueued = q.State == FileTransferState.Queued;
+        var isActive = q.State is FileTransferState.Offered or FileTransferState.Accepted or FileTransferState.Transferring or FileTransferState.Verifying;
+        var canRetry = q.Direction == FileTransferDirection.WindowsToAndroid &&
+            q.State is FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted;
+        var isCompleted = q.State == FileTransferState.Completed && !string.IsNullOrEmpty(q.FinalFilePath);
+        var queueLabel = q.TotalInBatch > 1 ? $"#{q.QueuePosition}/{q.TotalInBatch}" : "#1";
 
         return new FileTransferViewItem(
-            snap.TransferId,
-            snap.FileName,
+            q.EngineTransferId ?? q.QueueId,
+            q.FileName,
+            fileType,
+            q.PeerDeviceName,
             dirLabel,
             pct,
             progressText,
             speedText,
-            snap.State,
-            snap.State.ToString(),
+            q.State,
+            q.State.ToString(),
+            queueLabel,
             isIncomingOffer,
+            isQueued,
             isActive,
+            canRetry,
             isCompleted,
-            snap.FinalFilePath,
-            snap.ErrorMessage);
+            q.BatchId,
+            q.FinalFilePath,
+            q.ErrorMessage);
     }
 
     private static string FormatBytes(long bytes)

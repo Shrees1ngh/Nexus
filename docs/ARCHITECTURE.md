@@ -123,3 +123,14 @@ See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PRO
   - `Nexus.Desktop` provides the `Files` navigation section (`MainViewModel` + `MainWindow.xaml`), native file/folder pickers, incoming offer acceptance, live progress/speed/ETA, cancellation, and Explorer folder reveal without executing received files.
 - **Android (`android/app/src/main/java/com/nexus/android/transfers/FileTransferManager.kt`):**
   - Uses Storage Access Framework (`OpenDocument`) and `ContentResolver` for zero-copy streaming uploads over `PinnedTlsFactory` OkHttp, `StatFs` storage checks, `MediaStore.Downloads` (`IS_PENDING`) for atomic non-overwriting downloads into `Downloads/Nexus`, and `NexusNotificationHelper` completion/offer alerts.
+
+## Phase 5B — File Transfer UI & Queue Management
+
+- **Sequential Batch Queue (`TransferQueueManager.cs` / `FileTransferManager.kt`):**
+  - Wraps the single-transfer-per-peer Phase 5A engine with a concurrency-safe sequential queue (`Queued` → `Offered` → `Accepted` → `Transferring` → `Verifying` → `Completed`, plus `Rejected`, `Cancelled`, `Failed`, `Interrupted`).
+  - `FileOfferPayload` carries optional `batchId`, `batchIndex`, `batchTotalFiles`, and `batchTotalBytes` so receivers can present batch summaries and offer explicit `Accept All` / `Reject All` actions.
+  - Supports individual cancel, `Cancel All`, removing `Queued` items, retrying failed/rejected/cancelled/interrupted items, continuing remaining files after an individual failure, and EMA speed smoothing.
+- **Per-Device Opt-In Auto-Accept:**
+  - Disabled by default on both platforms (`DesktopSettings.AutoAcceptDeviceIds`, `AutoConnectPrefs.isAutoAcceptEnabledForHost`); storage, authorization, and SHA-256 verification remain enforced when enabled.
+- **Persistent Local Transfer History (`TransferHistoryStore.cs` / `TransferHistoryStore.kt`):**
+  - Atomically stores up to 200 entries in `%LocalAppData%\Nexus\transfer-history.json` (Windows) and `filesDir/transfer_history.json` (Android) without tokens or file contents. Incomplete entries from a prior process are marked `Interrupted` on startup and never auto-restarted; `Clear` never deletes received files.

@@ -215,6 +215,7 @@ public sealed record ChatMessagePayload(
 
 public enum FileTransferState
 {
+    Queued,
     Offered,
     Accepted,
     Transferring,
@@ -222,7 +223,8 @@ public enum FileTransferState
     Completed,
     Rejected,
     Cancelled,
-    Failed
+    Failed,
+    Interrupted
 }
 
 public enum FileTransferDirection
@@ -236,7 +238,11 @@ public sealed record FileOfferPayload(
     string FileName,
     long FileSizeBytes,
     string? MimeType = null,
-    string? Sha256Hex = null);
+    string? Sha256Hex = null,
+    string? BatchId = null,
+    int? BatchIndex = null,
+    int? BatchTotalFiles = null,
+    long? BatchTotalBytes = null);
 
 public sealed record FileAcceptPayload(
     string TransferId,

@@ -660,6 +660,7 @@ sealed class TestHandlerController : INexusHostController
     public event Action<string, long>? PongReceived;
     public event Action<string>? LogEmitted;
     public event Action<Nexus.Host.Transfers.FileTransferSnapshot>? FileTransferUpdated;
+    public event Action? TransferQueueChanged;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);

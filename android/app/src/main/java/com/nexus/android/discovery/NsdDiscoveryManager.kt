@@ -382,6 +382,7 @@ class NsdDiscoveryManager(
             source = DiscoverySource.MDNS,
             instanceId = instanceId
         )
+        onStatusLog("mDNS resolved $hostName: ${endpoints.joinToString()}")
     }
 
     private fun registerWifiCallback() {

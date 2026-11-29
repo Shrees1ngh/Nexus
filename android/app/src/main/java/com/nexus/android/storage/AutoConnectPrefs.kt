@@ -46,6 +46,7 @@ class AutoConnectPrefs(context: Context) {
         private const val KEY_USER_CLEARED_PREFERRED_HOST = "user_cleared_preferred_host"
         private const val KEY_ONBOARDING_DISMISSED = "onboarding_dismissed"
         private const val KEY_AUTO_ACCEPT_TRUSTED_FILES = "auto_accept_trusted_files"
+        private const val KEY_AUTO_ACCEPT_HOST_IDS = "auto_accept_host_ids"
         const val DEFAULT_COMPANION_WAKEUP_TTL_MS = 24L * 60L * 60L * 1000L
 
         fun shouldInvalidateVerificationOnLanConnect(
@@ -156,10 +157,21 @@ class AutoConnectPrefs(context: Context) {
         }
 
     var autoAcceptTrustedFiles: Boolean
-        get() = prefs.getBoolean(KEY_AUTO_ACCEPT_TRUSTED_FILES, true)
+        get() = prefs.getBoolean(KEY_AUTO_ACCEPT_TRUSTED_FILES, false)
         set(value) {
             prefs.edit().putBoolean(KEY_AUTO_ACCEPT_TRUSTED_FILES, value).apply()
         }
+
+    fun isAutoAcceptEnabledForHost(hostDeviceId: String): Boolean {
+        val set = prefs.getStringSet(KEY_AUTO_ACCEPT_HOST_IDS, emptySet()) ?: emptySet()
+        return set.contains(hostDeviceId)
+    }
+
+    fun setAutoAcceptForHost(hostDeviceId: String, enabled: Boolean) {
+        val current = (prefs.getStringSet(KEY_AUTO_ACCEPT_HOST_IDS, emptySet()) ?: emptySet()).toMutableSet()
+        if (enabled) current.add(hostDeviceId) else current.remove(hostDeviceId)
+        prefs.edit().putStringSet(KEY_AUTO_ACCEPT_HOST_IDS, current).apply()
+    }
 
     var companionLastDisappearedAtMs: Long
         get() = prefs.getLong(KEY_COMPANION_LAST_DISAPPEARED_AT_MS, 0L)

@@ -95,6 +95,36 @@ class NexusWebSocketClient(
         const val MAX_CONSECUTIVE_STORED_PIN_MISMATCHES = 3
 
         /**
+         * Returns `/24` IPv4 prefixes (e.g. `"10.118.207."`) of currently active local interfaces
+         * so endpoints on the same subnet as Android are tried before stale or virtual IPs.
+         */
+        fun localIpv4Prefixes(): Set<String> = runCatching {
+            val prefixes = HashSet<String>()
+            val ifaces = java.net.NetworkInterface.getNetworkInterfaces() ?: return@runCatching prefixes
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                if (!iface.isUp || iface.isLoopback) continue
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        val lastDot = ip.lastIndexOf('.')
+                        if (lastDot > 0) prefixes.add(ip.substring(0, lastDot + 1))
+                    }
+                }
+            }
+            prefixes
+        }.getOrDefault(emptySet())
+
+        private fun isSameSubnetEndpoint(url: String, prefixes: Set<String>): Boolean {
+            if (prefixes.isEmpty()) return false
+            val host = runCatching { URI(url).host }.getOrNull() ?: return false
+            val lastDot = host.lastIndexOf('.')
+            return lastDot > 0 && prefixes.contains(host.substring(0, lastDot + 1))
+        }
+
+        /**
          * Builds a bounded candidate list reserving space for at least one previously trusted
          * stored endpoint so spoofed discovery advertisements cannot crowd out every saved endpoint.
          */
@@ -102,9 +132,11 @@ class NexusWebSocketClient(
             discoveredEndpoints: List<String>,
             storedEndpoints: List<String>
         ): List<EndpointCandidate> {
+            val prefixes = localIpv4Prefixes()
             val validStored = storedEndpoints
                 .filter { it.startsWith("wss://", ignoreCase = true) }
                 .distinct()
+                .sortedByDescending { isSameSubnetEndpoint(it, prefixes) }
                 .map { EndpointCandidate(it, isFromDiscovery = false) }
             val reservedStored = validStored.take(1)
             val maxDiscovered = if (reservedStored.isNotEmpty()) MAX_CANDIDATE_ENDPOINTS - 1 else MAX_CANDIDATE_ENDPOINTS
@@ -112,6 +144,7 @@ class NexusWebSocketClient(
             val validDiscovered = discoveredEndpoints
                 .filter { DiscoveredHostRegistry.isValidLanWssEndpoint(it) }
                 .distinct()
+                .sortedByDescending { isSameSubnetEndpoint(it, prefixes) }
                 .take(maxDiscovered)
                 .map { EndpointCandidate(it, isFromDiscovery = true) }
 
@@ -347,7 +380,21 @@ class NexusWebSocketClient(
             if (host.hostDeviceId != hostDeviceId) return
             val updated = buildBoundedCandidates(discoveredEndpoints, host.endpoints)
             if (updated.isNotEmpty()) {
+                val previousFirst = candidateEndpoints.firstOrNull()?.url
                 candidateEndpoints = updated
+                val currentUrl = activeEndpoint
+                val isCurrentStale = currentUrl != null && updated.none { it.url == currentUrl }
+                if (updated.first().url != previousFirst || isCurrentStale) {
+                    candidateIndex = 0
+                    if ((_state.value == ConnectionState.Reconnecting || (_state.value == ConnectionState.Connecting && isCurrentStale)) &&
+                        !manualDisconnectSuppressed &&
+                        reconnectEnabledForSession &&
+                        !hostIntentionallyStopped
+                    ) {
+                        val gen = sessionGeneration.get()
+                        scheduleReconnectLocked(50L, gen)
+                    }
+                }
             }
         }
     }

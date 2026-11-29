@@ -66,6 +66,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action<string, long>? PongReceived; // deviceId, rttMs
     event Action<string>? LogEmitted;
     event Action<FileTransferSnapshot>? FileTransferUpdated;
+    event Action? TransferQueueChanged;
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -88,4 +89,17 @@ public interface INexusHostController : IAsyncDisposable
     bool AcceptFileTransfer(string transferId, string? destinationDirectory = null) => false;
     bool RejectFileTransfer(string transferId, string? reason = null) => false;
     void CancelFileTransfer(string transferId, string? reason = null) { }
+
+    (int QueuedCount, IReadOnlyList<string> Errors) EnqueueFiles(string deviceId, IReadOnlyList<string> filePaths) => (0, []);
+    IReadOnlyList<QueuedTransferView> GetTransferQueue() => [];
+    TransferBatchSummary GetTransferBatchSummary() => new(0, 0, 0, 0, 0, 0, 0, null, null);
+    bool RemoveQueuedTransfer(string queueId) => false;
+    void CancelAllTransfers() { }
+    bool RetryTransfer(string idOrTransferId) => false;
+    void AcceptIncomingBatch(string batchId, string? destinationDirectory = null) { }
+    void RejectIncomingBatch(string batchId) { }
+    void SetAutoAcceptForDevice(string deviceId, bool enabled) { }
+    bool IsAutoAcceptEnabledForDevice(string deviceId) => false;
+    IReadOnlyList<TransferHistoryEntry> GetTransferHistory() => [];
+    void ClearTransferHistory() { }
 }

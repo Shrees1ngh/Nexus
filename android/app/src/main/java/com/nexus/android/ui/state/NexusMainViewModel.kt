@@ -11,7 +11,9 @@ import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
+import com.nexus.android.transfers.BatchProgressSnapshot
 import com.nexus.android.transfers.FileTransferSnapshot
+import com.nexus.android.transfers.TransferHistoryEntry
 import com.nexus.android.transport.SessionSnapshot
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -41,6 +43,8 @@ class NexusMainViewModel(
     private val _themeMode = MutableStateFlow(gateway.themeMode)
     private val _pairingFeedback = MutableStateFlow<String?>(null)
     private val _diagnosticMessages = MutableStateFlow<List<DiagnosticMessageItem>>(emptyList())
+    private val _selectedFilesToSend = MutableStateFlow<List<SelectedAndroidFile>>(emptyList())
+    private val _autoAcceptVersion = MutableStateFlow(0)
 
     private var lastConsumedIncoming: Pair<String, String>? = null
 
@@ -120,6 +124,23 @@ class NexusMainViewModel(
         )
     }
 
+    private data class TransferUiBundle(
+        val transfers: List<FileTransferSnapshot>,
+        val batchProgress: BatchProgressSnapshot,
+        val history: List<TransferHistoryEntry>,
+        val selectedFiles: List<SelectedAndroidFile>
+    )
+
+    private val transferBundleFlow = combine(
+        gateway.fileTransfers,
+        gateway.batchProgress,
+        gateway.transferHistory,
+        _selectedFilesToSend,
+        _autoAcceptVersion
+    ) { transfers, batch, history, selected, _ ->
+        TransferUiBundle(transfers, batch, history, selected)
+    }
+
     val uiState: StateFlow<NexusUiState> = combine(
         gateway.sessionSnapshot,
         gateway.discoveredHosts,
@@ -129,7 +150,7 @@ class NexusMainViewModel(
         gateway.diagnosticLogs,
         _diagnosticMessages,
         gateway.coordinatorStatus,
-        gateway.fileTransfers
+        transferBundleFlow
     ) { arr ->
         val snap = arr[0] as SessionSnapshot
         @Suppress("UNCHECKED_CAST")
@@ -143,10 +164,9 @@ class NexusMainViewModel(
         @Suppress("UNCHECKED_CAST")
         val messages = arr[6] as List<DiagnosticMessageItem>
         val coordStatus = arr[7] as CoordinatorStatus
-        @Suppress("UNCHECKED_CAST")
-        val transfers = arr[8] as List<FileTransferSnapshot>
+        val transferBundle = arr[8] as TransferUiBundle
 
-        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus, transfers)
+        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus, transferBundle)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -166,7 +186,7 @@ class NexusMainViewModel(
         logs: List<String>,
         messages: List<DiagnosticMessageItem>,
         coordStatus: CoordinatorStatus,
-        transfers: List<FileTransferSnapshot>
+        transferBundle: TransferUiBundle
     ): NexusUiState {
         val discoveredByHostId = discovered
             .filter { !it.hostDeviceId.isNullOrBlank() }
@@ -248,7 +268,12 @@ class NexusMainViewModel(
             discoveredHosts = discoveredItems,
             diagnosticMessages = messages,
             diagnosticLogs = logs,
-            fileTransfers = transfers,
+            selectedFilesToSend = transferBundle.selectedFiles,
+            fileTransfers = transferBundle.transfers,
+            batchProgress = transferBundle.batchProgress,
+            transferHistory = transferBundle.history,
+            autoAcceptForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId)
+                ?.let { gateway.isAutoAcceptEnabledForHost(it) } ?: false,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -443,9 +468,42 @@ class NexusMainViewModel(
     fun sendPing(): Boolean = gateway.sendPing()
 
     fun offerFile(uriString: String): Boolean = gateway.offerFile(uriString)
+    fun addSelectedFiles(files: List<SelectedAndroidFile>) {
+        _selectedFilesToSend.update { current ->
+            val existing = current.mapTo(HashSet()) { it.uriString }
+            current + files.filter { existing.add(it.uriString) }
+        }
+    }
+    fun removeSelectedFile(uriString: String) {
+        _selectedFilesToSend.update { current -> current.filterNot { it.uriString == uriString } }
+    }
+    fun clearSelectedFiles() {
+        _selectedFilesToSend.value = emptyList()
+    }
+    fun sendSelectedFilesBatch(): Int {
+        val uris = _selectedFilesToSend.value.map { it.uriString }
+        if (uris.isEmpty()) return 0
+        val count = gateway.enqueueFiles(uris)
+        if (count > 0) {
+            _selectedFilesToSend.value = emptyList()
+        }
+        return count
+    }
+    fun enqueueFiles(uriStrings: List<String>): Int = gateway.enqueueFiles(uriStrings)
     fun acceptFileTransfer(transferId: String): Boolean = gateway.acceptFileTransfer(transferId)
     fun rejectFileTransfer(transferId: String): Boolean = gateway.rejectFileTransfer(transferId)
     fun cancelFileTransfer(transferId: String) = gateway.cancelFileTransfer(transferId)
+    fun removeQueuedTransfer(transferId: String): Boolean = gateway.removeQueuedTransfer(transferId)
+    fun retryTransfer(transferId: String): Boolean = gateway.retryTransfer(transferId)
+    fun cancelAllTransfers() = gateway.cancelAllTransfers()
+    fun acceptIncomingBatch(batchId: String) = gateway.acceptIncomingBatch(batchId)
+    fun rejectIncomingBatch(batchId: String) = gateway.rejectIncomingBatch(batchId)
+    fun clearTransferHistory() = gateway.clearTransferHistory()
+    fun setAutoAcceptForActiveHost(enabled: Boolean) {
+        val hostId = gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: return
+        gateway.setAutoAcceptForHost(hostId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode

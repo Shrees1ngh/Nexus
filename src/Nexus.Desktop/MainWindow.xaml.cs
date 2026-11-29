@@ -28,14 +28,15 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         _viewModel.SetHideToTrayAction(Hide);
         _viewModel.SetTransferNoticeAction(_showTrayNotice);
-        _viewModel.SetFilePickers(
-            pickFile: () =>
+        _viewModel.SetMultiFilePickers(
+            pickFiles: () =>
             {
                 var dlg = new Microsoft.Win32.OpenFileDialog
                 {
-                    Title = "Select File to Send to Android"
+                    Title = "Select Files to Send to Android",
+                    Multiselect = true
                 };
-                return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+                return dlg.ShowDialog(this) == true ? dlg.FileNames : Array.Empty<string>();
             },
             pickFolder: () =>
             {
@@ -45,6 +46,29 @@ public partial class MainWindow : Window
                 };
                 return dlg.ShowDialog(this) == true ? dlg.FolderName : null;
             });
+    }
+
+    private void OnFilesDragOver(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+        {
+            e.Effects = System.Windows.DragDropEffects.Copy;
+        }
+        else
+        {
+            e.Effects = System.Windows.DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private void OnFilesDrop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)
+            && e.Data.GetData(System.Windows.DataFormats.FileDrop) is string[] files)
+        {
+            _viewModel.AddFilesToSend(files);
+        }
+        e.Handled = true;
     }
 
     public void PrepareForExplicitExit()
