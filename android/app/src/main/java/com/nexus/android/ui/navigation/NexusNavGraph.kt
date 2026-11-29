@@ -78,6 +78,8 @@ fun NexusAppShell(
     onForgetHost: (String) -> Unit,
     onAutoConnectChanged: (Boolean) -> Unit,
     onBackgroundConnectivityChanged: (Boolean) -> Unit = {},
+    onStartOnBootChanged: (Boolean) -> Unit = {},
+    onCompanionPresenceChanged: (Boolean) -> Unit = {},
     onThemeModeChanged: (ThemeMode) -> Unit,
     onSubmitRawPayload: (String) -> Boolean,
     onClearPairingFeedback: () -> Unit,
@@ -208,6 +210,8 @@ fun NexusAppShell(
                             state = state,
                             onAutoConnectChanged = onAutoConnectChanged,
                             onBackgroundConnectivityChanged = onBackgroundConnectivityChanged,
+                            onStartOnBootChanged = onStartOnBootChanged,
+                            onCompanionPresenceChanged = onCompanionPresenceChanged,
                             onThemeModeChanged = onThemeModeChanged,
                             onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) }
                         )

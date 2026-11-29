@@ -104,6 +104,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         CancelPairingCommand = new RelayCommand(CancelPairing, () => _isPairingVisible);
         ApprovePairingCommand = new RelayCommand(ApprovePendingPairing, () => _pendingApproval is not null);
         RejectPairingCommand = new RelayCommand(RejectPendingPairing, () => _pendingApproval is not null);
+        DisconnectDeviceCommand = new AsyncRelayCommand(DisconnectSelectedDeviceAsync, () => !_isTransitioning && _selectedDevice is { IsAuthenticatedOnline: true });
         RevokeDeviceCommand = new RelayCommand<DeviceViewItem>(RevokeDevice, d => d is not null && !d.IsRevoked);
         SendChatCommand = new RelayCommand(SendChatMessage, () => _selectedDevice is { IsAuthenticatedOnline: true } && !string.IsNullOrWhiteSpace(_outgoingChatText));
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
@@ -136,6 +137,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand CancelPairingCommand { get; }
     public RelayCommand ApprovePairingCommand { get; }
     public RelayCommand RejectPairingCommand { get; }
+    public AsyncRelayCommand DisconnectDeviceCommand { get; }
     public RelayCommand<DeviceViewItem> RevokeDeviceCommand { get; }
     public RelayCommand SendChatCommand { get; }
     public RelayCommand SendPingCommand { get; }
@@ -333,6 +335,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             if (SetProperty(ref _selectedDevice, value))
             {
+                DisconnectDeviceCommand.RaiseCanExecuteChanged();
                 RevokeDeviceCommand.RaiseCanExecuteChanged();
                 SendChatCommand.RaiseCanExecuteChanged();
                 SendPingCommand.RaiseCanExecuteChanged();
@@ -455,6 +458,25 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.RejectPairing(req.PairingId);
         PendingApproval = null;
         ClearPairingUi($"Rejected pairing for {req.DeviceName}.");
+    }
+
+    private async Task DisconnectSelectedDeviceAsync()
+    {
+        var item = _selectedDevice;
+        if (item is null || !item.IsAuthenticatedOnline) return;
+        _isTransitioning = true;
+        DisconnectDeviceCommand.RaiseCanExecuteChanged();
+        try
+        {
+            var outcome = await _controller.DisconnectDeviceAsync(item.DeviceId);
+            LastPingStatus = outcome.Message;
+            RefreshDevices();
+        }
+        finally
+        {
+            _isTransitioning = false;
+            DisconnectDeviceCommand.RaiseCanExecuteChanged();
+        }
     }
 
     private void RevokeDevice(DeviceViewItem? item)

@@ -258,6 +258,23 @@ public sealed class NexusHostRuntime : INexusHostController
     public IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions() =>
         _wsHandler?.GetAuthenticatedSessions() ?? [];
 
+    public async Task<DisconnectDeviceOutcome> DisconnectDeviceAsync(string deviceId, CancellationToken ct = default)
+    {
+        var handler = _wsHandler;
+        if (handler is null)
+        {
+            return new DisconnectDeviceOutcome(false, false, "Host is not running.");
+        }
+
+        var outcome = await handler.DisconnectDeviceAsync(deviceId, ct: ct);
+        if (outcome.Disconnected)
+        {
+            EmitLog($"Disconnect '{deviceId}': {outcome.Message}");
+            RaiseSafe(DevicesChanged);
+        }
+        return outcome;
+    }
+
     public bool RevokeDevice(string deviceId)
     {
         var handler = _wsHandler;

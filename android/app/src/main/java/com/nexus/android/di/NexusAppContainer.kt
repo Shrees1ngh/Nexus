@@ -9,6 +9,7 @@ import com.nexus.android.discovery.NsdDiscoveryManager
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.security.AndroidDeviceIdentity
+import com.nexus.android.service.NexusCompanionManager
 import com.nexus.android.service.NexusConnectionService
 import com.nexus.android.storage.AutoConnectPrefs
 import com.nexus.android.storage.PairedHostRecord
@@ -37,6 +38,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     private val identity = AndroidDeviceIdentity()
     private val hostStore = TrustedHostStore(context)
     private val autoConnectPrefs = AutoConnectPrefs(context)
+    private val companionManager = NexusCompanionManager(context)
 
     private val _diagnosticLogs = MutableStateFlow<List<String>>(emptyList())
     override val diagnosticLogs: StateFlow<List<String>> = _diagnosticLogs.asStateFlow()
@@ -48,7 +50,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         identity = identity,
         hostStore = hostStore,
         onStatusLog = { msg -> appendDiagnosticLog(msg) },
-        onChatMessage = { sender, text -> _incomingMessages.value = sender to text }
+        onChatMessage = { sender, text -> _incomingMessages.value = sender to text },
+        onRemoteExplicitDisconnect = { hostName -> onRemoteExplicitDisconnect(hostName) }
     )
 
     private val nsdDiscovery: NsdDiscoveryManager = NsdDiscoveryManager(
@@ -67,6 +70,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     private val connectivityTarget = object : ConnectivityTarget {
         override val currentConnectionState: ConnectionState
             get() = wsClient.sessionSnapshot.value.state
+
+        override val isTerminalSecurityFailure: Boolean
+            get() = wsClient.isTerminalSecurityFailure
 
         override val isAutoConnectEnabled: Boolean
             get() = autoConnectPrefs.isAutoConnectEnabled
@@ -131,6 +137,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 coordinator.onConnectionStateChanged(snap.state)
             }
         }
+        containerScope.launch {
+            nsdDiscovery.hosts.collect { hosts ->
+                coordinator.onDiscoveredHostsChanged(hosts.mapNotNull { it.hostDeviceId }.toSet())
+            }
+        }
     }
 
     private fun nsdDiscoveryHostsFor(hostDeviceId: String): List<String> =
@@ -161,6 +172,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override val isBackgroundConnectivityEnabled: Boolean
         get() = autoConnectPrefs.isBackgroundConnectivityEnabled
 
+    val isTerminalSecurityFailure: Boolean
+        get() = wsClient.isTerminalSecurityFailure
+
+    override val isStartOnBootEnabled: Boolean
+        get() = autoConnectPrefs.isStartOnBootEnabled
+
+    override val isCompanionPresenceEnabled: Boolean
+        get() = autoConnectPrefs.isCompanionPresenceEnabled
+
+    override val isCompanionSupported: Boolean
+        get() = companionManager.isSupported()
+
     override var preferredHostDeviceId: String?
         get() = autoConnectPrefs.preferredHostDeviceId
         set(value) { autoConnectPrefs.preferredHostDeviceId = value }
@@ -190,6 +213,14 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun setBackgroundConnectivityEnabled(enabled: Boolean) {
         autoConnectPrefs.isBackgroundConnectivityEnabled = enabled
         coordinator.setBackgroundEnabled(enabled)
+    }
+
+    override fun setStartOnBootEnabled(enabled: Boolean) {
+        autoConnectPrefs.isStartOnBootEnabled = enabled
+    }
+
+    override fun setCompanionPresenceEnabled(enabled: Boolean) {
+        autoConnectPrefs.isCompanionPresenceEnabled = enabled
     }
 
     override fun setAutoReconnectEnabled(enabled: Boolean) = wsClient.setAutoReconnectEnabled(enabled)
@@ -247,6 +278,45 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     }
 
     fun onDisconnectRequestedFromNotification() {
+        autoConnectPrefs.isManualDisconnectActive = true
         coordinator.onExplicitDisconnectRequested()
+    }
+
+    private fun onRemoteExplicitDisconnect(hostName: String?) {
+        autoConnectPrefs.isManualDisconnectActive = true
+        appendDiagnosticLog("${hostName ?: "Windows host"} disconnected; auto-reconnect paused until manual Connect.")
+        coordinator.onExplicitDisconnectRequested()
+    }
+
+    fun onCompanionPresenceChanged(appeared: Boolean) {
+        if (!autoConnectPrefs.isCompanionPresenceEnabled ||
+            !autoConnectPrefs.isAutoConnectEnabled ||
+            autoConnectPrefs.isManualDisconnectActive
+        ) {
+            return
+        }
+        if (appeared) {
+            appendDiagnosticLog("Companion BLE presence detected; checking LAN endpoint.")
+            coordinator.onCompanionPresenceDetected()
+        } else {
+            appendDiagnosticLog("Companion BLE presence disappeared.")
+        }
+    }
+
+    fun onBootOrUpgradeEvent() {
+        if (!autoConnectPrefs.isStartOnBootEnabled ||
+            !autoConnectPrefs.isBackgroundConnectivityEnabled ||
+            autoConnectPrefs.isManualDisconnectActive
+        ) {
+            return
+        }
+        appendDiagnosticLog("Boot/update event received; attempting background service startup.")
+        val started = connectivityTarget.startBackgroundService()
+        if (started) {
+            coordinator.onServiceStarted()
+            wsClient.setConnectivityActive(true)
+            nsdDiscovery.start()
+            connectivityTarget.attemptPreferredAutoConnect()
+        }
     }
 }

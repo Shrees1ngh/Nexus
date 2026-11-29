@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -41,6 +42,20 @@ class NsdDiscoveryManager(
     private val connectivityManager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     private val registry = DiscoveredHostRegistry()
+    private val udpListener = UdpDiscoveryListener(
+        onAnnouncement = { hostDeviceId, hostName, endpointUrl ->
+            runOnWorker(discoveryGeneration.get()) {
+                if (!_isDiscovering.value) return@runOnWorker
+                _hosts.value = registry.upsert(
+                    serviceName = hostName,
+                    hostDeviceId = hostDeviceId,
+                    hostName = hostName,
+                    endpoints = listOf(endpointUrl)
+                )
+            }
+        },
+        onStatusLog = onStatusLog
+    )
     private val _hosts = MutableStateFlow<List<DiscoveredHost>>(emptyList())
     val hosts: StateFlow<List<DiscoveredHost>> = _hosts.asStateFlow()
 
@@ -94,6 +109,7 @@ class NsdDiscoveryManager(
             acquireMulticastLockIfNeeded()
             registerWifiCallback()
             startNsdDiscovery(gen)
+            udpListener.start()
         }
     }
 
@@ -101,6 +117,7 @@ class NsdDiscoveryManager(
         synchronized(lock) {
             if (gen != discoveryGeneration.get()) return
             _isDiscovering.value = false
+            udpListener.stop()
             unregisterWifiCallback()
             stopNsdDiscovery()
             releaseMulticastLock()
@@ -318,7 +335,7 @@ class NsdDiscoveryManager(
                 runOnWorker(gen) {
                     if (gen != discoveryGeneration.get()) return@runOnWorker
                     activeWifiNetworks.remove(network)
-                    if (activeWifiNetworks.isNotEmpty()) {
+                    if (activeWifiNetworks.isNotEmpty() || hasActiveHotspotOrLanInterface()) {
                         return@runOnWorker
                     }
                     lastLinkSignature = null
@@ -388,6 +405,23 @@ class NsdDiscoveryManager(
                 multicastLock?.release()
             }
         }
+    }
+
+    private fun hasActiveHotspotOrLanInterface(): Boolean {
+        return runCatching {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return false
+            while (ifaces.hasMoreElements()) {
+                val nif = ifaces.nextElement()
+                if (!nif.isUp || nif.isLoopback || nif.isVirtual) continue
+                val addrs = nif.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    if (DiscoveredHostRegistry.isPrivateLanIpv4(addrs.nextElement())) {
+                        return true
+                    }
+                }
+            }
+            false
+        }.getOrDefault(false)
     }
 
     private fun runOnWorker(gen: Long, block: () -> Unit) {

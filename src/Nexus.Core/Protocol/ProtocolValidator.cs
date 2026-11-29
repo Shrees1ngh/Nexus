@@ -58,6 +58,18 @@ public static class ProtocolValidator
         return ValidationResult.Ok();
     }
 
+    public static ValidationResult ValidateSessionDisconnect(SessionDisconnectPayload? payload)
+    {
+        if (payload?.Reason is not null)
+        {
+            if (payload.Reason.Length > MaxTypeLength || ContainsControlCharacters(payload.Reason))
+            {
+                return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid disconnect reason.");
+            }
+        }
+        return ValidationResult.Ok();
+    }
+
     public static ValidationResult ValidateEnvelope(ProtocolEnvelope? envelope)
     {
         if (envelope is null)

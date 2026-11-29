@@ -35,6 +35,8 @@ class MainActivity : ComponentActivity() {
                     onForgetHost = viewModel::forgetHost,
                     onAutoConnectChanged = viewModel::setAutoConnectEnabled,
                     onBackgroundConnectivityChanged = viewModel::setBackgroundConnectivityEnabled,
+                    onStartOnBootChanged = viewModel::setStartOnBootEnabled,
+                    onCompanionPresenceChanged = viewModel::setCompanionPresenceEnabled,
                     onThemeModeChanged = viewModel::setThemeMode,
                     onSubmitRawPayload = viewModel::startPairingFromRawPayload,
                     onClearPairingFeedback = viewModel::clearPairingFeedback,

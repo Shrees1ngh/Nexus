@@ -32,6 +32,8 @@ class NexusMainViewModel(
     private val _pairedHosts = MutableStateFlow<List<PairedHostRecord>>(emptyList())
     private val _storageError = MutableStateFlow<String?>(null)
     private val _autoConnectEnabled = MutableStateFlow(gateway.isAutoConnectEnabled)
+    private val _startOnBootEnabled = MutableStateFlow(gateway.isStartOnBootEnabled)
+    private val _companionPresenceEnabled = MutableStateFlow(gateway.isCompanionPresenceEnabled)
     private val _preferredHostId = MutableStateFlow(gateway.preferredHostDeviceId)
     private val _manualDisconnectActive = MutableStateFlow(gateway.isManualDisconnectActive)
     private val _selectedHostId = MutableStateFlow<String?>(null)
@@ -224,6 +226,9 @@ class NexusMainViewModel(
             backgroundConnectivityEnabled = coordStatus.isBackgroundEnabled,
             isBackgroundServiceRunning = coordStatus.isServiceRunning,
             backgroundServiceError = coordStatus.lastServiceStartError,
+            startOnBootEnabled = _startOnBootEnabled.value,
+            companionPresenceEnabled = _companionPresenceEnabled.value,
+            isCompanionSupported = gateway.isCompanionSupported,
             preferredHostDeviceId = prefs.preferredHostId,
             preferredHostName = preferredHostName,
             manualDisconnectActive = prefs.manualDisconnect,
@@ -335,6 +340,16 @@ class NexusMainViewModel(
             gateway.isManualDisconnectActive = false
         }
         gateway.setBackgroundConnectivityEnabled(enabled)
+    }
+
+    fun setStartOnBootEnabled(enabled: Boolean) {
+        _startOnBootEnabled.value = enabled
+        gateway.setStartOnBootEnabled(enabled)
+    }
+
+    fun setCompanionPresenceEnabled(enabled: Boolean) {
+        _companionPresenceEnabled.value = enabled
+        gateway.setCompanionPresenceEnabled(enabled)
     }
 
     fun forgetHost(hostDeviceId: String) {

@@ -47,39 +47,27 @@ object NexusNotificationHelper {
     ): NexusNotificationContent {
         return when (snapshot.state) {
             ConnectionState.PairedReady -> NexusNotificationContent(
-                title = "Connected to ${snapshot.activeHostName ?: "PC"}",
-                text = "Encrypted local link active"
+                title = "Nexus",
+                text = "${snapshot.activeHostName ?: "PC"} is online"
+            )
+            ConnectionState.Revoked -> NexusNotificationContent(
+                title = "Nexus",
+                text = "Access revoked — open Nexus to review"
             )
             ConnectionState.Connecting,
             ConnectionState.PinningVerified,
-            ConnectionState.Authenticating -> NexusNotificationContent(
-                title = "Connecting",
-                text = "Securing encrypted session"
-            )
-            ConnectionState.Reconnecting -> NexusNotificationContent(
-                title = "Reconnecting",
-                text = "Restoring connection to PC"
-            )
-            ConnectionState.Revoked -> NexusNotificationContent(
-                title = "Access revoked",
-                text = "Open Nexus to review device trust"
-            )
-            ConnectionState.Discovering -> NexusNotificationContent(
-                title = "Searching for trusted PC",
-                text = "Looking for ${preferredHostName ?: "paired PC"} on Wi-Fi"
-            )
+            ConnectionState.Authenticating,
+            ConnectionState.Reconnecting,
+            ConnectionState.Discovering,
             ConnectionState.Disconnected,
-            ConnectionState.Failed -> if (isDiscovering) {
-                NexusNotificationContent(
-                    title = "Searching for trusted PC",
-                    text = "Looking for ${preferredHostName ?: "paired PC"} on Wi-Fi"
-                )
-            } else {
-                NexusNotificationContent(
-                    title = "Network unavailable",
-                    text = "Waiting for Wi-Fi"
-                )
-            }
+            ConnectionState.Failed -> NexusNotificationContent(
+                title = "Nexus",
+                text = if (preferredHostName != null) {
+                    "Waiting for $preferredHostName"
+                } else {
+                    "Waiting for paired PC"
+                }
+            )
         }
     }
 

@@ -41,6 +41,10 @@ public static class MessageTypes
 
     // Application messages
     public const string ChatMessage = "chat.message";
+
+    // Explicit session control
+    public const string SessionDisconnect = "session.disconnect";
+    public const string SessionDisconnectAck = "session.disconnect.ack";
 }
 
 /// <summary>
@@ -181,6 +185,10 @@ public sealed record QrPairingPayload(
     string TlsCertSha256,
     IReadOnlyList<string> Endpoints,
     DateTimeOffset ExpiresAtUtc);
+
+public sealed record SessionDisconnectPayload(
+    string? Reason = null,
+    bool SuppressAutoReconnect = true);
 
 public sealed record ChatMessagePayload(
     string Sender,

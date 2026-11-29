@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
+using Microsoft.Win32;
 using Nexus.Core.Networking;
 using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
@@ -38,6 +39,8 @@ public sealed class SupervisedLanHost : IDisposable
 
     private WebApplication? _currentApp;
     private MdnsAdvertiser? _currentMdns;
+    private HostAnnouncementBroadcaster? _currentBroadcaster;
+    private BlePresenceAdvertiser? _currentBle;
     private CancellationTokenSource? _currentInstanceCts;
     private string[] _currentUrls = [];
     private HostLifecycleState _lifecycleState = HostLifecycleState.Stopped;
@@ -95,12 +98,20 @@ public sealed class SupervisedLanHost : IDisposable
     {
         _appStoppingCts = CancellationTokenSource.CreateLinkedTokenSource(appStoppingToken);
         NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+        if (OperatingSystem.IsWindows())
+        {
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+        }
         await RebindCoreAsync(isInitialStart: true, _appStoppingCts.Token);
     }
 
     public async Task StopAsync()
     {
         NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged;
+        if (OperatingSystem.IsWindows())
+        {
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+        }
         lock (_debounceLock)
         {
             _debounceCts?.Cancel();
@@ -117,6 +128,15 @@ public sealed class SupervisedLanHost : IDisposable
         finally
         {
             _lifecycleLock.Release();
+        }
+    }
+
+    private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+        {
+            _log?.Invoke("[Host] Windows resumed from sleep; scheduling LAN listener & discovery refresh.");
+            OnNetworkAddressChanged(sender, EventArgs.Empty);
         }
     }
 
@@ -217,10 +237,16 @@ public sealed class SupervisedLanHost : IDisposable
                     var boundUrls = app.Urls.Count > 0 ? app.Urls.ToArray() : targetUrls;
                     var mdns = new MdnsAdvertiser(_hostDeviceId, _hostName, () => boundUrls, _getActiveLanIps, _log);
                     mdns.Start();
+                    var broadcaster = new HostAnnouncementBroadcaster(_hostDeviceId, _hostName, _port, _log);
+                    broadcaster.Start(lanIps);
+                    var ble = new BlePresenceAdvertiser(_hostDeviceId, _log);
+                    ble.Start();
 
                     _currentInstanceCts = instanceCts;
                     _currentApp = app;
                     _currentMdns = mdns;
+                    _currentBroadcaster = broadcaster;
+                    _currentBle = ble;
                     lock (_debounceLock) { _currentUrls = boundUrls; }
 
                     _log?.Invoke($"[Host] Listening on: {string.Join(", ", boundUrls)}");
@@ -301,6 +327,14 @@ public sealed class SupervisedLanHost : IDisposable
         var mdns = _currentMdns;
         _currentMdns = null;
         try { mdns?.Dispose(); } catch { }
+
+        var broadcaster = _currentBroadcaster;
+        _currentBroadcaster = null;
+        try { broadcaster?.Dispose(); } catch { }
+
+        var ble = _currentBle;
+        _currentBle = null;
+        try { ble?.Dispose(); } catch { }
 
         var app = _currentApp;
         _currentApp = null;

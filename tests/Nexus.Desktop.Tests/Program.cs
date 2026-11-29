@@ -12,6 +12,7 @@ using Nexus.Core.Protocol;
 using Nexus.Core.Security;
 using Nexus.Desktop.Services;
 using Nexus.Desktop.ViewModels;
+using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
 using Nexus.Host.Storage;
@@ -255,9 +256,71 @@ try
             await Task.Delay(50);
             Assert(vm5.LastPingStatus.Contains("RTT:", StringComparison.Ordinal), "MainViewModel must update LastPingStatus with RTT");
 
+            // Explicit disconnect with bounded ack before revocation
+            var offlineOutcome = await ctrl5.DisconnectDeviceAsync("non-existent-device");
+            Assert(!offlineOutcome.Disconnected && !offlineOutcome.RemoteAcknowledged,
+                "Disconnect of offline device must not report Disconnected or RemoteAcknowledged");
+
+            var disconnectTask = ctrl5.DisconnectDeviceAsync(cliId);
+            var discMsg = await RecvAsync();
+            Assert(discMsg.Type == MessageTypes.SessionDisconnect, "Client must receive session.disconnect");
+            var ackJson = JsonSerializer.Serialize(new ProtocolEnvelope(
+                1, MessageTypes.SessionDisconnectAck, "d-ack", DateTimeOffset.UtcNow, null, discMsg.Id), ProtocolJson.Options);
+            await ws.SendAsync(Encoding.UTF8.GetBytes(ackJson), WebSocketMessageType.Text, true, CancellationToken.None);
+            var discOutcome = await disconnectTask;
+            Assert(discOutcome.Disconnected && discOutcome.RemoteAcknowledged,
+                "DisconnectDeviceAsync must confirm RemoteAcknowledged when client acks");
+            Assert(vm5.Devices.Single().ConnectionStatus == "Trusted (Offline)",
+                "Device must become Trusted (Offline) after explicit disconnect, without being revoked");
+
+            async Task<ClientWebSocket> ConnectAuthedAsync(string suffix)
+            {
+                var clientWs = new ClientWebSocket();
+                clientWs.Options.RemoteCertificateValidationCallback = (_, c, _, e) => PinnedCertificateValidator.Validate(c, e, pin5);
+                await clientWs.ConnectAsync(new Uri($"wss://127.0.0.1:{port5}/ws"), CancellationToken.None);
+                async Task<ProtocolEnvelope> RecvLocalAsync()
+                {
+                    var buf = new byte[16384];
+                    var r = await clientWs.ReceiveAsync(buf, CancellationToken.None);
+                    return JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(buf, 0, r.Count), ProtocolJson.Options)!;
+                }
+                var h = JsonSerializer.Serialize(new ProtocolEnvelope(
+                    1, MessageTypes.Hello, $"h5{suffix}", DateTimeOffset.UtcNow,
+                    JsonSerializer.SerializeToElement(new HelloPayload(1, 1, cliId, "Moto 4A", "android", "16", ["chat.v1", "heartbeat.v1"]), ProtocolJson.Options)),
+                    ProtocolJson.Options);
+                await clientWs.SendAsync(Encoding.UTF8.GetBytes(h), WebSocketMessageType.Text, true, CancellationToken.None);
+                _ = await RecvLocalAsync(); // welcome
+                var chLocal = (await RecvLocalAsync()).Payload!.Value.Deserialize<AuthChallengePayload>(ProtocolJson.Options)!;
+                var tsLocal = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'");
+                var sigLocal = DeviceIdentity.SignDerBase64(cliKey, DeviceIdentity.BuildAuthResponseTranscript(
+                    chLocal.SessionId!, chLocal.NonceBase64, chLocal.ServerDeviceId, cliId, pin5, chLocal.ExpiresAtUtc.ToString("O"), tsLocal));
+                var ar = JsonSerializer.Serialize(new
+                {
+                    v = 1, type = "auth.response", id = $"a5{suffix}", timestampUtc = tsLocal,
+                    payload = new { deviceId = cliId, signatureBase64 = sigLocal, timestampUtc = tsLocal }
+                });
+                await clientWs.SendAsync(Encoding.UTF8.GetBytes(ar), WebSocketMessageType.Text, true, CancellationToken.None);
+                var okLocal = await RecvLocalAsync();
+                Assert(okLocal.Type == MessageTypes.AuthOk, "Expected auth.ok");
+                return clientWs;
+            }
+
+            // Reconnect and test unacknowledged disconnect (bounded timeout)
+            using (var ws2 = await ConnectAuthedAsync("b"))
+            {
+                var noAckOutcome = await wsHandler5.DisconnectDeviceAsync(cliId, ackTimeout: TimeSpan.FromMilliseconds(150));
+                Assert(noAckOutcome.Disconnected && !noAckOutcome.RemoteAcknowledged,
+                    "Unacknowledged disconnect must report RemoteAcknowledged=false");
+            }
+
+            // Reconnect once more for revocation test
+            using var ws3 = await ConnectAuthedAsync("c");
+
             // Revoke -> immediate device_revoked + outgoing blocked
             vm5.RevokeDeviceCommand.Execute(vm5.SelectedDevice);
-            var revMsg = await RecvAsync();
+            var revBuf = new byte[16384];
+            var revRes = await ws3.ReceiveAsync(revBuf, CancellationToken.None);
+            var revMsg = JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(revBuf, 0, revRes.Count), ProtocolJson.Options)!;
             Assert(revMsg.Type == MessageTypes.Error && revMsg.Payload!.Value.Deserialize<ErrorPayload>(ProtocolJson.Options)!.Code == ProtocolErrorCodes.DeviceRevoked,
                 "Revoked client must receive device_revoked");
             Assert(vm5.Devices.Single().ConnectionStatus == "Revoked", "MainViewModel must immediately show Revoked");
@@ -287,7 +350,7 @@ try
 
         File.WriteAllText(store6.SettingsPath, """{"startWithWindows":true,"minimizeToTray":true,"closeToTray":true,"hasSeenTrayNotice":true}""");
         var (migrated, warnMig) = store6.Load();
-        Assert(warnMig is null && migrated.StartWithWindows && !migrated.MinimizeToTray && !migrated.HasSeenTrayNotice && migrated.SettingsVersion == 2,
+        Assert(warnMig is null && migrated.StartWithWindows && !migrated.MinimizeToTray && !migrated.HasSeenTrayNotice && migrated.SettingsVersion == 3,
             "Legacy v1 settings must migrate MinimizeToTray=false and HasSeenTrayNotice=false while keeping other prefs");
 
         File.WriteAllText(store6.SettingsPath, "{ invalid json !!!");
@@ -404,6 +467,16 @@ try
     }
     Pass("MainViewModel tray notice persistence and ExitNexusCommand");
 
+    // 10. Phase 4E: BLE presence payload & UDP subnet broadcast computation
+    {
+        var payload = BlePresenceAdvertiser.BuildManufacturerPayload("host-device-123");
+        Assert(payload.Length == 13 && payload[0] == (byte)'N' && payload[1] == (byte)'X' && payload[2] == (byte)'U' && payload[3] == (byte)'S' && payload[4] == 1,
+            "BLE manufacturer payload must be 13 bytes with NXUS v1 header");
+        var bcasts = HostAnnouncementBroadcaster.ComputeSubnetBroadcasts([System.Net.IPAddress.Parse("192.168.43.10")]);
+        Assert(bcasts is not null, "ComputeSubnetBroadcasts must return without throwing");
+    }
+    Pass("BLE presence payload format and UDP subnet broadcast computation");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }
@@ -451,6 +524,12 @@ sealed class TestHandlerController : INexusHostController
     public bool RejectPairing(string pairingId) => false;
     public IReadOnlyList<TrustedDeviceRecord> ListTrustedDevices() => _store.ListDevices();
     public IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions() => _handler.GetAuthenticatedSessions();
+    public async Task<DisconnectDeviceOutcome> DisconnectDeviceAsync(string deviceId, CancellationToken ct = default)
+    {
+        var outcome = await _handler.DisconnectDeviceAsync(deviceId, ct: ct);
+        DevicesChanged?.Invoke();
+        return outcome;
+    }
     public bool RevokeDevice(string deviceId)
     {
         var ok = _handler.RevokeDeviceAndDisconnect(deviceId);

@@ -29,7 +29,21 @@ class AutoConnectPrefs(context: Context) {
         private const val KEY_MANUAL_DISCONNECT = "manual_disconnect_active"
         private const val KEY_THEME_MODE = "ui_theme_mode"
         private const val KEY_BACKGROUND_CONNECTIVITY = "background_connectivity_enabled"
+        private const val KEY_START_ON_BOOT = "start_on_boot_enabled"
+        private const val KEY_COMPANION_PRESENCE = "companion_presence_enabled"
     }
+
+    var isStartOnBootEnabled: Boolean
+        get() = prefs.getBoolean(KEY_START_ON_BOOT, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_START_ON_BOOT, value).apply()
+        }
+
+    var isCompanionPresenceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_COMPANION_PRESENCE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_COMPANION_PRESENCE, value).apply()
+        }
 
     var isBackgroundConnectivityEnabled: Boolean
         get() = prefs.getBoolean(KEY_BACKGROUND_CONNECTIVITY, false)
@@ -58,7 +72,8 @@ class AutoConnectPrefs(context: Context) {
     var isManualDisconnectActive: Boolean
         get() = prefs.getBoolean(KEY_MANUAL_DISCONNECT, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_MANUAL_DISCONNECT, value).apply()
+            // Commit synchronously so explicit disconnect survives immediate process kill/restart.
+            prefs.edit().putBoolean(KEY_MANUAL_DISCONNECT, value).commit()
         }
 
     fun clearForHost(hostDeviceId: String) {

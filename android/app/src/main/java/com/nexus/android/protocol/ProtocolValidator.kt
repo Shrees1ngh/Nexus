@@ -130,4 +130,12 @@ object ProtocolValidator {
         }
         return ValidationResult.ok()
     }
+
+    fun validateSessionDisconnect(payload: SessionDisconnectPayload?): ValidationResult {
+        val reason = payload?.reason
+        if (reason != null && (reason.length > MAX_TYPE_LENGTH || reason.any { it.isISOControl() })) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid disconnect reason.")
+        }
+        return ValidationResult.ok()
+    }
 }

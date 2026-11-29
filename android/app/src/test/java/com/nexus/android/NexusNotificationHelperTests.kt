@@ -9,40 +9,36 @@ import org.junit.Test
 
 class NexusNotificationHelperTests {
     @Test
-    fun notificationContentMapsActualStatesWithoutExposingSecretsOrIps() {
+    fun notificationContentMapsSmartConnectStyleStatesWithoutSecretsOrIps() {
         val connected = NexusNotificationHelper.buildContent(
             snapshot = SessionSnapshot(
                 state = ConnectionState.PairedReady,
                 activeHostDeviceId = "secret-id",
-                activeHostName = "Workstation",
-                activeEndpoint = "wss://192.168.1.55:5443/ws"
+                activeHostName = "ASPIRE7",
+                activeEndpoint = "wss://192.168.43.10:5443/ws"
             ),
             isDiscovering = false,
-            preferredHostName = "Workstation"
+            preferredHostName = "ASPIRE7"
         )
-        assertEquals("Connected to Workstation", connected.title)
-        assertFalse(connected.text.contains("192.168.1.55"))
+        assertEquals("Nexus", connected.title)
+        assertEquals("ASPIRE7 is online", connected.text)
+        assertFalse(connected.text.contains("192.168.43.10"))
         assertFalse(connected.text.contains("secret-id"))
 
-        val searching = NexusNotificationHelper.buildContent(
+        val waiting = NexusNotificationHelper.buildContent(
             snapshot = SessionSnapshot(state = ConnectionState.Disconnected),
             isDiscovering = true,
-            preferredHostName = "Workstation"
+            preferredHostName = "ASPIRE7"
         )
-        assertEquals("Searching for trusted PC", searching.title)
+        assertEquals("Nexus", waiting.title)
+        assertEquals("Waiting for ASPIRE7", waiting.text)
 
         val reconnecting = NexusNotificationHelper.buildContent(
             snapshot = SessionSnapshot(state = ConnectionState.Reconnecting),
             isDiscovering = true,
-            preferredHostName = "Workstation"
+            preferredHostName = "ASPIRE7"
         )
-        assertEquals("Reconnecting", reconnecting.title)
-
-        val unavailable = NexusNotificationHelper.buildContent(
-            snapshot = SessionSnapshot(state = ConnectionState.Disconnected),
-            isDiscovering = false,
-            preferredHostName = "Workstation"
-        )
-        assertEquals("Network unavailable", unavailable.title)
+        assertEquals("Nexus", reconnecting.title)
+        assertEquals("Waiting for ASPIRE7", reconnecting.text)
     }
 }

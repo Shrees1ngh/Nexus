@@ -30,15 +30,22 @@ class NexusConnectionService : Service() {
     private var observerJob: Job? = null
     private var serviceGeneration: Long? = null
     private var lastContent: NexusNotificationContent? = null
+    @Volatile
+    private var isDisconnectingOrStopping = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val container = (application as NexusApplication).container
+        val notificationManager = getSystemService(NotificationManager::class.java)
 
         if (intent?.action == ACTION_DISCONNECT) {
+            isDisconnectingOrStopping = true
+            observerJob?.cancel()
+            observerJob = null
             container.onDisconnectRequestedFromNotification()
             stopForeground(STOP_FOREGROUND_REMOVE)
+            notificationManager?.cancel(NexusNotificationHelper.NOTIFICATION_ID)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -61,6 +68,20 @@ class NexusConnectionService : Service() {
             startForeground(NexusNotificationHelper.NOTIFICATION_ID, initialNotification)
         }
 
+        if (container.isManualDisconnectActive ||
+            !container.isBackgroundConnectivityEnabled ||
+            container.isTerminalSecurityFailure
+        ) {
+            isDisconnectingOrStopping = true
+            observerJob?.cancel()
+            observerJob = null
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            notificationManager?.cancel(NexusNotificationHelper.NOTIFICATION_ID)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        isDisconnectingOrStopping = false
         serviceGeneration = container.onServiceStarted()
         startObservingState()
         return START_NOT_STICKY
@@ -84,26 +105,40 @@ class NexusConnectionService : Service() {
             }
                 .distinctUntilChanged()
                 .collect { content ->
+                    if (isDisconnectingOrStopping || container.isManualDisconnectActive) {
+                        return@collect
+                    }
                     if (content != lastContent) {
                         lastContent = content
                         val notification = NexusNotificationHelper.buildNotification(
                             this@NexusConnectionService,
                             content
                         )
-                        notificationManager?.notify(
-                            NexusNotificationHelper.NOTIFICATION_ID,
-                            notification
-                        )
+                        if (!isDisconnectingOrStopping && !container.isManualDisconnectActive) {
+                            notificationManager?.notify(
+                                NexusNotificationHelper.NOTIFICATION_ID,
+                                notification
+                            )
+                        }
                     }
                 }
         }
     }
 
     override fun onDestroy() {
+        isDisconnectingOrStopping = true
         observerJob?.cancel()
         observerJob = null
         serviceScope.cancel()
-        (application as? NexusApplication)?.container?.onServiceDestroyedFromSystem(serviceGeneration)
+        val container = (application as? NexusApplication)?.container
+        if (container == null ||
+            container.isManualDisconnectActive ||
+            !container.isBackgroundConnectivityEnabled ||
+            container.isTerminalSecurityFailure
+        ) {
+            getSystemService(NotificationManager::class.java)?.cancel(NexusNotificationHelper.NOTIFICATION_ID)
+        }
+        container?.onServiceDestroyedFromSystem(serviceGeneration)
         super.onDestroy()
     }
 }

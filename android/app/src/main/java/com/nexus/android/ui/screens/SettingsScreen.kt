@@ -45,6 +45,8 @@ fun SettingsScreen(
     state: NexusUiState,
     onAutoConnectChanged: (Boolean) -> Unit,
     onBackgroundConnectivityChanged: (Boolean) -> Unit,
+    onStartOnBootChanged: (Boolean) -> Unit = {},
+    onCompanionPresenceChanged: (Boolean) -> Unit = {},
     onThemeModeChanged: (ThemeMode) -> Unit,
     onOpenDiagnostics: () -> Unit,
     modifier: Modifier = Modifier
@@ -152,6 +154,49 @@ fun SettingsScreen(
                     text = state.backgroundServiceError,
                     style = MaterialTheme.typography.bodySmall,
                     color = semantic.danger
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(text = "Start after device reboot", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = "Optional. Attempts to resume background connectivity after reboot when Android permits.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = state.startOnBootEnabled,
+                    onCheckedChange = onStartOnBootChanged
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(text = "Companion BLE presence (Beta)", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        text = if (state.isCompanionSupported) {
+                            "Optional. Uses BLE presence signals to wake LAN discovery; all traffic remains TLS-pinned."
+                        } else {
+                            "CompanionDeviceManager is unavailable on this device; LAN foreground service fallback is used."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = state.companionPresenceEnabled,
+                    enabled = state.isCompanionSupported,
+                    onCheckedChange = onCompanionPresenceChanged
                 )
             }
         }

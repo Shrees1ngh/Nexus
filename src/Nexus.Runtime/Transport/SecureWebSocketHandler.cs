@@ -209,6 +209,96 @@ public sealed class SecureWebSocketHandler
         return revoked;
     }
 
+    /// <summary>
+    /// Sends an authenticated explicit disconnect notice to all active PairedReady sessions
+    /// for <paramref name="deviceId"/>, awaits bounded acknowledgement, and closes the sessions.
+    /// </summary>
+    public async Task<DisconnectDeviceOutcome> DisconnectDeviceAsync(
+        string deviceId,
+        TimeSpan? ackTimeout = null,
+        CancellationToken ct = default)
+    {
+        List<SessionClient> targets;
+        lock (_authRevokeLock)
+        {
+            targets = _activeSessions.Values
+                .Where(c => c.State == ConnectionState.PairedReady &&
+                            string.Equals(c.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
+                .ToList();
+        }
+
+        if (targets.Count == 0)
+        {
+            return new DisconnectDeviceOutcome(
+                Disconnected: false,
+                RemoteAcknowledged: false,
+                Message: "Device is not currently connected.");
+        }
+
+        var timeout = ackTimeout ?? TimeSpan.FromSeconds(2);
+        var allAcknowledged = true;
+
+        foreach (var client in targets)
+        {
+            var disconnectId = Guid.NewGuid().ToString("N");
+            var tcs = client.RegisterPendingDisconnectAck(disconnectId);
+            var env = new ProtocolEnvelope(
+                V: 1,
+                Type: MessageTypes.SessionDisconnect,
+                Id: disconnectId,
+                TimestampUtc: _utcNow(),
+                Payload: JsonSerializer.SerializeToElement(
+                    new SessionDisconnectPayload("user_requested", SuppressAutoReconnect: true),
+                    ProtocolJson.Options));
+
+            var enqueued = client.TryEnqueue(JsonSerializer.Serialize(env, ProtocolJson.Options));
+            if (!enqueued)
+            {
+                client.RemovePendingDisconnectAck(disconnectId);
+                allAcknowledged = false;
+                client.RequestCancelAfter(TimeSpan.Zero);
+                continue;
+            }
+
+            try
+            {
+                var delayTask = Task.Delay(timeout, ct);
+                var completed = await Task.WhenAny(tcs.Task, delayTask);
+                if (completed != tcs.Task || !tcs.Task.IsCompletedSuccessfully)
+                {
+                    allAcknowledged = false;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                allAcknowledged = false;
+            }
+            finally
+            {
+                client.RemovePendingDisconnectAck(disconnectId);
+                lock (_authRevokeLock)
+                {
+                    if (client.State == ConnectionState.PairedReady)
+                    {
+                        client.State = ConnectionState.Disconnected;
+                    }
+                }
+                client.RequestCancelAfter(TimeSpan.Zero);
+            }
+        }
+
+        RaiseEventSafely(SessionsChanged);
+
+        var msg = allAcknowledged
+            ? "Device disconnected and confirmed."
+            : "Disconnected locally, but the remote device did not acknowledge receipt.";
+
+        return new DisconnectDeviceOutcome(
+            Disconnected: true,
+            RemoteAcknowledged: allAcknowledged,
+            Message: msg);
+    }
+
     public async Task HandleAsync(HttpContext context, CancellationToken appStoppingToken)
     {
         if (!context.Request.IsHttps)
@@ -500,6 +590,26 @@ public sealed class SecureWebSocketHandler
 
                 case MessageTypes.ChatMessage:
                     HandleChatMessage(client, env);
+                    break;
+
+                case MessageTypes.SessionDisconnectAck:
+                    if (client.State == ConnectionState.PairedReady && env.ReplyTo is not null)
+                    {
+                        client.TryCompletePendingDisconnectAck(env.ReplyTo);
+                    }
+                    break;
+
+                case MessageTypes.SessionDisconnect:
+                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+                    {
+                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                        break;
+                    }
+                    client.EnqueueReply(
+                        MessageTypes.SessionDisconnectAck,
+                        env.Id,
+                        new SessionDisconnectPayload("peer_ack", SuppressAutoReconnect: false));
+                    client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
                     break;
 
                 default:
@@ -988,6 +1098,20 @@ public sealed class SecureWebSocketHandler
         public PendingAuthChallenge? PendingChallenge { get; set; }
 
         private readonly ConcurrentDictionary<string, long> _pendingPings = new();
+        private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingDisconnectAcks = new();
+
+        public TaskCompletionSource<bool> RegisterPendingDisconnectAck(string disconnectId)
+        {
+            var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingDisconnectAcks[disconnectId] = tcs;
+            return tcs;
+        }
+
+        public bool TryCompletePendingDisconnectAck(string disconnectId) =>
+            _pendingDisconnectAcks.TryRemove(disconnectId, out var tcs) && tcs.TrySetResult(true);
+
+        public void RemovePendingDisconnectAck(string disconnectId) =>
+            _pendingDisconnectAcks.TryRemove(disconnectId, out _);
 
         public void RecordPendingPing(string pingId, long timestamp)
         {
@@ -1006,6 +1130,13 @@ public sealed class SecureWebSocketHandler
         public void MarkDisposing()
         {
             lock (_ctsLock) { _disposing = true; }
+            foreach (var kvp in _pendingDisconnectAcks)
+            {
+                if (_pendingDisconnectAcks.TryRemove(kvp.Key, out var tcs))
+                {
+                    tcs.TrySetCanceled();
+                }
+            }
         }
 
         public void RequestCancelAfter(TimeSpan delay)

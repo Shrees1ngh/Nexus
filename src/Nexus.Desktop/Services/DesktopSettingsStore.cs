@@ -13,7 +13,7 @@ public sealed record DesktopSettings(
     int SettingsVersion = 0
 )
 {
-    public const int CurrentSettingsVersion = 2;
+    public const int CurrentSettingsVersion = 3;
 }
 
 /// <summary>
@@ -58,13 +58,14 @@ public sealed class DesktopSettingsStore
                     return (new DesktopSettings(SettingsVersion: DesktopSettings.CurrentSettingsVersion), "Desktop settings file was empty; defaults restored.");
                 }
 
-                // One-time migration from initial Phase 4D preview (SettingsVersion < 2)
-                // where MinimizeToTray defaulted to true.
+                // One-time migrations:
+                // - v1 -> v2: MinimizeToTray defaulted to true in initial preview
+                // - v2 -> v3: Reset HasSeenTrayNotice so upgraded users see the new in-app modal until "Don't show again" is checked
                 if (loaded.SettingsVersion < DesktopSettings.CurrentSettingsVersion)
                 {
                     var migrated = loaded with
                     {
-                        MinimizeToTray = false,
+                        MinimizeToTray = loaded.SettingsVersion < 2 ? false : loaded.MinimizeToTray,
                         HasSeenTrayNotice = false,
                         SettingsVersion = DesktopSettings.CurrentSettingsVersion
                     };

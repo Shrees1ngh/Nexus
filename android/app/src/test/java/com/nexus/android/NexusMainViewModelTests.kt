@@ -242,6 +242,11 @@ class NexusMainViewModelTests {
         override var isAutoConnectEnabled: Boolean = false
         override var isBackgroundConnectivityEnabled: Boolean = false
             private set
+        override var isStartOnBootEnabled: Boolean = false
+            private set
+        override var isCompanionPresenceEnabled: Boolean = false
+            private set
+        override val isCompanionSupported: Boolean = true
         override var preferredHostDeviceId: String? = null
         override var isManualDisconnectActive: Boolean = false
         override var themeMode: ThemeMode = ThemeMode.SYSTEM
@@ -292,6 +297,14 @@ class NexusMainViewModelTests {
                 isBackgroundEnabled = enabled,
                 isServiceRunning = enabled
             )
+        }
+
+        override fun setStartOnBootEnabled(enabled: Boolean) {
+            isStartOnBootEnabled = enabled
+        }
+
+        override fun setCompanionPresenceEnabled(enabled: Boolean) {
+            isCompanionPresenceEnabled = enabled
         }
 
         override fun setAutoReconnectEnabled(enabled: Boolean) {}

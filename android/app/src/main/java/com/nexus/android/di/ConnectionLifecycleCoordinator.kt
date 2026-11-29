@@ -18,6 +18,7 @@ data class CoordinatorStatus(
 
 interface ConnectivityTarget {
     val currentConnectionState: ConnectionState
+    val isTerminalSecurityFailure: Boolean
     val isAutoConnectEnabled: Boolean
     val preferredHostDeviceId: String?
     val isManualDisconnectActive: Boolean
@@ -81,11 +82,26 @@ class ConnectionLifecycleCoordinator(
     fun onConnectionStateChanged(state: ConnectionState) {
         executor.execute {
             synchronized(lock) {
-                if (state == ConnectionState.Revoked || state == ConnectionState.Failed) {
-                    // Terminal failures stop background service retries cleanly.
+                if (state == ConnectionState.Revoked || (state == ConnectionState.Failed && target.isTerminalSecurityFailure)) {
+                    // Terminal security failures stop background service retries cleanly.
                     reconcileLocked(allowServiceStart = false, triggerAutoConnect = false)
                 } else {
                     reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = false)
+                }
+            }
+        }
+    }
+
+    fun onDiscoveredHostsChanged(discoveredHostIds: Set<String>) {
+        executor.execute {
+            synchronized(lock) {
+                val prefId = target.preferredHostDeviceId ?: return@execute
+                if (!discoveredHostIds.contains(prefId)) return@execute
+                if (!target.isAutoConnectEnabled || target.isManualDisconnectActive) return@execute
+                if (target.isTerminalSecurityFailure) return@execute
+                val state = target.currentConnectionState
+                if (isConnectivityActive && (state == ConnectionState.Disconnected || state == ConnectionState.Failed)) {
+                    target.attemptPreferredAutoConnect()
                 }
             }
         }
@@ -116,6 +132,19 @@ class ConnectionLifecycleCoordinator(
         }
     }
 
+    fun onCompanionPresenceDetected() {
+        executor.execute {
+            synchronized(lock) {
+                if (!isBackgroundEnabled || !target.isAutoConnectEnabled ||
+                    target.isManualDisconnectActive || target.isTerminalSecurityFailure
+                ) {
+                    return@execute
+                }
+                reconcileLocked(allowServiceStart = true, triggerAutoConnect = true)
+            }
+        }
+    }
+
     fun onServiceStarted(): Long {
         synchronized(lock) {
             isServiceRunning = true
@@ -139,7 +168,8 @@ class ConnectionLifecycleCoordinator(
 
     private fun reconcileLocked(allowServiceStart: Boolean, triggerAutoConnect: Boolean) {
         val connState = target.currentConnectionState
-        val isTerminal = connState == ConnectionState.Revoked || connState == ConnectionState.Failed
+        val isTerminal = connState == ConnectionState.Revoked ||
+            (connState == ConnectionState.Failed && target.isTerminalSecurityFailure)
         val manualDisconnect = target.isManualDisconnectActive
 
         val shouldServiceRun = isBackgroundEnabled && !manualDisconnect && !isTerminal &&

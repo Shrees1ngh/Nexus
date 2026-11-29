@@ -14,6 +14,7 @@ class ConnectionLifecycleCoordinatorTests {
 
     private class FakeTarget : ConnectivityTarget {
         override var currentConnectionState: ConnectionState = ConnectionState.Disconnected
+        override var isTerminalSecurityFailure: Boolean = false
         override var isAutoConnectEnabled: Boolean = true
         override var preferredHostDeviceId: String? = "host-1"
         private var manualDisconnect = false
@@ -177,5 +178,61 @@ class ConnectionLifecycleCoordinatorTests {
         assertFalse(coord.status.value.isServiceRunning)
         assertTrue(coord.status.value.lastServiceStartError != null)
         assertTrue(target.connectivityActive)
+    }
+
+    @Test
+    fun discoveredPreferredHostTriggersReconnectUnlessTerminalOrManuallyDisconnected() {
+        val target = FakeTarget().apply { isAutoConnectEnabled = false }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = false, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        assertEquals(0, target.autoConnectCalls)
+
+        // Enable auto-connect while host was previously offline (Failed without terminal security failure)
+        target.isAutoConnectEnabled = true
+        target.currentConnectionState = ConnectionState.Failed
+        target.isTerminalSecurityFailure = false
+        coord.onDiscoveredHostsChanged(setOf("host-1"))
+        assertEquals(1, target.autoConnectCalls)
+
+        // Manual disconnect must suppress discovery-triggered reconnect
+        coord.onExplicitDisconnectRequested()
+        coord.onDiscoveredHostsChanged(setOf("host-1"))
+        assertEquals(1, target.autoConnectCalls)
+
+        // Terminal security failure (e.g. Revoked / pin mismatch) must never auto-reconnect
+        target.setManualDisconnectActive(false)
+        target.currentConnectionState = ConnectionState.Failed
+        target.isTerminalSecurityFailure = true
+        coord.onDiscoveredHostsChanged(setOf("host-1"))
+        assertEquals(1, target.autoConnectCalls)
+    }
+
+    @Test
+    fun companionPresenceRespectsManualDisconnectAndResumesAfterExplicitConnect() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        assertTrue(target.serviceRunning)
+
+        // Explicit disconnect stops service and blocks companion presence callbacks
+        coord.onExplicitDisconnectRequested()
+        assertTrue(target.isManualDisconnectActive)
+        assertFalse(target.serviceRunning)
+        val autoCallsBefore = target.autoConnectCalls
+
+        coord.onCompanionPresenceDetected()
+        assertFalse(target.serviceRunning)
+        assertEquals(autoCallsBefore, target.autoConnectCalls)
+
+        // Explicit connect clears manual disconnect and allows companion presence again
+        coord.onExplicitConnectRequested()
+        assertFalse(target.isManualDisconnectActive)
+        target.currentConnectionState = ConnectionState.Disconnected
+        coord.onUiVisibilityChanged(false)
+        coord.onCompanionPresenceDetected()
+        assertTrue(target.serviceRunning)
+        assertTrue(target.autoConnectCalls > autoCallsBefore)
     }
 }

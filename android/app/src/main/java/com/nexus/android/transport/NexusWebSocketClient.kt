@@ -19,6 +19,7 @@ import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.protocol.ProtocolNegotiator
 import com.nexus.android.protocol.ProtocolValidator
 import com.nexus.android.protocol.QrPairingPayload
+import com.nexus.android.protocol.SessionDisconnectPayload
 import com.nexus.android.protocol.VersionRange
 import com.nexus.android.protocol.WelcomePayload
 import com.nexus.android.security.AndroidDeviceIdentity
@@ -65,7 +66,8 @@ class NexusWebSocketClient(
     private val localDeviceName: String = Build.MODEL ?: "Android",
     private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
     private val onStatusLog: (String) -> Unit = {},
-    private val onChatMessage: (sender: String, text: String) -> Unit = { _, _ -> }
+    private val onChatMessage: (sender: String, text: String) -> Unit = { _, _ -> },
+    private val onRemoteExplicitDisconnect: (hostName: String?) -> Unit = {}
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -134,6 +136,8 @@ class NexusWebSocketClient(
 
     private var reconnectEnabledForSession = false
     private var terminalSecurityFailure = false
+    val isTerminalSecurityFailure: Boolean
+        get() = synchronized(stateLock) { terminalSecurityFailure }
     private var autoConnectRetryExhausted = false
     private var reconnectAttempt = 0
     private var reconnectFuture: ScheduledFuture<*>? = null
@@ -324,11 +328,13 @@ class NexusWebSocketClient(
     fun disconnect(userInitiated: Boolean = true) {
         var socketToClose: WebSocket? = null
         var clientToShutdown: OkHttpClient? = null
+        var sendDisconnectNotice = false
         synchronized(stateLock) {
             sessionGeneration.incrementAndGet()
             cancelTimersLocked()
             socketToClose = activeWebSocket
             clientToShutdown = activeClient
+            sendDisconnectNotice = userInitiated && _state.value == ConnectionState.PairedReady && socketToClose != null
             activeWebSocket = null
             activeClient = null
             authChallengeOutstanding = false
@@ -346,6 +352,22 @@ class NexusWebSocketClient(
             }
             _lastRttMs.value = null
             publishSnapshotLocked()
+        }
+        if (sendDisconnectNotice && socketToClose != null) {
+            runCatching {
+                sendEnvelopeOnSocket(
+                    socketToClose!!,
+                    ProtocolEnvelope(
+                        v = 1,
+                        type = MessageTypes.SESSION_DISCONNECT,
+                        id = UUID.randomUUID().toString(),
+                        timestampUtc = Instant.now().toString(),
+                        payload = ProtocolJson.json.encodeToJsonElement(
+                            SessionDisconnectPayload(reason = "user_requested", suppressAutoReconnect = false)
+                        )
+                    )
+                )
+            }
         }
         closeSocketAsync(socketToClose, clientToShutdown, "Client disconnecting")
     }
@@ -774,6 +796,7 @@ class NexusWebSocketClient(
                     onStatusLog("${chat.sender}: ${chat.text}")
                 }
             }
+            MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.ERROR -> {
                 val err = env.payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<ErrorPayload>(it) }.getOrNull() }
                 if (err != null) {
@@ -1096,6 +1119,81 @@ class NexusWebSocketClient(
         }
         if (authedHostName != null) {
             onStatusLog("Authenticated with $authedHostName. State: PairedReady.")
+        }
+    }
+
+    private fun handleSessionDisconnect(gen: Long, ws: WebSocket, env: ProtocolEnvelope) {
+        val payload = env.payload?.let {
+            runCatching { ProtocolJson.json.decodeFromJsonElement<SessionDisconnectPayload>(it) }.getOrNull()
+        }
+        if (!ProtocolValidator.validateSessionDisconnect(payload).isValid) {
+            onStatusLog("Ignored invalid session.disconnect payload.")
+            return
+        }
+
+        val suppressReconnect = payload?.suppressAutoReconnect != false
+        var socketToClose: WebSocket? = null
+        var clientToShutdown: OkHttpClient? = null
+        var hostName: String? = null
+        var accepted = false
+
+        synchronized(stateLock) {
+            if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            if (_state.value != ConnectionState.PairedReady) {
+                // Reject unauthenticated session.disconnect attempts.
+                return
+            }
+            accepted = true
+            hostName = targetPairedHost?.hostName
+            if (suppressReconnect) {
+                sessionGeneration.incrementAndGet()
+                cancelTimersLocked()
+                socketToClose = activeWebSocket
+                clientToShutdown = activeClient
+                activeWebSocket = null
+                activeClient = null
+                authChallengeOutstanding = false
+                pendingPings.clear()
+                reconnectEnabledForSession = false
+                pendingPairing = null
+                targetPairedHost = null
+                activeTlsPin = null
+                activeEndpoint = null
+                autoConnectRetryExhausted = false
+                _state.value = ConnectionState.Disconnected
+                _lastRttMs.value = null
+                publishSnapshotLocked()
+            }
+        }
+
+        if (!accepted) return
+
+        // Send bounded ack on the open socket before closing so Windows can confirm delivery.
+        runCatching {
+            sendEnvelopeOnSocket(
+                ws,
+                ProtocolEnvelope(
+                    v = 1,
+                    type = MessageTypes.SESSION_DISCONNECT_ACK,
+                    id = UUID.randomUUID().toString(),
+                    timestampUtc = Instant.now().toString(),
+                    replyTo = env.id
+                )
+            )
+        }
+
+        if (suppressReconnect) {
+            onStatusLog("${hostName ?: "Windows host"} requested explicit disconnect; auto-reconnect paused.")
+            if (!scheduler.isShutdown) {
+                runCatching {
+                    scheduler.schedule({
+                        closeSocketAsync(socketToClose, clientToShutdown, "Remote explicit disconnect")
+                    }, 100, TimeUnit.MILLISECONDS)
+                }
+            } else {
+                closeSocketAsync(socketToClose, clientToShutdown, "Remote explicit disconnect")
+            }
+            onRemoteExplicitDisconnect(hostName)
         }
     }
 

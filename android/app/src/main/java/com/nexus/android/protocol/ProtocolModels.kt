@@ -32,6 +32,9 @@ object MessageTypes {
     const val PAIR_ABORT = "pair.abort"
 
     const val CHAT_MESSAGE = "chat.message"
+
+    const val SESSION_DISCONNECT = "session.disconnect"
+    const val SESSION_DISCONNECT_ACK = "session.disconnect.ack"
 }
 
 object ProtocolErrorCodes {
@@ -178,4 +181,10 @@ data class QrPairingPayload(
 data class ChatMessagePayload(
     val sender: String,
     val text: String
+)
+
+@Serializable
+data class SessionDisconnectPayload(
+    val reason: String? = null,
+    val suppressAutoReconnect: Boolean = true
 )

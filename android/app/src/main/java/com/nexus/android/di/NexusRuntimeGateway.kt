@@ -25,6 +25,9 @@ interface NexusRuntimeGateway {
 
     var isAutoConnectEnabled: Boolean
     val isBackgroundConnectivityEnabled: Boolean
+    val isStartOnBootEnabled: Boolean
+    val isCompanionPresenceEnabled: Boolean
+    val isCompanionSupported: Boolean
     var preferredHostDeviceId: String?
     var isManualDisconnectActive: Boolean
     var themeMode: ThemeMode
@@ -39,6 +42,8 @@ interface NexusRuntimeGateway {
     fun refreshDiscovery()
 
     fun setBackgroundConnectivityEnabled(enabled: Boolean)
+    fun setStartOnBootEnabled(enabled: Boolean)
+    fun setCompanionPresenceEnabled(enabled: Boolean)
     fun setAutoReconnectEnabled(enabled: Boolean)
     fun startPairing(qr: QrPairingPayload)
     fun connectToPairedHost(host: PairedHostRecord, discoveredEndpoints: List<String>, enableAutoReconnect: Boolean)

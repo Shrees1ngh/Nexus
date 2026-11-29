@@ -37,6 +37,11 @@ public sealed record SendMessageOutcome(
     string? ErrorCode = null,
     string? ErrorMessage = null);
 
+public sealed record DisconnectDeviceOutcome(
+    bool Disconnected,
+    bool RemoteAcknowledged,
+    string Message);
+
 public sealed record PairingLifecycleEvent(
     string PairingId,
     string Status, // "Created", "Approved", "Rejected", "Completed", "Cancelled", "Expired"
@@ -70,6 +75,7 @@ public interface INexusHostController : IAsyncDisposable
 
     IReadOnlyList<TrustedDeviceRecord> ListTrustedDevices();
     IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions();
+    Task<DisconnectDeviceOutcome> DisconnectDeviceAsync(string deviceId, CancellationToken ct = default);
     bool RevokeDevice(string deviceId);
 
     SendMessageOutcome SendChatMessage(string deviceId, string text);
