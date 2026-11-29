@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -23,13 +24,17 @@ private data class UdpHostAnnouncement(
  * All received metadata is treated as untrusted and filtered to private RFC 1918 IPv4 endpoints.
  */
 class UdpDiscoveryListener(
+    private val port: Int = ANNOUNCEMENT_PORT,
     private val onAnnouncement: (hostDeviceId: String, hostName: String, endpointUrl: String) -> Unit,
-    private val onStatusLog: (String) -> Unit = {}
+    private val onStatusLog: (String) -> Unit = {},
+    private val maxRestartAttempts: Int = 3,
+    private val isAllowedSourceAddress: (InetAddress) -> Boolean = DiscoveredHostRegistry::isPrivateLanIpv4
 ) {
     companion object {
         const val ANNOUNCEMENT_PORT = 5444
         private const val MAX_PACKET_BYTES = 1024
         private const val MIN_INTERVAL_PER_IP_MS = 1000L
+        private const val MAX_TRACKED_IPS = 64
         private val json = Json { ignoreUnknownKeys = true }
     }
 
@@ -50,44 +55,62 @@ class UdpDiscoveryListener(
         }
         runCatching { prevThread?.join(250) }
         val newThread = Thread({
-            var sock: DatagramSocket? = null
-            try {
-                sock = DatagramSocket(null).apply {
-                    reuseAddress = true
-                    soTimeout = 2000
-                    bind(InetSocketAddress(ANNOUNCEMENT_PORT))
-                }
-                synchronized(this) {
-                    if (gen != generation.get() || !running.get()) {
-                        runCatching { sock.close() }
-                        return@Thread
+            var attempt = 0
+            while (running.get() && gen == generation.get()) {
+                var sock: DatagramSocket? = null
+                try {
+                    sock = DatagramSocket(port, InetAddress.getByName("0.0.0.0")).apply {
+                        reuseAddress = true
+                        soTimeout = 2000
                     }
-                    socket = sock
-                }
-                val buf = ByteArray(MAX_PACKET_BYTES)
-                while (running.get() && gen == generation.get()) {
-                    val packet = DatagramPacket(buf, buf.size)
-                    try {
-                        sock.receive(packet)
-                        handlePacket(packet)
-                    } catch (_: java.net.SocketTimeoutException) {
-                        // Periodic loop check
-                    } catch (_: Exception) {
-                        if (!running.get() || gen != generation.get()) break
+                    synchronized(this) {
+                        if (gen != generation.get() || !running.get()) {
+                            runCatching { sock.close() }
+                            return@Thread
+                        }
+                        socket = sock
+                    }
+                    attempt = 0
+                    val buf = ByteArray(MAX_PACKET_BYTES)
+                    while (running.get() && gen == generation.get()) {
+                        val packet = DatagramPacket(buf, buf.size)
+                        try {
+                            sock.receive(packet)
+                            handlePacket(packet)
+                        } catch (_: java.net.SocketTimeoutException) {
+                            // Periodic loop check
+                        } catch (rxEx: Exception) {
+                            if (!running.get() || gen != generation.get()) break
+                            onStatusLog("UDP discovery receive error: ${rxEx.message ?: "socket closed"}")
+                            break
+                        }
+                    }
+                } catch (ex: Exception) {
+                    if (gen == generation.get() && running.get()) {
+                        onStatusLog("UDP discovery listener error (port=$port, attempt ${attempt + 1}): ${ex.message ?: "bind error"} @ ${ex.stackTrace.firstOrNull()}")
+                    }
+                } finally {
+                    runCatching { sock?.close() }
+                    synchronized(this) {
+                        if (gen == generation.get() && socket === sock) {
+                            socket = null
+                        }
                     }
                 }
-            } catch (ex: Exception) {
+
+                if (!running.get() || gen != generation.get()) break
+                attempt++
+                if (attempt > maxRestartAttempts) {
+                    onStatusLog("UDP discovery listener exhausted restart attempts.")
+                    break
+                }
+                runCatching { Thread.sleep((attempt * 1000L).coerceAtMost(3000L)) }
+            }
+            synchronized(this) {
                 if (gen == generation.get()) {
-                    onStatusLog("UDP discovery listener unavailable: ${ex.message ?: "bind error"}")
-                }
-            } finally {
-                runCatching { sock?.close() }
-                synchronized(this) {
-                    if (gen == generation.get()) {
-                        socket = null
-                        running.set(false)
-                        thread = null
-                    }
+                    socket = null
+                    running.set(false)
+                    thread = null
                 }
             }
         }, "nexus-udp-discovery-$gen").apply {
@@ -117,7 +140,7 @@ class UdpDiscoveryListener(
 
     private fun handlePacket(packet: DatagramPacket) {
         val addr = packet.address as? Inet4Address ?: return
-        if (!DiscoveredHostRegistry.isPrivateLanIpv4(addr)) return
+        if (!isAllowedSourceAddress(addr)) return
         val ip = addr.hostAddress ?: return
 
         val now = System.currentTimeMillis()
@@ -133,7 +156,11 @@ class UdpDiscoveryListener(
         if (msg.v != 1 || msg.id.isBlank() || msg.port !in 1..65535) return
 
         val endpoint = "wss://$ip:${msg.port}/ws"
-        if (!DiscoveredHostRegistry.isValidLanWssEndpoint(endpoint)) return
+        if (!DiscoveredHostRegistry.isValidLanWssEndpoint(endpoint) &&
+            isAllowedSourceAddress === DiscoveredHostRegistry::isPrivateLanIpv4
+        ) {
+            return
+        }
         onAnnouncement(msg.id.trim(), msg.name.trim().ifBlank { "Windows Host" }, endpoint)
     }
 }

@@ -16,9 +16,11 @@ class ConnectionLifecycleCoordinatorTests {
         override var currentConnectionState: ConnectionState = ConnectionState.Disconnected
         override var isTerminalSecurityFailure: Boolean = false
         override var isHostIntentionallyStopped: Boolean = false
-        override var isCompanionPresenceObserving: Boolean = false
+        override var isCompanionWakeupVerified: Boolean = false
+        override var companionAssociatedHostId: String? = "host-1"
         override var isAutoConnectEnabled: Boolean = true
         override var preferredHostDeviceId: String? = "host-1"
+        var lastAutoConnectedHostId: String? = null
         private var manualDisconnect = false
         override val isManualDisconnectActive: Boolean
             get() = manualDisconnect
@@ -49,6 +51,13 @@ class ConnectionLifecycleCoordinatorTests {
 
         override fun attemptPreferredAutoConnect() {
             autoConnectCalls++
+            lastAutoConnectedHostId = preferredHostDeviceId
+            currentConnectionState = ConnectionState.PairedReady
+        }
+
+        override fun attemptAutoConnectToHost(hostDeviceId: String) {
+            autoConnectCalls++
+            lastAutoConnectedHostId = hostDeviceId
             currentConnectionState = ConnectionState.PairedReady
         }
 
@@ -279,7 +288,8 @@ class ConnectionLifecycleCoordinatorTests {
     @Test
     fun companionStandbyStopsForegroundServiceWhenIdleAndResumesOnAppearance() {
         val target = FakeTarget().apply {
-            isCompanionPresenceObserving = true
+            isCompanionWakeupVerified = true
+            companionAssociatedHostId = "host-1"
         }
         val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
 
@@ -296,13 +306,81 @@ class ConnectionLifecycleCoordinatorTests {
         // Companion presence appears -> wakes service and attempts auto-connect
         target.isHostIntentionallyStopped = false
         val before = target.autoConnectCalls
-        coord.onCompanionPresenceDetected()
+        coord.onCompanionPresenceDetected("host-1")
         assertTrue(target.serviceRunning)
         assertTrue(target.autoConnectCalls > before)
 
         // Companion presence lost / Bluetooth disabled -> restores foreground service fallback
-        target.isCompanionPresenceObserving = false
+        target.isCompanionWakeupVerified = false
         coord.onCompanionPresenceLost()
         assertTrue(target.serviceRunning)
+    }
+
+    @Test
+    fun failedStateRecoversOnCompanionPresenceWhileTerminalFailuresStayBlocked() {
+        val target = FakeTarget().apply {
+            isCompanionWakeupVerified = true
+            companionAssociatedHostId = "host-1"
+        }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        coord.onUiVisibilityChanged(false)
+        target.currentConnectionState = ConnectionState.Failed
+        target.isTerminalSecurityFailure = false
+        val before = target.autoConnectCalls
+
+        coord.onCompanionPresenceDetected("host-1")
+        assertEquals(before + 1, target.autoConnectCalls)
+        assertEquals("host-1", target.lastAutoConnectedHostId)
+
+        // Terminal security failure must stay blocked
+        target.currentConnectionState = ConnectionState.Failed
+        target.isTerminalSecurityFailure = true
+        coord.onCompanionPresenceDetected("host-1")
+        assertEquals(before + 1, target.autoConnectCalls)
+    }
+
+    @Test
+    fun companionMismatchAndUnverifiedRegistrationKeepForegroundFallbackActive() {
+        val target = FakeTarget().apply {
+            isCompanionWakeupVerified = false // Registered only, no actual presence event yet
+            companionAssociatedHostId = "host-1"
+            preferredHostDeviceId = "host-1"
+        }
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = true, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        coord.onUiVisibilityChanged(false)
+        assertTrue(target.serviceRunning)
+
+        // Verified wakeup, but associated host does not match preferred host -> keep fallback
+        target.isCompanionWakeupVerified = true
+        target.companionAssociatedHostId = "host-2"
+        target.currentConnectionState = ConnectionState.Disconnected
+        coord.onConnectionStateChanged(ConnectionState.Disconnected)
+        assertTrue(target.serviceRunning)
+
+        // Presence for host-2 connects specifically to host-2, not host-1
+        coord.onCompanionPresenceDetected("host-2")
+        assertEquals("host-2", target.lastAutoConnectedHostId)
+    }
+
+    @Test
+    fun manualDisconnectStopsDiscoveryEvenWhileUiIsVisibleUnlessExplicitlyRequested() {
+        val target = FakeTarget()
+        val coord = ConnectionLifecycleCoordinator(target, initialBackgroundEnabled = false, executor = directExecutor)
+
+        coord.onUiVisibilityChanged(true)
+        assertTrue(target.discoveryActive)
+
+        coord.onExplicitDisconnectRequested()
+        assertFalse(target.discoveryActive)
+
+        coord.setExplicitDiscoveryRequested(true)
+        assertTrue(target.discoveryActive)
+
+        coord.setExplicitDiscoveryRequested(false)
+        assertFalse(target.discoveryActive)
     }
 }

@@ -90,7 +90,8 @@ fun NexusAppShell(
     onBuildDiagnosticsExport: () -> String,
     onRequestCompanionAssociation: (String, (android.content.IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
     onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
-    onRemoveCompanionAssociation: () -> Unit = {}
+    onRemoveCompanionAssociation: () -> Unit = {},
+    onSetExplicitDiscovery: (Boolean) -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -179,7 +180,10 @@ fun NexusAppShell(
                             onOpenPairing = { navController.navigate(NexusRoutes.PAIRING) },
                             onOpenNearby = { navigateTopLevel(NexusRoutes.NEARBY) },
                             onOpenDevices = { navigateTopLevel(NexusRoutes.DEVICES) },
-                            onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) }
+                            onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) },
+                            onEnableBackgroundConnectivity = { onBackgroundConnectivityChanged(true) },
+                            onRequestCompanionAssociation = onRequestCompanionAssociation,
+                            onCompanionAssociationCompleted = onCompanionAssociationCompleted
                         )
                     }
 
@@ -200,6 +204,10 @@ fun NexusAppShell(
                     }
 
                     composable(NexusRoutes.NEARBY) {
+                        androidx.compose.runtime.DisposableEffect(Unit) {
+                            onSetExplicitDiscovery(true)
+                            onDispose { onSetExplicitDiscovery(false) }
+                        }
                         NearbyDiscoveryScreen(
                             state = state,
                             onRefresh = onRefreshDiscovery,

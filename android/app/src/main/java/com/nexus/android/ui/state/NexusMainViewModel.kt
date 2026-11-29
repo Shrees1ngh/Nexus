@@ -69,6 +69,11 @@ class NexusMainViewModel(
                 }
                 if (snap.state == ConnectionState.PairedReady) {
                     _pairingFeedback.value = null
+                    val activeId = snap.activeHostDeviceId
+                    if (_preferredHostId.value == null && activeId != null) {
+                        _preferredHostId.value = activeId
+                        gateway.preferredHostDeviceId = activeId
+                    }
                 }
             }
         }
@@ -221,6 +226,8 @@ class NexusMainViewModel(
             isCompanionSupported = gateway.isCompanionSupported,
             isCompanionAssociated = gateway.isCompanionAssociated,
             isCompanionObserving = gateway.isCompanionObserving,
+            isCompanionWakeupVerified = gateway.isCompanionWakeupVerified,
+            companionStandbyState = gateway.companionStandbyState,
             isBluetoothEnabled = gateway.isBluetoothEnabled,
             preferredHostDeviceId = prefs.preferredHostId,
             preferredHostName = preferredHostName,

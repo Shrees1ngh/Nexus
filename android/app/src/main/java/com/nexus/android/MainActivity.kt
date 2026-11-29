@@ -47,7 +47,8 @@ class MainActivity : ComponentActivity() {
                     onBuildDiagnosticsExport = viewModel::buildSanitizedDiagnosticsExport,
                     onRequestCompanionAssociation = viewModel::requestCompanionAssociation,
                     onCompanionAssociationCompleted = viewModel::onCompanionAssociationCompleted,
-                    onRemoveCompanionAssociation = viewModel::removeCompanionAssociation
+                    onRemoveCompanionAssociation = viewModel::removeCompanionAssociation,
+                    onSetExplicitDiscovery = container::setExplicitDiscoveryRequested
                 )
             }
         }

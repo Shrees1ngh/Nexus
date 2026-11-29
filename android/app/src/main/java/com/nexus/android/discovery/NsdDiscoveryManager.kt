@@ -50,8 +50,9 @@ class NsdDiscoveryManager(
     private val registry = DiscoveredHostRegistry()
     private val udpListener = UdpDiscoveryListener(
         onAnnouncement = { hostDeviceId, hostName, endpointUrl ->
-            runOnWorker(discoveryGeneration.get()) {
+            runOnWorker {
                 if (currentMode == DiscoveryMode.STOPPED) return@runOnWorker
+                registry.pruneStale()
                 _hosts.value = registry.upsert(
                     serviceName = hostName,
                     hostDeviceId = hostDeviceId,
@@ -372,6 +373,9 @@ class NsdDiscoveryManager(
                     if (cbGen != callbackGeneration.get() || currentMode == DiscoveryMode.STOPPED) return@runOnWorker
                     activeWifiNetworks.remove(network)
                     if (activeWifiNetworks.isNotEmpty() || hasActiveHotspotOrLanInterface()) {
+                        if (hasActiveHotspotOrLanInterface()) {
+                            onNetworkAvailable()
+                        }
                         return@runOnWorker
                     }
                     lastLinkSignature = null

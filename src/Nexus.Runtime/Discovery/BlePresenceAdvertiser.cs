@@ -14,6 +14,14 @@ public interface IBlePresenceAdvertiser : IDisposable
     void Stop();
 }
 
+public interface IPublisherHandle : IDisposable
+{
+    BluetoothLEAdvertisementPublisherStatus Status { get; }
+    event Action<BluetoothLEAdvertisementPublisherStatus, BluetoothError>? StatusChanged;
+    void Start();
+    void Stop();
+}
+
 /// <summary>
 /// Optional Windows BLE proximity beacon using native WinRT BluetoothLEAdvertisementPublisher.
 /// Broadcasts a 13-byte manufacturer-data frame (CompanyId 0xFFFF, "NXUS\x01" + 8-byte SHA-256
@@ -23,18 +31,29 @@ public interface IBlePresenceAdvertiser : IDisposable
 public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
 {
     public const ushort CompanyId = 0xFFFF;
+    public const int MaxRecoveryAttempts = 3;
     public static readonly byte[] Magic = "NXUS\x01"u8.ToArray();
 
     private readonly string _hostDeviceId;
     private readonly Action<string>? _log;
+    private readonly Func<bool>? _isAdapterSupported;
+    private readonly Func<byte[], IPublisherHandle>? _publisherFactory;
     private readonly object _lock = new();
-    private BluetoothLEAdvertisementPublisher? _publisher;
+    private IPublisherHandle? _publisher;
+    private long _generation;
+    private int _recoveryAttempts;
     private bool _disposed;
 
-    public BlePresenceAdvertiser(string hostDeviceId, Action<string>? log = null)
+    public BlePresenceAdvertiser(
+        string hostDeviceId,
+        Action<string>? log = null,
+        Func<bool>? isAdapterSupported = null,
+        Func<byte[], IPublisherHandle>? publisherFactory = null)
     {
         _hostDeviceId = hostDeviceId;
         _log = log;
+        _isAdapterSupported = isAdapterSupported;
+        _publisherFactory = publisherFactory;
     }
 
     public bool IsAdvertising { get; private set; }
@@ -55,7 +74,29 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
         lock (_lock)
         {
             if (_disposed || _publisher is not null) return;
-            try
+            _recoveryAttempts = 0;
+            StartLocked();
+        }
+    }
+
+    private void StartLocked()
+    {
+        if (_disposed || _publisher is not null) return;
+        var gen = ++_generation;
+        try
+        {
+            if (_isAdapterSupported is not null)
+            {
+                if (!_isAdapterSupported())
+                {
+                    IsAdvertising = false;
+                    StatusSummary = "Unsupported (BLE peripheral role unavailable)";
+                    _log?.Invoke("[BLE] Adapter does not support BLE peripheral advertising; continuing with LAN discovery.");
+                    StatusUpdated?.Invoke();
+                    return;
+                }
+            }
+            else
             {
                 var adapter = BluetoothAdapter.GetDefaultAsync().AsTask().GetAwaiter().GetResult();
                 if (adapter is null)
@@ -74,47 +115,93 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
                     StatusUpdated?.Invoke();
                     return;
                 }
-
-                var adv = new BluetoothLEAdvertisement();
-                var mfgData = new BluetoothLEManufacturerData(
-                    CompanyId,
-                    BuildManufacturerPayload(_hostDeviceId).AsBuffer());
-                adv.ManufacturerData.Add(mfgData);
-
-                var pub = new BluetoothLEAdvertisementPublisher(adv);
-                pub.StatusChanged += (_, args) =>
-                {
-                    IsAdvertising = args.Status == BluetoothLEAdvertisementPublisherStatus.Started;
-                    StatusSummary = args.Status switch
-                    {
-                        BluetoothLEAdvertisementPublisherStatus.Started => "Advertising (NXUS v1)",
-                        BluetoothLEAdvertisementPublisherStatus.Waiting => "Waiting for Bluetooth radio",
-                        BluetoothLEAdvertisementPublisherStatus.Aborted => $"Aborted ({args.Error})",
-                        BluetoothLEAdvertisementPublisherStatus.Stopping => "Stopping",
-                        BluetoothLEAdvertisementPublisherStatus.Stopped => "Stopped",
-                        _ => args.Status.ToString()
-                    };
-                    if (args.Status == BluetoothLEAdvertisementPublisherStatus.Aborted)
-                    {
-                        _log?.Invoke($"[BLE] Advertisement aborted ({args.Error}); LAN discovery remains active.");
-                    }
-                    StatusUpdated?.Invoke();
-                };
-                pub.Start();
-                _publisher = pub;
-                IsAdvertising = pub.Status == BluetoothLEAdvertisementPublisherStatus.Started;
-                StatusSummary = IsAdvertising ? "Advertising (NXUS v1)" : $"Starting ({pub.Status})";
-                _log?.Invoke("[BLE] Presence beacon started (NXUS v1).");
-                StatusUpdated?.Invoke();
             }
-            catch (Exception ex)
+
+            var payload = BuildManufacturerPayload(_hostDeviceId);
+            var pub = _publisherFactory is not null
+                ? _publisherFactory(payload)
+                : new WinRtPublisherHandle(payload);
+
+            pub.StatusChanged += (status, error) => HandlePublisherStatusChanged(gen, pub, status, error);
+            _publisher = pub;
+            pub.Start();
+            IsAdvertising = pub.Status == BluetoothLEAdvertisementPublisherStatus.Started;
+            StatusSummary = IsAdvertising ? "Advertising (NXUS v1)" : $"Starting ({pub.Status})";
+            if (IsAdvertising)
             {
-                IsAdvertising = false;
-                _publisher = null;
-                StatusSummary = $"Unavailable ({ex.Message})";
-                _log?.Invoke($"[BLE] Presence beacon unavailable ({ex.Message}); continuing with LAN discovery.");
-                StatusUpdated?.Invoke();
+                _log?.Invoke("[BLE] Presence beacon started (NXUS v1).");
             }
+            StatusUpdated?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            IsAdvertising = false;
+            _publisher = null;
+            StatusSummary = $"Unavailable ({ex.Message})";
+            _log?.Invoke($"[BLE] Presence beacon unavailable ({ex.Message}); continuing with LAN discovery.");
+            StatusUpdated?.Invoke();
+        }
+    }
+
+    private void HandlePublisherStatusChanged(
+        long gen,
+        IPublisherHandle source,
+        BluetoothLEAdvertisementPublisherStatus status,
+        BluetoothError error)
+    {
+        var scheduleRecovery = false;
+        int attempt = 0;
+
+        lock (_lock)
+        {
+            if (_disposed || gen != _generation || !ReferenceEquals(_publisher, source))
+            {
+                return;
+            }
+
+            IsAdvertising = status == BluetoothLEAdvertisementPublisherStatus.Started;
+            StatusSummary = status switch
+            {
+                BluetoothLEAdvertisementPublisherStatus.Started => "Advertising (NXUS v1)",
+                BluetoothLEAdvertisementPublisherStatus.Waiting => "Waiting for Bluetooth radio",
+                BluetoothLEAdvertisementPublisherStatus.Aborted => $"Aborted ({error})",
+                BluetoothLEAdvertisementPublisherStatus.Stopping => "Stopping",
+                BluetoothLEAdvertisementPublisherStatus.Stopped => "Stopped",
+                _ => status.ToString()
+            };
+
+            if (status == BluetoothLEAdvertisementPublisherStatus.Started)
+            {
+                _recoveryAttempts = 0;
+                _log?.Invoke("[BLE] Presence beacon started (NXUS v1).");
+            }
+            else if (status == BluetoothLEAdvertisementPublisherStatus.Aborted)
+            {
+                _publisher = null;
+                try { source.Dispose(); } catch { }
+                _log?.Invoke($"[BLE] Advertisement aborted ({error}); LAN discovery remains active.");
+                if (_recoveryAttempts < MaxRecoveryAttempts)
+                {
+                    _recoveryAttempts++;
+                    attempt = _recoveryAttempts;
+                    scheduleRecovery = true;
+                }
+            }
+            StatusUpdated?.Invoke();
+        }
+
+        if (scheduleRecovery)
+        {
+            var delayMs = 1000 * (1 << (attempt - 1));
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(delayMs);
+                lock (_lock)
+                {
+                    if (_disposed || gen != _generation || _publisher is not null) return;
+                    StartLocked();
+                }
+            });
         }
     }
 
@@ -122,6 +209,7 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
     {
         lock (_lock)
         {
+            _generation++;
             IsAdvertising = false;
             StatusSummary = "Stopped";
             var pub = _publisher;
@@ -129,9 +217,29 @@ public sealed class BlePresenceAdvertiser : IBlePresenceAdvertiser
             if (pub is not null)
             {
                 try { pub.Stop(); } catch { }
+                try { pub.Dispose(); } catch { }
             }
             StatusUpdated?.Invoke();
         }
+    }
+
+    private sealed class WinRtPublisherHandle : IPublisherHandle
+    {
+        private readonly BluetoothLEAdvertisementPublisher _inner;
+
+        public WinRtPublisherHandle(byte[] payload)
+        {
+            var adv = new BluetoothLEAdvertisement();
+            adv.ManufacturerData.Add(new BluetoothLEManufacturerData(CompanyId, payload.AsBuffer()));
+            _inner = new BluetoothLEAdvertisementPublisher(adv);
+            _inner.StatusChanged += (_, args) => StatusChanged?.Invoke(args.Status, args.Error);
+        }
+
+        public BluetoothLEAdvertisementPublisherStatus Status => _inner.Status;
+        public event Action<BluetoothLEAdvertisementPublisherStatus, BluetoothError>? StatusChanged;
+        public void Start() => _inner.Start();
+        public void Stop() => _inner.Stop();
+        public void Dispose() { }
     }
 
     public void Dispose()

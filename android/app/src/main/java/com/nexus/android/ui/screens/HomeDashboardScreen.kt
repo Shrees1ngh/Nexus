@@ -1,5 +1,19 @@
 package com.nexus.android.ui.screens
 
+import android.Manifest
+import android.app.Activity
+import android.content.IntentSender
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -39,9 +53,62 @@ fun HomeDashboardScreen(
     onOpenNearby: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onEnableBackgroundConnectivity: () -> Unit = {},
+    onRequestCompanionAssociation: (String, (IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
+    onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
+    var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
+
+    val cdmLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val assocInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                result.data?.getParcelableExtra(
+                    android.companion.CompanionDeviceManager.EXTRA_ASSOCIATION,
+                    android.companion.AssociationInfo::class.java
+                )
+            } else null
+            val assocId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) assocInfo?.id else null
+            val mac = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) assocInfo?.deviceMacAddress?.toString() else null
+            onCompanionAssociationCompleted(assocId, mac)
+        }
+    }
+
+    val startCompanionSetup = {
+        val hostId = state.preferredHostDeviceId ?: state.activeHostDeviceId
+        if (hostId != null && state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled) {
+            onRequestCompanionAssociation(
+                hostId,
+                { sender -> cdmLauncher.launch(IntentSenderRequest.Builder(sender).build()) },
+                { _ -> }
+            )
+        }
+    }
+
+    val btScanLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) startCompanionSetup()
+    }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        onEnableBackgroundConnectivity()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED
+        ) {
+            if (state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled) {
+                btScanLauncher.launch(Manifest.permission.BLUETOOTH_SCAN)
+            }
+        } else {
+            startCompanionSetup()
+        }
+    }
     val statusColor = when (state.connectionState) {
         ConnectionState.PairedReady -> semantic.success
         ConnectionState.Reconnecting,
@@ -78,6 +145,54 @@ fun HomeDashboardScreen(
                     text = state.storageError,
                     style = MaterialTheme.typography.bodySmall
                 )
+            }
+        }
+
+        if (state.connectionState == ConnectionState.PairedReady &&
+            !onboardingDismissed &&
+            (!state.backgroundConnectivityEnabled ||
+                (state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled))
+        ) {
+            NexusCard {
+                Text(
+                    text = "Keep Link Seamless in Background",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "Allow Nexus to stay ready for ${state.activeHostName ?: "your PC"} when minimized or locked.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onEnableBackgroundConnectivity()
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED &&
+                                    state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled
+                                ) {
+                                    btScanLauncher.launch(Manifest.permission.BLUETOOTH_SCAN)
+                                } else {
+                                    startCompanionSetup()
+                                }
+                            }
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Enable Seamless Link")
+                    }
+                    OutlinedButton(
+                        onClick = { onboardingDismissed = true },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Not Now")
+                    }
+                }
             }
         }
 

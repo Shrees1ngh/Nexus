@@ -78,6 +78,7 @@ public sealed class HostAnnouncementBroadcaster : IDisposable
             port = _wssPort
         });
 
+        var loggedFailure = false;
         while (!ct.IsCancellationRequested)
         {
             foreach (var (localIp, broadcastIp) in targets)
@@ -88,10 +89,15 @@ public sealed class HostAnnouncementBroadcaster : IDisposable
                     using var udp = new UdpClient(new IPEndPoint(localIp, 0));
                     udp.EnableBroadcast = true;
                     await udp.SendAsync(payload, payload.Length, new IPEndPoint(broadcastIp, AnnouncementPort));
+                    loggedFailure = false;
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // Best-effort announcement; interface may be transitioning.
+                    if (!loggedFailure)
+                    {
+                        loggedFailure = true;
+                        _log?.Invoke($"[Discovery] UDP announcement send error on {localIp}: {ex.Message}");
+                    }
                 }
             }
 

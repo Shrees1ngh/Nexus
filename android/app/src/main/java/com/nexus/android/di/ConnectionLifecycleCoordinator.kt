@@ -21,8 +21,10 @@ interface ConnectivityTarget {
     val isTerminalSecurityFailure: Boolean
     val isHostIntentionallyStopped: Boolean
         get() = false
-    val isCompanionPresenceObserving: Boolean
+    val isCompanionWakeupVerified: Boolean
         get() = false
+    val companionAssociatedHostId: String?
+        get() = null
     val isAutoConnectEnabled: Boolean
     val preferredHostDeviceId: String?
     val isManualDisconnectActive: Boolean
@@ -31,6 +33,7 @@ interface ConnectivityTarget {
     fun setTransportConnectivityActive(active: Boolean)
     fun disconnectTransport(userInitiated: Boolean)
     fun attemptPreferredAutoConnect()
+    fun attemptAutoConnectToHost(hostDeviceId: String) = attemptPreferredAutoConnect()
     fun startDiscovery()
     fun startPassiveDiscovery() {}
     fun stopDiscovery()
@@ -61,6 +64,7 @@ class ConnectionLifecycleCoordinator(
     private var isConnectivityActive = false
     private var isDiscoveryActive = false
     private var isPassiveDiscoveryActive = false
+    private var isExplicitDiscoveryRequested = false
     private var serviceGeneration = 0L
     private var lastServiceStartError: String? = null
 
@@ -68,7 +72,19 @@ class ConnectionLifecycleCoordinator(
         executor.execute {
             synchronized(lock) {
                 isUiVisible = visible
+                if (!visible) {
+                    isExplicitDiscoveryRequested = false
+                }
                 reconcileLocked(allowServiceStart = visible, triggerAutoConnect = visible)
+            }
+        }
+    }
+
+    fun setExplicitDiscoveryRequested(requested: Boolean) {
+        executor.execute {
+            synchronized(lock) {
+                isExplicitDiscoveryRequested = requested
+                reconcileLocked(allowServiceStart = isUiVisible, triggerAutoConnect = false)
             }
         }
     }
@@ -126,6 +142,7 @@ class ConnectionLifecycleCoordinator(
     fun onExplicitDisconnectRequested() {
         executor.execute {
             synchronized(lock) {
+                isExplicitDiscoveryRequested = false
                 target.setManualDisconnectActive(true)
                 target.disconnectTransport(userInitiated = true)
                 serviceGeneration++
@@ -136,7 +153,7 @@ class ConnectionLifecycleCoordinator(
         }
     }
 
-    fun onCompanionPresenceDetected() {
+    fun onCompanionPresenceDetected(associatedHostId: String? = null) {
         executor.execute {
             synchronized(lock) {
                 if (!isBackgroundEnabled || !target.isAutoConnectEnabled ||
@@ -144,7 +161,14 @@ class ConnectionLifecycleCoordinator(
                 ) {
                     return@execute
                 }
-                reconcileLocked(allowServiceStart = true, triggerAutoConnect = true)
+                reconcileLocked(allowServiceStart = true, triggerAutoConnect = false)
+                val state = target.currentConnectionState
+                val canRecover = state == ConnectionState.Disconnected ||
+                    (state == ConnectionState.Failed && !target.isTerminalSecurityFailure)
+                val targetHostId = associatedHostId ?: target.preferredHostDeviceId
+                if (isConnectivityActive && canRecover && targetHostId != null) {
+                    target.attemptAutoConnectToHost(targetHostId)
+                }
             }
         }
     }
@@ -195,9 +219,13 @@ class ConnectionLifecycleCoordinator(
             (connState == ConnectionState.Failed && target.isTerminalSecurityFailure)
         val manualDisconnect = target.isManualDisconnectActive
 
+        val companionMatchesPreferred = target.companionAssociatedHostId != null &&
+            target.companionAssociatedHostId == target.preferredHostDeviceId
+
         val canUseQuietCompanionStandby = !isUiVisible &&
             !allowServiceStart &&
-            target.isCompanionPresenceObserving &&
+            target.isCompanionWakeupVerified &&
+            companionMatchesPreferred &&
             (connState == ConnectionState.Disconnected ||
                 connState == ConnectionState.Failed ||
                 target.isHostIntentionallyStopped)
@@ -232,10 +260,11 @@ class ConnectionLifecycleCoordinator(
         }
 
         // Discovery battery optimization:
-        // - Always run full discovery while UI is visible.
+        // - Run full discovery when explicitly requested in UI, or when UI is visible without manual disconnect.
         // - In background, suspend active mDNS/MulticastLock when PairedReady or host intentionally stopped,
         //   but retain lightweight passive UDP listening while waiting for a stopped host to start again.
-        val shouldDiscover = isUiVisible ||
+        val shouldDiscover = (isExplicitDiscoveryRequested && isUiVisible) ||
+            (isUiVisible && !manualDisconnect && !isTerminal) ||
             (shouldConnectivityBeActive &&
                 connState != ConnectionState.PairedReady &&
                 !target.isHostIntentionallyStopped &&
@@ -263,9 +292,11 @@ class ConnectionLifecycleCoordinator(
             target.stopDiscovery()
         }
 
+        val canAutoConnectFromState = connState == ConnectionState.Disconnected ||
+            (connState == ConnectionState.Failed && !isTerminal)
         if (triggerAutoConnect && shouldConnectivityBeActive &&
             target.isAutoConnectEnabled && !manualDisconnect &&
-            connState == ConnectionState.Disconnected && target.preferredHostDeviceId != null
+            canAutoConnectFromState && target.preferredHostDeviceId != null
         ) {
             target.attemptPreferredAutoConnect()
         }

@@ -36,6 +36,7 @@ class AutoConnectPrefs(context: Context) {
         private const val KEY_COMPANION_ASSOC_HOST_ID = "companion_assoc_host_id"
         private const val KEY_COMPANION_ASSOC_ID = "companion_assoc_id"
         private const val KEY_COMPANION_ASSOC_MAC = "companion_assoc_mac"
+        private const val KEY_COMPANION_WAKEUP_VERIFIED = "companion_wakeup_verified"
     }
 
     init {
@@ -114,11 +115,18 @@ class AutoConnectPrefs(context: Context) {
             prefs.edit().putString(KEY_COMPANION_ASSOC_MAC, value).apply()
         }
 
+    var isCompanionWakeupVerified: Boolean
+        get() = prefs.getBoolean(KEY_COMPANION_WAKEUP_VERIFIED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_COMPANION_WAKEUP_VERIFIED, value).apply()
+        }
+
     fun clearCompanionAssociation() {
         prefs.edit()
             .remove(KEY_COMPANION_ASSOC_HOST_ID)
             .remove(KEY_COMPANION_ASSOC_ID)
             .remove(KEY_COMPANION_ASSOC_MAC)
+            .remove(KEY_COMPANION_WAKEUP_VERIFIED)
             .apply()
     }
 

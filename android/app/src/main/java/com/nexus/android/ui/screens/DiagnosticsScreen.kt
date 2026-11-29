@@ -126,20 +126,13 @@ fun DiagnosticsScreen(
                     color = if (state.isBackgroundServiceRunning) semantic.success else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "Companion association: " + when {
-                        !state.isCompanionSupported -> "Not supported on this device"
-                        state.isCompanionAssociated && state.isCompanionObserving -> "Associated · OS presence observing"
-                        state.isCompanionAssociated -> "Associated · Standby fallback active"
-                        else -> "Not associated (using foreground service fallback)"
-                    },
-                    style = MaterialTheme.typography.bodySmall
-                )
-                Text(
-                    "BLE & Bluetooth status: " + when {
-                        !state.isCompanionSupported -> "Unavailable · Foreground service fallback active"
-                        !state.isBluetoothEnabled -> "Bluetooth disabled · LAN fallback active"
-                        state.isCompanionObserving -> "Bluetooth enabled · Companion presence active"
-                        else -> "Bluetooth enabled · Awaiting companion association"
+                    "Companion standby state: " + when (state.companionStandbyState) {
+                        com.nexus.android.di.CompanionStandbyState.UNSUPPORTED -> "Unsupported · LAN foreground fallback active"
+                        com.nexus.android.di.CompanionStandbyState.BLUETOOTH_DISABLED -> "Bluetooth disabled · LAN foreground fallback active"
+                        com.nexus.android.di.CompanionStandbyState.NOT_ASSOCIATED -> "Not associated · LAN foreground fallback active"
+                        com.nexus.android.di.CompanionStandbyState.ASSOCIATED_UNREGISTERED -> "Associated (observation unregistered) · LAN fallback active"
+                        com.nexus.android.di.CompanionStandbyState.OBSERVATION_REGISTERED_UNVERIFIED -> "Observation registered (awaiting first BLE event) · LAN fallback active"
+                        com.nexus.android.di.CompanionStandbyState.WAKEUP_VERIFIED -> "Companion wake-up verified · Quiet standby ready"
                     },
                     style = MaterialTheme.typography.bodySmall
                 )

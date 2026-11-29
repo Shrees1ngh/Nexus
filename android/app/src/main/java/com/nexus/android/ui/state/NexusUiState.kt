@@ -1,5 +1,6 @@
 package com.nexus.android.ui.state
 
+import com.nexus.android.di.CompanionStandbyState
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.storage.ThemeMode
 
@@ -63,6 +64,8 @@ data class NexusUiState(
     val isCompanionSupported: Boolean = false,
     val isCompanionAssociated: Boolean = false,
     val isCompanionObserving: Boolean = false,
+    val isCompanionWakeupVerified: Boolean = false,
+    val companionStandbyState: CompanionStandbyState = CompanionStandbyState.UNSUPPORTED,
     val isBluetoothEnabled: Boolean = false,
     val preferredHostDeviceId: String? = null,
     val preferredHostName: String? = null,

@@ -51,6 +51,12 @@ import java.util.concurrent.atomic.AtomicLong
 
 data class EndpointCandidate(val url: String, val isFromDiscovery: Boolean)
 
+enum class ConnectIntent {
+    PAIRING,
+    EXPLICIT_USER,
+    AUTO_RECONNECT
+}
+
 data class SessionSnapshot(
     val state: ConnectionState = ConnectionState.Disconnected,
     val activeHostDeviceId: String? = null,
@@ -136,6 +142,7 @@ class NexusWebSocketClient(
     private var authChallengeOutstanding = false
 
     private var reconnectEnabledForSession = false
+    private var manualDisconnectSuppressed = false
     private var terminalSecurityFailure = false
     val isTerminalSecurityFailure: Boolean
         get() = synchronized(stateLock) { terminalSecurityFailure }
@@ -210,12 +217,15 @@ class NexusWebSocketClient(
             return
         }
 
+        val expectedGen: Long
         synchronized(stateLock) {
             cancelTimersLocked()
+            expectedGen = sessionGeneration.incrementAndGet()
             pendingPairing = qr
             targetPairedHost = null
             authChallengeOutstanding = false
             reconnectEnabledForSession = false
+            manualDisconnectSuppressed = false
             terminalSecurityFailure = false
             hostIntentionallyStopped = false
             autoConnectRetryExhausted = false
@@ -223,13 +233,14 @@ class NexusWebSocketClient(
             candidateEndpoints = endpoints
             candidateIndex = 0
         }
-        beginConnectAttempt(endpoints[0].url, qr.tlsCertSha256)
+        beginConnectAttempt(endpoints[0].url, qr.tlsCertSha256, expectedGen, ConnectIntent.PAIRING)
     }
 
     fun connectToPairedHost(
         host: PairedHostRecord,
         discoveredEndpoints: List<String> = emptyList(),
-        enableAutoReconnect: Boolean = true
+        enableAutoReconnect: Boolean = true,
+        isExplicitUser: Boolean = false
     ) {
         if (host.revokedAtUtc != null) {
             synchronized(stateLock) {
@@ -248,12 +259,21 @@ class NexusWebSocketClient(
             return
         }
 
+        val expectedGen: Long
+        val intent = if (isExplicitUser) ConnectIntent.EXPLICIT_USER else ConnectIntent.AUTO_RECONNECT
         synchronized(stateLock) {
+            if (!isExplicitUser && manualDisconnectSuppressed) {
+                return
+            }
             cancelTimersLocked()
+            expectedGen = sessionGeneration.incrementAndGet()
             pendingPairing = null
             targetPairedHost = host
             authChallengeOutstanding = false
             reconnectEnabledForSession = enableAutoReconnect
+            if (isExplicitUser) {
+                manualDisconnectSuppressed = false
+            }
             terminalSecurityFailure = false
             hostIntentionallyStopped = false
             autoConnectRetryExhausted = false
@@ -261,7 +281,7 @@ class NexusWebSocketClient(
             candidateEndpoints = candidates
             candidateIndex = 0
         }
-        beginConnectAttempt(candidates[0].url, host.tlsCertSha256)
+        beginConnectAttempt(candidates[0].url, host.tlsCertSha256, expectedGen, intent)
     }
 
     fun onHostForgotten(hostDeviceId: String) {
@@ -276,8 +296,9 @@ class NexusWebSocketClient(
     fun onNetworkAvailable(discoveredEndpoints: List<String> = emptyList()) {
         val url: String
         val pin: String
+        val expectedGen: Long
         synchronized(stateLock) {
-            if (!isForeground || terminalSecurityFailure || !reconnectEnabledForSession) return
+            if (!isForeground || terminalSecurityFailure || manualDisconnectSuppressed || !reconnectEnabledForSession || hostIntentionallyStopped) return
             val canRecover = _state.value == ConnectionState.Reconnecting ||
                 _state.value == ConnectionState.Disconnected ||
                 (autoConnectRetryExhausted && _state.value == ConnectionState.Failed)
@@ -293,13 +314,14 @@ class NexusWebSocketClient(
             if (candidateEndpoints.isEmpty()) return
 
             cancelTimersLocked()
+            expectedGen = sessionGeneration.incrementAndGet()
             autoConnectRetryExhausted = false
             reconnectAttempt = 0
             candidateIndex = 0
             url = candidateEndpoints[0].url
         }
         onStatusLog("Network available; reconnecting...")
-        beginConnectAttempt(url, pin)
+        beginConnectAttempt(url, pin, expectedGen, ConnectIntent.AUTO_RECONNECT)
     }
 
     fun refreshDiscoveredEndpoints(hostDeviceId: String, discoveredEndpoints: List<String>) {
@@ -354,6 +376,7 @@ class NexusWebSocketClient(
             pendingPings.clear()
             if (userInitiated) {
                 reconnectEnabledForSession = false
+                manualDisconnectSuppressed = true
                 hostIntentionallyStopped = false
                 pendingPairing = null
                 targetPairedHost = null
@@ -412,7 +435,12 @@ class NexusWebSocketClient(
         scheduler.shutdown()
     }
 
-    private fun beginConnectAttempt(wssUrl: String, expectedTlsCertSha256: String) {
+    private fun beginConnectAttempt(
+        wssUrl: String,
+        expectedTlsCertSha256: String,
+        expectedGeneration: Long? = null,
+        intent: ConnectIntent = ConnectIntent.AUTO_RECONNECT
+    ) {
         val uri = runCatching { URI(wssUrl) }.getOrNull()
         require(uri != null && uri.scheme.equals("wss", ignoreCase = true)) {
             "Only wss:// URLs are permitted (plaintext ws:// is forbidden)."
@@ -422,6 +450,12 @@ class NexusWebSocketClient(
         var oldClient: OkHttpClient?
         val gen: Long
         synchronized(stateLock) {
+            if (expectedGeneration != null && expectedGeneration != sessionGeneration.get()) return
+            if (intent == ConnectIntent.AUTO_RECONNECT &&
+                (manualDisconnectSuppressed || !reconnectEnabledForSession || hostIntentionallyStopped)
+            ) {
+                return
+            }
             if ((!isForeground && pendingPairing == null) || terminalSecurityFailure) return
             gen = sessionGeneration.incrementAndGet()
             cancelHeartbeatLocked()
@@ -509,13 +543,14 @@ class NexusWebSocketClient(
     ) {
         var nextCandidateUrl: String? = null
         var nextPin: String? = null
+        var fallbackGen: Long? = null
         var scheduledDelay: Long? = null
 
         synchronized(stateLock) {
             if (gen != sessionGeneration.get()) return
             if (activeWebSocket != null && activeWebSocket !== originatingSocket) return
 
-            sessionGeneration.incrementAndGet()
+            val newGen = sessionGeneration.incrementAndGet()
             cancelHeartbeatLocked()
             activeWebSocket = null
             activeClient = null
@@ -536,10 +571,11 @@ class NexusWebSocketClient(
                 (failureKind == FailureKind.TransientNetwork ||
                     (failureKind == FailureKind.TlsPinOrCertMismatch && currentCandidate?.isFromDiscovery == true))
 
-            if (canTryNextCandidate) {
+            if (canTryNextCandidate && !manualDisconnectSuppressed) {
                 candidateIndex++
                 nextCandidateUrl = candidateEndpoints[candidateIndex].url
                 nextPin = activeTlsPin
+                fallbackGen = newGen
             } else if (FailureClassifier.isTerminalSecurityFailure(failureKind)) {
                 terminalSecurityFailure = true
                 reconnectEnabledForSession = false
@@ -555,7 +591,7 @@ class NexusWebSocketClient(
                     _state.value = ConnectionState.Reconnecting
                     publishSnapshotLocked()
                     scheduledDelay = delay
-                    scheduleReconnectLocked(delay)
+                    scheduleReconnectLocked(delay, newGen)
                 } else {
                     autoConnectRetryExhausted = true
                     transitionStateLocked(ConnectionState.Failed)
@@ -569,21 +605,24 @@ class NexusWebSocketClient(
             }
         }
 
-        if (nextCandidateUrl != null && nextPin != null) {
+        if (nextCandidateUrl != null && nextPin != null && fallbackGen != null) {
             onStatusLog("Endpoint failed ($message); trying fallback $nextCandidateUrl...")
-            beginConnectAttempt(nextCandidateUrl!!, nextPin!!)
+            beginConnectAttempt(nextCandidateUrl!!, nextPin!!, fallbackGen, ConnectIntent.AUTO_RECONNECT)
         } else if (scheduledDelay != null) {
             onStatusLog("Disconnected ($message). Reconnecting in ${scheduledDelay}ms (attempt $reconnectAttempt)...")
         }
     }
 
-    private fun scheduleReconnectLocked(delayMs: Long) {
+    private fun scheduleReconnectLocked(delayMs: Long, scheduledGen: Long) {
         reconnectFuture?.cancel(false)
         reconnectFuture = scheduler.schedule({
             val url: String?
             val pin: String?
             synchronized(stateLock) {
-                if (!isForeground || !reconnectEnabledForSession || terminalSecurityFailure) return@schedule
+                if (scheduledGen != sessionGeneration.get()) return@schedule
+                if (!isForeground || !reconnectEnabledForSession || manualDisconnectSuppressed || terminalSecurityFailure || hostIntentionallyStopped) {
+                    return@schedule
+                }
                 if (_state.value != ConnectionState.Reconnecting) return@schedule
                 val host = targetPairedHost ?: return@schedule
                 if (host.revokedAtUtc != null) return@schedule
@@ -591,7 +630,7 @@ class NexusWebSocketClient(
                 pin = host.tlsCertSha256
             }
             if (url != null && pin != null) {
-                beginConnectAttempt(url, pin)
+                beginConnectAttempt(url, pin, scheduledGen, ConnectIntent.AUTO_RECONNECT)
             }
         }, delayMs, TimeUnit.MILLISECONDS)
     }

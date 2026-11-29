@@ -313,10 +313,7 @@ try
                     "Unacknowledged disconnect must report RemoteAcknowledged=false");
             }
 
-            // Reconnect once more for revocation test
-            using var ws3 = await ConnectAuthedAsync("c");
-
-            // HostStopping notification before shutdown
+            // HostStopping notification before shutdown (isolated session before ws3)
             using (var wsStop = await ConnectAuthedAsync("stop"))
             {
                 await wsHandler5.NotifyHostStoppingAsync(TimeSpan.FromMilliseconds(50));
@@ -325,6 +322,9 @@ try
                 var stopMsg = JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(stopBuf, 0, stopRes.Count), ProtocolJson.Options)!;
                 Assert(stopMsg.Type == MessageTypes.HostStopping, "Client must receive host.stopping on Stop Host");
             }
+
+            // Reconnect once more for revocation test
+            using var ws3 = await ConnectAuthedAsync("c");
 
             // Revoke -> immediate device_revoked + outgoing blocked
             vm5.RevokeDeviceCommand.Execute(vm5.SelectedDevice);
@@ -533,6 +533,41 @@ try
     }
     Pass("Single authoritative BLE advertiser starts only when Running and disposes on StopAsync");
 
+    // 12. Phase 4E: BLE publisher Aborted recovery & stale callback isolation
+    {
+        var pubs = new List<FakePublisherHandle>();
+        using var ble12 = new BlePresenceAdvertiser(
+            "host-12",
+            isAdapterSupported: () => true,
+            publisherFactory: _ =>
+            {
+                var p = new FakePublisherHandle();
+                pubs.Add(p);
+                return p;
+            });
+
+        ble12.Start();
+        Assert(pubs.Count == 1 && !ble12.IsAdvertising, "IsAdvertising must remain false until publisher reaches Started");
+
+        pubs[0].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Started);
+        Assert(ble12.IsAdvertising, "IsAdvertising must become true on Started");
+
+        pubs[0].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Aborted, Windows.Devices.Bluetooth.BluetoothError.RadioNotAvailable);
+        Assert(!ble12.IsAdvertising, "IsAdvertising must become false on Aborted");
+
+        // Wait for bounded recovery (1s) to spawn replacement publisher
+        await Task.Delay(1300);
+        Assert(pubs.Count == 2, "Aborted publisher must trigger bounded recovery");
+        pubs[1].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Started);
+        Assert(ble12.IsAdvertising, "Replacement publisher Started must restore IsAdvertising=true");
+
+        // Stale callback from first publisher must not affect replacement publisher
+        pubs[0].Emit(Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Stopped);
+        Assert(ble12.IsAdvertising, "Stale publisher callback must be ignored");
+        ble12.Stop();
+    }
+    Pass("BLE publisher recovers from Aborted and ignores stale callbacks");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }
@@ -566,7 +601,28 @@ sealed class FakeBleAdvertiser : IBlePresenceAdvertiser
         IsAdvertising = false;
     }
 
-    public void Dispose() => Disposed = true;
+    public void Dispose()
+    {
+        Stop();
+        Disposed = true;
+    }
+}
+
+sealed class FakePublisherHandle : IPublisherHandle
+{
+    public Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus Status { get; private set; } =
+        Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus.Created;
+    public event Action<Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus, Windows.Devices.Bluetooth.BluetoothError>? StatusChanged;
+    public void Start() { }
+    public void Stop() { }
+    public void Dispose() { }
+    public void Emit(
+        Windows.Devices.Bluetooth.Advertisement.BluetoothLEAdvertisementPublisherStatus status,
+        Windows.Devices.Bluetooth.BluetoothError error = Windows.Devices.Bluetooth.BluetoothError.Success)
+    {
+        Status = status;
+        StatusChanged?.Invoke(status, error);
+    }
 }
 
 sealed class TestHandlerController : INexusHostController

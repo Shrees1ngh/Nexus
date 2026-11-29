@@ -24,6 +24,7 @@ class DiscoveredHostRegistry(
 
     companion object {
         const val MAX_DISCOVERED_HOSTS = 32
+        const val DEFAULT_STALE_HOST_MS = 45_000L
 
         fun isPrivateLanIpv4(address: InetAddress?): Boolean {
             if (address !is Inet4Address) return false
@@ -110,6 +111,21 @@ class DiscoveredHostRegistry(
         val iter = entries.entries.iterator()
         while (iter.hasNext()) {
             if (iter.next().value.serviceName == serviceName) {
+                iter.remove()
+            }
+        }
+        return snapshot()
+    }
+
+    @Synchronized
+    fun pruneStale(
+        maxAgeMs: Long = DEFAULT_STALE_HOST_MS,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<DiscoveredHost> {
+        val cutoff = nowMs - maxAgeMs
+        val iter = entries.entries.iterator()
+        while (iter.hasNext()) {
+            if (iter.next().value.lastSeenAtMs < cutoff) {
                 iter.remove()
             }
         }

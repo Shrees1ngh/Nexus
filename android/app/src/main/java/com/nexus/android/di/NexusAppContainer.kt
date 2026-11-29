@@ -86,13 +86,17 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         override val isHostIntentionallyStopped: Boolean
             get() = wsClient.isHostIntentionallyStopped
 
-        override val isCompanionPresenceObserving: Boolean
+        override val isCompanionWakeupVerified: Boolean
             get() = companionObservingActive &&
+                autoConnectPrefs.isCompanionWakeupVerified &&
                 companionManager.hasAssociation(
                     autoConnectPrefs.companionAssociationId,
                     autoConnectPrefs.companionAssociatedMac
                 ) &&
                 companionManager.isBluetoothEnabled()
+
+        override val companionAssociatedHostId: String?
+            get() = autoConnectPrefs.companionAssociatedHostId
 
         override val isAutoConnectEnabled: Boolean
             get() = autoConnectPrefs.isAutoConnectEnabled
@@ -117,9 +121,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
         override fun attemptPreferredAutoConnect() {
             val prefId = autoConnectPrefs.preferredHostDeviceId ?: return
+            attemptAutoConnectToHost(prefId)
+        }
+
+        override fun attemptAutoConnectToHost(hostDeviceId: String) {
             val host = runCatching { hostStore.listHosts() }.getOrNull()
-                ?.firstOrNull { it.hostDeviceId == prefId } ?: return
-            val discovered = nsdDiscoveryHostsFor(prefId)
+                ?.firstOrNull { it.hostDeviceId == hostDeviceId && it.revokedAtUtc == null } ?: return
+            val discovered = nsdDiscoveryHostsFor(hostDeviceId)
             wsClient.connectToPairedHost(host, discovered, enableAutoReconnect = true)
         }
 
@@ -281,12 +289,31 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override val isCompanionObserving: Boolean
         get() = companionObservingActive && isCompanionAssociated && companionManager.isBluetoothEnabled()
 
+    override val isCompanionWakeupVerified: Boolean
+        get() = isCompanionObserving &&
+            autoConnectPrefs.isCompanionWakeupVerified &&
+            autoConnectPrefs.companionAssociatedHostId == autoConnectPrefs.preferredHostDeviceId
+
+    override val companionStandbyState: CompanionStandbyState
+        get() = when {
+            !isCompanionSupported -> CompanionStandbyState.UNSUPPORTED
+            !isBluetoothEnabled -> CompanionStandbyState.BLUETOOTH_DISABLED
+            !isCompanionAssociated -> CompanionStandbyState.NOT_ASSOCIATED
+            !isCompanionObserving -> CompanionStandbyState.ASSOCIATED_UNREGISTERED
+            !isCompanionWakeupVerified -> CompanionStandbyState.OBSERVATION_REGISTERED_UNVERIFIED
+            else -> CompanionStandbyState.WAKEUP_VERIFIED
+        }
+
     override val isBluetoothEnabled: Boolean
         get() = companionManager.isBluetoothEnabled()
 
     override var preferredHostDeviceId: String?
         get() = autoConnectPrefs.preferredHostDeviceId
-        set(value) { autoConnectPrefs.preferredHostDeviceId = value }
+        set(value) {
+            autoConnectPrefs.preferredHostDeviceId = value
+            refreshCompanionPresenceObservation()
+            coordinator.onAutoConnectPreferencesChanged()
+        }
 
     override var isManualDisconnectActive: Boolean
         get() = autoConnectPrefs.isManualDisconnectActive
@@ -313,7 +340,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun stopDiscovery() = nsdDiscovery.stop()
 
-    override fun refreshDiscovery() = nsdDiscovery.refresh()
+    override fun setExplicitDiscoveryRequested(requested: Boolean) =
+        coordinator.setExplicitDiscoveryRequested(requested)
+
+    override fun refreshDiscovery() {
+        coordinator.setExplicitDiscoveryRequested(true)
+        nsdDiscovery.refresh()
+    }
 
     override fun setBackgroundConnectivityEnabled(enabled: Boolean) {
         autoConnectPrefs.isBackgroundConnectivityEnabled = enabled
@@ -367,16 +400,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             appendDiagnosticLog("Companion association completed without an active pending host.")
             return
         }
-        val fallback = if (associationId == null && macAddress == null) companionManager.latestAssociationInfo() else null
-        val resolvedId = associationId ?: fallback?.first ?: -1
-        val resolvedMac = macAddress ?: fallback?.second
+        if (associationId == null && macAddress == null) {
+            appendDiagnosticLog("Companion association returned no association metadata; keeping LAN foreground fallback active.")
+            return
+        }
 
         autoConnectPrefs.companionAssociatedHostId = hostId
-        autoConnectPrefs.companionAssociationId = resolvedId
-        autoConnectPrefs.companionAssociatedMac = resolvedMac
+        autoConnectPrefs.companionAssociationId = associationId ?: -1
+        autoConnectPrefs.companionAssociatedMac = macAddress
+        autoConnectPrefs.isCompanionWakeupVerified = false
         autoConnectPrefs.isCompanionPresenceEnabled = true
 
-        val res = companionManager.startObservingPresence(resolvedId, resolvedMac)
+        val res = companionManager.startObservingPresence(associationId ?: -1, macAddress)
         companionObservingActive = res.success
         lastCompanionPresenceError = if (res.success) null else res.diagnostic
         appendDiagnosticLog("Companion association bound to $hostId: ${res.diagnostic}")
@@ -410,7 +445,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         enableAutoReconnect: Boolean
     ) {
         coordinator.onExplicitConnectRequested()
-        wsClient.connectToPairedHost(host, discoveredEndpoints, enableAutoReconnect)
+        wsClient.connectToPairedHost(host, discoveredEndpoints, enableAutoReconnect, isExplicitUser = true)
     }
 
     override fun disconnect(userInitiated: Boolean) {
@@ -490,8 +525,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             return
         }
         if (appeared) {
+            autoConnectPrefs.isCompanionWakeupVerified = true
             appendDiagnosticLog("Companion BLE presence detected for ${trustedHost.hostName}; triggering authenticated LAN connect.")
-            coordinator.onCompanionPresenceDetected()
+            coordinator.onCompanionPresenceDetected(trustedHost.hostDeviceId)
         } else {
             appendDiagnosticLog("Companion BLE presence disappeared for ${trustedHost.hostName}.")
             coordinator.onCompanionPresenceLost()

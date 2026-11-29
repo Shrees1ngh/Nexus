@@ -7,6 +7,15 @@ import com.nexus.android.storage.ThemeMode
 import com.nexus.android.transport.SessionSnapshot
 import kotlinx.coroutines.flow.StateFlow
 
+enum class CompanionStandbyState {
+    UNSUPPORTED,
+    BLUETOOTH_DISABLED,
+    NOT_ASSOCIATED,
+    ASSOCIATED_UNREGISTERED,
+    OBSERVATION_REGISTERED_UNVERIFIED,
+    WAKEUP_VERIFIED
+}
+
 /**
  * Abstraction over Nexus's application-scoped networking, discovery, and storage engine.
  * Keeps ViewModels and Compose UI decoupled from Android system services and enables
@@ -32,6 +41,10 @@ interface NexusRuntimeGateway {
         get() = false
     val isCompanionObserving: Boolean
         get() = false
+    val isCompanionWakeupVerified: Boolean
+        get() = false
+    val companionStandbyState: CompanionStandbyState
+        get() = CompanionStandbyState.UNSUPPORTED
     val isBluetoothEnabled: Boolean
         get() = false
     var preferredHostDeviceId: String?
@@ -60,6 +73,7 @@ interface NexusRuntimeGateway {
     fun onCompanionAssociationCompleted(associationId: Int? = null, macAddress: String? = null) {}
     fun removeCompanionAssociation() {}
     fun requestAutoConnectEvaluation() {}
+    fun setExplicitDiscoveryRequested(requested: Boolean) {}
     fun setAutoReconnectEnabled(enabled: Boolean)
     fun startPairing(qr: QrPairingPayload)
     fun connectToPairedHost(host: PairedHostRecord, discoveredEndpoints: List<String>, enableAutoReconnect: Boolean)
