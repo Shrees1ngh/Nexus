@@ -6,6 +6,10 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.storage.ThemeMode
@@ -47,7 +51,11 @@ class NexusComposeUiTest {
                         connectionState = ConnectionState.Disconnected,
                         friendlyStatusTitle = "Disconnected",
                         friendlyStatusSubtitle = "Ready to connect.",
-                        trustedHosts = listOf(revokedHost)
+                        trustedHosts = listOf(revokedHost),
+                        transferHistory = listOf(com.nexus.android.transfers.TransferHistoryEntry(
+                            "test-transfer", "example.pdf", 1234, com.nexus.android.protocol.FileTransferDirection.AndroidToWindows,
+                            "host", "My PC", "2026-12-03T09:00:00Z", com.nexus.android.protocol.FileTransferState.Completed
+                        ))
                     ),
                     onConnectHost = {},
                     onDisconnect = {},
@@ -66,9 +74,16 @@ class NexusComposeUiTest {
             }
         }
 
-        // Home shows future placeholders
-        composeRule.onNodeWithText("File Transfer").assertIsDisplayed()
-        composeRule.onNodeWithText("Clipboard Sync").assertIsDisplayed()
+        composeRule.onNodeWithText("Pair a PC").assertIsDisplayed()
+        composeRule.onNodeWithText("Choose files").assertDoesNotExist()
+        composeRule.onNodeWithText("example.pdf").assertDoesNotExist()
+        composeRule.onNodeWithText("Files").performClick()
+        composeRule.onNodeWithText("Choose files").performScrollTo().assertIsNotEnabled()
+        composeRule.onNodeWithText("History").performClick()
+        composeRule.onNodeWithText("example.pdf").assertIsDisplayed()
+        composeRule.onNodeWithText("Home").performClick()
+        composeRule.onNodeWithText("File transfers").performScrollTo().performClick()
+        composeRule.onNodeWithText("Choose files").assertIsNotEnabled()
 
         // Navigate to Devices
         composeRule.onNodeWithText("Devices").performClick()
@@ -88,7 +103,8 @@ class NexusComposeUiTest {
 
         // Navigate to Settings -> Diagnostics
         composeRule.onNodeWithText("Settings").performClick()
-        composeRule.onNodeWithText("Open Connection Diagnostics").performClick()
+        composeRule.onNodeWithText("Open Advanced & Diagnostics").performScrollTo().performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Send Ping"))
         composeRule.onNodeWithText("Send Ping").assertIsNotEnabled()
     }
 }

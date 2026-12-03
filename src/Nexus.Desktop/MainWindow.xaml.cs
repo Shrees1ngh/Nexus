@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows;
+using System.Windows.Media.Animation;
 using Nexus.Desktop.ViewModels;
 
 namespace Nexus.Desktop;
@@ -46,6 +47,21 @@ public partial class MainWindow : Window
                 };
                 return dlg.ShowDialog(this) == true ? dlg.FolderName : null;
             });
+    }
+
+    private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is not true || sender is not FrameworkElement page)
+            return;
+
+        PageScroll.ScrollToTop();
+        if (SystemParameters.ClientAreaAnimation)
+        {
+            page.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(160))
+            {
+                FillBehavior = FillBehavior.Stop
+            });
+        }
     }
 
     private void OnFilesDragOver(object sender, System.Windows.DragEventArgs e)

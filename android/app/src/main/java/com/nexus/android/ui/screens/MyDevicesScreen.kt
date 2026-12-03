@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +64,7 @@ fun MyDevicesScreen(
                     modifier = Modifier.semantics { heading() }
                 )
                 Text(
-                    text = "Saved Windows hosts with pinned TLS certificates and verified identities.",
+                    text = "Windows PCs paired with this phone.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -91,6 +92,11 @@ fun MyDevicesScreen(
                 }
             }
         } else {
+            item {
+                OutlinedButton(onClick = onOpenPairing, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Pair another PC")
+                }
+            }
             items(state.trustedHosts, key = { it.hostDeviceId }) { host ->
                 TrustedDeviceCard(
                     host = host,

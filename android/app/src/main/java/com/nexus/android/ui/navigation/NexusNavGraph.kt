@@ -1,6 +1,15 @@
 package com.nexus.android.ui.navigation
 
 import android.net.Uri
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
+import com.nexus.android.R
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,8 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -36,6 +43,7 @@ import androidx.navigation.navArgument
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.ui.screens.DeviceDetailsScreen
 import com.nexus.android.ui.screens.DiagnosticsScreen
+import com.nexus.android.ui.screens.FilesScreen
 import com.nexus.android.ui.screens.HomeDashboardScreen
 import com.nexus.android.ui.screens.MyDevicesScreen
 import com.nexus.android.ui.screens.NearbyDiscoveryScreen
@@ -46,6 +54,7 @@ import com.nexus.android.ui.state.NexusUiState
 object NexusRoutes {
     const val HOME = "home"
     const val DEVICES = "devices"
+    const val FILES = "files"
     const val NEARBY = "nearby"
     const val SETTINGS = "settings"
     const val PAIRING = "pairing"
@@ -58,15 +67,25 @@ object NexusRoutes {
 private data class TopLevelDestination(
     val route: String,
     val label: String,
-    val icon: ImageVector
+    val icon: ImageVector? = null
 )
 
 private val topLevelDestinations = listOf(
     TopLevelDestination(NexusRoutes.HOME, "Home", Icons.Filled.Home),
-    TopLevelDestination(NexusRoutes.DEVICES, "Devices", Icons.Filled.Info),
-    TopLevelDestination(NexusRoutes.NEARBY, "Nearby", Icons.Filled.Search),
+    TopLevelDestination(NexusRoutes.DEVICES, "Devices"),
+    TopLevelDestination(NexusRoutes.FILES, "Files"),
     TopLevelDestination(NexusRoutes.SETTINGS, "Settings", Icons.Filled.Settings)
 )
+
+@Composable
+private fun DestinationIcon(destination: TopLevelDestination) {
+    if (destination.icon != null) {
+        Icon(destination.icon, contentDescription = null)
+    } else {
+        val resource = if (destination.route == NexusRoutes.FILES) R.drawable.ic_files else R.drawable.ic_devices
+        Icon(painterResource(resource), contentDescription = null)
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -92,7 +111,6 @@ fun NexusAppShell(
     onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
     onRemoveCompanionAssociation: () -> Unit = {},
     onSetExplicitDiscovery: (Boolean) -> Unit = {},
-    onOfferFile: (String) -> Boolean = { false },
     onAddSelectedFiles: (List<com.nexus.android.ui.state.SelectedAndroidFile>) -> Unit = {},
     onRemoveSelectedFile: (String) -> Unit = {},
     onClearSelectedFiles: () -> Unit = {},
@@ -106,6 +124,8 @@ fun NexusAppShell(
     onAcceptIncomingBatch: (String) -> Unit = {},
     onRejectIncomingBatch: (String) -> Unit = {},
     onClearTransferHistory: () -> Unit = {},
+    openFilesRequested: Boolean = false,
+    onFilesOpened: () -> Unit = {},
     onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {}
 ) {
     val navController = rememberNavController()
@@ -121,7 +141,15 @@ fun NexusAppShell(
         }
     }
 
+    androidx.compose.runtime.LaunchedEffect(openFilesRequested) {
+        if (openFilesRequested) {
+            navController.navigate(NexusRoutes.FILES) { launchSingleTop = true }
+            onFilesOpened()
+        }
+    }
+
     val topTitle = when {
+        currentRoute == NexusRoutes.NEARBY -> "Discovery"
         currentRoute == NexusRoutes.PAIRING -> "Pair Windows PC"
         currentRoute == NexusRoutes.DIAGNOSTICS -> "Advanced & Diagnostics"
         currentRoute?.startsWith("device_details") == true -> "Device Details"
@@ -154,7 +182,7 @@ fun NexusAppShell(
                             NavigationBarItem(
                                 selected = currentRoute == dest.route,
                                 onClick = { navigateTopLevel(dest.route) },
-                                icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                icon = { DestinationIcon(dest) },
                                 label = { Text(dest.label) }
                             )
                         }
@@ -173,33 +201,39 @@ fun NexusAppShell(
                             NavigationRailItem(
                                 selected = currentRoute == dest.route,
                                 onClick = { navigateTopLevel(dest.route) },
-                                icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                icon = { DestinationIcon(dest) },
                                 label = { Text(dest.label) }
                             )
                         }
                     }
                 }
 
+                Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
                 NavHost(
                     navController = navController,
                     startDestination = NexusRoutes.HOME,
-                    modifier = Modifier.weight(1f)
+                    enterTransition = { fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 48 } },
+                    exitTransition = { fadeOut(tween(90)) },
+                    modifier = Modifier.widthIn(max = 760.dp).fillMaxSize()
                 ) {
                     composable(NexusRoutes.HOME) {
                         HomeDashboardScreen(
                             state = state,
-                            onConnectPreferred = {
-                                state.preferredHostDeviceId?.let(onConnectHost)
-                            },
+                            onConnectHost = onConnectHost,
+                            onOpenDevices = { navigateTopLevel(NexusRoutes.DEVICES) },
+                            onOpenFiles = { navController.navigate(NexusRoutes.FILES) { launchSingleTop = true } },
                             onDisconnect = onDisconnect,
                             onOpenPairing = { navController.navigate(NexusRoutes.PAIRING) },
-                            onOpenNearby = { navigateTopLevel(NexusRoutes.NEARBY) },
-                            onOpenDevices = { navigateTopLevel(NexusRoutes.DEVICES) },
-                            onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) },
+                            onOpenNearby = { navController.navigate(NexusRoutes.NEARBY) },
                             onEnableBackgroundConnectivity = { onBackgroundConnectivityChanged(true) },
                             onRequestCompanionAssociation = onRequestCompanionAssociation,
-                            onCompanionAssociationCompleted = onCompanionAssociationCompleted,
-                            onOfferFile = onOfferFile,
+                            onCompanionAssociationCompleted = onCompanionAssociationCompleted
+                        )
+                    }
+
+                    composable(NexusRoutes.FILES) {
+                        FilesScreen(
+                            state = state,
                             onAddSelectedFiles = onAddSelectedFiles,
                             onRemoveSelectedFile = onRemoveSelectedFile,
                             onClearSelectedFiles = onClearSelectedFiles,
@@ -297,6 +331,7 @@ fun NexusAppShell(
                             onNavigateBack = { navController.popBackStack() }
                         )
                     }
+                }
                 }
             }
         }

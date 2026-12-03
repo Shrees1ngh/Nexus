@@ -861,8 +861,9 @@ class NexusWebSocketClient(
         )
     }
 
-    fun sendControlJson(type: String, payload: kotlinx.serialization.json.JsonElement?): Boolean {
+    fun sendControlJson(type: String, payload: kotlinx.serialization.json.JsonElement?, expectedPeer: String? = null): Boolean {
         val ws = synchronized(stateLock) {
+            if (expectedPeer != null && targetPairedHost?.hostDeviceId != expectedPeer) return false
             if (_state.value != ConnectionState.PairedReady) return false
             activeWebSocket
         } ?: return false

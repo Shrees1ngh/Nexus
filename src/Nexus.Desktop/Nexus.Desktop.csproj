@@ -10,9 +10,9 @@
     <ApplicationIcon>Assets\nexus.ico</ApplicationIcon>
     <AssemblyTitle>Project Nexus</AssemblyTitle>
     <Product>Project Nexus</Product>
-    <Version>0.5.1</Version>
-    <FileVersion>0.5.1.0</FileVersion>
-    <AssemblyVersion>0.5.1.0</AssemblyVersion>
+    <Version>0.5.4</Version>
+    <FileVersion>0.5.4.0</FileVersion>
+    <AssemblyVersion>0.5.4.0</AssemblyVersion>
   </PropertyGroup>
 
   <ItemGroup>

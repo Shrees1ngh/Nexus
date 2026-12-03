@@ -81,6 +81,16 @@ class ConnectionLifecycleCoordinator(
     )
     val status: StateFlow<CoordinatorStatus> = _status.asStateFlow()
 
+    private var isShareTransferActive = false
+    fun setShareTransferActive(active: Boolean) {
+        executor.execute {
+            synchronized(lock) {
+                isShareTransferActive = active
+                reconcileLocked(allowServiceStart = false, triggerAutoConnect = false)
+            }
+        }
+    }
+
     private var isUiVisible = false
     private var isBackgroundEnabled = initialBackgroundEnabled
     private var isServiceRunning = false
@@ -402,7 +412,7 @@ class ConnectionLifecycleCoordinator(
             target.stopBackgroundService()
         }
 
-        val shouldConnectivityBeActive = isUiVisible ||
+        val shouldConnectivityBeActive = isUiVisible || (isShareTransferActive && !localManualDisconnect && !remoteDisconnect && !isTerminal) ||
             (isBackgroundEnabled && isServiceRunning && !localManualDisconnect && !remoteDisconnect && !isTerminal)
 
         if (shouldConnectivityBeActive && !isConnectivityActive) {

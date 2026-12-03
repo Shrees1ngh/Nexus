@@ -7,9 +7,10 @@ import androidx.compose.ui.unit.sp
 
 val NexusTypography = Typography(
     headlineMedium = TextStyle(
-        fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 32.sp,
+        letterSpacing = (-1).sp,
+        lineHeight = 38.sp
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,

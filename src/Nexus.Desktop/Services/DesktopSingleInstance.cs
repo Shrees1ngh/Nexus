@@ -33,6 +33,18 @@ public sealed class DesktopSingleInstance : IDisposable
         _ownerThreadId = ownerThreadId;
     }
 
+    public static string SharePipeName(string scopeKey)
+    {
+        var sid = WindowsIdentity.GetCurrent().User!.Value;
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"{sid}|{scopeKey.ToUpperInvariant()}"));
+        return $"NexusDesktopShare_{Convert.ToHexString(hash)[..24]}_{System.Diagnostics.Process.GetCurrentProcess().SessionId}";
+    }
+
+    public void StartShareListener(string scopeKey, Action<ExplorerShare> receive)
+    {
+        _ = ExplorerShare.ListenAsync(SharePipeName(scopeKey), receive, _listenCts.Token);
+    }
+
     public static bool TryAcquire(
         string scopeKey,
         out DesktopSingleInstance? primaryInstance,

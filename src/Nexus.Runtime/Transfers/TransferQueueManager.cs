@@ -92,7 +92,7 @@ public sealed class TransferQueueManager
     private readonly HashSet<string> _autoAcceptDeviceIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _rejectedBatchIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _acceptedBatchDestinations = new(StringComparer.Ordinal);
-    private QueueItem? _inFlightOfferItem;
+    private readonly Dictionary<string, QueueItem> _inFlightOffers = new(StringComparer.Ordinal);
 
     public event Action? QueueChanged;
 
@@ -393,18 +393,13 @@ public sealed class TransferQueueManager
         {
             var hasActive = _items.Any(i =>
                 i.PeerDeviceId == peerDeviceId &&
-                i.Direction == FileTransferDirection.WindowsToAndroid &&
                 i.State is FileTransferState.Offered or FileTransferState.Accepted or FileTransferState.Transferring or FileTransferState.Verifying);
-            if (hasActive) return;
+            if (hasActive || _inFlightOffers.ContainsKey(peerDeviceId)) return;
 
-            nextToStart = _items
-                .Where(i => i.PeerDeviceId == peerDeviceId &&
-                    i.Direction == FileTransferDirection.WindowsToAndroid &&
-                    i.State == FileTransferState.Queued)
-                .OrderBy(i => i.QueuePosition)
-                .FirstOrDefault();
+            nextToStart = _items.LastOrDefault(i => i.PeerDeviceId == peerDeviceId &&
+                i.Direction == FileTransferDirection.WindowsToAndroid && i.State == FileTransferState.Queued);
             if (nextToStart is null) return;
-            _inFlightOfferItem = nextToStart;
+            _inFlightOffers[peerDeviceId] = nextToStart;
         }
 
         var (accepted, transferId, err) = _engine.OfferOutgoingFile(
@@ -417,11 +412,11 @@ public sealed class TransferQueueManager
 
         lock (_lock)
         {
-            _inFlightOfferItem = null;
+            _inFlightOffers.Remove(peerDeviceId);
             if (accepted && transferId is not null)
             {
                 nextToStart.EngineTransferId = transferId;
-                nextToStart.State = FileTransferState.Offered;
+                if (nextToStart.State == FileTransferState.Queued) nextToStart.State = FileTransferState.Offered;
             }
             else
             {
@@ -434,7 +429,7 @@ public sealed class TransferQueueManager
         }
 
         QueueChanged?.Invoke();
-        if (!accepted)
+        if (!accepted || IsTerminal(nextToStart.State))
         {
             PumpNextForPeer(peerDeviceId);
         }
@@ -452,12 +447,11 @@ public sealed class TransferQueueManager
         {
             item = _items.FirstOrDefault(i => i.EngineTransferId == snap.TransferId);
             if (item is null &&
-                _inFlightOfferItem is not null &&
-                _inFlightOfferItem.PeerDeviceId == snap.PeerDeviceId &&
-                _inFlightOfferItem.FileName == snap.FileName &&
+                _inFlightOffers.TryGetValue(snap.PeerDeviceId, out var offering) &&
+                offering.FileName == snap.FileName &&
                 snap.Direction == FileTransferDirection.WindowsToAndroid)
             {
-                item = _inFlightOfferItem;
+                item = offering;
                 item.EngineTransferId = snap.TransferId;
             }
             if (item is null)

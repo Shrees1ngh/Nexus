@@ -56,6 +56,17 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <service android:name=".service.ShareTransferService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <activity android:name=".sharing.ShareActivity" android:exported="true"
+            android:excludeFromRecents="true" android:taskAffinity="com.nexus.android.share"
+            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".MainActivity"
             android:exported="true">

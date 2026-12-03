@@ -2,7 +2,9 @@
 
 Nexus is a brand-independent, privacy-focused ecosystem designed to connect Windows and Android devices on a local network.
 
-## Current Status: Phase 4A Physically Verified — Phase 4B Android Redesign In Progress
+The desktop sidebar has Overview, My Devices, Files, and Settings. On Android, Home shows your PC and its connection action. Open **Files → Transfers** for the queue and **Files → History** for past transfers. Android supports system, light, and dark appearance.
+
+## Implementation history
 
 - **Phase 1 & Phase 2 (`prototype/`):** Preserved and verified (HTTP + WebSocket prototype).
 - **Phase 3 (3A–3F — Verified):** Versioned camelCase JSON protocol, HTTPS/`wss://`-only transport, DPAPI + Android Keystore ECDSA P-256 identities, QR pairing, mDNS discovery (`_nexus._tcp.local.`), foreground auto-reconnect, and Subphase 3F security remediation (physically verified by user).
@@ -14,9 +16,26 @@ Nexus is a brand-independent, privacy-focused ecosystem designed to connect Wind
 
 ### Running `Nexus.Desktop` (Windows Desktop App)
 
+If Nexus is already open, choose **Exit Nexus** from its system tray menu first. Run the current source from PowerShell.
+
 ```powershell
 dotnet run --project c:\Projects\Nexus\src\Nexus.Desktop\Nexus.Desktop.csproj
 ```
+
+### Running the Android app
+
+Open the `android` folder in Android Studio, select the **app** configuration and your phone or emulator, then click **Run**. To use the built debug APK directly, copy `android/app/build/outputs/apk/debug/app-debug.apk` to the phone and open it.
+
+For a USB update from PowerShell, enable **Developer options → USB debugging** on the phone, connect it with a data cable, and accept the debugging prompt. From the repository root, run the following commands. The device should appear as `device` before installation. The `-r` flag keeps app data when updating a build signed with the same key.
+
+```powershell
+$adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+& $adb devices -l
+& $adb -d install -r .\android\app\build\outputs\apk\debug\app-debug.apk
+& $adb -d shell am start -n com.nexus.android/.MainActivity
+```
+
+For first-time pairing, connect both devices to the same trusted Wi-Fi network. On Windows, open **Overview**, start the host, and select **Pair a device**. On Android, tap **Pair a PC**, scan the QR code, and approve the request on Windows.
 
 ### Running `Nexus.Host` (CLI)
 

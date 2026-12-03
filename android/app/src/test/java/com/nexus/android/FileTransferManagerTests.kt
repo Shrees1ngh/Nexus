@@ -132,6 +132,28 @@ class FileTransferManagerTests {
     }
 
     @Test
+    fun externalShareRequiresChosenPeerAndAppendsBehindExistingTransfer() {
+        val released = mutableListOf<String>()
+        val env = object : FileTransferEnvironment by FakeEnv() {
+            override fun queryFileMetadata(uriString: String) = LocalFileMetadata("test.bin", 12, null)
+            override fun releaseTemporarySource(source: String) { released.add(source) }
+        }
+        var peer: String? = "PC1"
+        val manager = FileTransferManager({ "phone" }, { peer?.let { Triple("wss://local/ws", "pin", it) } },
+            { _, _ -> true }, env)
+        val source = "nexus-stage:" + "a".repeat(32)
+        assertEquals(1, manager.enqueueOutgoingFiles(listOf("content://document/original")))
+        assertEquals(0, manager.enqueueOutgoingFiles(listOf(source), "PC2"))
+        assertEquals(1, manager.enqueueOutgoingFiles(listOf(source), "PC1"))
+        val queued = manager.transfersFlow.value.single { it.state == FileTransferState.Queued }
+        manager.cancelTransfer(queued.transferId)
+        assertEquals(listOf(source), released)
+        peer = null
+        assertEquals(0, manager.enqueueOutgoingFiles(listOf(source), "PC1"))
+        assertFalse(manager.retryTransfer(queued.transferId))
+    }
+
+    @Test
     fun phase5bSequentialQueueCancelRemoveRetryAndContentUriFailure() {
         val sent = mutableListOf<Pair<String, JsonElement?>>()
         var failMissingUri = false

@@ -3,7 +3,7 @@
 ; Preserves %LocalAppData%\Nexus (DPAPI identity/cert, SQLite pairings, settings) on upgrade & uninstall.
 
 #define MyAppName "Project Nexus"
-#define MyAppVersion "0.5.1"
+#define MyAppVersion "0.5.4"
 #define MyAppPublisher "Project Nexus"
 #define MyAppExeName "Nexus.Desktop.exe"
 
@@ -33,6 +33,7 @@ RestartApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
+Name: "explorershare"; Description: "Show Nexus in Explorer's Send to menu"; GroupDescription: "File sharing:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "firewallprivate"; Description: "Add Windows Firewall rules for Private networks (TCP 5443, UDP 5353, LocalSubnet only)"; GroupDescription: "Windows Firewall:"
 Name: "firewallpublic"; Description: "Also allow on Public networks for mobile hotspots and USB tethering (LocalSubnet only)"; GroupDescription: "Windows Firewall:"; Flags: unchecked
@@ -40,7 +41,11 @@ Name: "firewallpublic"; Description: "Also allow on Public networks for mobile h
 [Files]
 Source: "..\dist\Nexus.Desktop-win-x64\*"; DestDir: "{app}"; Excludes: "SHA256SUMS.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+Type: files; Name: "{userappdata}\Microsoft\Windows\SendTo\Send with Nexus.lnk"; Tasks: not explorershare
+
 [Icons]
+Name: "{userappdata}\Microsoft\Windows\SendTo\Send with Nexus"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--share"; Tasks: explorershare
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon

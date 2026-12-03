@@ -85,14 +85,14 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 ### Phase 4A — Shared Runtime (`src/Nexus.Runtime/`) & Windows WPF Desktop (`src/Nexus.Desktop/`)
 
 - **Shared Engine (`Nexus.Runtime`):** Houses `NexusHostRuntime` (`INexusHostController`), `RuntimeOwnershipGuard` (user + data-directory scoped named `Mutex`), `CertificateManager`, `HostIdentityManager`, `TrustedDeviceStore`, `PairingManager`, `MdnsAdvertiser`, `SecureWebSocketHandler`, and `SupervisedLanHost` without any WPF/UI dependencies.
-- **Desktop Application (`Nexus.Desktop`):** Native WPF (`.NET 11`, MVVM, Windows 11-inspired dark theme) consuming `INexusHostController` in-process, rendering QR codes in-memory via `QrBitmapRenderer` (`PngByteQRCode` → `BitmapImage`, no temp files on disk), marshalling runtime events onto the WPF `Dispatcher`, and performing bounded async shutdown (`StopAsync`/`DisposeAsync`) on window close.
+- **Desktop application** — Native WPF and MVVM on .NET 11. The app consumes `INexusHostController` in-process, renders pairing codes in memory with `QrBitmapRenderer`, dispatches runtime events to the UI thread, and performs bounded async shutdown. `Themes/NexusTheme.xaml` defines the light palette and shared controls. Page transitions respect the Windows animation preference.
 - **CLI Preserved (`Nexus.Host`):** Remains a thin CLI wrapper over `Nexus.Runtime` sharing `RuntimeOwnershipGuard` and preserving `localhost`-only defaults.
 
 ### Phase 4B — Native Android Application Redesign (`android/`)
 
 - **Application Ownership (`NexusApplication.kt` & `NexusAppContainer.kt`):** Single application-scoped `NexusAppContainer` (`NexusRuntimeGateway`) owns `AndroidDeviceIdentity`, `TrustedHostStore`, `AutoConnectPrefs`, `NexusWebSocketClient`, `NsdDiscoveryManager`, and bounded sanitized diagnostic logs — independent of Activity recreation, theme changes, and navigation.
 - **MVVM & StateFlow (`NexusMainViewModel.kt` & `NexusUiState.kt`):** Projects `SessionSnapshot`, discovered mDNS hosts, `TrustedHostStore` records (read/updated on `Dispatchers.IO`), and preferences into an immutable `StateFlow<NexusUiState>` collected lifecycle-aware via `collectAsStateWithLifecycle()`.
-- **Material 3 UI (`ui/theme/`, `ui/components/`, `ui/navigation/`, `ui/screens/`):** Matches the `Nexus.Desktop` palette (`#111318`, `#161920`, `#1D222B`, `#4F8CFF`) with working System/Dark/Light theme switching, responsive `NavigationBar`/`NavigationRail`, edge-to-edge insets, and 7 screens (Home, My Devices, Nearby Devices, QR & Manual Pairing, Device Details, Settings, Connection Diagnostics).
+- **Material 3 UI** — Shared light and dark color roles in `ui/theme/` use neutral gray surfaces with blue action controls. The navigation graph uses a bottom bar on phones and a rail from 600 dp, with short transitions and a bounded content width. Home presents the current or saved PC and points incoming offers to Files. Files owns the Android file picker, transfer controls, and a separate history tab. Nearby is accessible from Home. Devices and Settings lead to pairing, device details, and diagnostics.
 
 ### Phase 4C — Android Background Connectivity (`android/`)
 
@@ -134,3 +134,13 @@ See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PRO
   - Disabled by default on both platforms (`DesktopSettings.AutoAcceptDeviceIds`, `AutoConnectPrefs.isAutoAcceptEnabledForHost`); storage, authorization, and SHA-256 verification remain enforced when enabled.
 - **Persistent Local Transfer History (`TransferHistoryStore.cs` / `TransferHistoryStore.kt`):**
   - Atomically stores up to 200 entries in `%LocalAppData%\Nexus\transfer-history.json` (Windows) and `filesDir/transfer_history.json` (Android) without tokens or file contents. Incomplete entries from a prior process are marked `Interrupted` on startup and never auto-restarted; `Clear` never deletes received files.
+
+## Phase 5C — Native OS Integration (`0.5.4`)
+
+- **Android Share-Sheet & Staging (`ShareActivity.kt`, `ShareStaging.kt`, `ShareTransferService.kt`, `TransferNotifications.kt`):**
+  - `ShareActivity` registers for `ACTION_SEND` and `ACTION_SEND_MULTIPLE`, deduplicates repeated/recreated intents, displays a compact confirmation sheet with file sizes, trusted device picker, offline retry/pairing fallback, and dispatches queued transfers via `ShareTransferService`.
+  - `ShareStaging` validates content URIs (`EXTRA_STREAM` / `ClipData`), checks `StatFs` space, stages non-persistable external grants into app-private temporary storage, and cleans up staged files on completion, cancellation, or failure.
+  - `TransferNotifications` & `NexusNotificationActionReceiver` surface incoming offer Accept/Reject, active Cancel, and completed Open actions.
+- **Windows Explorer Integration (`ExplorerShare.cs`, `ShareWindow.xaml`, `DesktopSingleInstance.cs`, `Nexus.Desktop.iss`):**
+  - `Nexus.Desktop.exe --share <paths...>` validates untrusted CLI/IPC paths (existence, size, Unicode/long-path support), forwards batches over the same-user single-instance pipe when already running or launches a compact confirmation `ShareWindow` without starting duplicate host instances.
+  - `Nexus.Desktop.iss` registers an optional user-controlled `Send with Nexus` shortcut in `%AppData%\Microsoft\Windows\SendTo` (`--share`), cleans it up if deselected or uninstalled, and preserves the scoped `TCP 5443` / `UDP 5353` `LocalSubnet` firewall rules.

@@ -578,6 +578,47 @@ try
     }
     Pass("BLE advertiser recovers from missing adapter and Start() exception without leaking and stops on Stop()");
 
+    {
+        var file = Path.Combine(tempRoot, "Nexus résumé 日本 & test.pdf");
+        var second = Path.Combine(tempRoot, "second file.txt");
+        File.WriteAllText(file, "fixture");
+        File.WriteAllText(second, "second");
+        Assert(ExplorerShare.Parse(["--minimized"]) == null, "Normal startup must not share files");
+        Assert(ExplorerShare.Parse(["--share", file])!.Paths.Length == 1, "Single Explorer selection");
+        var request = ExplorerShare.Parse(["--share", file, second, file])!;
+        Assert(request.Paths.SequenceEqual([file, second]), "Unicode, spaces and duplicate paths");
+        foreach (var bad in new[] { "relative.txt", tempRoot, Path.Combine(tempRoot, "missing.txt") })
+        {
+            try { ExplorerShare.Parse(["--share", bad]); throw new Exception("Accepted an invalid file"); }
+            catch (InvalidDataException) { }
+        }
+        try { ExplorerShare.Parse(["--share", .. Enumerable.Repeat(file, ExplorerShare.MaxFiles + 1)]); throw new Exception("Accepted oversized batch"); }
+        catch (InvalidDataException) { }
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var pipe = DesktopSingleInstance.SharePipeName(Guid.NewGuid().ToString());
+        int deliveries = 0;
+        var listen = ExplorerShare.ListenAsync(pipe, share =>
+        {
+            Assert(share.Paths.SequenceEqual(request.Paths), "IPC files round-trip exactly");
+            Interlocked.Increment(ref deliveries);
+        }, stop.Token);
+        await request.ForwardAsync(pipe, stop.Token);
+        await request.ForwardAsync(pipe, stop.Token);
+        Assert(deliveries == 1, "Repeated IPC request delivered more than once");
+        stop.Cancel();
+        try { await listen; } catch (OperationCanceledException) { }
+        Pass("Explorer file validation, Unicode batches and same-user IPC deduplication");
+    }
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "installer", "Nexus.Desktop.iss")))
+            root = root.Parent;
+        var script = File.ReadAllText(Path.Combine(root!.FullName, "installer", "Nexus.Desktop.iss"));
+        Assert(script.Contains("Tasks: not explorershare") && script.Contains("Parameters: \"--share\"") &&
+            script.Contains("Tasks: explorershare") && script.Contains("Send with Nexus.lnk"),
+            "Send To shortcut must be installer-owned and cleaned on opt-out");
+        Pass("Optional installer-owned Send To shortcut and upgrade cleanup");
+    }
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }

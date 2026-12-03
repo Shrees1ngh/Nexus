@@ -80,6 +80,7 @@ public sealed class TrayIconService : IDisposable
                 ContextMenuStrip = _menu,
                 Visible = true
             };
+            _notifyIcon.BalloonTipClicked += (_, _) => InvokeOnDispatcher(_onOpen);
             _notifyIcon.DoubleClick += (_, _) => InvokeOnDispatcher(_onOpen);
             IsAvailable = true;
         }

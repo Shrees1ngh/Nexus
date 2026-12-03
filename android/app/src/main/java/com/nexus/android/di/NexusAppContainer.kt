@@ -84,30 +84,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         activeConnectionInfo = { wsClient.activeTransferConnection() },
         sendControlJson = { type, payload -> wsClient.sendControlJson(type, payload) },
         environment = AndroidFileTransferEnvironment(context),
+        sendOfferToPeer = { peer, payload -> wsClient.sendControlJson(com.nexus.android.protocol.MessageTypes.FILE_OFFER, payload, peer) },
         onStatusLog = { msg -> appendDiagnosticLog(msg) },
-        onTransferCompleted = { snap ->
-            val title = if (snap.direction == com.nexus.android.protocol.FileTransferDirection.AndroidToWindows) {
-                "File Sent"
-            } else {
-                "File Received"
-            }
-            NexusNotificationHelper.showFileTransferNotification(
-                context,
-                title = title,
-                text = "${snap.fileName}${snap.savedLocation?.let { " • $it" } ?: ""}"
-            )
-        },
-        onIncomingOffer = { snap ->
-            val hostId = wsClient.activeTransferConnection()?.third
-            val autoAccept = hostId != null && autoConnectPrefs.isAutoAcceptEnabledForHost(hostId)
-            val title = if (autoAccept) "Receiving File from Windows" else "Incoming File from Windows"
-            val text = if (autoAccept) snap.fileName else "${snap.fileName} — open Nexus to accept or reject"
-            NexusNotificationHelper.showFileTransferNotification(
-                context,
-                title = title,
-                text = text
-            )
-        },
         autoAcceptTrustedFiles = {
             val hostId = wsClient.activeTransferConnection()?.third
             hostId != null && autoConnectPrefs.isAutoAcceptEnabledForHost(hostId)
@@ -241,6 +219,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     init {
         containerScope.launch {
+            val notices = com.nexus.android.service.TransferNotifications(context)
+            fileTransferManager.transfersFlow.collect { items ->
+                notices.update(items)
+                kotlinx.coroutines.delay(750)
+            }
+        }
+        containerScope.launch {
             wsClient.sessionSnapshot.collect { snap ->
                 if (snap.state == ConnectionState.PairedReady &&
                     AutoConnectPrefs.shouldInvalidateVerificationOnLanConnect(
@@ -253,6 +238,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                     appendDiagnosticLog("LAN reconnected after BLE disappeared without BLE appeared event; re-arming LAN fallback.")
                     coordinator.onCompanionUnavailable()
                 }
+                fileTransferManager.onAuthenticatedPeerChanged(wsClient.activeTransferConnection()?.third)
                 coordinator.onConnectionStateChanged(snap.state)
             }
         }
@@ -614,6 +600,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun offerFile(uriString: String): Boolean = fileTransferManager.offerFile(uriString)
 
+    fun enqueueExternalShare(peer: String, sources: List<String>): Int {
+        if (hostStore.listHosts().none { it.hostDeviceId == peer && it.revokedAtUtc == null }) return 0
+        return fileTransferManager.enqueueOutgoingFiles(sources, expectedPeer = peer)
+    }
+
     override fun enqueueFiles(uriStrings: List<String>): Int = fileTransferManager.enqueueOutgoingFiles(uriStrings)
 
     override fun acceptFileTransfer(transferId: String): Boolean = fileTransferManager.acceptIncoming(transferId)
@@ -654,6 +645,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         return runCatching { hostStore.listHosts() }.getOrNull()
             ?.firstOrNull { it.hostDeviceId == prefId }?.hostName
     }
+
+    fun setShareTransferActive(active: Boolean) = coordinator.setShareTransferActive(active)
 
     fun onAppForegroundChanged(isForeground: Boolean) {
         coordinator.onUiVisibilityChanged(isForeground)

@@ -1,0 +1,18 @@
+<Window x:Class="Nexus.Desktop.ShareWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Send with Nexus" Width="445" Height="420"
+    MinWidth="360" MinHeight="320" WindowStartupLocation="CenterOwner" Background="{StaticResource BgWindowBrush}">
+    <DockPanel Margin="20">
+        <TextBlock DockPanel.Dock="Top" x:Name="Summary" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,12"/>
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock Text="Send to" Margin="0,12,0,4"/>
+            <ComboBox x:Name="Peers" DisplayMemberPath="DeviceName" SelectedValuePath="DeviceId" Padding="6"/>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Margin="0,8"/>
+            <WrapPanel HorizontalAlignment="Right">
+                <Button Content="Refresh" Click="OnRefresh" Style="{StaticResource SecondaryButtonStyle}"/>
+                <Button Content="Cancel" Click="OnCancel" Margin="8,0" Style="{StaticResource SecondaryButtonStyle}"/>
+                <Button Content="Send" x:Name="SendButton" Click="OnSend"/>
+            </WrapPanel>
+        </StackPanel>
+        <ListBox x:Name="Names" Padding="6" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
+    </DockPanel>
+</Window>

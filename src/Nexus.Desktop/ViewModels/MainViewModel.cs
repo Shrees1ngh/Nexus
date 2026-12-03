@@ -16,8 +16,6 @@ public enum NavSection
     Overview,
     Devices,
     FileTransfer,
-    Clipboard,
-    Notifications,
     Settings
 }
 
@@ -372,8 +370,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(IsOverviewSelected));
                 OnPropertyChanged(nameof(IsDevicesSelected));
                 OnPropertyChanged(nameof(IsFileTransferSelected));
-                OnPropertyChanged(nameof(IsClipboardSelected));
-                OnPropertyChanged(nameof(IsNotificationsSelected));
                 OnPropertyChanged(nameof(IsSettingsSelected));
             }
         }
@@ -382,8 +378,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool IsOverviewSelected { get => _selectedSection == NavSection.Overview; set { if (value) SelectedSection = NavSection.Overview; } }
     public bool IsDevicesSelected { get => _selectedSection == NavSection.Devices; set { if (value) SelectedSection = NavSection.Devices; } }
     public bool IsFileTransferSelected { get => _selectedSection == NavSection.FileTransfer; set { if (value) SelectedSection = NavSection.FileTransfer; } }
-    public bool IsClipboardSelected { get => _selectedSection == NavSection.Clipboard; set { if (value) SelectedSection = NavSection.Clipboard; } }
-    public bool IsNotificationsSelected { get => _selectedSection == NavSection.Notifications; set { if (value) SelectedSection = NavSection.Notifications; } }
     public bool IsSettingsSelected { get => _selectedSection == NavSection.Settings; set { if (value) SelectedSection = NavSection.Settings; } }
 
     public HostLifecycleState LifecycleState { get => _lifecycleState; private set => SetProperty(ref _lifecycleState, value); }
@@ -406,7 +400,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
             .FirstOrDefault()?.InformationalVersion;
-        return string.IsNullOrWhiteSpace(attr) ? "v0.4.5" : $"v{attr}";
+        return string.IsNullOrWhiteSpace(attr) ? "Nexus Desktop" : $"v{attr.Split('+')[0]}";
     }
     public string HostDeviceId { get => _hostDeviceId; private set => SetProperty(ref _hostDeviceId, value); }
     public string HostName { get => _hostName; private set => SetProperty(ref _hostName, value); }
@@ -1000,6 +994,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
+    public (int Count, IReadOnlyList<string> Errors) QueueExplorerShare(string deviceId, ExplorerShare request)
+    {
+        if (!_controller.GetAuthenticatedSessions().Any(d => d.DeviceId == deviceId) ||
+            !_controller.ListTrustedDevices().Any(d => d.DeviceId == deviceId && d.RevokedAtUtc == null))
+            return (0, ["The device is offline or no longer trusted."]);
+        return _controller.EnqueueFiles(deviceId, request.Validated().Paths);
+    }
+
     private void SendSelectedFile()
     {
         var dev = _selectedDevice;
@@ -1142,15 +1144,32 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
+    private readonly Dictionary<string, FileTransferState> _lastTransferNotice = new();
+
     private void OnFileTransferUpdated(FileTransferSnapshot snap)
     {
         _dispatcher.Invoke(() =>
         {
+            if (_lastTransferNotice.TryGetValue(snap.TransferId, out var previous) && previous == snap.State) return;
+            if (_lastTransferNotice.Count >= 512) _lastTransferNotice.Remove(_lastTransferNotice.Keys.First());
+            _lastTransferNotice[snap.TransferId] = snap.State;
+            if (snap.State == FileTransferState.Offered && snap.Direction == FileTransferDirection.AndroidToWindows)
+                _showTransferNoticeAction?.Invoke("Incoming file", $"{snap.FileName} · Open Nexus to accept or reject.");
+            if (snap.State == FileTransferState.Transferring && (snap.BatchIndex ?? 1) <= 1)
+                _showTransferNoticeAction?.Invoke("Transfer started", snap.FileName);
+            if (snap.State == FileTransferState.Cancelled)
+                _showTransferNoticeAction?.Invoke("Transfer cancelled", snap.FileName);
             if (snap.State == FileTransferState.Completed)
             {
                 FileTransferStatusText = $"Completed: {snap.FileName}";
                 var verb = snap.Direction == FileTransferDirection.AndroidToWindows ? "Received" : "Sent";
-                _showTransferNoticeAction?.Invoke($"File {verb}", $"{snap.FileName} ({FormatBytes(snap.TotalBytes)})");
+                if (snap.BatchTotalFiles > 1)
+                {
+                    var entries = _controller.GetTransferQueue().Where(f => f.BatchId == snap.BatchId).ToList();
+                    if (entries.Count == snap.BatchTotalFiles && entries.All(f => f.State is FileTransferState.Completed or FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted))
+                        _showTransferNoticeAction?.Invoke("Batch finished", $"{entries.Count(f => f.State == FileTransferState.Completed)} of {entries.Count} files completed.");
+                }
+                else _showTransferNoticeAction?.Invoke($"File {verb}", $"{snap.FileName} ({FormatBytes(snap.TotalBytes)})");
             }
             else if (snap.State == FileTransferState.Failed)
             {

@@ -150,3 +150,28 @@
   - Wired `nsdDiscovery.hosts` → `wsClient.refreshDiscoveredEndpoints(...)` in `NexusAppContainer.kt`, added same-subnet `/24` endpoint prioritization in `NexusWebSocketClient.kt`, and reduced local LAN `connectTimeout` to `3s` in `PinnedTlsFactory.kt`.
   - Fixed `StackOverflowException` (`0xc00000fd`) caused by `RefreshTransferQueueAndHistory()` calling `SyncAutoAcceptToController()` → `SetAutoAcceptForDevice()` → `QueueChanged` recursion.
   - **User-Verified Result:** Single-file and multi-file transfers passed in both directions (Windows → Android and Android → Windows).
+
+## Windows and Android interface refresh
+
+The refreshed builds display version `0.5.2`. Android uses version code 6 for in-place USB updates from the previous debug build.
+
+- Windows Overview groups host controls, QR pairing, and approval. The sidebar exposes Overview, My Devices, Files, and Settings.
+- Android Home puts the current PC connection and file-transfer controls first. My Devices supports adding another PC after the first pairing.
+- Both apps use neutral surfaces, an evergreen accent, and brief navigation transitions. The Android debug and instrumentation APKs built, and all 60 Android JVM tests passed.
+
+### Home and Files revision (0.5.3)
+
+- Android Home shows the PC name and the action available for its connection state. Files has separate Transfers and History tabs. Home links to incoming offers when approval is needed.
+- Both apps use neutral surfaces and a blue action accent. Windows groups network details and diagnostic logs in a collapsed section of Overview. Android version code 7 supports updating over USB.
+- All 60 Android JVM tests passed. The Compose navigation test passed on a USB-connected phone, including the history and disconnected file-picker checks. The Windows installer built, and Overview rendered with Connection details both collapsed and expanded.
+
+## 2026-12-03 — Phase 5C: Native OS Integration (`0.5.4` / `versionCode = 8`)
+- **Android (`ShareActivity.kt`, `ShareStaging.kt`, `ShareTransferService.kt`, `TransferNotifications.kt`, `NexusNotificationActionReceiver.kt`):**
+  - Registered `ACTION_SEND` and `ACTION_SEND_MULTIPLE` in `AndroidManifest.xml`; added bounded temporary staging (`ShareStaging`) for non-persistable external URI grants with `StatFs` check and cleanup on completion/cancellation/failure.
+  - Added compact `ShareActivity` confirmation sheet with trusted-device selection, offline status/retry, manual-disconnect respect, and `ShareTransferService` / `TransferNotifications` action handling.
+- **Windows (`ExplorerShare.cs`, `ShareWindow.xaml`, `DesktopSingleInstance.cs`, `Nexus.Desktop.iss`):**
+  - Added `--share` CLI entry point, untrusted path/Unicode validation, same-user single-instance IPC forwarding (`DesktopSingleInstance`), compact `ShareWindow` confirmation UI, and optional Inno Setup `SendTo\Send with Nexus.lnk` registration & cleanup.
+- **Automated Verification:**
+  - `.NET` suites: `Nexus.Core.Tests` (10/10), `Nexus.TlsClient.Tests` (15/15), `Nexus.Pairing.Tests` (16/16), `Nexus.Desktop.Tests` (15/15) all passed.
+  - Android: `testDebugUnitTest` (including `ShareDeliveryTests`, `FileTransferManagerTests`), `assembleDebug`, and `connectedDebugAndroidTest` (`ExternalShareTest` — 3 tests on Motorola Edge 50 Fusion) all passed.
+- **Status:** Windows Release EXE (`dist\Nexus.Desktop-win-x64\Nexus.Desktop.exe`), Inno Setup installer (`dist\installer\ProjectNexus-Setup-0.5.4-win-x64.exe`), and Android APK (`0.5.4`) built; ready for end-to-end physical share-sheet and Explorer verification.

@@ -17,6 +17,16 @@ class NexusNotificationActionReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
+        val id = intent?.data?.lastPathSegment
+        if (id != null) {
+            val container = (context.applicationContext as NexusApplication).container
+            when (intent.action) {
+                "accept" -> container.acceptFileTransfer(id)
+                "reject" -> container.rejectFileTransfer(id)
+                "cancel" -> container.cancelFileTransfer(id)
+            }
+            return
+        }
         if (intent?.action != ACTION_NOTIFICATION_DISCONNECT) return
         val app = context.applicationContext as? NexusApplication
         app?.container?.onDisconnectRequestedFromNotification()

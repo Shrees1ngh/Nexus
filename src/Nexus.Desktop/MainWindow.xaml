@@ -1,14 +1,17 @@
 <Window x:Class="Nexus.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Project Nexus — Windows Desktop"
-        Width="1080"
-        Height="720"
+        Title="Nexus"
+        Width="1120"
+        Height="760"
         MinWidth="880"
         MinHeight="600"
         WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI Variable, Segoe UI"
+        UseLayoutRounding="True"
         Icon="pack://application:,,,/Assets/nexus.ico"
-        Background="{StaticResource BgWindowBrush}">
+        Background="{StaticResource BgWindowBrush}"
+        Foreground="{StaticResource TextPrimaryBrush}">
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
@@ -23,16 +26,20 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
                         <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter VerticalAlignment="Center" />
+                            <DockPanel VerticalAlignment="Center">
+                                <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" FontSize="16" Margin="0,0,12,0"
+                                           Foreground="{TemplateBinding Foreground}" Text="{TemplateBinding Tag}" VerticalAlignment="Center" />
+                                <ContentPresenter VerticalAlignment="Center" />
+                            </DockPanel>
                         </Border>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#252D3D" />
-                                <Setter Property="Foreground" Value="{StaticResource TextPrimaryBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="#1E2430" />
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource BgInputBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Root" Property="Background" Value="{StaticResource AccentSurfaceBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -44,41 +51,37 @@
     <Grid>
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="230" />
+            <ColumnDefinition Width="205" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
         <!-- Sidebar Navigation -->
         <Border Grid.Column="0" Background="{StaticResource BgSidebarBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="14,20">
             <DockPanel LastChildFill="False">
-                <StackPanel DockPanel.Dock="Top" Margin="6,0,6,20">
-                    <TextBlock Text="Project Nexus" FontSize="20" FontWeight="Bold" />
-                    <TextBlock Text="{Binding AppVersionDisplay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
-                </StackPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="4,4,4,28">
+                    <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="10" Background="{StaticResource AccentBrush}" Margin="0,0,10,0">
+                        <Path Fill="White" Width="17" Height="17" Stretch="Fill"
+                              Data="M0,0 H5 L12,11 V0 H17 V17 H12 L5,6 V17 H0 Z" />
+                    </Border>
+                    <TextBlock Text="Nexus" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
 
                 <StackPanel DockPanel.Dock="Top">
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="Overview" IsChecked="{Binding IsOverviewSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="My Devices" IsChecked="{Binding IsDevicesSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="Files" IsChecked="{Binding IsFileTransferSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="Clipboard (Soon)" IsChecked="{Binding IsClipboardSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="Notifications (Soon)" IsChecked="{Binding IsNotificationsSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Content="Settings" IsChecked="{Binding IsSettingsSelected}" GroupName="Nav" />
+                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE80F;" Content="Overview" IsChecked="{Binding IsOverviewSelected}" GroupName="Nav" />
+                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE772;" Content="My Devices" IsChecked="{Binding IsDevicesSelected}" GroupName="Nav" />
+                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE8B7;" Content="Files" IsChecked="{Binding IsFileTransferSelected}" GroupName="Nav" />
+                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE713;" Content="Settings" IsChecked="{Binding IsSettingsSelected}" GroupName="Nav" />
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Bottom">
-                    <Border Style="{StaticResource CardBorderStyle}" Padding="12" Margin="0,0,0,10">
-                        <StackPanel>
-                            <TextBlock Text="Host Status" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBlock Text="{Binding HostStatusDisplay}" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
+                    <TextBlock Text="{Binding AppVersionDisplay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="6,0,0,12" />
                     <Button Content="Exit Nexus" Command="{Binding ExitNexusCommand}" Style="{StaticResource SecondaryButtonStyle}" />
                 </StackPanel>
             </DockPanel>
         </Border>
 
         <!-- Main Content Area -->
-        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="24">
+        <ScrollViewer x:Name="PageScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="28,22">
             <StackPanel>
                 <!-- Global Incoming File Offer Banner (visible from any tab) -->
                 <Border Style="{StaticResource CardBorderStyle}" Visibility="{Binding HasPendingIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
@@ -99,59 +102,32 @@
                 </Border>
                 <Grid>
                 <!-- OVERVIEW -->
-                <StackPanel Visibility="{Binding IsOverviewSelected, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Overview" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
+                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsOverviewSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="Overview" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
 
-                    <!-- Host Controls Card -->
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
+                    <Border Style="{StaticResource CardBorderStyle}" Padding="24" Margin="0,0,0,16">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel>
-                                <TextBlock Text="Encrypted LAN Host" FontSize="16" FontWeight="SemiBold" />
-                                <TextBlock Text="{Binding HostStatusDisplay}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" Margin="0,4,0,0" />
-                                <TextBlock Text="{Binding LastError}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                <TextBlock Text="Windows host" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
+                                <TextBlock Text="{Binding HostStatusDisplay}" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                <TextBlock Text="{Binding LastError}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" />
+                                <WrapPanel Margin="0,10,0,0">
+                                    <Button Content="Start host" Command="{Binding StartHostCommand}" Margin="0,0,8,4" />
+                                    <Button Content="Stop host" Command="{Binding StopHostCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,4" />
+                                    <Button Content="Pair a device" Command="{Binding StartPairingCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,0,4" />
+                                </WrapPanel>
                             </StackPanel>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <Button Content="Start Host" Command="{Binding StartHostCommand}" Margin="0,0,8,0" />
-                                <Button Content="Stop Host" Command="{Binding StopHostCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                <Button Content="Pair New Device" Command="{Binding StartPairingCommand}" />
-                            </StackPanel>
+                            <Viewbox Grid.Column="1" Width="116" Height="80" Margin="20,0,0,0" VerticalAlignment="Center">
+                                <Canvas Width="100" Height="66">
+                                    <Path Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="2" StrokeLineJoin="Round"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M7,10 H68 Q72,10 72,14 V44 Q72,48 68,48 H7 Q3,48 3,44 V14 Q3,10 7,10 Z M31,48 V55 M44,48 V55 M23,56 H52 M78,28 H94 Q97,28 97,31 V60 Q97,63 94,63 H78 Q75,63 75,60 V31 Q75,28 78,28 Z M83,58 H89" />
+                                </Canvas>
+                            </Viewbox>
                         </Grid>
-                    </Border>
-
-                    <!-- Status Metrics Grid -->
-                    <UniformGrid Columns="3" Margin="0,0,0,14">
-                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,8,0">
-                            <StackPanel>
-                                <TextBlock Text="Trusted Devices" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                <TextBlock Text="{Binding TrustedCount}" FontSize="26" FontWeight="Bold" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorderStyle}" Margin="4,0,4,0">
-                            <StackPanel>
-                                <TextBlock Text="Authenticated Online" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                <TextBlock Text="{Binding AuthenticatedCount}" FontSize="26" FontWeight="Bold" Foreground="{StaticResource SuccessBrush}" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorderStyle}" Margin="8,0,0,0">
-                            <StackPanel>
-                                <TextBlock Text="Discovery (mDNS)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                <TextBlock Text="{Binding DiscoveryStatusText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0" />
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-
-                    <!-- Endpoints & Security -->
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Active LAN Listeners" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="{Binding BoundEndpointsText}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,10" />
-                            <TextBlock Text="Connection Security" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="{Binding SecurityStatusText}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0" />
-                        </StackPanel>
                     </Border>
 
                     <!-- In-App QR Pairing Panel -->
@@ -188,18 +164,54 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Recent Activity Logs -->
-                    <Border Style="{StaticResource CardBorderStyle}">
-                        <StackPanel>
-                            <TextBlock Text="Connection &amp; Host Activity" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <ListBox ItemsSource="{Binding DiagnosticLogs}" Height="160" Background="{StaticResource BgInputBrush}" Foreground="{StaticResource TextSecondaryBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" FontFamily="Consolas" FontSize="12" />
+                    <TextBlock Text="Devices and discovery" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <UniformGrid Columns="3" Margin="0,0,0,14">
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,8,0">
+                            <StackPanel>
+                                <TextBlock Text="Trusted devices" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+                                <TextBlock Text="{Binding TrustedCount}" FontSize="26" FontWeight="Bold" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="4,0,4,0">
+                            <StackPanel>
+                                <TextBlock Text="Connected now" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+                                <TextBlock Text="{Binding AuthenticatedCount}" FontSize="26" FontWeight="Bold" Foreground="{StaticResource SuccessBrush}" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource CardBorderStyle}" Margin="8,0,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Local discovery" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+                                <TextBlock Text="{Binding DiscoveryStatusText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0" />
+                            </StackPanel>
+                        </Border>
+                    </UniformGrid>
+
+                    <Expander Header="Connection details" Padding="0,10" Foreground="{StaticResource TextSecondaryBrush}">
+                        <StackPanel Margin="0,10,0,0">
+                            <!-- Endpoints & Security -->
+                            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
+                                <StackPanel>
+                                    <TextBlock Text="Local network addresses" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+                                    <TextBlock Text="{Binding BoundEndpointsText}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,10" />
+                                    <TextBlock Text="Connection security" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+                                    <TextBlock Text="{Binding SecurityStatusText}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0" />
+                                </StackPanel>
+                            </Border>
+
+                            <!-- Recent Activity Logs -->
+                            <Border Style="{StaticResource CardBorderStyle}">
+                                <StackPanel>
+                                    <TextBlock Text="Recent activity" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
+                                    <ListBox ItemsSource="{Binding DiagnosticLogs}" Height="160" Background="{StaticResource BgInputBrush}" Foreground="{StaticResource TextSecondaryBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" FontFamily="Consolas" FontSize="12" />
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
-                    </Border>
+                    </Expander>
                 </StackPanel>
 
                 <!-- MY DEVICES -->
-                <StackPanel Visibility="{Binding IsDevicesSelected, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="My Devices" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
+                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsDevicesSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="My Devices" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
                     <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
                         <StackPanel>
                             <TextBlock Text="Paired &amp; Authenticated Devices" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
@@ -249,23 +261,22 @@
                     </Border>
                 </StackPanel>
 
-                <!-- FUTURE FEATURE PAGES -->
                 <!-- FILES -->
-                <StackPanel Visibility="{Binding IsFileTransferSelected, Converter={StaticResource BoolToVis}}" AllowDrop="True" DragOver="OnFilesDragOver" Drop="OnFilesDrop">
-                    <TextBlock Text="Files" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
+                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsFileTransferSelected, Converter={StaticResource BoolToVis}}" AllowDrop="True" DragOver="OnFilesDragOver" Drop="OnFilesDrop">
+                    <TextBlock Text="Files" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
 
                     <!-- Send & Destination Card -->
                     <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,10">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Content="Browse Files..." Command="{Binding PickFileToSendCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="Choose files…" Command="{Binding PickFileToSendCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
                                     <Button Content="Clear" Command="{Binding ClearSelectedFilesCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                    <Button Content="Send Batch" Command="{Binding SendSelectedFileCommand}" />
+                                    <Button Content="Send files" Command="{Binding SendSelectedFileCommand}" />
                                 </StackPanel>
                                 <StackPanel>
-                                    <TextBlock Text="Send Files to Selected Device" FontSize="16" FontWeight="SemiBold" />
-                                    <TextBlock Text="Drop files here or click Browse Files to queue multiple files." Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
+                                    <TextBlock Text="Send files" FontSize="16" FontWeight="SemiBold" />
+                                    <TextBlock Text="Drop files here to add them to the queue." Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
 
@@ -306,7 +317,7 @@
                         <StackPanel>
                             <DockPanel Margin="0,0,0,10">
                                 <Button DockPanel.Dock="Right" Content="Cancel All" Command="{Binding CancelAllTransfersCommand}" Visibility="{Binding HasActiveOrQueuedTransfers, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" />
-                                <TextBlock Text="Transfer Queue" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <TextBlock Text="Transfer queue" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
                             </DockPanel>
 
                             <StackPanel Visibility="{Binding HasBatchProgress, Converter={StaticResource BoolToVis}}" Margin="0,0,0,12">
@@ -360,7 +371,7 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- Persistent Local Transfer History -->
+                    <!-- Persistent Local Transfer history -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,10">
@@ -400,22 +411,9 @@
                         </StackPanel>
                     </Border>
                 </StackPanel>
-                <Border Style="{StaticResource CardBorderStyle}" Visibility="{Binding IsClipboardSelected, Converter={StaticResource BoolToVis}}">
-                    <StackPanel>
-                        <TextBlock Text="Universal Clipboard" FontSize="22" FontWeight="Bold" />
-                        <TextBlock Text="Coming in Phase 5+ — Encrypted clipboard synchronization is not implemented yet." Foreground="{StaticResource TextSecondaryBrush}" Margin="0,8,0,0" />
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource CardBorderStyle}" Visibility="{Binding IsNotificationsSelected, Converter={StaticResource BoolToVis}}">
-                    <StackPanel>
-                        <TextBlock Text="Notifications" FontSize="22" FontWeight="Bold" />
-                        <TextBlock Text="Coming in Phase 5+ — Cross-device notification mirroring is not implemented yet." Foreground="{StaticResource TextSecondaryBrush}" Margin="0,8,0,0" />
-                    </StackPanel>
-                </Border>
-
                 <!-- SETTINGS -->
-                <StackPanel Visibility="{Binding IsSettingsSelected, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Settings" FontSize="24" FontWeight="Bold" Margin="0,0,0,16" />
+                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsSettingsSelected, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="Settings" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
 
                     <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
                         <StackPanel>
@@ -443,9 +441,6 @@
 
                             <TextBlock Text="Data Directory (DPAPI Keys &amp; SQLite)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
                             <TextBlock Text="{Binding DataDir}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,14" />
-
-                            <TextBlock Text="Appearance" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="Windows 11 Dark Theme" Margin="0,4,0,14" />
 
                             <Button Content="Exit Nexus Completely" Command="{Binding ExitNexusCommand}" Style="{StaticResource DangerButtonStyle}" HorizontalAlignment="Left" />
                         </StackPanel>

@@ -19,8 +19,23 @@ public partial class App : System.Windows.Application
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
+        ExplorerShare? share;
+        try { share = ExplorerShare.Parse(e.Args); }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(ex.Message, "Send with Nexus");
+            Shutdown(1);
+            return;
+        }
+
         if (!DesktopSingleInstance.TryAcquire("NexusDesktop", out _singleInstance, out _))
         {
+            if (share != null)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+                try { Task.Run(() => share.ForwardAsync(DesktopSingleInstance.SharePipeName("NexusDesktop"), timeout.Token)).GetAwaiter().GetResult(); }
+                catch (Exception) { System.Windows.MessageBox.Show("The running copy of Nexus could not receive these files. Exit it from the tray and reopen this version.", "Send with Nexus"); }
+            }
             Shutdown(0);
             return;
         }
@@ -113,10 +128,12 @@ public partial class App : System.Windows.Application
         _mainWindow.SourceInitialized += (_, _) => _trayIconService?.AttachExplorerRestartHook(_mainWindow);
         _singleInstance?.StartActivationListener(() => dispatcher.Invoke(RestoreMainWindow));
 
+        _singleInstance?.StartShareListener("NexusDesktop", request => dispatcher.Invoke(() => ShowShare(request)));
+
         SessionEnding += (_, _) => _shutdownCoordinator?.ExecuteForSessionEnding();
 
         var hideOnLaunch = (startMinimizedArg || _mainViewModel.StartMinimized) && _trayIconService.IsAvailable;
-        if (!hideOnLaunch)
+        if (share != null || !hideOnLaunch)
         {
             _mainWindow.Show();
         }
@@ -125,10 +142,23 @@ public partial class App : System.Windows.Application
             _trayIconService.ShowTrayBalloon("Project Nexus", "Nexus started in the system tray.");
         }
 
+        if (share != null) ShowShare(share);
+
         if (_mainViewModel.AutoStartHostOnLaunch && _mainViewModel.StartHostCommand.CanExecute(null))
         {
             _mainViewModel.StartHostCommand.Execute(null);
         }
+    }
+
+    private void ShowShare(ExplorerShare request)
+    {
+        if (_mainWindow == null || _mainViewModel == null) return;
+        RestoreMainWindow();
+        var pending = Windows.OfType<ShareWindow>().ToList();
+        var existing = pending.FirstOrDefault(w => w.Request.Paths.SequenceEqual(request.Paths, StringComparer.OrdinalIgnoreCase));
+        if (existing != null) { existing.Activate(); return; }
+        if (pending.Count >= 8) { System.Windows.MessageBox.Show("Finish an open share before adding more files.", "Send with Nexus"); return; }
+        new ShareWindow(_mainViewModel, request) { Owner = _mainWindow }.Show();
     }
 
     private void RestoreMainWindow()

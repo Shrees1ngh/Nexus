@@ -1,6 +1,7 @@
 package com.nexus.android.transfers
 
 import android.content.ContentValues
+import com.nexus.android.sharing.ShareStaging
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -66,6 +67,7 @@ interface PendingReceiveTarget {
 }
 
 interface FileTransferEnvironment {
+    fun releaseTemporarySource(source: String) {}
     fun queryFileMetadata(uriString: String): LocalFileMetadata?
     fun openInputStream(uriString: String): InputStream?
     fun createPendingDestination(sanitizedFileName: String, mimeType: String?): PendingReceiveTarget?
@@ -96,7 +98,13 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
         override fun openOutputStream(): OutputStream = FileOutputStream(file, false)
     }
 
+    override fun releaseTemporarySource(source: String) = ShareStaging.release(appContext, source)
+
     override fun queryFileMetadata(uriString: String): LocalFileMetadata? {
+        if (ShareStaging.isStaged(uriString)) {
+            val file = ShareStaging.resolve(appContext, uriString) ?: return null
+            return LocalFileMetadata(file.name, file.length(), java.net.URLConnection.guessContentTypeFromName(file.name))
+        }
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
         runCatching {
             appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -126,6 +134,7 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
     }
 
     override fun openInputStream(uriString: String): InputStream? {
+        if (ShareStaging.isStaged(uriString)) return ShareStaging.resolve(appContext, uriString)?.inputStream()
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
         return runCatching { appContext.contentResolver.openInputStream(uri) }.getOrNull()
     }
@@ -241,6 +250,7 @@ class FileTransferManager(
     private val autoAcceptTrustedFiles: () -> Boolean = { false },
     private val historyStore: TransferHistoryStorage? = null,
     private val peerDisplayName: (String) -> String = { it },
+    private val sendOfferToPeer: ((String, JsonElement) -> Boolean)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
     companion object {
@@ -263,7 +273,8 @@ class FileTransferManager(
         val fileName: String,
         val totalBytes: Long,
         val mimeType: String? = null,
-        val sourceUri: String? = null,
+        var sourceUri: String? = null,
+        val destinationId: String? = null,
         var state: FileTransferState = FileTransferState.Offered,
         var bytesTransferred: Long = 0L,
         var smoothedSpeed: Double = 0.0,
@@ -371,8 +382,12 @@ class FileTransferManager(
     }
 
     private fun recordHistoryLocked(item: InternalTransfer) {
+        item.sourceUri?.takeIf(ShareStaging::isStaged)?.let {
+            environment.releaseTemporarySource(it)
+            item.sourceUri = null
+        }
         val store = historyStore ?: return
-        val hostId = activeConnectionInfo()?.third ?: "windows"
+        val hostId = item.destinationId ?: activeConnectionInfo()?.third ?: "windows"
         store.recordOrUpdate(
             TransferHistoryEntry(
                 transferId = item.transferId,
@@ -392,13 +407,22 @@ class FileTransferManager(
         _historyFlow.value = store.getEntries()
     }
 
+    fun onAuthenticatedPeerChanged(peer: String?) {
+        val stale = synchronized(lock) {
+            transfers.values.filter { !isTerminal(it.state) && it.destinationId != null && it.destinationId != peer }
+                .map { it.transferId }
+        }
+        stale.forEach { failTransfer(it, "disconnected", "The selected PC disconnected.", notifyPeer = false) }
+    }
+
     fun clearHistory() {
         historyStore?.clear()
         _historyFlow.value = emptyList()
     }
 
-    fun enqueueOutgoingFiles(uriStrings: List<String>): Int {
-        if (activeConnectionInfo() == null) {
+    fun enqueueOutgoingFiles(uriStrings: List<String>, expectedPeer: String? = null): Int {
+        val peer = activeConnectionInfo()?.third
+        if (peer == null || (expectedPeer != null && peer != expectedPeer)) {
             onStatusLog("Connect to a Windows PC before sending files.")
             return 0
         }
@@ -411,11 +435,13 @@ class FileTransferManager(
             }
             metas.add(uri to meta)
         }
-        if (metas.isEmpty()) return 0
+        if (metas.isEmpty() || (expectedPeer != null && metas.size != uriStrings.size)) return 0
 
         val batchId = UUID.randomUUID().toString().replace("-", "").take(12)
         val batchTotalBytes = metas.sumOf { it.second.sizeBytes }
         synchronized(lock) {
+            if (expectedPeer != null && (activeConnectionInfo()?.third != expectedPeer ||
+                transfers.values.count { !isTerminal(it.state) } + metas.size > 256)) return 0
             metas.forEachIndexed { idx, (uri, meta) ->
                 val transferId = UUID.randomUUID().toString().replace("-", "")
                 transfers[transferId] = InternalTransfer(
@@ -425,6 +451,7 @@ class FileTransferManager(
                     totalBytes = meta.sizeBytes,
                     mimeType = meta.mimeType,
                     sourceUri = uri,
+                    destinationId = peer,
                     state = FileTransferState.Queued,
                     batchId = batchId,
                     queuePosition = idx + 1,
@@ -442,6 +469,7 @@ class FileTransferManager(
         val removed = synchronized(lock) {
             val t = transfers[transferId] ?: return false
             if (t.state != FileTransferState.Queued && !isTerminal(t.state)) return false
+            t.sourceUri?.takeIf(ShareStaging::isStaged)?.let(environment::releaseTemporarySource)
             transfers.remove(transferId)
             publishLocked()
             true
@@ -515,7 +543,9 @@ class FileTransferManager(
             batchTotalFiles = next.totalInBatch,
             batchTotalBytes = next.batchTotalBytes
         )
-        val sent = sendControlJson(MessageTypes.FILE_OFFER, ProtocolJson.json.encodeToJsonElement(offer))
+        val payload = ProtocolJson.json.encodeToJsonElement(offer)
+        val sent = next.destinationId == activeConnectionInfo()?.third &&
+            (sendOfferToPeer?.invoke(next.destinationId!!, payload) ?: sendControlJson(MessageTypes.FILE_OFFER, payload))
         if (!sent) {
             failTransfer(next.transferId, "transport_unavailable", "Failed to send file offer.", notifyPeer = false)
             pumpNextOutgoing()
@@ -812,7 +842,7 @@ class FileTransferManager(
     private fun executeUpload(item: InternalTransfer, token: String) {
         val conn = activeConnectionInfo()
         val uriStr = item.sourceUri
-        if (conn == null || uriStr == null) {
+        if (conn == null || uriStr == null || conn.third != item.destinationId) {
             failTransfer(item.transferId, "transport_unavailable", "Connection unavailable for upload.", notifyPeer = true)
             return
         }

@@ -14,6 +14,7 @@ class NexusApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.nexus.android.sharing.ShareStaging.cleanAfterRestart(this)
         container = NexusAppContainer(applicationContext)
 
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {

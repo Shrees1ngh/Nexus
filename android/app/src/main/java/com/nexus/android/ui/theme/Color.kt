@@ -2,32 +2,31 @@ package com.nexus.android.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dark palette aligned with Windows Nexus.Desktop (DarkTheme.xaml)
-val NexusDarkBackground = Color(0xFF111318)
-val NexusDarkSurface = Color(0xFF161920)
-val NexusDarkCard = Color(0xFF1D222B)
-val NexusDarkInput = Color(0xFF151820)
-val NexusDarkBorder = Color(0xFF2E3543)
-val NexusDarkAccent = Color(0xFF4F8CFF)
-val NexusDarkAccentHover = Color(0xFF6BA0FF)
-val NexusDarkTextPrimary = Color(0xFFF3F4F6)
-val NexusDarkTextSecondary = Color(0xFF9CA3AF)
+// Neutral surfaces keep color reserved for actions and status.
+val NexusDarkBackground = Color(0xFF141517)
+val NexusDarkSurface = Color(0xFF18191C)
+val NexusDarkCard = Color(0xFF202124)
+val NexusDarkInput = Color(0xFF1C1D20)
+val NexusDarkBorder = Color(0xFF393B40)
+val NexusDarkAccent = Color(0xFFA4C3FF)
+val NexusDarkTextPrimary = Color(0xFFF5F5F6)
+val NexusDarkTextSecondary = Color(0xFFB1B3B9)
 
 // Light palette counterpart
-val NexusLightBackground = Color(0xFFF6F8FC)
+val NexusLightBackground = Color(0xFFF7F7F8)
 val NexusLightSurface = Color(0xFFFFFFFF)
 val NexusLightCard = Color(0xFFFFFFFF)
-val NexusLightInput = Color(0xFFF1F5F9)
-val NexusLightBorder = Color(0xFFE2E8F0)
-val NexusLightAccent = Color(0xFF2563EB)
-val NexusLightTextPrimary = Color(0xFF111827)
-val NexusLightTextSecondary = Color(0xFF4B5563)
+val NexusLightInput = Color(0xFFF0F0F2)
+val NexusLightBorder = Color(0xFFDBDCE0)
+val NexusLightAccent = Color(0xFF285DB2)
+val NexusLightTextPrimary = Color(0xFF202126)
+val NexusLightTextSecondary = Color(0xFF595C64)
 
 // Semantic status colors
-val NexusSuccessDark = Color(0xFF34D399)
-val NexusWarningDark = Color(0xFFFBBF24)
-val NexusDangerDark = Color(0xFFEF4444)
+val NexusSuccessDark = Color(0xFF83C6A2)
+val NexusWarningDark = Color(0xFFE7BF7F)
+val NexusDangerDark = Color(0xFFFFABA3)
 
-val NexusSuccessLight = Color(0xFF059669)
-val NexusWarningLight = Color(0xFFD97706)
-val NexusDangerLight = Color(0xFFDC2626)
+val NexusSuccessLight = Color(0xFF256044)
+val NexusWarningLight = Color(0xFF855715)
+val NexusDangerLight = Color(0xFF9E3936)

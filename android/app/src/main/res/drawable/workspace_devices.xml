@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="216dp" android:height="106dp"
+    android:viewportWidth="216" android:viewportHeight="106">
+    <!-- Laptop lid, screen and folded-paper wallpaper. -->
+    <path android:fillColor="#33363D" android:strokeColor="#888C95" android:strokeWidth="1.2"
+        android:pathData="M42,8 Q41,4 46,4 H169 Q174,4 173,9 L165,74 H35 Z"/>
+    <path android:fillColor="#B8BCC3" android:pathData="M46,10 H168 L161,68 H39 Z"/>
+    <path android:fillColor="#90959F" android:pathData="M39,68 L85,27 Q93,20 101,27 L151,68 Z"/>
+    <path android:fillColor="#747984" android:pathData="M64,68 L122,19 Q132,11 142,17 L166,31 L161,68 Z"/>
+    <path android:fillColor="#535863" android:pathData="M91,68 L137,36 Q147,29 155,33 L165,38 L161,68 Z"/>
+    <!-- Keyboard deck and front lip. -->
+    <path android:fillColor="#BDC0C7" android:strokeColor="#868A93" android:strokeWidth="1"
+        android:pathData="M35,74 H165 L181,90 Q182,92 178,92 H13 Q9,92 12,89 Z"/>
+    <path android:fillColor="#737882" android:pathData="M40,76 H158 L166,82 H30 Z"/>
+    <path android:fillColor="#9DA2AC" android:pathData="M80,84 H113 L115,89 H73 Z"/>
+    <path android:fillColor="#747982" android:pathData="M11,92 H181 L176,95 H17 Z"/>
+    <!-- Phone in front of the laptop, with a recessed display. -->
+    <path android:fillColor="#30333A" android:strokeColor="#A0A4AD" android:strokeWidth="1.4"
+        android:pathData="M170,38 H190 Q194,38 194,42 V98 Q194,102 190,102 H170 Q166,102 166,98 V42 Q166,38 170,38 Z"/>
+    <path android:fillColor="#979CA6" android:pathData="M169,44 H191 V94 H169 Z"/>
+    <path android:fillColor="#666C77" android:pathData="M169,80 L191,55 V94 H169 Z"/>
+    <path android:strokeColor="#B5B8BF" android:strokeWidth="1.5" android:strokeLineCap="round" android:pathData="M176,98 H184"/>
+</vector>

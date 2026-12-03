@@ -12,9 +12,18 @@ import com.nexus.android.ui.state.NexusMainViewModel
 import com.nexus.android.ui.theme.NexusTheme
 
 class MainActivity : ComponentActivity() {
+    private val openFiles = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openFiles.value = intent.getBooleanExtra("openFiles", false)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) openFiles.value = intent.getBooleanExtra("openFiles", false)
 
         val container = (application as NexusApplication).container
 
@@ -27,6 +36,8 @@ class MainActivity : ComponentActivity() {
             NexusTheme(themeMode = uiState.themeMode) {
                 NexusAppShell(
                     state = uiState,
+                    openFilesRequested = openFiles.collectAsStateWithLifecycle().value,
+                    onFilesOpened = { openFiles.value = false },
                     onConnectHost = viewModel::connectToHost,
                     onDisconnect = viewModel::disconnect,
                     onTogglePreferred = { hostId, makePreferred ->
@@ -49,7 +60,6 @@ class MainActivity : ComponentActivity() {
                     onCompanionAssociationCompleted = viewModel::onCompanionAssociationCompleted,
                     onRemoveCompanionAssociation = viewModel::removeCompanionAssociation,
                     onSetExplicitDiscovery = container::setExplicitDiscoveryRequested,
-                    onOfferFile = viewModel::offerFile,
                     onAddSelectedFiles = viewModel::addSelectedFiles,
                     onRemoveSelectedFile = viewModel::removeSelectedFile,
                     onClearSelectedFiles = viewModel::clearSelectedFiles,
