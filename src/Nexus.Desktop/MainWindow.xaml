@@ -74,7 +74,13 @@
                 </StackPanel>
 
                 <StackPanel DockPanel.Dock="Bottom">
-                    <TextBlock Text="{Binding AppVersionDisplay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="6,0,0,12" />
+                    <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="Host status" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
+                            <TextBlock Text="{Binding HostStatusDisplay}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="{Binding AppVersionDisplay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="6,0,0,10" />
                     <Button Content="Exit Nexus" Command="{Binding ExitNexusCommand}" Style="{StaticResource SecondaryButtonStyle}" />
                 </StackPanel>
             </DockPanel>
@@ -268,17 +274,19 @@
                     <!-- Send & Destination Card -->
                     <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
                         <StackPanel>
-                            <DockPanel Margin="0,0,0,10">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Content="Choose files…" Command="{Binding PickFileToSendCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                    <Button Content="Clear" Command="{Binding ClearSelectedFilesCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                    <Button Content="Send files" Command="{Binding SendSelectedFileCommand}" />
-                                </StackPanel>
-                                <StackPanel>
-                                    <TextBlock Text="Send files" FontSize="16" FontWeight="SemiBold" />
-                                    <TextBlock Text="Drop files here to add them to the queue." Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
-                                </StackPanel>
-                            </DockPanel>
+                            <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,12">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="Choose files…" Command="{Binding PickFileToSendCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                                        <Button Content="Clear" Command="{Binding ClearSelectedFilesCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                                        <Button Content="Send files" Command="{Binding SendSelectedFileCommand}" />
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Send files" FontSize="16" FontWeight="SemiBold" />
+                                        <TextBlock Text="Drop files anywhere on this page or click Choose files to queue a batch." Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
 
                             <ItemsControl ItemsSource="{Binding SelectedFilesToSend}" Margin="0,0,0,8">
                                 <ItemsControl.ItemTemplate>

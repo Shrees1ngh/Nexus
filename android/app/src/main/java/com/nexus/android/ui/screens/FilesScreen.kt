@@ -24,6 +24,7 @@ import com.nexus.android.protocol.FileTransferState
 import com.nexus.android.transfers.FileTransferSnapshot
 import com.nexus.android.transfers.TransferHistoryEntry
 import com.nexus.android.ui.components.NexusCard
+import com.nexus.android.ui.components.NexusProgressBar
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.state.SelectedAndroidFile
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
@@ -95,7 +96,16 @@ fun FilesScreen(
         if (showHistory) {
             LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {
                 if (state.transferHistory.isEmpty()) {
-                    item { Text("Files you send or receive will appear here.", Modifier.padding(vertical = 16.dp)) }
+                    item {
+                        NexusCard {
+                            Text("No transfer history yet", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Files you send or receive will appear here.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 } else {
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -122,7 +132,10 @@ fun FilesScreen(
                 }
             }
         } else {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 NexusCard {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -249,10 +262,7 @@ fun FilesScreen(
                                     }
                                 }
                             }
-                            LinearProgressIndicator(
-                                progress = { state.batchProgress.percent.coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                            NexusProgressBar(progress = state.batchProgress.percent)
                         }
                     }
 
@@ -325,10 +335,7 @@ private fun FileTransferItemRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (isActive || transfer.state == FileTransferState.Completed) {
-            LinearProgressIndicator(
-                progress = { pct },
-                modifier = Modifier.fillMaxWidth()
-            )
+            NexusProgressBar(progress = pct)
         }
         transfer.savedLocation?.let { loc ->
             Text(

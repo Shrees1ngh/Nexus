@@ -6,13 +6,18 @@ import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
@@ -22,8 +27,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nexus.android.NexusApplication
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.service.ShareTransferService
+import com.nexus.android.ui.components.NexusCard
+import com.nexus.android.ui.components.StatusBadge
 import com.nexus.android.ui.screens.PairingScreen
 import com.nexus.android.ui.state.NexusMainViewModel
+import com.nexus.android.ui.theme.LocalNexusSemanticColors
 import com.nexus.android.ui.theme.NexusTheme
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -153,34 +161,126 @@ class ShareActivity : ComponentActivity() {
                             ?: peers.firstOrNull { it.isPreferred } ?: peers.firstOrNull()
                         val online = selected != null && state.connectionState == ConnectionState.PairedReady &&
                             selected.hostDeviceId == state.activeHostDeviceId
-                        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Send with Nexus", style = MaterialTheme.typography.headlineMedium)
+                        val semantic = LocalNexusSemanticColors.current
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Send with Nexus", style = MaterialTheme.typography.headlineMedium)
+                                if (draft.files.isNotEmpty()) {
+                                    Text(
+                                        "${draft.files.size} file(s) · ${android.text.format.Formatter.formatFileSize(this@ShareActivity, draft.files.sumOf { it.size })}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
                             if (draft.files.isNotEmpty()) {
-                                Text("${draft.files.size} file(s) · ${android.text.format.Formatter.formatFileSize(this@ShareActivity, draft.files.sumOf { it.size })}")
-                                Column(Modifier.heightIn(max = 140.dp).verticalScroll(rememberScrollState())) {
-                                    draft.files.forEach { Text(it.name, style = MaterialTheme.typography.bodySmall) }
+                                NexusCard {
+                                    Text("Selected files", style = MaterialTheme.typography.titleSmall)
+                                    Column(
+                                        Modifier
+                                            .heightIn(max = 150.dp)
+                                            .verticalScroll(rememberScrollState()),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        draft.files.forEach { f ->
+                                            Row(
+                                                Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    f.name,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    android.text.format.Formatter.formatFileSize(this@ShareActivity, f.size),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            HorizontalDivider()
-                            peers.forEach { peer ->
-                                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                    RadioButton(peer == selected, { choice = peer.hostDeviceId }, enabled = !draft.connecting)
-                                    Text(peer.hostName)
+
+                            NexusCard {
+                                Text("Destination device", style = MaterialTheme.typography.titleSmall)
+                                if (peers.isEmpty()) {
+                                    Text(
+                                        "No paired Windows PC found. Pair a PC to send files.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        peers.forEach { peer ->
+                                            val isPeerSelected = peer == selected
+                                            val isPeerOnline = state.connectionState == ConnectionState.PairedReady &&
+                                                peer.hostDeviceId == state.activeHostDeviceId
+                                            Surface(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable(enabled = !draft.connecting) { choice = peer.hostDeviceId },
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = if (isPeerSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else semantic.inputBackground,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (isPeerSelected) MaterialTheme.colorScheme.primary else semantic.cardBorder
+                                                )
+                                            ) {
+                                                Row(
+                                                    Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    RadioButton(isPeerSelected, { choice = peer.hostDeviceId }, enabled = !draft.connecting)
+                                                    Text(peer.hostName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                                    StatusBadge(
+                                                        label = if (isPeerOnline) "Online" else "Offline",
+                                                        color = if (isPeerOnline) semantic.success else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
-                            if (draft.notice.isNotEmpty()) Text(draft.notice)
-                            if (selected != null && !online && !draft.connecting) Text("The selected PC is offline.")
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+
+                            if (draft.notice.isNotEmpty()) {
+                                Text(draft.notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (selected != null && !online && !draft.connecting) {
+                                Text("The selected PC is offline.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                            ) {
+                                OutlinedButton(onClick = { finish() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
                                 when {
-                                    selected == null -> Button(onClick = { pairing = true }) { Text("Pair a PC") }
-                                    online -> Button(enabled = draft.files.isNotEmpty(), onClick = {
-                                        if (draft.send(selected.hostDeviceId)) finish()
-                                    }) { Text("Send") }
-                                    else -> Button(enabled = !draft.connecting && draft.files.isNotEmpty(),
-                                        onClick = { draft.connect(selected.hostDeviceId) }) { Text("Connect") }
+                                    selected == null -> Button(onClick = { pairing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Pair a PC") }
+                                    online -> Button(
+                                        enabled = draft.files.isNotEmpty(),
+                                        onClick = { if (draft.send(selected.hostDeviceId)) finish() },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) { Text("Send") }
+                                    else -> Button(
+                                        enabled = !draft.connecting && draft.files.isNotEmpty(),
+                                        onClick = { draft.connect(selected.hostDeviceId) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) { Text("Connect") }
                                 }
-                                TextButton(onClick = { finish() }) { Text("Cancel") }
                             }
                         }
                     }
