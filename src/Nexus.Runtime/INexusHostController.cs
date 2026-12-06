@@ -1,4 +1,5 @@
 using Nexus.Core.Protocol;
+using Nexus.Host.Clipboard;
 using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
 using Nexus.Host.Transfers;
@@ -67,6 +68,8 @@ public interface INexusHostController : IAsyncDisposable
     event Action<string>? LogEmitted;
     event Action<FileTransferSnapshot>? FileTransferUpdated;
     event Action? TransferQueueChanged;
+    event Action<ClipboardSyncSnapshot>? ClipboardUpdated;
+    event Func<string, bool>? ApplyLocalClipboardRequested;
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -105,4 +108,9 @@ public interface INexusHostController : IAsyncDisposable
     bool IsAutoAcceptEnabledForDevice(string deviceId) => false;
     IReadOnlyList<TransferHistoryEntry> GetTransferHistory() => [];
     void ClearTransferHistory() { }
+
+    ClipboardSyncSnapshot GetClipboardStatus() => new(null, 0, null, null, null);
+    (bool Sent, string? StatusMessage) PublishClipboard(string deviceId, string? text, bool isSensitive = false, bool requireAutoSyncEnabled = false) => (false, "Not supported.");
+    void SetClipboardSyncForDevice(string deviceId, bool enabled) { }
+    bool IsClipboardSyncEnabledForDevice(string deviceId) => false;
 }

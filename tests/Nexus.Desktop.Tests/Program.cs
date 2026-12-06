@@ -619,6 +619,63 @@ try
             "Send To shortcut must be installer-owned and cleaned on opt-out");
         Pass("Optional installer-owned Send To shortcut and upgrade cleanup");
     }
+    {
+        // 16. Phase 6A: ClipboardSyncEngine security, loop suppression, opt-in gating, replay, and rate limiting
+        var sent = new List<(string Peer, string Type, object Payload)>();
+        var applied = new List<string>();
+        var now = DateTimeOffset.UtcNow;
+        var authorized = true;
+
+        var engine = new Nexus.Host.Clipboard.ClipboardSyncEngine(
+            localDeviceId: "win-host",
+            sendControlMessage: (peer, type, payload) => { sent.Add((peer, type, payload)); return true; },
+            isDeviceAuthorized: peer => authorized && peer == "android-1",
+            applyLocalClipboard: text => { applied.Add(text); return true; },
+            utcNow: () => now);
+
+        // Sensitive and oversized content blocked
+        Assert(!engine.PublishLocalClipboard("android-1", "secret-pw", isSensitive: true).Sent, "Sensitive clipboard must be blocked");
+        Assert(!engine.PublishLocalClipboard("android-1", new string('a', ProtocolValidator.MaxClipboardTextLength + 1)).Sent, "Oversized clipboard must be blocked");
+
+        // Disabled opt-in rejects remote sync cleanly
+        var remoteText = "hello from android";
+        var remoteHash = ProtocolValidator.ComputeUtf8Sha256Hex(remoteText);
+        var remoteSync = new ClipboardSyncPayload("sync-1", "text/plain", remoteText, remoteHash, "android-1");
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(remoteSync, ProtocolJson.Options));
+        Assert(applied.Count == 0, "Disabled auto-sync must not overwrite local clipboard");
+        Assert(sent.Any(s => s.Type == MessageTypes.ClipboardAck && s.Payload is ClipboardAckPayload { Applied: false, Reason: "clipboard_sync_disabled" }),
+            "Disabled auto-sync must send clipboard_sync_disabled ack");
+
+        // Enable opt-in -> remote sync applies and suppresses echo back
+        engine.SetAutoSyncForDevice("android-1", true);
+        var remoteSync2 = remoteSync with { SyncId = "sync-2" };
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(remoteSync2, ProtocolJson.Options));
+        Assert(applied.Count == 1 && applied[0] == remoteText, "Enabled auto-sync must apply valid remote clipboard");
+        Assert(!engine.PublishLocalClipboard("android-1", remoteText, requireAutoSyncEnabled: true).Sent, "Echo of remote clipboard must be suppressed");
+
+        // Replay of same SyncId ignored
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(remoteSync2, ProtocolJson.Options));
+        Assert(applied.Count == 1, "Replayed syncId must be ignored");
+
+        // Tampered hash rejected
+        var badSync = new ClipboardSyncPayload("sync-bad", "text/plain", "tampered", new string('0', 64), "android-1");
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(badSync, ProtocolJson.Options));
+        Assert(applied.Count == 1, "Tampered contentHash must be rejected");
+
+        // Rate limit (max 10 per 10s)
+        now = now.AddSeconds(10);
+        for (var i = 0; i < 10; i++)
+        {
+            Assert(engine.PublishLocalClipboard("android-1", $"clip-{i}", requireAutoSyncEnabled: true).Sent, $"Sync {i} within rate limit must succeed");
+        }
+        Assert(!engine.PublishLocalClipboard("android-1", "clip-overflow", requireAutoSyncEnabled: true).Sent, "11th sync in 10s must be rate limited");
+
+        Pass("ClipboardSyncEngine enforces opt-in, SHA-256 validation, sensitive blocking, echo suppression, replay, and rate limits");
+    }
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }
@@ -702,6 +759,8 @@ sealed class TestHandlerController : INexusHostController
     public event Action<string>? LogEmitted;
     public event Action<Nexus.Host.Transfers.FileTransferSnapshot>? FileTransferUpdated;
     public event Action? TransferQueueChanged;
+    public event Action<Nexus.Host.Clipboard.ClipboardSyncSnapshot>? ClipboardUpdated;
+    public event Func<string, bool>? ApplyLocalClipboardRequested;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);

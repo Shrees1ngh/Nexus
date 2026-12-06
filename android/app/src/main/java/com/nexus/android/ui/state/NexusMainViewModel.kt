@@ -274,6 +274,9 @@ class NexusMainViewModel(
             transferHistory = transferBundle.history,
             autoAcceptForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId)
                 ?.let { gateway.isAutoAcceptEnabledForHost(it) } ?: false,
+            clipboardSyncForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId)
+                ?.let { gateway.isClipboardSyncEnabledForHost(it) } ?: false,
+            clipboardStatusText = gateway.clipboardStatus.value.lastStatus,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -505,6 +508,17 @@ class NexusMainViewModel(
     fun setAutoAcceptForActiveHost(enabled: Boolean) {
         val hostId = gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: return
         gateway.setAutoAcceptForHost(hostId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setClipboardSyncForActiveHost(enabled: Boolean) {
+        val hostId = gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: return
+        gateway.setClipboardSyncForHost(hostId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun sendCurrentClipboard() {
+        gateway.sendCurrentClipboard()
         _autoAcceptVersion.update { it + 1 }
     }
 

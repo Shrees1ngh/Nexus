@@ -22,6 +22,8 @@ public static class ProtocolValidator
     public const int MaxChatTextLength = 2000;
     public const int MaxCapabilitiesCount = 64;
     public const int MaxCapabilityNameLength = 64;
+    public const int MaxClipboardTextLength = 8 * 1024;
+    public const int MaxClipboardUtf8Bytes = 12 * 1024;
 
     public static bool ContainsControlCharacters(string? value)
     {
@@ -178,6 +180,63 @@ public static class ProtocolValidator
         if (resume.SourceFingerprint is not null && (resume.SourceFingerprint.Length > 128 || ContainsControlCharacters(resume.SourceFingerprint)))
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid source fingerprint.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static string ComputeUtf8Sha256Hex(string text)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(text);
+        return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+    }
+
+    public static ValidationResult ValidateClipboardSync(ClipboardSyncPayload? clipboard)
+    {
+        if (clipboard is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard payload is required.");
+        }
+        var idCheck = ValidateTransferId(clipboard.SyncId);
+        if (!idCheck.IsValid) return idCheck;
+        if (!string.Equals(clipboard.ContentType, "text/plain", StringComparison.Ordinal))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Unsupported clipboard contentType.");
+        }
+        if (clipboard.IsSensitive)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.Forbidden, "Sensitive clipboard content cannot be synced.");
+        }
+        if (string.IsNullOrEmpty(clipboard.Text) || clipboard.Text.Length > MaxClipboardTextLength)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.PayloadTooLarge, $"Clipboard text must be 1..{MaxClipboardTextLength} characters.");
+        }
+        if (System.Text.Encoding.UTF8.GetByteCount(clipboard.Text) > MaxClipboardUtf8Bytes)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.PayloadTooLarge, $"Clipboard UTF-8 payload exceeds {MaxClipboardUtf8Bytes} bytes.");
+        }
+        if (string.IsNullOrWhiteSpace(clipboard.OriginDeviceId) || clipboard.OriginDeviceId.Length > MaxDeviceIdLength || ContainsControlCharacters(clipboard.OriginDeviceId))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid originDeviceId.");
+        }
+        if (!IsValidSha256Hex(clipboard.ContentHash) ||
+            !string.Equals(clipboard.ContentHash, ComputeUtf8Sha256Hex(clipboard.Text), StringComparison.OrdinalIgnoreCase))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard contentHash mismatch.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateClipboardAck(ClipboardAckPayload? ack)
+    {
+        if (ack is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard ack payload is required.");
+        }
+        var idCheck = ValidateTransferId(ack.SyncId);
+        if (!idCheck.IsValid) return idCheck;
+        if (ack.Reason is not null && (ack.Reason.Length > MaxTypeLength || ContainsControlCharacters(ack.Reason)))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid clipboard ack reason.");
         }
         return ValidationResult.Ok();
     }

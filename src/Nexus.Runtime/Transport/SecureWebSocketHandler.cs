@@ -68,6 +68,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string>? ChatMessageReceived;
     public event Action<string, long>? PongReceived;
     public event Action<string, string, JsonElement?>? FileTransferMessageReceived;
+    public event Action<string, string, JsonElement?>? ClipboardMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -588,7 +589,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardV1]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -703,6 +704,14 @@ public sealed class SecureWebSocketHandler
                 case MessageTypes.FileComplete:
                 case MessageTypes.FileFailed:
                     HandleFileTransferControlMessage(client, env);
+                    break;
+
+                case MessageTypes.ClipboardSync:
+                case MessageTypes.ClipboardAck:
+                    if (client.State == ConnectionState.PairedReady && !string.IsNullOrEmpty(client.AuthenticatedDeviceId))
+                    {
+                        ClipboardMessageReceived?.Invoke(client.AuthenticatedDeviceId, env.Type, env.Payload);
+                    }
                     break;
 
                 case MessageTypes.SessionDisconnectAck:

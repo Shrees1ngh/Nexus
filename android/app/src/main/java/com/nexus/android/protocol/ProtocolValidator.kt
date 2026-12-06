@@ -61,6 +61,8 @@ object ProtocolValidator {
     const val MAX_INCOMING_ENVELOPE_BYTES = 16 * 1024
     const val MAX_CAPABILITIES_COUNT = 64
     const val MAX_CAPABILITY_NAME_LENGTH = 64
+    const val MAX_CLIPBOARD_TEXT_LENGTH = 8 * 1024
+    const val MAX_CLIPBOARD_UTF8_BYTES = 12 * 1024
 
     fun containsControlCharacters(value: String?): Boolean =
         !value.isNullOrEmpty() && value.any { it.isISOControl() }
@@ -142,6 +144,52 @@ object ProtocolValidator {
         }
         if (resume.sourceFingerprint != null && (resume.sourceFingerprint.length > 128 || containsControlCharacters(resume.sourceFingerprint))) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid source fingerprint.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun computeUtf8Sha256Hex(text: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
+    fun validateClipboardSync(clipboard: ClipboardSyncPayload?): ValidationResult {
+        if (clipboard == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard payload is required.")
+        }
+        val idCheck = validateTransferId(clipboard.syncId)
+        if (!idCheck.isValid) return idCheck
+        if (clipboard.contentType != "text/plain") {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Unsupported clipboard contentType.")
+        }
+        if (clipboard.isSensitive) {
+            return ValidationResult.fail(ProtocolErrorCodes.FORBIDDEN, "Sensitive clipboard content cannot be synced.")
+        }
+        if (clipboard.text.isEmpty() || clipboard.text.length > MAX_CLIPBOARD_TEXT_LENGTH) {
+            return ValidationResult.fail(ProtocolErrorCodes.PAYLOAD_TOO_LARGE, "Clipboard text must be 1..$MAX_CLIPBOARD_TEXT_LENGTH characters.")
+        }
+        if (clipboard.text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_UTF8_BYTES) {
+            return ValidationResult.fail(ProtocolErrorCodes.PAYLOAD_TOO_LARGE, "Clipboard UTF-8 payload exceeds $MAX_CLIPBOARD_UTF8_BYTES bytes.")
+        }
+        if (clipboard.originDeviceId.isBlank() || clipboard.originDeviceId.length > MAX_DEVICE_ID_LENGTH || containsControlCharacters(clipboard.originDeviceId)) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid originDeviceId.")
+        }
+        if (!isValidSha256Hex(clipboard.contentHash) ||
+            !clipboard.contentHash.equals(computeUtf8Sha256Hex(clipboard.text), ignoreCase = true)
+        ) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard contentHash mismatch.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateClipboardAck(ack: ClipboardAckPayload?): ValidationResult {
+        if (ack == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard ack payload is required.")
+        }
+        val idCheck = validateTransferId(ack.syncId)
+        if (!idCheck.isValid) return idCheck
+        if (ack.reason != null && (ack.reason.length > MAX_TYPE_LENGTH || containsControlCharacters(ack.reason))) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid clipboard ack reason.")
         }
         return ValidationResult.ok()
     }

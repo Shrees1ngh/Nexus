@@ -129,7 +129,9 @@ fun NexusAppShell(
     onClearTransferHistory: () -> Unit = {},
     openFilesRequested: Boolean = false,
     onFilesOpened: () -> Unit = {},
-    onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {}
+    onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {},
+    onClipboardSyncForActiveHostChanged: (Boolean) -> Unit = {},
+    onSendClipboard: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -253,7 +255,9 @@ fun NexusAppShell(
                             onAcceptIncomingBatch = onAcceptIncomingBatch,
                             onRejectIncomingBatch = onRejectIncomingBatch,
                             onClearTransferHistory = onClearTransferHistory,
-                            onAutoAcceptForActiveHostChanged = onAutoAcceptForActiveHostChanged
+                            onAutoAcceptForActiveHostChanged = onAutoAcceptForActiveHostChanged,
+                            onClipboardSyncForActiveHostChanged = onClipboardSyncForActiveHostChanged,
+                            onSendClipboard = onSendClipboard
                         )
                     }
 

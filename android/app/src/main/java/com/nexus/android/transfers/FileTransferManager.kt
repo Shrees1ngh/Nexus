@@ -95,6 +95,8 @@ interface FileTransferEnvironment {
 
 class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment {
     private val appContext = context.applicationContext
+    @Volatile
+    private var cachedHttpClient: Pair<String, OkHttpClient>? = null
 
     private class MediaStoreTarget(
         val uri: Uri,
@@ -139,16 +141,28 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
         val mime = runCatching { appContext.contentResolver.getType(uri) }.getOrNull()
         var name: String? = null
         var size: Long = -1L
+        var lastModifiedMs: Long? = null
         runCatching {
-            appContext.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
-                ?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                        if (nameIdx >= 0) name = cursor.getString(nameIdx)
-                        if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
-                    }
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(
+                    OpenableColumns.DISPLAY_NAME,
+                    OpenableColumns.SIZE,
+                    android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                ),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    val modIdx = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                    if (modIdx >= 0 && !cursor.isNull(modIdx)) lastModifiedMs = cursor.getLong(modIdx).takeIf { it > 0L }
                 }
+            }
         }
         val finalName = FileNameSanitizer.SanitizeFallback(name ?: uri.lastPathSegment)
         if (size < 0L) {
@@ -157,7 +171,7 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
             }.getOrDefault(-1L)
         }
         if (size < 0L) return null
-        return LocalFileMetadata(finalName, size, mime, null)
+        return LocalFileMetadata(finalName, size, mime, lastModifiedMs)
     }
 
     override fun openInputStream(uriString: String): InputStream? {
@@ -236,12 +250,19 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
         StatFs(targetPath).availableBytes
     }.getOrNull()
 
-    override fun createPinnedHttpClient(tlsPinSha256: String): OkHttpClient =
-        PinnedTlsFactory.createPinnedOkHttpClient(tlsPinSha256).newBuilder()
+    override fun createPinnedHttpClient(tlsPinSha256: String): OkHttpClient {
+        val existing = cachedHttpClient
+        if (existing != null && existing.first == tlsPinSha256) {
+            return existing.second
+        }
+        val created = PinnedTlsFactory.createPinnedOkHttpClient(tlsPinSha256).newBuilder()
             .callTimeout(0, TimeUnit.MILLISECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .build()
+        cachedHttpClient = tlsPinSha256 to created
+        return created
+    }
 }
 
 private fun FileNameSanitizer.SanitizeFallback(raw: String?): String = sanitize(raw)
@@ -293,7 +314,7 @@ class FileTransferManager(
     private val activeConnectionInfo: () -> Triple<String, String, String>?, // wssUrl, tlsPin, hostDeviceId
     private val sendControlJson: (type: String, payload: JsonElement?) -> Boolean,
     private val environment: FileTransferEnvironment,
-    private val bufferSizeBytes: Int = 64 * 1024,
+    private val bufferSizeBytes: Int = 128 * 1024,
     private val progressIntervalMs: Long = 250L,
     private val onStatusLog: (String) -> Unit = {},
     private val onTransferCompleted: (FileTransferSnapshot) -> Unit = {},
@@ -1320,13 +1341,26 @@ class FileTransferManager(
         val (wssUrl, tlsPin, _) = conn
         val uploadUrl = "${toHttpsBaseUrl(wssUrl)}/api/files/upload/${item.transferId}"
         val client = environment.createPinnedHttpClient(tlsPin)
+        val inputStream = try {
+            environment.openInputStream(uriStr)
+        } catch (_: SecurityException) {
+            failTransfer(item.transferId, "permission_denied", "Read permission for the selected file was revoked.", notifyPeer = true)
+            return
+        }
+        if (inputStream == null) {
+            failTransfer(item.transferId, "io_error", "Cannot open selected file.", notifyPeer = true)
+            return
+        }
         val digest = MessageDigest.getInstance("SHA-256")
         val startNs = System.nanoTime()
         var uploadedBytes = resumeOffset
         val remainingLength = maxOf(0L, item.totalBytes - resumeOffset)
 
         synchronized(lock) {
-            if (item.cancelled.get() || item.paused.get() || isTerminal(item.state)) return
+            if (item.cancelled.get() || item.paused.get() || isTerminal(item.state)) {
+                runCatching { inputStream.close() }
+                return
+            }
             item.state = FileTransferState.Transferring
             item.bytesTransferred = resumeOffset
             publishLocked()
@@ -1339,9 +1373,7 @@ class FileTransferManager(
             override fun contentLength(): Long = remainingLength
 
             override fun writeTo(sink: BufferedSink) {
-                val input = environment.openInputStream(uriStr)
-                    ?: throw IllegalStateException("Cannot open selected file.")
-                input.use { stream ->
+                inputStream.use { stream ->
                     val buf = ByteArray(bufferSizeBytes)
                     if (resumeOffset > 0L) {
                         var hashed = 0L
@@ -1418,6 +1450,10 @@ class FileTransferManager(
                     }
                     return
                 }
+            }
+        } catch (sec: SecurityException) {
+            if (!item.cancelled.get()) {
+                failTransfer(item.transferId, "permission_denied", "Read permission for the selected file was revoked.", notifyPeer = true)
             }
         } catch (ex: Exception) {
             if (!item.cancelled.get() && !item.paused.get()) {
@@ -1532,7 +1568,7 @@ class FileTransferManager(
                             digest.update(buf, 0, read)
                             out.write(buf, 0, read)
 
-                            if (received - lastCheckpointBytes >= 4L * 1024L * 1024L) {
+                            if (received - lastCheckpointBytes >= 32L * 1024L * 1024L) {
                                 out.flush()
                                 lastCheckpointBytes = received
                                 persistCheckpoint(item, confirmedOffsetOverride = received)

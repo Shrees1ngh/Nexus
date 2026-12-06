@@ -46,12 +46,15 @@ object MessageTypes {
     const val FILE_FAILED = "file.failed"
     const val FILE_PAUSE = "file.pause"
     const val FILE_RESUME = "file.resume"
+    const val CLIPBOARD_SYNC = "clipboard.sync"
+    const val CLIPBOARD_ACK = "clipboard.ack"
 }
 
 object Capabilities {
     const val CHAT_V1 = "chat.v1"
     const val FILE_TRANSFER_V1 = "file.transfer.v1"
     const val FILE_TRANSFER_V2 = "file.transfer.v2"
+    const val CLIPBOARD_V1 = "clipboard.v1"
 }
 
 object ProtocolErrorCodes {
@@ -313,4 +316,21 @@ data class FileFailedPayload(
     val transferId: String,
     val code: String,
     val message: String
+)
+
+@Serializable
+data class ClipboardSyncPayload(
+    val syncId: String,
+    val contentType: String,
+    val text: String,
+    val contentHash: String,
+    val originDeviceId: String,
+    val isSensitive: Boolean = false
+)
+
+@Serializable
+data class ClipboardAckPayload(
+    val syncId: String,
+    val applied: Boolean,
+    val reason: String? = null
 )

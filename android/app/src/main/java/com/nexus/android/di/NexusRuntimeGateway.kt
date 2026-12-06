@@ -1,5 +1,6 @@
 package com.nexus.android.di
 
+import com.nexus.android.clipboard.ClipboardSyncSnapshot
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
@@ -116,6 +117,12 @@ interface NexusRuntimeGateway {
     fun clearTransferHistory() {}
     fun isAutoAcceptEnabledForHost(hostId: String): Boolean = false
     fun setAutoAcceptForHost(hostId: String, enabled: Boolean) {}
+
+    val clipboardStatus: StateFlow<ClipboardSyncSnapshot>
+        get() = kotlinx.coroutines.flow.MutableStateFlow(ClipboardSyncSnapshot())
+    fun isClipboardSyncEnabledForHost(hostId: String): Boolean = false
+    fun setClipboardSyncForHost(hostId: String, enabled: Boolean) {}
+    fun sendCurrentClipboard(): Pair<Boolean, String> = false to "Not supported."
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

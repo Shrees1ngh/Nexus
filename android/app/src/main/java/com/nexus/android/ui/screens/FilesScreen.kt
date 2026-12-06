@@ -50,6 +50,8 @@ fun FilesScreen(
     onRejectIncomingBatch: (String) -> Unit = {},
     onClearTransferHistory: () -> Unit = {},
     onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {},
+    onClipboardSyncForActiveHostChanged: (Boolean) -> Unit = {},
+    onSendClipboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -189,6 +191,36 @@ fun FilesScreen(
                             Switch(
                                 checked = state.autoAcceptForActiveHost,
                                 onCheckedChange = onAutoAcceptForActiveHostChanged
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Universal Clipboard with ${state.activeHostName ?: "PC"}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = onSendClipboard,
+                                enabled = state.connectionState == ConnectionState.PairedReady,
+                                modifier = Modifier.padding(end = 8.dp)
+                            ) {
+                                Text("Send clip")
+                            }
+                            Switch(
+                                checked = state.clipboardSyncForActiveHost,
+                                onCheckedChange = onClipboardSyncForActiveHostChanged
+                            )
+                        }
+                        state.clipboardStatusText?.let { status ->
+                            Text(
+                                text = status,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }

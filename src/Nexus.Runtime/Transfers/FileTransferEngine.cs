@@ -12,7 +12,7 @@ namespace Nexus.Host.Transfers;
 
 public sealed class FileTransferOptions
 {
-    public int BufferSizeBytes { get; init; } = 64 * 1024;
+    public int BufferSizeBytes { get; init; } = 128 * 1024;
     public TimeSpan AuthorizationTtl { get; init; } = TimeSpan.FromMinutes(5);
     public int ProgressIntervalMs { get; init; } = 250;
     public TimeSpan UploadVerificationWaitTimeout { get; init; } = TimeSpan.FromSeconds(15);
@@ -124,7 +124,7 @@ public sealed class FileTransferEngine
     public const string DeviceIdHeader = "X-Nexus-Device-Id";
     public const string TransferTokenHeader = "X-Nexus-Transfer-Token";
     public const string OffsetHeader = "X-Nexus-Offset";
-    private const long CheckpointIntervalBytes = 4L * 1024 * 1024;
+    private const long CheckpointIntervalBytes = 32L * 1024 * 1024;
 
     private readonly FileTransferOptions _options;
     private readonly Func<string, string, object, bool> _sendControlMessage;
@@ -703,6 +703,12 @@ public sealed class FileTransferEngine
         lock (_lock)
         {
             var cp = _checkpointStore?.Get(offer.TransferId);
+            if (cp is not null && !string.Equals(cp.PeerDeviceId, peerDeviceId, StringComparison.Ordinal))
+            {
+                _sendControlMessage(peerDeviceId, MessageTypes.FileFailed,
+                    new FileFailedPayload(offer.TransferId, "forbidden", "TransferId belongs to another device."));
+                return;
+            }
             if (_sessions.TryGetValue(offer.TransferId, out var existing))
             {
                 if (existing.PeerDeviceId != peerDeviceId ||
@@ -1008,9 +1014,11 @@ public sealed class FileTransferEngine
         }
 
         if (context.Request.ContentLength.HasValue &&
-            (resumeOffset + context.Request.ContentLength.Value) != session!.TotalBytes)
+            (context.Request.ContentLength.Value < 0 ||
+             context.Request.ContentLength.Value > session!.TotalBytes - resumeOffset ||
+             (resumeOffset + context.Request.ContentLength.Value) != session.TotalBytes))
         {
-            FailSession(session, "size_mismatch", $"Declared Content-Length ({context.Request.ContentLength.Value}) does not match remaining file size ({session.TotalBytes - resumeOffset}).", notifyPeer: true);
+            FailSession(session!, "size_mismatch", $"Declared Content-Length ({context.Request.ContentLength.Value}) does not match remaining file size ({session!.TotalBytes - resumeOffset}).", notifyPeer: true);
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await context.Response.WriteAsJsonAsync(new { error = "size_mismatch" }, hostCt);
             return;
@@ -1295,9 +1303,11 @@ public sealed class FileTransferEngine
         }
 
         if (context.Request.ContentLength.HasValue &&
-            (resumeOffset + context.Request.ContentLength.Value) != session!.TotalBytes)
+            (context.Request.ContentLength.Value < 0 ||
+             context.Request.ContentLength.Value > session!.TotalBytes - resumeOffset ||
+             (resumeOffset + context.Request.ContentLength.Value) != session.TotalBytes))
         {
-            FailSession(session, "size_mismatch", $"Declared Content-Length ({context.Request.ContentLength.Value}) does not match remaining file size ({session.TotalBytes - resumeOffset}).", notifyPeer: true);
+            FailSession(session!, "size_mismatch", $"Declared Content-Length ({context.Request.ContentLength.Value}) does not match remaining file size ({session!.TotalBytes - resumeOffset}).", notifyPeer: true);
             context.Response.StatusCode = StatusCodes.Status400BadRequest;
             await context.Response.WriteAsJsonAsync(new { error = "size_mismatch" }, hostCt);
             return;
@@ -1636,11 +1646,11 @@ public sealed class FileTransferEngine
     private static string? ComputePartialPrefixSha256(string path, long bytesToHash)
     {
         if (bytesToHash <= 0 || !File.Exists(path)) return null;
-        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
         try
         {
             using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 128 * 1024, FileOptions.SequentialScan);
             long remaining = Math.Min(bytesToHash, fs.Length);
             while (remaining > 0)
             {
@@ -1659,6 +1669,51 @@ public sealed class FileTransferEngine
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    public int CleanupStalePartialFiles(TimeSpan maxAge, string? receiveDirectory = null)
+    {
+        var dir = string.IsNullOrWhiteSpace(receiveDirectory) ? _options.DefaultReceiveDirectory : receiveDirectory;
+        if (!Directory.Exists(dir)) return 0;
+
+        var activeIds = new HashSet<string>(StringComparer.Ordinal);
+        if (_checkpointStore is not null)
+        {
+            foreach (var cp in _checkpointStore.GetAll())
+            {
+                activeIds.Add(cp.TransferId);
+            }
+        }
+        lock (_lock)
+        {
+            foreach (var s in _sessions.Values.Where(x => !IsTerminal(x.State)))
+            {
+                activeIds.Add(s.TransferId);
+            }
+        }
+
+        var cutoff = _utcNow() - maxAge;
+        var deleted = 0;
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(dir, ".nexus-part-*", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileName(file);
+                var id = name[".nexus-part-".Length..];
+                if (activeIds.Contains(id)) continue;
+                var info = new FileInfo(file);
+                if (info.LastWriteTimeUtc <= cutoff.UtcDateTime)
+                {
+                    TryDeleteFile(file);
+                    deleted++;
+                }
+            }
+        }
+        catch
+        {
+            // Cleanup must never crash host startup.
+        }
+        return deleted;
     }
 
     private static void TryDeleteFile(string path)

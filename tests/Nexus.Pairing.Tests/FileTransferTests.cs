@@ -648,6 +648,73 @@ internal static class FileTransferTests
         }
         RecordPass("Phase 5D: Folder hierarchy + empty dirs, manual pause gating, and modified source rejection");
 
+        // 9. Phase 5E: Security (cross-peer checkpoint hijack, offset/Content-Length tamper), stale temp cleanup, V1/V2 compat, and many-small-files stress
+        {
+            var secDest = Path.Combine(tempRoot, "ft-5e-sec");
+            var secCpDir = Path.Combine(tempRoot, "ft-5e-cp");
+            Directory.CreateDirectory(secDest);
+            var secCp = new TransferCheckpointStore(secCpDir);
+            secCp.Upsert(new TransferCheckpoint(
+                "tx-owner-a", "android-1", "Pixel", FileTransferDirection.AndroidToWindows,
+                "secret.bin", 1024, 512, FileTransferState.Disconnected, DestinationDirectory: secDest));
+
+            var secMsgs = new List<(string Dev, string Type, string Json)>();
+            var secEngine = new FileTransferEngine(
+                (dev, type, payload) => { secMsgs.Add((dev, type, JsonSerializer.Serialize(payload, ProtocolJson.Options))); return true; },
+                dev => dev is "android-1" or "android-2",
+                new FileTransferOptions { DefaultReceiveDirectory = secDest },
+                checkpointStore: secCp);
+
+            // Cross-peer hijack attempt by android-2 must be rejected with forbidden
+            secEngine.HandleControlMessage("android-2", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-owner-a", "secret.bin", 1024, ResumeFromOffset: 512), ProtocolJson.Options));
+            Assert(secMsgs.Any(m => m.Dev == "android-2" && m.Type == MessageTypes.FileFailed && m.Json.Contains("forbidden")),
+                "Cross-peer resume hijack must be rejected with forbidden");
+
+            // Stale partial cleanup: preserves active checkpointed part & user files, deletes old orphan
+            var activePart = Path.Combine(secDest, ".nexus-part-tx-owner-a");
+            var stalePart = Path.Combine(secDest, ".nexus-part-orphan");
+            var userFile = Path.Combine(secDest, "user-important.txt");
+            await File.WriteAllTextAsync(activePart, "active");
+            await File.WriteAllTextAsync(stalePart, "stale");
+            await File.WriteAllTextAsync(userFile, "keep-me");
+            File.SetLastWriteTimeUtc(activePart, DateTime.UtcNow.AddDays(-10));
+            File.SetLastWriteTimeUtc(stalePart, DateTime.UtcNow.AddDays(-10));
+            File.SetLastWriteTimeUtc(userFile, DateTime.UtcNow.AddDays(-10));
+
+            var cleaned = secEngine.CleanupStalePartialFiles(TimeSpan.FromDays(7), secDest);
+            Assert(cleaned == 1, $"Expected 1 stale partial deleted, got {cleaned}");
+            Assert(File.Exists(activePart), "Checkpointed partial file must never be deleted");
+            Assert(!File.Exists(stalePart), "Old orphaned partial file must be deleted");
+            Assert(File.Exists(userFile), "Unrelated user file must never be deleted");
+
+            // V1 JSON compatibility (missing V2 optional fields)
+            const string v1OfferJson = """{"transferId":"tx-v1","fileName":"legacy.txt","fileSizeBytes":42}""";
+            var v1Offer = JsonSerializer.Deserialize<FileOfferPayload>(v1OfferJson, ProtocolJson.Options)!;
+            Assert(ProtocolValidator.ValidateFileOffer(v1Offer).IsValid && !v1Offer.IsDirectory && v1Offer.ResumeFromOffset is null,
+                "V1 FileOfferPayload must deserialize cleanly");
+
+            // Many small files (30 files) + rapid pause/resume/cancel stress
+            var stressSrc = Path.Combine(tempRoot, "ft-5e-stress");
+            Directory.CreateDirectory(stressSrc);
+            var stressFiles = new List<string>();
+            for (var i = 0; i < 30; i++)
+            {
+                var p = Path.Combine(stressSrc, $"small_{i:D2}.txt");
+                await File.WriteAllTextAsync(p, $"payload-{i}");
+                stressFiles.Add(p);
+            }
+            var stressQueue = new TransferQueueManager(secEngine, new TransferHistoryStore(Path.Combine(tempRoot, "ft-5e-hist")), _ => "Pixel", checkpointStore: secCp);
+            var (queuedStress, stressErrs) = stressQueue.EnqueueOutgoingFiles("android-1", stressFiles);
+            Assert(queuedStress == 30 && stressErrs.Count == 0, $"Expected 30 stress files queued, got {queuedStress}");
+            var firstStressId = stressQueue.GetQueueItems().First(x => x.State == FileTransferState.Offered).EngineTransferId!;
+            Assert(stressQueue.PauseItem(firstStressId), "Pause in stress batch");
+            Assert(stressQueue.ResumeItem(firstStressId), "Resume in stress batch");
+            stressQueue.CancelAll();
+            Assert(stressQueue.GetQueueItems().All(x => x.State == FileTransferState.Cancelled), "CancelAll must cancel all remaining stress items");
+        }
+        RecordPass("Phase 5E: Cross-peer hijack protection, stale partial cleanup, V1/V2 compat, and 30-file stress test");
+
         return count;
     }
 

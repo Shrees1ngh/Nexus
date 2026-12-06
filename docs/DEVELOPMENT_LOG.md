@@ -175,3 +175,27 @@ The refreshed builds display version `0.5.2`. Android uses version code 6 for in
   - `.NET` suites: `Nexus.Core.Tests` (10/10), `Nexus.TlsClient.Tests` (15/15), `Nexus.Pairing.Tests` (16/16), `Nexus.Desktop.Tests` (15/15) all passed.
   - Android: `testDebugUnitTest` (including `ShareDeliveryTests`, `FileTransferManagerTests`), `assembleDebug`, and `connectedDebugAndroidTest` (`ExternalShareTest` — 3 tests on Motorola Edge 50 Fusion) all passed.
 - **Status:** Windows Release EXE (`dist\Nexus.Desktop-win-x64\Nexus.Desktop.exe`), Inno Setup installer (`dist\installer\ProjectNexus-Setup-0.5.4-win-x64.exe`), and Android APK (`0.5.4`) built; ready for end-to-end physical share-sheet and Explorer verification.
+
+
+## 2026-12-06 — Phase 5D & Phase 5E (v0.5.5 / `versionCode = 9`)
+
+### Phase 5D Summary
+- Implemented `file.transfer.v2` resumable transfers, `TransferCheckpointStore` (Windows & Android), `Paused` / `Disconnected` / `Recovering` states with bounded 5-attempt exponential-backoff recovery, nested folder + empty directory transfer (`EnqueueOutgoingFolder`, SAF `OpenDocumentTree`), `FileCollisionPolicy` (`Rename`, `Replace`, `Skip`), prefix SHA-256 verification on resume, and zero-copy direct streaming for large Android `content://` URIs.
+- Physical verification (Acer Aspire 7 + Motorola Edge 50 Fusion) verified Android bottom-sheet share UI, Windows-to-Android folder transfer, auto-accept sync, pause/resume without re-prompting, and hotspot disconnect/reconnect recovery. Multi-GB (`>= 5 GB`) physical transfer remains unverified on hardware.
+
+### Phase 5E Hardening & Benchmark Results (Loopback HTTPS TLS, Release)
+- **Buffer sweep (100 MiB HTTPS PUT):** `64 KiB` (`119.3 MiB/s`, `1578 ms` CPU) vs `128 KiB` (`175.9 MiB/s` baseline / `198.9 MiB/s` post-opt, `938 ms` CPU) vs `256 KiB` (`167.1` / `196.5 MiB/s`) vs `512 KiB` (`145.4` / `192.5 MiB/s`). Selected `128 KiB` default.
+- **5 GiB HTTPS Upload:** `85.2 MiB/s` (`60,090.9 ms`, `89,625 ms` CPU, `4` Gen0) → `98.0 MiB/s` (`52,250.8 ms`, `78,312 ms` CPU, `1` Gen0) after `128 KiB` buffer + `32 MiB` checkpoint interval. Peak working set bounded at `96.1 MiB`.
+- **5 GiB HTTPS Download:** `72.4 MiB/s` (`70,716.8 ms`, `92,109 ms` CPU) → `78.1 MiB/s` (`65,568.8 ms`, `75,188 ms` CPU).
+- **Security & Stability:** Cross-peer checkpoint hijack rejection (`forbidden`), overflow-safe `Content-Length` bounds, stale `.nexus-part-*` cleanup (`> 7 days` unreferenced), `SecurityException` revoked-URI handling on Android, OkHttp TLS client reuse, and WPF UI-thread history refresh decoupling.
+- **Test Suites:** `Nexus.Core.Tests` (10/10), `Nexus.Pairing.Tests` (20/20), `Nexus.Desktop.Tests` (15/15), Android `testDebugUnitTest` (70/70).
+
+### Outstanding Phase 5E Verification Items
+- Physical multi-GB (`>= 5 GB`) transfers, battery consumption, thermal behavior, and multi-GB recovery remain pending physical-device verification.
+- Repeat benchmarking of the `1 GiB` loopback transfer regression (`216.5 → 117.4 MiB/s` upload, `159.5 → 105.4 MiB/s` download) remains pending.
+
+## 2026-12-06 — Phase 6A: Secure Universal Clipboard Engine
+- **Protocol (`clipboard.v1`):** Added `clipboard.sync` (`ClipboardSyncPayload`) and `clipboard.ack` (`ClipboardAckPayload`), bounded to `8,192` chars / `12 KiB` UTF-8 with mandatory SHA-256 `contentHash` verification.
+- **Windows (`ClipboardSyncEngine` + `MainWindow`):** Added Win32 `AddClipboardFormatListener` (`WM_CLIPBOARDUPDATE`), password-manager marker filtering (`Clipboard Viewer Ignore`, `ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory`), per-device opt-in persistence (`DesktopSettings.ClipboardSyncDeviceIds`), 5s echo suppression, replay & rate limiting, and **Universal Clipboard Sync** + **Send Clipboard** UI in `My Devices`.
+- **Android (`ClipboardSyncManager` + `AndroidClipboardBridge`):** Added `OnPrimaryClipChangedListener`, `ClipDescription.EXTRA_IS_SENSITIVE` (API 33+) blocking, per-device opt-in (`AutoConnectPrefs`), and **Universal Clipboard** + **Send clip** UI in `Files`.
+- **Tests:** `Nexus.Core.Tests` (10/10), `Nexus.Pairing.Tests` (20/20), `Nexus.Desktop.Tests` (16/16), Android `testDebugUnitTest` (71/71).

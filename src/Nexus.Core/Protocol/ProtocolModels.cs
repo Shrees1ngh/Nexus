@@ -59,6 +59,10 @@ public static class MessageTypes
     // Phase 5D resumable transfer control plane
     public const string FilePause = "file.pause";
     public const string FileResume = "file.resume";
+
+    // Phase 6A universal clipboard sync
+    public const string ClipboardSync = "clipboard.sync";
+    public const string ClipboardAck = "clipboard.ack";
 }
 
 public static class Capabilities
@@ -66,6 +70,7 @@ public static class Capabilities
     public const string ChatV1 = "chat.v1";
     public const string FileTransferV1 = "file.transfer.v1";
     public const string FileTransferV2 = "file.transfer.v2";
+    public const string ClipboardV1 = "clipboard.v1";
 }
 
 /// <summary>
@@ -306,3 +311,16 @@ public sealed record FileFailedPayload(
     string TransferId,
     string Code,
     string Message);
+
+public sealed record ClipboardSyncPayload(
+    string SyncId,
+    string ContentType,
+    string Text,
+    string ContentHash,
+    string OriginDeviceId,
+    bool IsSensitive = false);
+
+public sealed record ClipboardAckPayload(
+    string SyncId,
+    bool Applied,
+    string? Reason = null);

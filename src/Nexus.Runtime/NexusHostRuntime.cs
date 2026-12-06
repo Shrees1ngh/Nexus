@@ -5,6 +5,7 @@ using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32;
 using Nexus.Core.Networking;
 using Nexus.Core.Protocol;
+using Nexus.Host.Clipboard;
 using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
@@ -77,11 +78,14 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<string>? LogEmitted;
     public event Action<FileTransferSnapshot>? FileTransferUpdated;
     public event Action? TransferQueueChanged;
+    public event Action<ClipboardSyncSnapshot>? ClipboardUpdated;
+    public event Func<string, bool>? ApplyLocalClipboardRequested;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
     private TransferCheckpointStore? _transferCheckpointStore;
     private TransferQueueManager? _transferQueueManager;
+    private ClipboardSyncEngine? _clipboardSyncEngine;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
 
@@ -170,8 +174,18 @@ public sealed class NexusHostRuntime : INexusHostController
                     checkpointStore: _transferCheckpointStore);
                 _transferQueueManager.QueueChanged += () => RaiseSafe(TransferQueueChanged);
                 _fileTransferEngine.TransferUpdated += snap => RaiseSafe(FileTransferUpdated, snap);
+                try { _fileTransferEngine.CleanupStalePartialFiles(TimeSpan.FromDays(7)); } catch { }
                 _wsHandler.FileTransferMessageReceived += (devId, msgType, payload) =>
                     _fileTransferEngine?.HandleControlMessage(devId, msgType, payload);
+                _clipboardSyncEngine = new ClipboardSyncEngine(
+                    localDeviceId: _hostIdentity.DeviceId,
+                    sendControlMessage: (devId, msgType, payload) => _wsHandler?.SendControlMessageToDevice(devId, msgType, payload) ?? false,
+                    isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
+                    applyLocalClipboard: text => ApplyLocalClipboardRequested?.Invoke(text) ?? false,
+                    log: EmitLog);
+                _clipboardSyncEngine.ClipboardUpdated += snap => RaiseSafe(ClipboardUpdated, snap);
+                _wsHandler.ClipboardMessageReceived += (devId, msgType, payload) =>
+                    _clipboardSyncEngine?.HandleControlMessage(devId, msgType, payload);
                 _wsHandler.DeviceRevoked += devId => _fileTransferEngine?.RevokePeer(devId);
 
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -470,6 +484,7 @@ public sealed class NexusHostRuntime : INexusHostController
         _fileTransferEngine = null;
         _transferQueueManager = null;
         _transferCheckpointStore = null;
+        _clipboardSyncEngine = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -548,6 +563,23 @@ public sealed class NexusHostRuntime : INexusHostController
         if (_transferQueueManager is not null) _transferQueueManager.ClearHistory();
         else new TransferHistoryStore(_dataDir).Clear();
     }
+
+    public ClipboardSyncSnapshot GetClipboardStatus() =>
+        _clipboardSyncEngine?.CurrentSnapshot ?? new(null, 0, null, null, null);
+
+    public (bool Sent, string? StatusMessage) PublishClipboard(
+        string deviceId,
+        string? text,
+        bool isSensitive = false,
+        bool requireAutoSyncEnabled = false) =>
+        _clipboardSyncEngine?.PublishLocalClipboard(deviceId, text, isSensitive, requireAutoSyncEnabled)
+        ?? (false, "Host runtime is not running.");
+
+    public void SetClipboardSyncForDevice(string deviceId, bool enabled) =>
+        _clipboardSyncEngine?.SetAutoSyncForDevice(deviceId, enabled);
+
+    public bool IsClipboardSyncEnabledForDevice(string deviceId) =>
+        _clipboardSyncEngine?.IsAutoSyncEnabledForDevice(deviceId) ?? false;
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

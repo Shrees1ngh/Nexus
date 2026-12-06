@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Windows.Media.Imaging;
 using Nexus.Core.Protocol;
 using Nexus.Desktop.Services;
+using Nexus.Host.Clipboard;
 using Nexus.Host.Pairing;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
@@ -155,6 +156,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RevokeDeviceCommand = new RelayCommand<DeviceViewItem>(RevokeDevice, d => d is not null && !d.IsRevoked);
         SendChatCommand = new RelayCommand(SendChatMessage, () => _selectedDevice is { IsAuthenticatedOnline: true } && !string.IsNullOrWhiteSpace(_outgoingChatText));
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
+        SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         PickFileToSendCommand = new RelayCommand(PickFileToSend);
         PickFolderToSendCommand = new RelayCommand(PickFolderToSend);
         SendSelectedFileCommand = new RelayCommand(SendSelectedFile, () => _selectedDevice is { IsAuthenticatedOnline: true } && (SelectedFilesToSend.Count > 0 || !string.IsNullOrWhiteSpace(_selectedFileToSendPath)));
@@ -189,6 +191,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.LogEmitted += OnLogEmitted;
         _controller.FileTransferUpdated += OnFileTransferUpdated;
         _controller.TransferQueueChanged += OnTransferQueueChanged;
+        _controller.ClipboardUpdated += OnClipboardUpdated;
+        _controller.ApplyLocalClipboardRequested += OnApplyLocalClipboardRequested;
 
         _countdownTimer = new System.Threading.Timer(_ => UpdateCountdownTick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         ApplyStatus(_controller.CurrentStatus);
@@ -213,6 +217,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<DeviceViewItem> RevokeDeviceCommand { get; }
     public RelayCommand SendChatCommand { get; }
     public RelayCommand SendPingCommand { get; }
+    public RelayCommand SendClipboardCommand { get; }
     public RelayCommand PickFileToSendCommand { get; }
     public RelayCommand PickFolderToSendCommand { get; }
     public RelayCommand SendSelectedFileCommand { get; }
@@ -436,8 +441,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 RevokeDeviceCommand.RaiseCanExecuteChanged();
                 SendChatCommand.RaiseCanExecuteChanged();
                 SendPingCommand.RaiseCanExecuteChanged();
+                SendClipboardCommand.RaiseCanExecuteChanged();
                 SendSelectedFileCommand.RaiseCanExecuteChanged();
                 OnPropertyChanged(nameof(AutoAcceptForSelectedDevice));
+                OnPropertyChanged(nameof(ClipboardSyncForSelectedDevice));
             }
         }
     }
@@ -799,6 +806,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.LogEmitted -= OnLogEmitted;
         _controller.FileTransferUpdated -= OnFileTransferUpdated;
         _controller.TransferQueueChanged -= OnTransferQueueChanged;
+        _controller.ClipboardUpdated -= OnClipboardUpdated;
+        _controller.ApplyLocalClipboardRequested -= OnApplyLocalClipboardRequested;
 
         await _controller.DisposeAsync();
     }
@@ -866,7 +875,95 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             var enabled = AutoAcceptTrustedFiles ||
                 _desktopSettings.AutoAcceptDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
             _controller.SetAutoAcceptForDevice(dev.DeviceId, enabled);
+
+            var clipEnabled = _desktopSettings.ClipboardSyncDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+            _controller.SetClipboardSyncForDevice(dev.DeviceId, clipEnabled);
         }
+    }
+
+    private string _clipboardStatusText = "Clipboard sync is off for this device.";
+    private Func<(string? Text, bool IsSensitive)>? _readLocalClipboardAction;
+    private Func<string, bool>? _writeLocalClipboardAction;
+
+    public string ClipboardStatusText
+    {
+        get => _clipboardStatusText;
+        private set => SetProperty(ref _clipboardStatusText, value);
+    }
+
+    public bool ClipboardSyncForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return false;
+            return _desktopSettings.ClipboardSyncDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var list = (_desktopSettings.ClipboardSyncDeviceIds ?? []).ToList();
+            if (value)
+            {
+                if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
+            }
+            else
+            {
+                list.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            _desktopSettings = _desktopSettings with { ClipboardSyncDeviceIds = list };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetClipboardSyncForDevice(dev.DeviceId, value);
+            ClipboardStatusText = value
+                ? $"Universal clipboard enabled for {dev.DeviceName}."
+                : $"Universal clipboard disabled for {dev.DeviceName}.";
+            OnPropertyChanged();
+        }
+    }
+
+    public void SetClipboardHandlers(
+        Func<(string? Text, bool IsSensitive)> readClipboard,
+        Func<string, bool> writeClipboard)
+    {
+        _readLocalClipboardAction = readClipboard;
+        _writeLocalClipboardAction = writeClipboard;
+    }
+
+    public void NotifyLocalClipboardChanged(string? text, bool isSensitive)
+    {
+        foreach (var dev in Devices.Where(d => d.IsAuthenticatedOnline))
+        {
+            if (!_controller.IsClipboardSyncEnabledForDevice(dev.DeviceId)) continue;
+            var (sent, msg) = _controller.PublishClipboard(dev.DeviceId, text, isSensitive, requireAutoSyncEnabled: true);
+            if (sent && msg is not null)
+            {
+                ClipboardStatusText = msg;
+            }
+        }
+    }
+
+    private void SendCurrentClipboard()
+    {
+        var dev = _selectedDevice;
+        if (dev is null || !dev.IsAuthenticatedOnline || _readLocalClipboardAction is null) return;
+        var (text, isSensitive) = _readLocalClipboardAction();
+        var (_, msg) = _controller.PublishClipboard(dev.DeviceId, text, isSensitive, requireAutoSyncEnabled: false);
+        if (msg is not null) ClipboardStatusText = msg;
+    }
+
+    private bool OnApplyLocalClipboardRequested(string text)
+    {
+        if (_writeLocalClipboardAction is null) return false;
+        var ok = false;
+        _dispatcher.Invoke(() => { ok = _writeLocalClipboardAction(text); });
+        return ok;
+    }
+
+    private void OnClipboardUpdated(ClipboardSyncSnapshot snap)
+    {
+        if (string.IsNullOrEmpty(snap.LastStatus)) return;
+        _dispatcher.Invoke(() => { ClipboardStatusText = snap.LastStatus!; });
     }
 
     public void SetTransferNoticeAction(Action<string, string> showNotice)
@@ -1130,7 +1227,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
-    private void ClearTransferHistory() => _controller.ClearTransferHistory();
+    private void ClearTransferHistory()
+    {
+        _historyDirty = true;
+        _controller.ClearTransferHistory();
+    }
 
     private static void OpenReceivedFile(string? filePath)
     {
@@ -1157,6 +1258,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _dispatcher.Invoke(RefreshTransferQueueAndHistory);
     }
 
+    private bool _historyDirty = true;
+
     private void RefreshTransferQueueAndHistory()
     {
         var queue = _controller.GetTransferQueue();
@@ -1180,6 +1283,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             ? PendingIncomingOffer?.BatchId
             : null;
         CancelAllTransfersCommand.RaiseCanExecuteChanged();
+
+        if (!_historyDirty) return;
+        _historyDirty = false;
 
         TransferHistory.Clear();
         foreach (var h in _controller.GetTransferHistory().Take(50))
@@ -1219,6 +1325,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 _showTransferNoticeAction?.Invoke("Transfer started", snap.FileName);
             if (snap.State == FileTransferState.Cancelled)
                 _showTransferNoticeAction?.Invoke("Transfer cancelled", snap.FileName);
+            if (snap.State is FileTransferState.Completed or FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted)
+            {
+                _historyDirty = true;
+            }
             if (snap.State == FileTransferState.Completed)
             {
                 FileTransferStatusText = $"Completed: {snap.FileName}";

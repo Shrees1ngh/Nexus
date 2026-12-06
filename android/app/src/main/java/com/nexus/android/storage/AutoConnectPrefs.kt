@@ -272,4 +272,11 @@ class AutoConnectPrefs(context: Context) {
         editor.apply()
         _manualDisconnectFlow.value = false
     }
+
+    fun isClipboardSyncEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("clipboard_sync_$hostDeviceId", false)
+
+    fun setClipboardSyncForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("clipboard_sync_$hostDeviceId", enabled).apply()
+    }
 }

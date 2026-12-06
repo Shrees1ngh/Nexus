@@ -83,7 +83,8 @@ class NexusWebSocketClient(
     private val onChatMessage: (sender: String, text: String) -> Unit = { _, _ -> },
     private val onRemoteExplicitDisconnect: (hostName: String?) -> Unit = {},
     private val onDiscoveryRefreshRequested: () -> Unit = {},
-    private val onFileTransferMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
+    private val onFileTransferMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
+    private val onClipboardMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -898,7 +899,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2)
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_V1)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -982,6 +983,8 @@ class NexusWebSocketClient(
             MessageTypes.FILE_CANCEL,
             MessageTypes.FILE_COMPLETE,
             MessageTypes.FILE_FAILED -> onFileTransferMessage(env.type, env.payload)
+            MessageTypes.CLIPBOARD_SYNC,
+            MessageTypes.CLIPBOARD_ACK -> onClipboardMessage(env.type, env.payload)
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)
             MessageTypes.ERROR -> {

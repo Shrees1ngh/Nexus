@@ -7,6 +7,9 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import androidx.core.content.ContextCompat
+import com.nexus.android.clipboard.AndroidClipboardBridge
+import com.nexus.android.clipboard.ClipboardSyncManager
+import com.nexus.android.clipboard.ClipboardSyncSnapshot
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.discovery.NsdDiscoveryManager
 import com.nexus.android.protocol.ConnectionState
@@ -78,8 +81,23 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onChatMessage = { sender, text -> _incomingMessages.value = sender to text },
         onRemoteExplicitDisconnect = { hostName -> onRemoteExplicitDisconnect(hostName) },
         onDiscoveryRefreshRequested = { nsdDiscovery.start() },
-        onFileTransferMessage = { type, payload -> fileTransferManager.handleControlMessage(type, payload) }
+        onFileTransferMessage = { type, payload -> fileTransferManager.handleControlMessage(type, payload) },
+        onClipboardMessage = { type, payload -> clipboardSyncManager.handleControlMessage(type, payload) }
     )
+
+    private lateinit var clipboardBridge: AndroidClipboardBridge
+
+    private val clipboardSyncManager: ClipboardSyncManager = ClipboardSyncManager(
+        localDeviceId = { identity.deviceId },
+        activePeerDeviceId = { wsClient.activeTransferConnection()?.third },
+        sendControlJson = { type, payload -> wsClient.sendControlJson(type, payload) },
+        isAutoSyncEnabledForHost = { hostId -> autoConnectPrefs.isClipboardSyncEnabledForHost(hostId) },
+        applyLocalClipboard = { text -> clipboardBridge.writePrimaryText(text) },
+        onStatusLog = { msg -> appendDiagnosticLog(msg) }
+    )
+
+    override val clipboardStatus: StateFlow<ClipboardSyncSnapshot>
+        get() = clipboardSyncManager.statusFlow
 
     private val fileTransferManager: FileTransferManager = FileTransferManager(
         localDeviceId = { identity.deviceId },
@@ -221,6 +239,10 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     )
 
     init {
+        clipboardBridge = AndroidClipboardBridge(context) { text, isSensitive ->
+            clipboardSyncManager.publishLocalClipboard(text, isSensitive, requireAutoSyncEnabled = true)
+        }
+        clipboardBridge.start()
         containerScope.launch {
             val notices = com.nexus.android.service.TransferNotifications(context)
             fileTransferManager.transfersFlow.collect { items ->
@@ -704,6 +726,17 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun setAutoAcceptForHost(hostId: String, enabled: Boolean) =
         autoConnectPrefs.setAutoAcceptForHost(hostId, enabled)
+
+    override fun isClipboardSyncEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isClipboardSyncEnabledForHost(hostId)
+
+    override fun setClipboardSyncForHost(hostId: String, enabled: Boolean) =
+        autoConnectPrefs.setClipboardSyncForHost(hostId, enabled)
+
+    override fun sendCurrentClipboard(): Pair<Boolean, String> {
+        val (text, isSensitive) = clipboardBridge.readPrimaryText()
+        return clipboardSyncManager.publishLocalClipboard(text, isSensitive, requireAutoSyncEnabled = false)
+    }
 
     override fun appendDiagnosticLog(entry: String) {
         android.util.Log.i("Nexus", entry)

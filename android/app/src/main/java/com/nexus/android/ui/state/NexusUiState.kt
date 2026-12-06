@@ -90,6 +90,8 @@ data class NexusUiState(
     val batchProgress: BatchProgressSnapshot = BatchProgressSnapshot(),
     val transferHistory: List<TransferHistoryEntry> = emptyList(),
     val autoAcceptForActiveHost: Boolean = false,
+    val clipboardSyncForActiveHost: Boolean = false,
+    val clipboardStatusText: String? = null,
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

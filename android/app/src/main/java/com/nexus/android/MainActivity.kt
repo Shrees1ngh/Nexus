@@ -76,7 +76,9 @@ class MainActivity : ComponentActivity() {
                     onAcceptIncomingBatch = viewModel::acceptIncomingBatch,
                     onRejectIncomingBatch = viewModel::rejectIncomingBatch,
                     onClearTransferHistory = viewModel::clearTransferHistory,
-                    onAutoAcceptForActiveHostChanged = viewModel::setAutoAcceptForActiveHost
+                    onAutoAcceptForActiveHostChanged = viewModel::setAutoAcceptForActiveHost,
+                    onClipboardSyncForActiveHostChanged = viewModel::setClipboardSyncForActiveHost,
+                    onSendClipboard = viewModel::sendCurrentClipboard
                 )
             }
         }

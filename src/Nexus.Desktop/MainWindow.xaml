@@ -263,6 +263,11 @@
                             </Grid>
                             <TextBlock Text="{Binding LastSendStatus}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,8" />
                             <ListBox ItemsSource="{Binding ChatMessages}" Height="180" Background="{StaticResource BgInputBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" />
+                            <DockPanel Margin="0,12,0,4">
+                                <Button DockPanel.Dock="Right" Content="Send Clipboard" Command="{Binding SendClipboardCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                                <CheckBox Content="Universal Clipboard Sync (auto-sync text with selected device)" IsChecked="{Binding ClipboardSyncForSelectedDevice}" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding ClipboardStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
                         </StackPanel>
                     </Border>
                 </StackPanel>
