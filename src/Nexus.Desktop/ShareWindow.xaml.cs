@@ -8,17 +8,35 @@ namespace Nexus.Desktop;
 public partial class ShareWindow : Window
 {
     private readonly MainViewModel _model;
-    public ExplorerShare Request { get; }
+    public ExplorerShare Request { get; private set; }
+    public DateTime OpenedUtc { get; } = DateTime.UtcNow;
 
     public ShareWindow(MainViewModel model, ExplorerShare request)
     {
         InitializeComponent();
         _model = model;
         Request = request;
-        Names.ItemsSource = request.Paths.Select(Path.GetFileName).ToList();
-        try { Summary.Text = $"{request.Paths.Length} file(s) · {request.Paths.Sum(p => new FileInfo(p).Length):N0} bytes"; }
-        catch (IOException) { Summary.Text = "Review selected files"; }
+        UpdateFileList();
         RefreshPeers();
+    }
+
+    public void AddPaths(IEnumerable<string> paths)
+    {
+        var merged = Request.Paths
+            .Concat(paths)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(ExplorerShare.MaxFiles)
+            .ToArray();
+        if (merged.Length == Request.Paths.Length) return;
+        Request = Request with { Paths = merged };
+        UpdateFileList();
+    }
+
+    private void UpdateFileList()
+    {
+        Names.ItemsSource = Request.Paths.Select(Path.GetFileName).ToList();
+        try { Summary.Text = $"{Request.Paths.Length} file(s) · {Request.Paths.Sum(p => new FileInfo(p).Length):N0} bytes"; }
+        catch (IOException) { Summary.Text = "Review selected files"; }
     }
 
     private void RefreshPeers()

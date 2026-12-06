@@ -102,11 +102,14 @@ interface NexusRuntimeGateway {
 
     fun offerFile(uriString: String): Boolean = false
     fun enqueueFiles(uriStrings: List<String>): Int = 0
+    fun enqueueFolderTreeUri(treeUriString: String): Int = 0
     fun acceptFileTransfer(transferId: String): Boolean = false
     fun rejectFileTransfer(transferId: String): Boolean = false
     fun cancelFileTransfer(transferId: String) {}
     fun removeQueuedTransfer(transferId: String): Boolean = false
     fun retryTransfer(transferId: String): Boolean = false
+    fun pauseTransfer(transferId: String): Boolean = false
+    fun resumeTransfer(transferId: String): Boolean = false
     fun cancelAllTransfers() {}
     fun acceptIncomingBatch(batchId: String) {}
     fun rejectIncomingBatch(batchId: String) {}

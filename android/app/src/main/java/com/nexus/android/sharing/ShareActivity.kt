@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -141,8 +142,10 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
 }
 
 class ShareActivity : ComponentActivity() {
+    @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val container = (application as NexusApplication).container
         setContent {
             val draft: ShareDraft = viewModel()
@@ -151,26 +154,37 @@ class ShareActivity : ComponentActivity() {
             LaunchedEffect(Unit) { draft.prepare(intent) }
             var pairing by rememberSaveable { mutableStateOf(false) }
             NexusTheme(state.themeMode) {
-                Surface {
-                    if (pairing) {
+                if (pairing) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
                         PairingScreen(state, main::startPairingFromRawPayload, main::clearPairingFeedback, { pairing = false })
-                    } else {
-                        val peers = state.trustedHosts.filter { it.revokedAtUtc == null }
-                        var choice by rememberSaveable { mutableStateOf<String?>(null) }
-                        val selected = peers.firstOrNull { it.hostDeviceId == choice }
-                            ?: peers.firstOrNull { it.isPreferred } ?: peers.firstOrNull()
-                        val online = selected != null && state.connectionState == ConnectionState.PairedReady &&
-                            selected.hostDeviceId == state.activeHostDeviceId
-                        val semantic = LocalNexusSemanticColors.current
+                    }
+                } else {
+                    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+                    val peers = state.trustedHosts.filter { it.revokedAtUtc == null }
+                    var choice by rememberSaveable { mutableStateOf<String?>(null) }
+                    val selected = peers.firstOrNull { it.hostDeviceId == choice }
+                        ?: peers.firstOrNull { it.isPreferred } ?: peers.firstOrNull()
+                    val online = selected != null && state.connectionState == ConnectionState.PairedReady &&
+                        selected.hostDeviceId == state.activeHostDeviceId
+                    val semantic = LocalNexusSemanticColors.current
+
+                    ModalBottomSheet(
+                        onDismissRequest = { finish() },
+                        sheetState = sheetState,
+                        sheetMaxWidth = 560.dp,
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                    ) {
                         Column(
                             Modifier
-                                .fillMaxSize()
+                                .fillMaxWidth()
                                 .verticalScroll(rememberScrollState())
-                                .padding(20.dp),
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp)
+                                .padding(bottom = 20.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Send with Nexus", style = MaterialTheme.typography.headlineMedium)
+                                Text("Send with Nexus", style = MaterialTheme.typography.headlineSmall)
                                 if (draft.files.isNotEmpty()) {
                                     Text(
                                         "${draft.files.size} file(s) · ${android.text.format.Formatter.formatFileSize(this@ShareActivity, draft.files.sumOf { it.size })}",
@@ -185,7 +199,7 @@ class ShareActivity : ComponentActivity() {
                                     Text("Selected files", style = MaterialTheme.typography.titleSmall)
                                     Column(
                                         Modifier
-                                            .heightIn(max = 150.dp)
+                                            .heightIn(max = 140.dp)
                                             .verticalScroll(rememberScrollState()),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
@@ -202,6 +216,7 @@ class ShareActivity : ComponentActivity() {
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
+                                                Spacer(Modifier.width(8.dp))
                                                 Text(
                                                     android.text.format.Formatter.formatFileSize(this@ShareActivity, f.size),
                                                     style = MaterialTheme.typography.labelSmall,
@@ -265,20 +280,26 @@ class ShareActivity : ComponentActivity() {
 
                             Row(
                                 Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                OutlinedButton(onClick = { finish() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cancel") }
+                                OutlinedButton(
+                                    onClick = { finish() },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                ) { Text("Cancel") }
                                 when {
-                                    selected == null -> Button(onClick = { pairing = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Pair a PC") }
+                                    selected == null -> Button(
+                                        onClick = { pairing = true },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    ) { Text("Pair a PC") }
                                     online -> Button(
                                         enabled = draft.files.isNotEmpty(),
                                         onClick = { if (draft.send(selected.hostDeviceId)) finish() },
-                                        modifier = Modifier.heightIn(min = 48.dp)
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) { Text("Send") }
                                     else -> Button(
                                         enabled = !draft.connecting && draft.files.isNotEmpty(),
                                         onClick = { draft.connect(selected.hostDeviceId) },
-                                        modifier = Modifier.heightIn(min = 48.dp)
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) { Text("Connect") }
                                 }
                             }

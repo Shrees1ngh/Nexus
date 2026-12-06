@@ -44,11 +44,14 @@ object MessageTypes {
     const val FILE_CANCEL = "file.cancel"
     const val FILE_COMPLETE = "file.complete"
     const val FILE_FAILED = "file.failed"
+    const val FILE_PAUSE = "file.pause"
+    const val FILE_RESUME = "file.resume"
 }
 
 object Capabilities {
     const val CHAT_V1 = "chat.v1"
     const val FILE_TRANSFER_V1 = "file.transfer.v1"
+    const val FILE_TRANSFER_V2 = "file.transfer.v2"
 }
 
 object ProtocolErrorCodes {
@@ -218,12 +221,22 @@ enum class FileTransferState {
     Rejected,
     Cancelled,
     Failed,
-    Interrupted
+    Interrupted,
+    Paused,
+    Disconnected,
+    Recovering
 }
 
 enum class FileTransferDirection {
     WindowsToAndroid,
     AndroidToWindows
+}
+
+@Serializable
+enum class FileCollisionPolicy {
+    Rename,
+    Replace,
+    Skip
 }
 
 @Serializable
@@ -236,14 +249,21 @@ data class FileOfferPayload(
     val batchId: String? = null,
     val batchIndex: Int? = null,
     val batchTotalFiles: Int? = null,
-    val batchTotalBytes: Long? = null
+    val batchTotalBytes: Long? = null,
+    val relativePath: String? = null,
+    val isDirectory: Boolean = false,
+    val sourceFingerprint: String? = null,
+    val resumeFromOffset: Long? = null,
+    val collisionPolicy: FileCollisionPolicy? = null
 )
 
 @Serializable
 data class FileAcceptPayload(
     val transferId: String,
     val transferToken: String? = null,
-    val expiresAtUtc: String? = null
+    val expiresAtUtc: String? = null,
+    val resumeOffsetBytes: Long? = null,
+    val skipped: Boolean? = null
 )
 
 @Serializable
@@ -265,6 +285,19 @@ data class FileProgressPayload(
 data class FileCancelPayload(
     val transferId: String,
     val reason: String? = null
+)
+
+@Serializable
+data class FilePausePayload(
+    val transferId: String,
+    val reason: String? = null
+)
+
+@Serializable
+data class FileResumePayload(
+    val transferId: String,
+    val sourceFingerprint: String? = null,
+    val expectedOffsetBytes: Long? = null
 )
 
 @Serializable

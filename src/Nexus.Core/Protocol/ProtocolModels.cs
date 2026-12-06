@@ -55,12 +55,17 @@ public static class MessageTypes
     public const string FileCancel = "file.cancel";
     public const string FileComplete = "file.complete";
     public const string FileFailed = "file.failed";
+
+    // Phase 5D resumable transfer control plane
+    public const string FilePause = "file.pause";
+    public const string FileResume = "file.resume";
 }
 
 public static class Capabilities
 {
     public const string ChatV1 = "chat.v1";
     public const string FileTransferV1 = "file.transfer.v1";
+    public const string FileTransferV2 = "file.transfer.v2";
 }
 
 /// <summary>
@@ -224,13 +229,24 @@ public enum FileTransferState
     Rejected,
     Cancelled,
     Failed,
-    Interrupted
+    Interrupted,
+    Paused,
+    Disconnected,
+    Recovering
 }
 
 public enum FileTransferDirection
 {
     WindowsToAndroid,
     AndroidToWindows
+}
+
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum FileCollisionPolicy
+{
+    Rename,
+    Replace,
+    Skip
 }
 
 public sealed record FileOfferPayload(
@@ -242,12 +258,19 @@ public sealed record FileOfferPayload(
     string? BatchId = null,
     int? BatchIndex = null,
     int? BatchTotalFiles = null,
-    long? BatchTotalBytes = null);
+    long? BatchTotalBytes = null,
+    string? RelativePath = null,
+    bool IsDirectory = false,
+    string? SourceFingerprint = null,
+    long? ResumeFromOffset = null,
+    FileCollisionPolicy? CollisionPolicy = null);
 
 public sealed record FileAcceptPayload(
     string TransferId,
     string? TransferToken = null,
-    DateTimeOffset? ExpiresAtUtc = null);
+    DateTimeOffset? ExpiresAtUtc = null,
+    long? ResumeOffsetBytes = null,
+    bool? Skipped = null);
 
 public sealed record FileRejectPayload(
     string TransferId,
@@ -263,6 +286,15 @@ public sealed record FileProgressPayload(
 public sealed record FileCancelPayload(
     string TransferId,
     string? Reason = null);
+
+public sealed record FilePausePayload(
+    string TransferId,
+    string? Reason = null);
+
+public sealed record FileResumePayload(
+    string TransferId,
+    string? SourceFingerprint = null,
+    long? ExpectedOffsetBytes = null);
 
 public sealed record FileCompletePayload(
     string TransferId,

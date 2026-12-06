@@ -433,6 +433,238 @@ internal static class FileTransferTests
         }
         RecordPass("TransferQueueManager handles incoming batches, aggregate progress, per-device auto-accept with storage guard, and peer disconnect");
 
+        // 6. Phase 5D: 64-bit offsets (>4GB), relative path sanitization, collision policies, and checkpoint persistence
+        {
+            const long fiveGb = 5_368_709_120L; // 5 GiB > int.MaxValue
+            var bigOffer = new FileOfferPayload("tx-5gb", "backup.tar", fiveGb, RelativePath: "backups/2026/backup.tar", ResumeFromOffset: fiveGb - 1024);
+            Assert(ProtocolValidator.ValidateFileOffer(bigOffer).IsValid, "64-bit >4GB offer and offset must validate");
+            Assert(!ProtocolValidator.ValidateFileOffer(bigOffer with { ResumeFromOffset = fiveGb + 1 }).IsValid, "Offset > size must fail");
+
+            Assert(FileNameSanitizer.TrySanitizeRelativePath("docs/2026/report.pdf", out var safeRel) && safeRel == "docs/2026/report.pdf", "Valid relative path accepted");
+            Assert(!FileNameSanitizer.TrySanitizeRelativePath("../secret.txt", out _), "Parent traversal rejected");
+            Assert(!FileNameSanitizer.TrySanitizeRelativePath("a/../../b", out _), "Nested traversal rejected");
+            Assert(!FileNameSanitizer.TrySanitizeRelativePath("C:\\Windows\\win.ini", out _), "Drive letter rejected");
+            Assert(!FileNameSanitizer.TrySanitizeRelativePath("/etc/passwd", out _), "Leading slash rejected");
+
+            var cpDir = Path.Combine(tempRoot, "ft-cp-64");
+            var cpStore = new TransferCheckpointStore(cpDir);
+            cpStore.Upsert(new TransferCheckpoint(
+                TransferId: "tx-5gb",
+                PeerDeviceId: "android-1",
+                PeerDeviceName: "Pixel",
+                Direction: FileTransferDirection.AndroidToWindows,
+                FileName: "backup.tar",
+                TotalBytes: fiveGb,
+                ConfirmedOffsetBytes: 3_000_000_000L,
+                State: FileTransferState.Transferring,
+                IsManuallyPaused: false,
+                RelativePath: "backups/2026/backup.tar"));
+
+            // Reload from disk simulating process restart
+            var reloaded = new TransferCheckpointStore(cpDir).Get("tx-5gb");
+            Assert(reloaded is not null && reloaded.ConfirmedOffsetBytes == 3_000_000_000L, "64-bit checkpoint offset persisted");
+            Assert(reloaded!.State == FileTransferState.Disconnected, "In-flight checkpoint normalized to Disconnected on restart");
+
+            // Collision policies: Rename, Replace, Skip
+            var colDir = Path.Combine(tempRoot, "ft-collision");
+            Directory.CreateDirectory(colDir);
+            await File.WriteAllTextAsync(Path.Combine(colDir, "item.txt"), "old");
+            var pRename = FileNameSanitizer.ResolveDestinationPath(colDir, null, "item.txt", FileCollisionPolicy.Rename, out var skipRename);
+            Assert(!skipRename && Path.GetFileName(pRename) == "item (1).txt", "Rename policy produces unique name");
+            var pSkip = FileNameSanitizer.ResolveDestinationPath(colDir, null, "item.txt", FileCollisionPolicy.Skip, out var skipSkip);
+            Assert(skipSkip, "Skip policy skips existing file");
+            var pReplace = FileNameSanitizer.ResolveDestinationPath(colDir, null, "item.txt", FileCollisionPolicy.Replace, out var skipReplace);
+            Assert(!skipReplace && Path.GetFileName(pReplace) == "item.txt", "Replace policy targets existing path");
+        }
+        RecordPass("Phase 5D: 64-bit >4GB offsets, path traversal blocking, collision policies, and checkpoint restart normalization");
+
+        // 7. Phase 5D: Live resumable upload across simulated process restart + corrupted partial detection
+        {
+            var cpDir = Path.Combine(tempRoot, "ft-resume-cp");
+            var destDir = Path.Combine(tempRoot, "ft-resume-dest");
+            Directory.CreateDirectory(destDir);
+
+            var fullPayload = new byte[512 * 1024];
+            RandomNumberGenerator.Fill(fullPayload);
+            var expectedSha = Convert.ToHexStringLower(SHA256.HashData(fullPayload));
+            const int splitOffset = 200 * 1024;
+
+            var cpStore1 = new TransferCheckpointStore(cpDir);
+            var sent1 = new List<(string Dev, string Type, string Json)>();
+            var engine1 = new FileTransferEngine(
+                (dev, type, payload) => { sent1.Add((dev, type, JsonSerializer.Serialize(payload, ProtocolJson.Options))); return true; },
+                dev => dev == "android-1",
+                new FileTransferOptions { DefaultReceiveDirectory = destDir, BufferSizeBytes = 32 * 1024 },
+                checkpointStore: cpStore1);
+
+            var builder1 = WebApplication.CreateBuilder();
+            builder1.WebHost.UseUrls("http://127.0.0.1:0");
+            var app1 = builder1.Build();
+            app1.MapPut("/api/files/upload/{transferId}", (HttpContext ctx, string transferId) =>
+                engine1.HandleUploadAsync(ctx, transferId, app1.Lifetime.ApplicationStopping));
+            await app1.StartAsync();
+
+            try
+            {
+                engine1.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                    JsonSerializer.SerializeToElement(new FileOfferPayload("tx-res-1", "resume.bin", fullPayload.Length, SourceFingerprint: "524288:100"), ProtocolJson.Options));
+                Assert(engine1.AcceptIncomingOffer("tx-res-1", destDir), "Initial accept must succeed");
+                var accept1 = JsonSerializer.Deserialize<FileAcceptPayload>(sent1.Last(x => x.Type == MessageTypes.FileAccept).Json, ProtocolJson.Options)!;
+
+                using var http1 = new HttpClient();
+                using var abortCts = new CancellationTokenSource();
+                var req1 = new HttpRequestMessage(HttpMethod.Put, $"{app1.Urls.First()}/api/files/upload/tx-res-1");
+                req1.Headers.Add(FileTransferEngine.DeviceIdHeader, "android-1");
+                req1.Headers.Add(FileTransferEngine.TransferTokenHeader, accept1.TransferToken!);
+                req1.Content = new PushStreamContentHelper(fullPayload, splitOffset, abortCts);
+                try { await http1.SendAsync(req1, abortCts.Token); } catch (OperationCanceledException) { }
+                await Task.Delay(150);
+
+                var cpAfterDrop = cpStore1.Get("tx-res-1");
+                Assert(cpAfterDrop is not null && cpAfterDrop.ConfirmedOffsetBytes == splitOffset, $"Expected checkpoint at {splitOffset}, got {cpAfterDrop?.ConfirmedOffsetBytes}");
+                Assert(File.Exists(Path.Combine(destDir, ".nexus-part-tx-res-1")), "Partial file must be preserved on interruption");
+            }
+            finally
+            {
+                await app1.StopAsync();
+                await app1.DisposeAsync();
+            }
+
+            // Simulate process restart with new checkpoint store & engine
+            var cpStore2 = new TransferCheckpointStore(cpDir);
+            var sent2 = new List<(string Dev, string Type, string Json)>();
+            var engine2 = new FileTransferEngine(
+                (dev, type, payload) => { sent2.Add((dev, type, JsonSerializer.Serialize(payload, ProtocolJson.Options))); return true; },
+                dev => dev == "android-1",
+                new FileTransferOptions { DefaultReceiveDirectory = destDir, BufferSizeBytes = 32 * 1024 },
+                checkpointStore: cpStore2);
+
+            var builder2 = WebApplication.CreateBuilder();
+            builder2.WebHost.UseUrls("http://127.0.0.1:0");
+            var app2 = builder2.Build();
+            app2.MapPut("/api/files/upload/{transferId}", (HttpContext ctx, string transferId) =>
+                engine2.HandleUploadAsync(ctx, transferId, app2.Lifetime.ApplicationStopping));
+            await app2.StartAsync();
+
+            try
+            {
+                engine2.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                    JsonSerializer.SerializeToElement(new FileOfferPayload("tx-res-1", "resume.bin", fullPayload.Length, SourceFingerprint: "524288:100", ResumeFromOffset: splitOffset), ProtocolJson.Options));
+                Assert(engine2.AcceptIncomingOffer("tx-res-1", destDir), "Resume accept must succeed");
+                var accept2 = JsonSerializer.Deserialize<FileAcceptPayload>(sent2.Last(x => x.Type == MessageTypes.FileAccept).Json, ProtocolJson.Options)!;
+                Assert(accept2.ResumeOffsetBytes == splitOffset, $"Expected ResumeOffsetBytes={splitOffset}, got {accept2.ResumeOffsetBytes}");
+
+                engine2.HandleControlMessage("android-1", MessageTypes.FileComplete,
+                    JsonSerializer.SerializeToElement(new FileCompletePayload("tx-res-1", fullPayload.Length, expectedSha), ProtocolJson.Options));
+
+                using var http2 = new HttpClient();
+                var req2 = new HttpRequestMessage(HttpMethod.Put, $"{app2.Urls.First()}/api/files/upload/tx-res-1");
+                req2.Headers.Add(FileTransferEngine.DeviceIdHeader, "android-1");
+                req2.Headers.Add(FileTransferEngine.TransferTokenHeader, accept2.TransferToken!);
+                req2.Headers.Add(FileTransferEngine.OffsetHeader, splitOffset.ToString());
+                req2.Content = new ByteArrayContent(fullPayload[splitOffset..]);
+                var resp2 = await http2.SendAsync(req2);
+                Assert(resp2.IsSuccessStatusCode, $"Resumed upload failed with {resp2.StatusCode}");
+
+                var finalFile = Path.Combine(destDir, "resume.bin");
+                Assert(File.Exists(finalFile), "Final resumed file must exist");
+                Assert((await File.ReadAllBytesAsync(finalFile)).SequenceEqual(fullPayload), "Resumed file content must match byte-for-byte");
+                Assert(cpStore2.Get("tx-res-1") is null, "Checkpoint must be removed after completion");
+            }
+            finally
+            {
+                await app2.StopAsync();
+                await app2.DisposeAsync();
+            }
+
+            // Corrupted partial file detection
+            var corruptPart = Path.Combine(destDir, ".nexus-part-tx-corrupt");
+            await File.WriteAllBytesAsync(corruptPart, [1, 2, 3, 4, 5, 6, 7, 8]);
+            cpStore2.Upsert(new TransferCheckpoint(
+                "tx-corrupt", "android-1", "Pixel", FileTransferDirection.AndroidToWindows,
+                "corrupt.bin", 100, 8, FileTransferState.Disconnected,
+                TempFilePath: corruptPart, PartialSha256Hex: new string('a', 64)));
+            engine2.HandleControlMessage("android-1", MessageTypes.FileOffer,
+                JsonSerializer.SerializeToElement(new FileOfferPayload("tx-corrupt", "corrupt.bin", 100), ProtocolJson.Options));
+            Assert(!engine2.AcceptIncomingOffer("tx-corrupt", destDir), "Corrupted partial file must be rejected");
+            Assert(!File.Exists(corruptPart), "Corrupted partial file must be deleted");
+            Assert(engine2.GetSnapshot("tx-corrupt")?.ErrorCode == "partial_corrupted", "ErrorCode must be partial_corrupted");
+        }
+        RecordPass("Phase 5D: Live resumable upload across restart and corrupted partial file detection");
+
+        // 8. Phase 5D: Folder hierarchy, modified source rejection, manual pause vs auto-recovery
+        {
+            var srcFolder = Path.Combine(tempRoot, "ft-folder-src", "MyProject");
+            var emptySub = Path.Combine(srcFolder, "empty-dir");
+            var nestedSub = Path.Combine(srcFolder, "sub", "deep");
+            Directory.CreateDirectory(emptySub);
+            Directory.CreateDirectory(nestedSub);
+            var f1 = Path.Combine(srcFolder, "readme.txt");
+            var f2 = Path.Combine(nestedSub, "data.bin");
+            await File.WriteAllTextAsync(f1, "hello");
+            await File.WriteAllBytesAsync(f2, [9, 8, 7]);
+
+            var cpDir = Path.Combine(tempRoot, "ft-folder-cp");
+            var histDir = Path.Combine(tempRoot, "ft-folder-hist");
+            var cpStore = new TransferCheckpointStore(cpDir);
+            var histStore = new TransferHistoryStore(histDir);
+            var isConnected = true;
+            var engine = new FileTransferEngine(
+                (_, _, _) => isConnected,
+                _ => isConnected,
+                new FileTransferOptions { DefaultReceiveDirectory = Path.Combine(tempRoot, "ft-folder-dest") },
+                checkpointStore: cpStore);
+            var queue = new TransferQueueManager(engine, histStore, _ => "Pixel", checkpointStore: cpStore);
+
+            var (queued, errs) = queue.EnqueueOutgoingFolder("android-1", srcFolder);
+            Assert(errs.Count == 0 && queued == 3, $"Expected 3 folder entries (2 files + 1 empty dir), got {queued} (errs={errs.Count})");
+            var items = queue.GetQueueItems();
+            Assert(items.Any(i => i.IsDirectory && i.RelativePath == "MyProject/empty-dir"), "Empty directory entry preserved");
+            Assert(items.Any(i => !i.IsDirectory && i.RelativePath == "MyProject/sub/deep/data.bin"), "Nested relative path preserved");
+
+            // Pause item -> must stay Paused even on OnPeerConnected
+            var activeItem = items.First(i => i.State == FileTransferState.Offered);
+            Assert(queue.PauseItem(activeItem.EngineTransferId!), "PauseItem must succeed");
+            Assert(queue.GetQueueItems().First(i => i.QueueId == activeItem.QueueId).State == FileTransferState.Paused, "State must be Paused");
+
+            // Disconnect remaining -> OnPeerConnected must NOT auto-resume manually paused item
+            isConnected = false;
+            queue.OnPeerDisconnected("android-1");
+            isConnected = true;
+            queue.OnPeerConnected("android-1");
+            await Task.Delay(150);
+            Assert(queue.GetQueueItems().First(i => i.QueueId == activeItem.QueueId).State == FileTransferState.Paused, "Manually paused item must not auto-resume");
+
+            // Modify source file while paused -> Resume must reject unsafe resume
+            var pausedTarget = queue.GetQueueItems().First(i => i.QueueId == activeItem.QueueId);
+            if (!pausedTarget.IsDirectory && pausedTarget.SourceFilePath is not null)
+            {
+                await File.AppendAllTextAsync(pausedTarget.SourceFilePath, "-modified");
+                queue.ResumeItem(pausedTarget.QueueId);
+                var afterResume = queue.GetQueueItems().First(i => i.QueueId == pausedTarget.QueueId);
+                Assert(afterResume.State == FileTransferState.Failed, $"Modified source file must fail safe resume, got {afterResume.State}");
+            }
+            queue.CancelAll();
+        }
+        RecordPass("Phase 5D: Folder hierarchy + empty dirs, manual pause gating, and modified source rejection");
+
         return count;
+    }
+
+    private sealed class PushStreamContentHelper(byte[] fullPayload, int splitOffset, CancellationTokenSource abortCts) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync(fullPayload.AsMemory(0, splitOffset));
+            await stream.FlushAsync();
+            await Task.Delay(50);
+            abortCts.Cancel();
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = fullPayload.Length;
+            return true;
+        }
     }
 }

@@ -89,8 +89,59 @@ object ProtocolValidator {
         if (offer.fileSizeBytes < 0L) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "File size cannot be negative.")
         }
+        if (offer.isDirectory && offer.fileSizeBytes != 0L) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Directory offer must have zero byte size.")
+        }
+        if (offer.relativePath != null && FileNameSanitizer.sanitizeRelativePath(offer.relativePath) == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid or unsafe relative path.")
+        }
+        if (offer.resumeFromOffset != null && (offer.resumeFromOffset < 0L || offer.resumeFromOffset > offer.fileSizeBytes)) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid resume offset.")
+        }
+        if (offer.sourceFingerprint != null && (offer.sourceFingerprint.length > 128 || containsControlCharacters(offer.sourceFingerprint))) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid source fingerprint.")
+        }
         if (offer.sha256Hex != null && !isValidSha256Hex(offer.sha256Hex)) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid SHA-256 hex digest.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateFileAccept(accept: FileAcceptPayload?): ValidationResult {
+        if (accept == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "File accept payload is required.")
+        }
+        val idCheck = validateTransferId(accept.transferId)
+        if (!idCheck.isValid) return idCheck
+        if (accept.resumeOffsetBytes != null && accept.resumeOffsetBytes < 0L) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Resume offset cannot be negative.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateFilePause(pause: FilePausePayload?): ValidationResult {
+        if (pause == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "File pause payload is required.")
+        }
+        val idCheck = validateTransferId(pause.transferId)
+        if (!idCheck.isValid) return idCheck
+        if (pause.reason != null && (pause.reason.length > MAX_TYPE_LENGTH || containsControlCharacters(pause.reason))) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid pause reason.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateFileResume(resume: FileResumePayload?): ValidationResult {
+        if (resume == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "File resume payload is required.")
+        }
+        val idCheck = validateTransferId(resume.transferId)
+        if (!idCheck.isValid) return idCheck
+        if (resume.expectedOffsetBytes != null && resume.expectedOffsetBytes < 0L) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Expected offset cannot be negative.")
+        }
+        if (resume.sourceFingerprint != null && (resume.sourceFingerprint.length > 128 || containsControlCharacters(resume.sourceFingerprint))) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid source fingerprint.")
         }
         return ValidationResult.ok()
     }

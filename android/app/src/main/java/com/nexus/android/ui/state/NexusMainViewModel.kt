@@ -490,11 +490,14 @@ class NexusMainViewModel(
         return count
     }
     fun enqueueFiles(uriStrings: List<String>): Int = gateway.enqueueFiles(uriStrings)
+    fun enqueueFolderTreeUri(treeUriString: String): Int = gateway.enqueueFolderTreeUri(treeUriString)
     fun acceptFileTransfer(transferId: String): Boolean = gateway.acceptFileTransfer(transferId)
     fun rejectFileTransfer(transferId: String): Boolean = gateway.rejectFileTransfer(transferId)
     fun cancelFileTransfer(transferId: String) = gateway.cancelFileTransfer(transferId)
     fun removeQueuedTransfer(transferId: String): Boolean = gateway.removeQueuedTransfer(transferId)
     fun retryTransfer(transferId: String): Boolean = gateway.retryTransfer(transferId)
+    fun pauseTransfer(transferId: String): Boolean = gateway.pauseTransfer(transferId)
+    fun resumeTransfer(transferId: String): Boolean = gateway.resumeTransfer(transferId)
     fun cancelAllTransfers() = gateway.cancelAllTransfers()
     fun acceptIncomingBatch(batchId: String) = gateway.acceptIncomingBatch(batchId)
     fun rejectIncomingBatch(batchId: String) = gateway.rejectIncomingBatch(batchId)

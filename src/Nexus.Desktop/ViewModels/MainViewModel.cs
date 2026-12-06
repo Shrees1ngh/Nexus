@@ -63,11 +63,16 @@ public sealed record FileTransferViewItem(
     bool IsIncomingOffer,
     bool IsQueued,
     bool IsActive,
+    bool CanPause,
+    bool CanResume,
     bool CanRetry,
     bool IsCompleted,
     string? BatchId,
     string? FinalFilePath,
-    string? ErrorMessage);
+    string? ErrorMessage)
+{
+    public bool CanOpenFile => IsCompleted && !string.IsNullOrEmpty(FinalFilePath);
+}
 
 public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 {
@@ -151,6 +156,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         SendChatCommand = new RelayCommand(SendChatMessage, () => _selectedDevice is { IsAuthenticatedOnline: true } && !string.IsNullOrWhiteSpace(_outgoingChatText));
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
         PickFileToSendCommand = new RelayCommand(PickFileToSend);
+        PickFolderToSendCommand = new RelayCommand(PickFolderToSend);
         SendSelectedFileCommand = new RelayCommand(SendSelectedFile, () => _selectedDevice is { IsAuthenticatedOnline: true } && (SelectedFilesToSend.Count > 0 || !string.IsNullOrWhiteSpace(_selectedFileToSendPath)));
         ClearSelectedFilesCommand = new RelayCommand(ClearSelectedFiles, () => SelectedFilesToSend.Count > 0);
         RemoveSelectedFileCommand = new RelayCommand<string>(RemoveSelectedFile);
@@ -163,6 +169,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         CancelAllTransfersCommand = new RelayCommand(CancelAllTransfers, () => FileTransfers.Any(t => t.IsActive || t.IsQueued));
         RemoveQueuedTransferCommand = new RelayCommand<string>(RemoveQueuedTransfer);
         RetryTransferCommand = new RelayCommand<string>(RetryTransfer);
+        PauseTransferCommand = new RelayCommand<string>(PauseTransfer);
+        ResumeTransferCommand = new RelayCommand<string>(ResumeTransfer);
         OpenReceivedFileCommand = new RelayCommand<string>(OpenReceivedFile);
         OpenReceivedLocationCommand = new RelayCommand<string>(OpenReceivedLocation);
         ClearTransferHistoryCommand = new RelayCommand(ClearTransferHistory);
@@ -206,6 +214,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand SendChatCommand { get; }
     public RelayCommand SendPingCommand { get; }
     public RelayCommand PickFileToSendCommand { get; }
+    public RelayCommand PickFolderToSendCommand { get; }
     public RelayCommand SendSelectedFileCommand { get; }
     public RelayCommand ClearSelectedFilesCommand { get; }
     public RelayCommand<string> RemoveSelectedFileCommand { get; }
@@ -218,6 +227,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand CancelAllTransfersCommand { get; }
     public RelayCommand<string> RemoveQueuedTransferCommand { get; }
     public RelayCommand<string> RetryTransferCommand { get; }
+    public RelayCommand<string> PauseTransferCommand { get; }
+    public RelayCommand<string> ResumeTransferCommand { get; }
     public RelayCommand<string> OpenReceivedFileCommand { get; }
     public RelayCommand<string> OpenReceivedLocationCommand { get; }
     public RelayCommand ClearTransferHistoryCommand { get; }
@@ -716,6 +727,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         TrustedCount = trusted.Count(d => d.RevokedAtUtc is null);
         AuthenticatedCount = activeSessions.Select(s => s.DeviceId).Distinct(StringComparer.Ordinal).Count();
         SelectedDevice = selectedId is not null ? Devices.FirstOrDefault(x => x.DeviceId == selectedId) : Devices.FirstOrDefault();
+        SyncAutoAcceptToController();
     }
 
     private void UpdateCountdownTick()
@@ -937,7 +949,24 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         foreach (var raw in paths)
         {
-            if (string.IsNullOrWhiteSpace(raw) || !File.Exists(raw)) continue;
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            if (Directory.Exists(raw))
+            {
+                var dev = _selectedDevice;
+                if (dev is { IsAuthenticatedOnline: true })
+                {
+                    var (queued, errs) = _controller.EnqueueFolder(dev.DeviceId, raw);
+                    FileTransferStatusText = queued > 0
+                        ? $"Queued {queued} item(s) from folder '{Path.GetFileName(raw)}' for {dev.DeviceName}."
+                        : (errs.FirstOrDefault() ?? "No transferable items found in dropped folder.");
+                }
+                else
+                {
+                    FileTransferStatusText = "Connect to a paired Android device before dropping a folder.";
+                }
+                continue;
+            }
+            if (!File.Exists(raw)) continue;
             var full = Path.GetFullPath(raw);
             if (SelectedFilesToSend.Any(f => string.Equals(f.FullPath, full, StringComparison.OrdinalIgnoreCase))) continue;
             try
@@ -961,6 +990,22 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             AddFilesToSend(paths);
         }
+    }
+
+    private void PickFolderToSend()
+    {
+        var dev = _selectedDevice;
+        if (dev is null || !dev.IsAuthenticatedOnline)
+        {
+            FileTransferStatusText = "Connect to a paired Android device before sending a folder.";
+            return;
+        }
+        var folder = _pickFolderAction?.Invoke();
+        if (string.IsNullOrWhiteSpace(folder)) return;
+        var (queued, errs) = _controller.EnqueueFolder(dev.DeviceId, folder);
+        FileTransferStatusText = queued > 0
+            ? $"Queued {queued} item(s) from folder '{Path.GetFileName(folder)}' for {dev.DeviceName}."
+            : (errs.FirstOrDefault() ?? "No transferable items found in selected folder.");
     }
 
     private void ClearSelectedFiles()
@@ -1067,6 +1112,21 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         if (!_controller.RetryTransfer(id))
         {
             FileTransferStatusText = "Cannot retry: source file is no longer accessible or device is offline.";
+        }
+    }
+
+    private void PauseTransfer(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        _controller.PauseTransfer(id);
+    }
+
+    private void ResumeTransfer(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        if (!_controller.ResumeTransfer(id))
+        {
+            FileTransferStatusText = "Cannot resume: source file is unavailable or transfer is not resumable.";
         }
     }
 
@@ -1194,14 +1254,18 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         var isIncomingOffer = q.Direction == FileTransferDirection.AndroidToWindows && q.State == FileTransferState.Offered;
         var isQueued = q.State == FileTransferState.Queued;
         var isActive = q.State is FileTransferState.Offered or FileTransferState.Accepted or FileTransferState.Transferring or FileTransferState.Verifying;
+        var canPause = q.State is FileTransferState.Queued or FileTransferState.Offered or FileTransferState.Accepted or FileTransferState.Transferring;
+        var canResume = q.Direction == FileTransferDirection.WindowsToAndroid &&
+            q.State is FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering;
         var canRetry = q.Direction == FileTransferDirection.WindowsToAndroid &&
-            q.State is FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted;
+            q.State is FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected;
         var isCompleted = q.State == FileTransferState.Completed && !string.IsNullOrEmpty(q.FinalFilePath);
         var queueLabel = q.TotalInBatch > 1 ? $"#{q.QueuePosition}/{q.TotalInBatch}" : "#1";
+        var displayName = string.IsNullOrEmpty(q.RelativePath) ? q.FileName : q.RelativePath;
 
         return new FileTransferViewItem(
             q.EngineTransferId ?? q.QueueId,
-            q.FileName,
+            displayName,
             fileType,
             q.PeerDeviceName,
             dirLabel,
@@ -1214,6 +1278,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             isIncomingOffer,
             isQueued,
             isActive,
+            canPause,
+            canResume,
             canRetry,
             isCompleted,
             q.BatchId,

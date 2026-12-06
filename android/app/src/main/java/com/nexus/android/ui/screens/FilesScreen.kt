@@ -42,6 +42,9 @@ fun FilesScreen(
     onCancelFileTransfer: (String) -> Unit = {},
     onRemoveQueuedTransfer: (String) -> Boolean = { false },
     onRetryTransfer: (String) -> Boolean = { false },
+    onPauseTransfer: (String) -> Boolean = { false },
+    onResumeTransfer: (String) -> Boolean = { false },
+    onEnqueueFolder: (String) -> Int = { 0 },
     onCancelAllTransfers: () -> Unit = {},
     onAcceptIncomingBatch: (String) -> Unit = {},
     onRejectIncomingBatch: (String) -> Unit = {},
@@ -51,6 +54,12 @@ fun FilesScreen(
 ) {
     val context = LocalContext.current
     var showHistory by rememberSaveable { mutableStateOf(false) }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        treeUri?.let { onEnqueueFolder(it.toString()) }
+    }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments()
@@ -146,12 +155,21 @@ fun FilesScreen(
                             text = "Send files",
                             style = MaterialTheme.typography.titleMedium
                         )
-                        Button(
-                            onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                            enabled = state.connectionState == ConnectionState.PairedReady,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Choose files")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = { folderPickerLauncher.launch(null) },
+                                enabled = state.connectionState == ConnectionState.PairedReady,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Folder")
+                            }
+                            Button(
+                                onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                enabled = state.connectionState == ConnectionState.PairedReady,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Choose files")
+                            }
                         }
                     }
 
@@ -282,6 +300,8 @@ fun FilesScreen(
                                 transfer = tx,
                                 onAccept = { onAcceptFileTransfer(tx.transferId) },
                                 onReject = { onRejectFileTransfer(tx.transferId) },
+                                onPause = { onPauseTransfer(tx.transferId) },
+                                onResume = { onResumeTransfer(tx.transferId) },
                                 onCancel = { onCancelFileTransfer(tx.transferId) },
                                 onRemove = { onRemoveQueuedTransfer(tx.transferId) },
                                 onRetry = { onRetryTransfer(tx.transferId) }
@@ -299,6 +319,8 @@ private fun FileTransferItemRow(
     transfer: FileTransferSnapshot,
     onAccept: () -> Unit,
     onReject: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     onCancel: () -> Unit,
     onRemove: () -> Unit,
     onRetry: () -> Unit
@@ -313,17 +335,25 @@ private fun FileTransferItemRow(
         transfer.state == FileTransferState.Accepted ||
         transfer.state == FileTransferState.Transferring ||
         transfer.state == FileTransferState.Verifying
+    val canPause = transfer.state == FileTransferState.Queued ||
+        transfer.state == FileTransferState.Offered ||
+        transfer.state == FileTransferState.Accepted ||
+        transfer.state == FileTransferState.Transferring
+    val canResume = transfer.direction == FileTransferDirection.AndroidToWindows &&
+        (transfer.state == FileTransferState.Paused ||
+            transfer.state == FileTransferState.Disconnected ||
+            transfer.state == FileTransferState.Interrupted ||
+            transfer.state == FileTransferState.Recovering)
     val canRetry = (transfer.state == FileTransferState.Failed ||
         transfer.state == FileTransferState.Rejected ||
-        transfer.state == FileTransferState.Cancelled ||
-        transfer.state == FileTransferState.Interrupted) && transfer.sourceUri != null
+        transfer.state == FileTransferState.Cancelled) && transfer.sourceUri != null
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(
-            text = "${transfer.fileName} (${formatBytesForUi(transfer.totalBytes)})",
+            text = "${transfer.relativePath ?: transfer.fileName} (${formatBytesForUi(transfer.totalBytes)})",
             style = MaterialTheme.typography.bodyMedium
         )
         val queueLabel = if (transfer.totalInBatch > 1) " • #${transfer.queuePosition}/${transfer.totalInBatch}" else ""
@@ -334,7 +364,7 @@ private fun FileTransferItemRow(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        if (isActive || transfer.state == FileTransferState.Completed) {
+        if (isActive || canResume || transfer.state == FileTransferState.Completed) {
             NexusProgressBar(progress = pct)
         }
         transfer.savedLocation?.let { loc ->
@@ -355,12 +385,20 @@ private fun FileTransferItemRow(
             if (isIncomingOffer) {
                 Button(onClick = onAccept, modifier = Modifier.heightIn(min = 40.dp)) { Text("Accept") }
                 OutlinedButton(onClick = onReject, modifier = Modifier.heightIn(min = 40.dp)) { Text("Reject") }
-            } else if (isActive) {
-                OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) { Text("Cancel") }
-            } else if (isQueued) {
-                OutlinedButton(onClick = onRemove, modifier = Modifier.heightIn(min = 40.dp)) { Text("Remove") }
-            } else if (canRetry) {
-                OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) { Text("Retry") }
+            } else {
+                if (canPause) {
+                    OutlinedButton(onClick = onPause, modifier = Modifier.heightIn(min = 40.dp)) { Text("Pause") }
+                }
+                if (canResume) {
+                    Button(onClick = onResume, modifier = Modifier.heightIn(min = 40.dp)) { Text("Resume") }
+                }
+                if (isActive) {
+                    OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) { Text("Cancel") }
+                } else if (isQueued) {
+                    OutlinedButton(onClick = onRemove, modifier = Modifier.heightIn(min = 40.dp)) { Text("Remove") }
+                } else if (canRetry) {
+                    OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) { Text("Retry") }
+                }
             }
         }
     }

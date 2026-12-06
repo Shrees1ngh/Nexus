@@ -25,6 +25,8 @@ import com.nexus.android.transfers.AndroidTransferHistoryStore
 import com.nexus.android.transfers.BatchProgressSnapshot
 import com.nexus.android.transfers.FileTransferManager
 import com.nexus.android.transfers.FileTransferSnapshot
+import com.nexus.android.transfers.OutgoingEntry
+import com.nexus.android.transfers.TransferCheckpointStore
 import com.nexus.android.transfers.TransferHistoryEntry
 import com.nexus.android.transport.DisconnectReason
 import com.nexus.android.transport.NexusWebSocketClient
@@ -93,7 +95,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         historyStore = AndroidTransferHistoryStore(context),
         peerDisplayName = { hostId ->
             hostStore.listHosts().firstOrNull { it.hostDeviceId == hostId }?.hostName ?: "Windows"
-        }
+        },
+        checkpointStore = TransferCheckpointStore(java.io.File(context.filesDir, "transfer-checkpoints.json"))
     )
 
     override val fileTransfers: StateFlow<List<FileTransferSnapshot>>
@@ -607,6 +610,73 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun enqueueFiles(uriStrings: List<String>): Int = fileTransferManager.enqueueOutgoingFiles(uriStrings)
 
+    override fun enqueueFolderTreeUri(treeUriString: String): Int {
+        val treeUri = runCatching { android.net.Uri.parse(treeUriString) }.getOrNull() ?: return 0
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                treeUri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        val entries = collectSafFolderEntries(treeUri)
+        if (entries.isEmpty()) return 0
+        return fileTransferManager.enqueueOutgoingEntries(entries)
+    }
+
+    private fun collectSafFolderEntries(treeUri: android.net.Uri): List<OutgoingEntry> {
+        val rootDocId = android.provider.DocumentsContract.getTreeDocumentId(treeUri) ?: return emptyList()
+        val rootDocUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
+        var rootName = "folder"
+        context.contentResolver.query(
+            rootDocUri,
+            arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null, null, null
+        )?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (idx >= 0) rootName = com.nexus.android.protocol.FileNameSanitizer.sanitize(c.getString(idx))
+            }
+        }
+
+        val out = mutableListOf<OutgoingEntry>()
+        val stack = ArrayDeque<Pair<String, String>>()
+        stack.addLast(rootDocId to rootName)
+
+        val projection = arrayOf(
+            android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        while (stack.isNotEmpty()) {
+            val (docId, relPrefix) = stack.removeLast()
+            val childrenUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            var childCount = 0
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeIdx = cursor.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    childCount++
+                    val cId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                    val cName = com.nexus.android.protocol.FileNameSanitizer.sanitize(if (nameIdx >= 0) cursor.getString(nameIdx) else "item")
+                    val cMime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                    val cRel = "$relPrefix/$cName"
+                    if (com.nexus.android.protocol.FileNameSanitizer.sanitizeRelativePath(cRel) == null) continue
+                    if (cMime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) {
+                        stack.addLast(cId to cRel)
+                    } else {
+                        val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, cId)
+                        out.add(OutgoingEntry(fileUri.toString(), cRel, isDirectory = false))
+                    }
+                }
+            }
+            if (childCount == 0 && com.nexus.android.protocol.FileNameSanitizer.sanitizeRelativePath(relPrefix) != null) {
+                out.add(OutgoingEntry(null, relPrefix, isDirectory = true))
+            }
+        }
+        return out
+    }
+
     override fun acceptFileTransfer(transferId: String): Boolean = fileTransferManager.acceptIncoming(transferId)
 
     override fun rejectFileTransfer(transferId: String): Boolean = fileTransferManager.rejectIncoming(transferId)
@@ -616,6 +686,10 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun removeQueuedTransfer(transferId: String): Boolean = fileTransferManager.removeQueuedTransfer(transferId)
 
     override fun retryTransfer(transferId: String): Boolean = fileTransferManager.retryTransfer(transferId)
+
+    override fun pauseTransfer(transferId: String): Boolean = fileTransferManager.pauseTransfer(transferId)
+
+    override fun resumeTransfer(transferId: String): Boolean = fileTransferManager.resumeTransfer(transferId)
 
     override fun cancelAllTransfers() = fileTransferManager.cancelAllTransfers()
 

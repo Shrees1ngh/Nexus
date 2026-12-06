@@ -19,6 +19,7 @@ data class StagedFile(val source: String, val name: String, val size: Long)
 object ShareStaging {
     const val MAX_FILES = 32
     const val MAX_BYTES = 512L * 1024 * 1024
+    const val DIRECT_STREAM_THRESHOLD_BYTES = 64L * 1024 * 1024
     private const val RESERVE = 32L * 1024 * 1024
     private const val PREFIX = "nexus-stage:"
     private val token = Regex("nexus-stage:[0-9a-f]{32}")
@@ -88,6 +89,19 @@ object ShareStaging {
                     cursor.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !cursor.isNull(it) }?.let {
                         declared = cursor.getLong(it).takeIf { size -> size >= 0 }
                     }
+                }
+            }
+            val isPersistable = runCatching {
+                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                true
+            }.getOrDefault(false)
+            if (isPersistable || (declared != null && declared > DIRECT_STREAM_THRESHOLD_BYTES)) {
+                val directSize = declared ?: runCatching {
+                    resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
+                }.getOrDefault(-1L)
+                if (directSize >= 0L) {
+                    output.add(StagedFile(uri.toString(), name, directSize))
+                    continue
                 }
             }
             require((declared ?: 0) <= remaining) { "Not enough staging space, or the share exceeds 512 MiB." }

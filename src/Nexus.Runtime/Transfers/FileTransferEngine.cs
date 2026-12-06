@@ -39,7 +39,11 @@ public sealed record FileTransferSnapshot(
     string? BatchId = null,
     int? BatchIndex = null,
     int? BatchTotalFiles = null,
-    long? BatchTotalBytes = null);
+    long? BatchTotalBytes = null,
+    string? RelativePath = null,
+    bool IsDirectory = false,
+    bool IsManuallyPaused = false,
+    bool WasAccepted = false);
 
 internal sealed class TransferAuthorization
 {
@@ -48,6 +52,7 @@ internal sealed class TransferAuthorization
     public required FileTransferDirection Direction { get; init; }
     public required byte[] TokenBytes { get; init; }
     public required DateTimeOffset ExpiresAtUtc { get; init; }
+    public long AuthorizedOffsetBytes { get; init; }
     public bool Consumed { get; set; }
     public bool Revoked { get; set; }
 }
@@ -59,23 +64,31 @@ internal sealed class TransferSession
     public required FileTransferDirection Direction { get; init; }
     public required string SanitizedFileName { get; init; }
     public required long TotalBytes { get; init; }
+    public string? RelativePath { get; init; }
+    public bool IsDirectory { get; init; }
     public string? LocalSourcePath { get; init; }
+    public string? SourceFingerprint { get; init; }
+    public FileCollisionPolicy CollisionPolicy { get; init; } = FileCollisionPolicy.Rename;
     public string DestinationDirectory { get; set; } = string.Empty;
     public string? TempFilePath { get; set; }
     public string? FinalFilePath { get; set; }
     public string? ExpectedSha256Hex { get; set; }
     public string? ActualSha256Hex { get; set; }
+    public string? ExpectedPartialSha256Hex { get; set; }
+    public long ResumeOffsetBytes { get; set; }
     public long BytesTransferred { get; set; }
     public long SpeedBytesPerSec { get; set; }
     public long? EtaSeconds { get; set; }
     public FileTransferState State { get; set; } = FileTransferState.Offered;
+    public bool IsManuallyPaused { get; set; }
+    public bool WasAccepted { get; set; }
     public string? ErrorCode { get; set; }
     public string? ErrorMessage { get; set; }
     public string? BatchId { get; init; }
     public int? BatchIndex { get; init; }
     public int? BatchTotalFiles { get; init; }
     public long? BatchTotalBytes { get; init; }
-    public CancellationTokenSource Cts { get; } = new();
+    public CancellationTokenSource Cts { get; set; } = new();
     public TaskCompletionSource<FileCompletePayload>? RemoteCompleteTcs { get; set; }
 
     public FileTransferSnapshot ToSnapshot() => new(
@@ -94,7 +107,11 @@ internal sealed class TransferSession
         BatchId,
         BatchIndex,
         BatchTotalFiles,
-        BatchTotalBytes);
+        BatchTotalBytes,
+        RelativePath,
+        IsDirectory,
+        IsManuallyPaused,
+        WasAccepted);
 }
 
 /// <summary>
@@ -106,12 +123,15 @@ public sealed class FileTransferEngine
 {
     public const string DeviceIdHeader = "X-Nexus-Device-Id";
     public const string TransferTokenHeader = "X-Nexus-Transfer-Token";
+    public const string OffsetHeader = "X-Nexus-Offset";
+    private const long CheckpointIntervalBytes = 4L * 1024 * 1024;
 
     private readonly FileTransferOptions _options;
     private readonly Func<string, string, object, bool> _sendControlMessage;
     private readonly Func<string, bool> _isDeviceAuthorized;
     private readonly Func<DateTimeOffset> _utcNow;
     private readonly Action<string>? _log;
+    private readonly TransferCheckpointStore? _checkpointStore;
 
     private readonly object _lock = new();
     private readonly ConcurrentDictionary<string, TransferSession> _sessions = new(StringComparer.Ordinal);
@@ -125,13 +145,15 @@ public sealed class FileTransferEngine
         Func<string, bool> isDeviceAuthorized,
         FileTransferOptions? options = null,
         Func<DateTimeOffset>? utcNow = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        TransferCheckpointStore? checkpointStore = null)
     {
         _sendControlMessage = sendControlMessage;
         _isDeviceAuthorized = isDeviceAuthorized;
         _options = options ?? new FileTransferOptions();
         _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
         _log = log;
+        _checkpointStore = checkpointStore;
     }
 
     public IReadOnlyList<FileTransferSnapshot> GetSnapshots()
@@ -150,44 +172,102 @@ public sealed class FileTransferEngine
         }
     }
 
+    public static string ComputeSourceFingerprint(FileInfo fi) =>
+        $"{fi.Length}:{fi.LastWriteTimeUtc.Ticks}";
+
     public (bool Accepted, string? TransferId, string? ErrorMessage) OfferOutgoingFile(
         string peerDeviceId,
         string localFilePath,
         string? batchId = null,
         int? batchIndex = null,
         int? batchTotalFiles = null,
-        long? batchTotalBytes = null)
+        long? batchTotalBytes = null,
+        string? transferId = null,
+        string? relativePath = null,
+        bool isDirectory = false,
+        long resumeFromOffset = 0,
+        FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename,
+        string? expectedFingerprint = null)
     {
         if (!_isDeviceAuthorized(peerDeviceId))
         {
             return (false, null, "Target device is not currently connected or authorized.");
         }
 
-        if (string.IsNullOrWhiteSpace(localFilePath) || !File.Exists(localFilePath))
+        string? safeRelativePath = null;
+        if (!string.IsNullOrWhiteSpace(relativePath) &&
+            (!FileNameSanitizer.TrySanitizeRelativePath(relativePath, out safeRelativePath) || safeRelativePath is null))
         {
-            return (false, null, "Selected file does not exist.");
+            return (false, null, "Invalid relative path.");
         }
 
-        FileInfo fi;
-        try
+        long totalBytes = 0;
+        string sanitizedName;
+        string? fullSourcePath = null;
+        string? fingerprint = null;
+
+        if (isDirectory)
         {
-            fi = new FileInfo(localFilePath);
+            if (safeRelativePath is null)
+            {
+                return (false, null, "Directory offer requires a relative path.");
+            }
+            var slash = safeRelativePath.LastIndexOf('/');
+            sanitizedName = slash >= 0 ? safeRelativePath[(slash + 1)..] : safeRelativePath;
         }
-        catch (Exception ex)
+        else
         {
-            return (false, null, $"Cannot inspect selected file: {ex.Message}");
+            if (string.IsNullOrWhiteSpace(localFilePath) || !File.Exists(localFilePath))
+            {
+                return (false, null, "Selected file does not exist.");
+            }
+
+            FileInfo fi;
+            try
+            {
+                fi = new FileInfo(localFilePath);
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    return (false, null, "Symbolic links and reparse points cannot be transferred.");
+                }
+            }
+            catch (Exception ex)
+            {
+                return (false, null, $"Cannot inspect selected file: {ex.Message}");
+            }
+
+            totalBytes = fi.Length;
+            sanitizedName = FileNameSanitizer.Sanitize(fi.Name);
+            fullSourcePath = fi.FullName;
+            fingerprint = ComputeSourceFingerprint(fi);
+
+            if (!string.IsNullOrEmpty(expectedFingerprint) &&
+                !string.Equals(expectedFingerprint, fingerprint, StringComparison.Ordinal))
+            {
+                return (false, null, "Source file changed since the transfer was paused or interrupted.");
+            }
+
+            if (resumeFromOffset < 0 || resumeFromOffset > totalBytes)
+            {
+                return (false, null, "Invalid resume offset for source file.");
+            }
         }
 
-        var transferId = Guid.NewGuid().ToString("N");
-        var sanitizedName = FileNameSanitizer.Sanitize(fi.Name);
+        var effectiveId = string.IsNullOrWhiteSpace(transferId) ? Guid.NewGuid().ToString("N") : transferId;
         var session = new TransferSession
         {
-            TransferId = transferId,
+            TransferId = effectiveId,
             PeerDeviceId = peerDeviceId,
             Direction = FileTransferDirection.WindowsToAndroid,
             SanitizedFileName = sanitizedName,
-            TotalBytes = fi.Length,
-            LocalSourcePath = fi.FullName,
+            TotalBytes = totalBytes,
+            RelativePath = safeRelativePath,
+            IsDirectory = isDirectory,
+            LocalSourcePath = fullSourcePath,
+            SourceFingerprint = fingerprint,
+            CollisionPolicy = collisionPolicy,
+            ResumeOffsetBytes = resumeFromOffset,
+            BytesTransferred = resumeFromOffset,
             State = FileTransferState.Offered,
             BatchId = batchId,
             BatchIndex = batchIndex,
@@ -197,41 +277,55 @@ public sealed class FileTransferEngine
 
         lock (_lock)
         {
-            if (_activePeerTransfer.ContainsKey(peerDeviceId))
+            if (_activePeerTransfer.TryGetValue(peerDeviceId, out var activeId) && activeId != effectiveId)
             {
                 return (false, null, "Another file transfer is already active for this device.");
             }
-            _sessions[transferId] = session;
-            _activePeerTransfer[peerDeviceId] = transferId;
+            if (_sessions.TryGetValue(effectiveId, out var prior) && !IsTerminal(prior.State) &&
+                prior.State is not (FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering))
+            {
+                return (false, null, "This transfer is already active.");
+            }
+            _sessions[effectiveId] = session;
+            _activePeerTransfer[peerDeviceId] = effectiveId;
         }
 
         var offer = new FileOfferPayload(
-            TransferId: transferId,
+            TransferId: effectiveId,
             FileName: sanitizedName,
-            FileSizeBytes: fi.Length,
+            FileSizeBytes: totalBytes,
             MimeType: null,
             Sha256Hex: null,
             BatchId: batchId,
             BatchIndex: batchIndex,
             BatchTotalFiles: batchTotalFiles,
-            BatchTotalBytes: batchTotalBytes);
+            BatchTotalBytes: batchTotalBytes,
+            RelativePath: safeRelativePath,
+            IsDirectory: isDirectory,
+            SourceFingerprint: fingerprint,
+            ResumeFromOffset: resumeFromOffset > 0 ? resumeFromOffset : null,
+            CollisionPolicy: collisionPolicy == FileCollisionPolicy.Rename ? null : collisionPolicy);
 
         if (!_sendControlMessage(peerDeviceId, MessageTypes.FileOffer, offer))
         {
-            FailSession(session, "transport_unavailable", "Failed to send file offer to peer.", notifyPeer: false);
+            PauseOrDisconnectSession(session, isManualPause: false, "Failed to send file offer to peer.");
             return (false, null, "Failed to send file offer to peer.");
         }
 
-        _log?.Invoke($"[Transfer] Offered '{sanitizedName}' ({fi.Length} bytes) to {peerDeviceId} (id={transferId}).");
+        PersistCheckpoint(session);
+        _log?.Invoke($"[Transfer] Offered '{safeRelativePath ?? sanitizedName}' ({totalBytes} bytes, offset={resumeFromOffset}) to {peerDeviceId} (id={effectiveId}).");
         EmitUpdate(session);
-        return (true, transferId, null);
+        return (true, effectiveId, null);
     }
 
     public bool AcceptIncomingOffer(string transferId, string? destinationDirectory = null)
     {
         TransferSession? session;
-        string rawToken;
-        DateTimeOffset expiresAt;
+        string? rawToken = null;
+        DateTimeOffset expiresAt = default;
+        long resumeOffset = 0;
+        bool skipped = false;
+        bool isDir = false;
         var destDir = string.IsNullOrWhiteSpace(destinationDirectory)
             ? _options.DefaultReceiveDirectory
             : Path.GetFullPath(destinationDirectory);
@@ -249,44 +343,150 @@ public sealed class FileTransferEngine
                 return false;
             }
 
-            if (!HasEnoughSpace(destDir, session.TotalBytes, out var avail))
+            isDir = session.IsDirectory;
+            if (isDir)
             {
-                var msg = avail.HasValue
-                    ? $"Insufficient storage ({avail.Value} bytes free, {session.TotalBytes} required)."
-                    : "Insufficient storage for incoming file.";
-                FailSessionLocked(session, "insufficient_storage", msg);
-                _sendControlMessage(session.PeerDeviceId, MessageTypes.FileFailed,
-                    new FileFailedPayload(transferId, "insufficient_storage", msg));
-                return false;
+                try
+                {
+                    var created = FileNameSanitizer.EnsureSubdirectorySafe(destDir, session.RelativePath);
+                    session.DestinationDirectory = destDir;
+                    session.FinalFilePath = created;
+                    session.State = FileTransferState.Completed;
+                    session.EtaSeconds = 0;
+                    ClearActivePeerLocked(session);
+                }
+                catch (Exception ex)
+                {
+                    FailSessionLocked(session, "invalid_path", ex.Message);
+                    _sendControlMessage(session.PeerDeviceId, MessageTypes.FileFailed,
+                        new FileFailedPayload(transferId, "invalid_path", ex.Message));
+                    return false;
+                }
             }
-
-            Directory.CreateDirectory(destDir);
-            session.DestinationDirectory = destDir;
-            session.State = FileTransferState.Accepted;
-            session.RemoteCompleteTcs = new TaskCompletionSource<FileCompletePayload>(TaskCreationOptions.RunContinuationsAsynchronously);
-
-            var tokenBytes = RandomNumberGenerator.GetBytes(32);
-            rawToken = Convert.ToBase64String(tokenBytes)
-                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            expiresAt = _utcNow().Add(_options.AuthorizationTtl);
-            _authorizations[transferId] = new TransferAuthorization
+            else
             {
-                TransferId = transferId,
-                PeerDeviceId = session.PeerDeviceId,
-                Direction = FileTransferDirection.AndroidToWindows,
-                TokenBytes = Encoding.UTF8.GetBytes(rawToken),
-                ExpiresAtUtc = expiresAt
-            };
+                try
+                {
+                    var targetPath = FileNameSanitizer.ResolveDestinationPath(
+                        destDir,
+                        session.RelativePath,
+                        session.SanitizedFileName,
+                        session.CollisionPolicy,
+                        out skipped);
+
+                    if (skipped)
+                    {
+                        session.DestinationDirectory = destDir;
+                        session.FinalFilePath = targetPath;
+                        session.State = FileTransferState.Completed;
+                        session.EtaSeconds = 0;
+                        ClearActivePeerLocked(session);
+                    }
+                    else
+                    {
+                        var tempPath = Path.Combine(destDir, $".nexus-part-{transferId}");
+                        var checkpoint = _checkpointStore?.Get(transferId);
+                        if (checkpoint is not null &&
+                            string.Equals(checkpoint.PeerDeviceId, session.PeerDeviceId, StringComparison.Ordinal) &&
+                            checkpoint.TotalBytes == session.TotalBytes &&
+                            checkpoint.ConfirmedOffsetBytes > 0 &&
+                            checkpoint.ConfirmedOffsetBytes <= session.TotalBytes &&
+                            File.Exists(tempPath))
+                        {
+                            if (string.IsNullOrEmpty(session.SourceFingerprint) ||
+                                string.IsNullOrEmpty(checkpoint.SourceFingerprint) ||
+                                string.Equals(session.SourceFingerprint, checkpoint.SourceFingerprint, StringComparison.Ordinal))
+                            {
+                                if (VerifyPartialPrefix(tempPath, checkpoint.ConfirmedOffsetBytes, checkpoint.PartialSha256Hex))
+                                {
+                                    resumeOffset = checkpoint.ConfirmedOffsetBytes;
+                                    session.ExpectedPartialSha256Hex = checkpoint.PartialSha256Hex;
+                                }
+                                else
+                                {
+                                    TryDeleteFile(tempPath);
+                                    _checkpointStore?.Remove(transferId);
+                                    FailSessionLocked(session, "partial_corrupted", "Existing partial file failed integrity verification and was removed.");
+                                    _sendControlMessage(session.PeerDeviceId, MessageTypes.FileFailed,
+                                        new FileFailedPayload(transferId, "partial_corrupted", "Existing partial file was corrupted."));
+                                    return false;
+                                }
+                            }
+                            else
+                            {
+                                TryDeleteFile(tempPath);
+                                _checkpointStore?.Remove(transferId);
+                            }
+                        }
+
+                        var remainingBytes = Math.Max(0, session.TotalBytes - resumeOffset);
+                        if (!HasEnoughSpace(destDir, remainingBytes, out var avail))
+                        {
+                            var msg = avail.HasValue
+                                ? $"Insufficient storage ({avail.Value} bytes free, {remainingBytes} required)."
+                                : "Insufficient storage for incoming file.";
+                            FailSessionLocked(session, "insufficient_storage", msg);
+                            _sendControlMessage(session.PeerDeviceId, MessageTypes.FileFailed,
+                                new FileFailedPayload(transferId, "insufficient_storage", msg));
+                            return false;
+                        }
+
+                        Directory.CreateDirectory(destDir);
+                        session.DestinationDirectory = destDir;
+                        session.TempFilePath = tempPath;
+                        session.ResumeOffsetBytes = resumeOffset;
+                        session.BytesTransferred = resumeOffset;
+                        session.WasAccepted = true;
+                        session.State = FileTransferState.Accepted;
+                        session.RemoteCompleteTcs = new TaskCompletionSource<FileCompletePayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+                        var tokenBytes = RandomNumberGenerator.GetBytes(32);
+                        rawToken = Convert.ToBase64String(tokenBytes)
+                            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                        expiresAt = _utcNow().Add(_options.AuthorizationTtl);
+                        _authorizations[transferId] = new TransferAuthorization
+                        {
+                            TransferId = transferId,
+                            PeerDeviceId = session.PeerDeviceId,
+                            Direction = FileTransferDirection.AndroidToWindows,
+                            TokenBytes = Encoding.UTF8.GetBytes(rawToken),
+                            ExpiresAtUtc = expiresAt,
+                            AuthorizedOffsetBytes = resumeOffset
+                        };
+                    }
+                }
+                catch (Exception ex)
+                {
+                    FailSessionLocked(session, "invalid_path", ex.Message);
+                    _sendControlMessage(session.PeerDeviceId, MessageTypes.FileFailed,
+                        new FileFailedPayload(transferId, "invalid_path", ex.Message));
+                    return false;
+                }
+            }
         }
 
-        var acceptPayload = new FileAcceptPayload(transferId, rawToken, expiresAt);
+        if (isDir || skipped)
+        {
+            _sendControlMessage(session.PeerDeviceId, MessageTypes.FileAccept,
+                new FileAcceptPayload(transferId, Skipped: skipped ? true : null));
+            _checkpointStore?.Remove(transferId);
+            EmitUpdate(session);
+            return true;
+        }
+
+        var acceptPayload = new FileAcceptPayload(
+            transferId,
+            rawToken,
+            expiresAt,
+            ResumeOffsetBytes: resumeOffset > 0 ? resumeOffset : null);
         if (!_sendControlMessage(session.PeerDeviceId, MessageTypes.FileAccept, acceptPayload))
         {
-            FailSession(session, "transport_unavailable", "Failed to send transfer acceptance.", notifyPeer: false);
+            PauseOrDisconnectSession(session, isManualPause: false, "Failed to send transfer acceptance.");
             return false;
         }
 
-        _log?.Invoke($"[Transfer] Accepted incoming '{session.SanitizedFileName}' (id={transferId}).");
+        PersistCheckpoint(session);
+        _log?.Invoke($"[Transfer] Accepted incoming '{session.RelativePath ?? session.SanitizedFileName}' (id={transferId}, resumeOffset={resumeOffset}).");
         EmitUpdate(session);
         return true;
     }
@@ -310,6 +510,68 @@ public sealed class FileTransferEngine
         return true;
     }
 
+    public void PauseTransfer(string transferId, string? reason = null)
+    {
+        TransferSession? session;
+        bool shouldNotify = false;
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(transferId, out session)) return;
+            if (IsTerminal(session.State) || session.State == FileTransferState.Paused) return;
+            session.IsManuallyPaused = true;
+            session.State = FileTransferState.Paused;
+            session.ErrorCode = "paused";
+            session.ErrorMessage = reason ?? "Paused by user.";
+            session.SpeedBytesPerSec = 0;
+            RevokeAuthLocked(transferId);
+            ClearActivePeerLocked(session);
+            shouldNotify = true;
+            try { session.Cts.Cancel(); } catch { }
+            session.RemoteCompleteTcs?.TrySetCanceled();
+        }
+
+        if (shouldNotify)
+        {
+            _sendControlMessage(session.PeerDeviceId, MessageTypes.FilePause,
+                new FilePausePayload(transferId, reason ?? "paused_by_user"));
+        }
+        PersistCheckpoint(session);
+        EmitUpdate(session);
+    }
+
+    public void HandlePeerDisconnected(string peerDeviceId)
+    {
+        List<TransferSession> affected;
+        lock (_lock)
+        {
+            affected = _sessions.Values
+                .Where(s => s.PeerDeviceId == peerDeviceId &&
+                            !IsTerminal(s.State) &&
+                            s.State != FileTransferState.Paused &&
+                            s.State != FileTransferState.Disconnected)
+                .ToList();
+
+            foreach (var session in affected)
+            {
+                session.IsManuallyPaused = false;
+                session.State = FileTransferState.Disconnected;
+                session.ErrorCode = "disconnected";
+                session.ErrorMessage = "Connection lost. Waiting to recover.";
+                session.SpeedBytesPerSec = 0;
+                RevokeAuthLocked(session.TransferId);
+                ClearActivePeerLocked(session);
+                try { session.Cts.Cancel(); } catch { }
+                session.RemoteCompleteTcs?.TrySetCanceled();
+            }
+        }
+
+        foreach (var session in affected)
+        {
+            PersistCheckpoint(session);
+            EmitUpdate(session);
+        }
+    }
+
     public void CancelTransfer(string transferId, string? reason = null)
     {
         TransferSession? session;
@@ -327,6 +589,7 @@ public sealed class FileTransferEngine
             try { session.Cts.Cancel(); } catch { }
             session.RemoteCompleteTcs?.TrySetCanceled();
             CleanupTempFile(session);
+            _checkpointStore?.Remove(transferId);
         }
 
         if (shouldNotify)
@@ -403,6 +666,12 @@ public sealed class FileTransferEngine
             case MessageTypes.FileFailed:
                 HandleRemoteFailed(peerDeviceId, payload);
                 break;
+            case MessageTypes.FilePause:
+                HandleRemotePause(peerDeviceId, payload);
+                break;
+            case MessageTypes.FileResume:
+                HandleRemoteResume(peerDeviceId, payload);
+                break;
         }
     }
 
@@ -424,35 +693,59 @@ public sealed class FileTransferEngine
         }
 
         var sanitizedName = FileNameSanitizer.Sanitize(offer.FileName);
-        var session = new TransferSession
+        string? safeRelative = null;
+        if (offer.RelativePath is not null)
         {
-            TransferId = offer.TransferId,
-            PeerDeviceId = peerDeviceId,
-            Direction = FileTransferDirection.AndroidToWindows,
-            SanitizedFileName = sanitizedName,
-            TotalBytes = offer.FileSizeBytes,
-            ExpectedSha256Hex = offer.Sha256Hex?.ToLowerInvariant(),
-            State = FileTransferState.Offered,
-            BatchId = offer.BatchId,
-            BatchIndex = offer.BatchIndex,
-            BatchTotalFiles = offer.BatchTotalFiles,
-            BatchTotalBytes = offer.BatchTotalBytes
-        };
+            FileNameSanitizer.TrySanitizeRelativePath(offer.RelativePath, out safeRelative);
+        }
 
+        TransferSession session;
         lock (_lock)
         {
-            if (_sessions.ContainsKey(offer.TransferId))
+            var cp = _checkpointStore?.Get(offer.TransferId);
+            if (_sessions.TryGetValue(offer.TransferId, out var existing))
             {
-                _sendControlMessage(peerDeviceId, MessageTypes.FileFailed,
-                    new FileFailedPayload(offer.TransferId, "duplicate_transfer", "Duplicate transferId."));
-                return;
+                if (existing.PeerDeviceId != peerDeviceId ||
+                    existing.State is not (FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering))
+                {
+                    _sendControlMessage(peerDeviceId, MessageTypes.FileFailed,
+                        new FileFailedPayload(offer.TransferId, "duplicate_transfer", "Duplicate transferId."));
+                    return;
+                }
             }
-            if (_activePeerTransfer.ContainsKey(peerDeviceId))
+            if (_activePeerTransfer.TryGetValue(peerDeviceId, out var activeId) && activeId != offer.TransferId)
             {
                 _sendControlMessage(peerDeviceId, MessageTypes.FileReject,
                     new FileRejectPayload(offer.TransferId, "transfer_busy"));
                 return;
             }
+            var wasAccepted = (existing?.WasAccepted == true) ||
+                              (cp is not null && string.Equals(cp.PeerDeviceId, peerDeviceId, StringComparison.Ordinal) &&
+                               (cp.ConfirmedOffsetBytes > 0 || !string.IsNullOrEmpty(cp.DestinationDirectory)));
+            session = new TransferSession
+            {
+                TransferId = offer.TransferId,
+                PeerDeviceId = peerDeviceId,
+                Direction = FileTransferDirection.AndroidToWindows,
+                SanitizedFileName = sanitizedName,
+                TotalBytes = offer.FileSizeBytes,
+                RelativePath = safeRelative,
+                IsDirectory = offer.IsDirectory,
+                SourceFingerprint = offer.SourceFingerprint,
+                CollisionPolicy = offer.CollisionPolicy ?? FileCollisionPolicy.Rename,
+                ResumeOffsetBytes = offer.ResumeFromOffset ?? 0,
+                BytesTransferred = offer.ResumeFromOffset ?? 0,
+                DestinationDirectory = existing?.DestinationDirectory ?? cp?.DestinationDirectory ?? string.Empty,
+                TempFilePath = existing?.TempFilePath ?? cp?.TempFilePath,
+                ExpectedPartialSha256Hex = existing?.ExpectedPartialSha256Hex ?? cp?.PartialSha256Hex,
+                ExpectedSha256Hex = offer.Sha256Hex?.ToLowerInvariant(),
+                WasAccepted = wasAccepted,
+                State = FileTransferState.Offered,
+                BatchId = offer.BatchId,
+                BatchIndex = offer.BatchIndex,
+                BatchTotalFiles = offer.BatchTotalFiles,
+                BatchTotalBytes = offer.BatchTotalBytes
+            };
             _sessions[offer.TransferId] = session;
             _activePeerTransfer[peerDeviceId] = offer.TransferId;
         }
@@ -466,11 +759,13 @@ public sealed class FileTransferEngine
         FileAcceptPayload? accept;
         try { accept = payload?.Deserialize<FileAcceptPayload>(ProtocolJson.Options); }
         catch { return; }
-        if (accept is null || !ProtocolValidator.ValidateTransferId(accept.TransferId).IsValid) return;
+        if (accept is null || !ProtocolValidator.ValidateFileAccept(accept).IsValid) return;
 
         TransferSession? session;
-        string rawToken;
-        DateTimeOffset expiresAt;
+        string? rawToken = null;
+        DateTimeOffset expiresAt = default;
+        long resumeOffset = accept.ResumeOffsetBytes ?? 0;
+        bool completeImmediately = false;
 
         lock (_lock)
         {
@@ -482,24 +777,51 @@ public sealed class FileTransferEngine
                 return;
             }
 
-            session.State = FileTransferState.Accepted;
-            var tokenBytes = RandomNumberGenerator.GetBytes(32);
-            rawToken = Convert.ToBase64String(tokenBytes)
-                .TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            expiresAt = _utcNow().Add(_options.AuthorizationTtl);
-            _authorizations[session.TransferId] = new TransferAuthorization
+            if (session.IsDirectory || accept.Skipped == true)
             {
-                TransferId = session.TransferId,
-                PeerDeviceId = peerDeviceId,
-                Direction = FileTransferDirection.WindowsToAndroid,
-                TokenBytes = Encoding.UTF8.GetBytes(rawToken),
-                ExpiresAtUtc = expiresAt
-            };
+                session.State = FileTransferState.Completed;
+                session.BytesTransferred = session.TotalBytes;
+                session.EtaSeconds = 0;
+                ClearActivePeerLocked(session);
+                completeImmediately = true;
+            }
+            else
+            {
+                if (resumeOffset > session.TotalBytes)
+                {
+                    FailSessionLocked(session, "invalid_offset", "Receiver requested an invalid resume offset.");
+                    return;
+                }
+
+                session.ResumeOffsetBytes = resumeOffset;
+                session.BytesTransferred = resumeOffset;
+                session.State = FileTransferState.Accepted;
+                var tokenBytes = RandomNumberGenerator.GetBytes(32);
+                rawToken = Convert.ToBase64String(tokenBytes)
+                    .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                expiresAt = _utcNow().Add(_options.AuthorizationTtl);
+                _authorizations[session.TransferId] = new TransferAuthorization
+                {
+                    TransferId = session.TransferId,
+                    PeerDeviceId = peerDeviceId,
+                    Direction = FileTransferDirection.WindowsToAndroid,
+                    TokenBytes = Encoding.UTF8.GetBytes(rawToken),
+                    ExpiresAtUtc = expiresAt,
+                    AuthorizedOffsetBytes = resumeOffset
+                };
+            }
+        }
+
+        if (completeImmediately)
+        {
+            _checkpointStore?.Remove(session.TransferId);
+            EmitUpdate(session);
+            return;
         }
 
         // Send host-authorized download token back to Android so it can open GET /api/files/download/{transferId}
         _sendControlMessage(peerDeviceId, MessageTypes.FileAccept,
-            new FileAcceptPayload(session.TransferId, rawToken, expiresAt));
+            new FileAcceptPayload(session.TransferId, rawToken, expiresAt, ResumeOffsetBytes: resumeOffset > 0 ? resumeOffset : null));
         EmitUpdate(session);
     }
 
@@ -604,6 +926,7 @@ public sealed class FileTransferEngine
                         session.BytesTransferred = session.TotalBytes;
                         session.EtaSeconds = 0;
                         ClearActivePeerLocked(session);
+                        _checkpointStore?.Remove(session.TransferId);
                     }
                 }
             }
@@ -631,12 +954,65 @@ public sealed class FileTransferEngine
         EmitUpdate(session);
     }
 
+    private void HandleRemotePause(string peerDeviceId, JsonElement? payload)
+    {
+        FilePausePayload? pause;
+        try { pause = payload?.Deserialize<FilePausePayload>(ProtocolJson.Options); }
+        catch { return; }
+        if (pause is null || !ProtocolValidator.ValidateFilePause(pause).IsValid) return;
+
+        TransferSession? session;
+        lock (_lock)
+        {
+            if (!_sessions.TryGetValue(pause.TransferId, out session)) return;
+            if (session.PeerDeviceId != peerDeviceId || IsTerminal(session.State)) return;
+            session.IsManuallyPaused = true;
+            session.State = FileTransferState.Paused;
+            session.ErrorCode = "paused";
+            session.ErrorMessage = pause.Reason ?? "Paused by peer.";
+            session.SpeedBytesPerSec = 0;
+            RevokeAuthLocked(session.TransferId);
+            ClearActivePeerLocked(session);
+            try { session.Cts.Cancel(); } catch { }
+            session.RemoteCompleteTcs?.TrySetCanceled();
+        }
+        PersistCheckpoint(session);
+        EmitUpdate(session);
+    }
+
+    private void HandleRemoteResume(string peerDeviceId, JsonElement? payload)
+    {
+        FileResumePayload? resume;
+        try { resume = payload?.Deserialize<FileResumePayload>(ProtocolJson.Options); }
+        catch { return; }
+        if (resume is null || !ProtocolValidator.ValidateFileResume(resume).IsValid) return;
+
+        // Remote peer is signaling readiness to resume; actual resume offer/accept re-issues a fresh single-use token.
+        _log?.Invoke($"[Transfer] Received resume signal for {resume.TransferId} from {peerDeviceId}.");
+    }
+
     public async Task HandleUploadAsync(HttpContext context, string transferId, CancellationToken hostCt)
     {
-        if (!TryConsumeAuthorization(context, transferId, FileTransferDirection.AndroidToWindows, out var session, out var errStatus, out var errMsg))
+        if (!TryConsumeAuthorization(context, transferId, FileTransferDirection.AndroidToWindows, out var session, out var authOffset, out var errStatus, out var errMsg))
         {
             context.Response.StatusCode = errStatus;
             await context.Response.WriteAsJsonAsync(new { error = errMsg }, hostCt);
+            return;
+        }
+
+        if (!TryReadRequestedOffset(context, authOffset, out var resumeOffset, out var offsetErr))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = offsetErr }, hostCt);
+            return;
+        }
+
+        if (context.Request.ContentLength.HasValue &&
+            (resumeOffset + context.Request.ContentLength.Value) != session!.TotalBytes)
+        {
+            FailSession(session, "size_mismatch", $"Declared Content-Length ({context.Request.ContentLength.Value}) does not match remaining file size ({session.TotalBytes - resumeOffset}).", notifyPeer: true);
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = "size_mismatch" }, hostCt);
             return;
         }
 
@@ -648,10 +1024,11 @@ public sealed class FileTransferEngine
         }
 
         var destDir = session!.DestinationDirectory;
-        if (!HasEnoughSpace(destDir, session.TotalBytes, out var avail))
+        var remainingRequired = Math.Max(0, session.TotalBytes - resumeOffset);
+        if (!HasEnoughSpace(destDir, remainingRequired, out var avail))
         {
             var msg = avail.HasValue
-                ? $"Insufficient storage ({avail.Value} bytes free, {session.TotalBytes} required)."
+                ? $"Insufficient storage ({avail.Value} bytes free, {remainingRequired} required)."
                 : "Insufficient storage.";
             FailSession(session, "insufficient_storage", msg, notifyPeer: true);
             context.Response.StatusCode = StatusCodes.Status507InsufficientStorage;
@@ -659,10 +1036,13 @@ public sealed class FileTransferEngine
             return;
         }
 
-        var tempPath = Path.Combine(destDir, $".nexus-part-{transferId}");
+        var tempPath = session.TempFilePath ?? Path.Combine(destDir, $".nexus-part-{transferId}");
         lock (_lock)
         {
             session.TempFilePath = tempPath;
+            session.ResumeOffsetBytes = resumeOffset;
+            session.BytesTransferred = resumeOffset;
+            session.Cts = new CancellationTokenSource();
             session.State = FileTransferState.Transferring;
         }
         EmitUpdate(session);
@@ -671,20 +1051,61 @@ public sealed class FileTransferEngine
         var ct = linkedCts.Token;
         var buffer = ArrayPool<byte>.Shared.Rent(_options.BufferSizeBytes);
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        long received = 0;
+        long received = resumeOffset;
+        long bytesAtLastCheckpoint = resumeOffset;
         var sw = Stopwatch.StartNew();
         long lastProgressMs = 0;
 
         try
         {
+            var fileMode = resumeOffset > 0 ? FileMode.Open : FileMode.Create;
             await using (var fs = new FileStream(
                 tempPath,
-                FileMode.CreateNew,
-                FileAccess.Write,
+                fileMode,
+                FileAccess.ReadWrite,
                 FileShare.None,
                 _options.BufferSizeBytes,
                 FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
+                if (resumeOffset > 0)
+                {
+                    if (fs.Length < resumeOffset)
+                    {
+                        FailSession(session, "partial_corrupted", "Partial file is shorter than expected resume offset.", notifyPeer: true);
+                        context.Response.StatusCode = StatusCodes.Status409Conflict;
+                        return;
+                    }
+
+                    using var prefixHasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                    long hashed = 0;
+                    while (hashed < resumeOffset)
+                    {
+                        var toRead = (int)Math.Min(buffer.Length, resumeOffset - hashed);
+                        var n = await fs.ReadAsync(buffer.AsMemory(0, toRead), ct);
+                        if (n <= 0)
+                        {
+                            FailSession(session, "partial_corrupted", "Unexpected EOF while verifying partial file.", notifyPeer: true);
+                            context.Response.StatusCode = StatusCodes.Status409Conflict;
+                            return;
+                        }
+                        hasher.AppendData(buffer, 0, n);
+                        prefixHasher.AppendData(buffer, 0, n);
+                        hashed += n;
+                    }
+
+                    var actualPrefixSha = Convert.ToHexStringLower(prefixHasher.GetHashAndReset());
+                    if (!string.IsNullOrEmpty(session.ExpectedPartialSha256Hex) &&
+                        !string.Equals(actualPrefixSha, session.ExpectedPartialSha256Hex, StringComparison.OrdinalIgnoreCase))
+                    {
+                        FailSession(session, "partial_corrupted", "Partial file checksum mismatch; partial file deleted.", notifyPeer: true);
+                        context.Response.StatusCode = 422;
+                        return;
+                    }
+
+                    fs.SetLength(resumeOffset);
+                    fs.Seek(resumeOffset, SeekOrigin.Begin);
+                }
+
                 while (true)
                 {
                     var read = await context.Request.Body.ReadAsync(buffer.AsMemory(0, _options.BufferSizeBytes), ct);
@@ -701,11 +1122,19 @@ public sealed class FileTransferEngine
                     hasher.AppendData(buffer, 0, read);
                     await fs.WriteAsync(buffer.AsMemory(0, read), ct);
 
+                    if (received - bytesAtLastCheckpoint >= CheckpointIntervalBytes)
+                    {
+                        await fs.FlushAsync(ct);
+                        bytesAtLastCheckpoint = received;
+                        lock (_lock) { session.BytesTransferred = received; }
+                        PersistCheckpoint(session, confirmedOffsetOverride: received);
+                    }
+
                     var elapsedMs = sw.ElapsedMilliseconds;
                     if (elapsedMs - lastProgressMs >= _options.ProgressIntervalMs || received == session.TotalBytes)
                     {
                         lastProgressMs = elapsedMs;
-                        UpdateProgress(session, received, sw.Elapsed, notifyPeer: true);
+                        UpdateProgress(session, received, received - resumeOffset, sw.Elapsed, notifyPeer: true);
                     }
                 }
                 await fs.FlushAsync(ct);
@@ -713,8 +1142,18 @@ public sealed class FileTransferEngine
 
             if (received != session.TotalBytes)
             {
-                FailSession(session, "size_mismatch", $"Incomplete upload ({received}/{session.TotalBytes} bytes).", notifyPeer: true);
-                context.Response.StatusCode = StatusCodes.Status400BadRequest;
+                if (received > resumeOffset)
+                {
+                    var partialSha = ComputePartialPrefixSha256(tempPath, received);
+                    lock (_lock)
+                    {
+                        session.BytesTransferred = received;
+                        session.ExpectedPartialSha256Hex = partialSha;
+                    }
+                    PersistCheckpoint(session, confirmedOffsetOverride: received, partialShaOverride: partialSha);
+                }
+                PauseOrDisconnectSession(session, isManualPause: false, $"Upload interrupted at {received}/{session.TotalBytes} bytes.");
+                context.Response.StatusCode = 499;
                 return;
             }
 
@@ -755,8 +1194,20 @@ public sealed class FileTransferEngine
                 return;
             }
 
-            var finalPath = FileNameSanitizer.ResolveUniquePath(destDir, session.SanitizedFileName);
-            File.Move(tempPath, finalPath);
+            var finalPath = FileNameSanitizer.ResolveDestinationPath(
+                destDir,
+                session.RelativePath,
+                session.SanitizedFileName,
+                session.CollisionPolicy,
+                out var skipped);
+            if (skipped)
+            {
+                TryDeleteFile(tempPath);
+            }
+            else
+            {
+                File.Move(tempPath, finalPath, overwrite: session.CollisionPolicy == FileCollisionPolicy.Replace);
+            }
 
             lock (_lock)
             {
@@ -766,6 +1217,7 @@ public sealed class FileTransferEngine
                 session.EtaSeconds = 0;
                 session.State = FileTransferState.Completed;
                 ClearActivePeerLocked(session);
+                _checkpointStore?.Remove(transferId);
             }
             EmitUpdate(session);
 
@@ -776,20 +1228,43 @@ public sealed class FileTransferEngine
             context.Response.StatusCode = StatusCodes.Status200OK;
             await context.Response.WriteAsJsonAsync(new { status = "completed", sha256Hex = actualSha256 }, CancellationToken.None);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
         {
-            CleanupTempFile(session);
-            lock (_lock)
+            var isResumablePause = session.State != FileTransferState.Cancelled;
+            if (isResumablePause)
             {
-                if (!IsTerminal(session.State))
+                var safeBytes = File.Exists(tempPath) ? Math.Min(received, new FileInfo(tempPath).Length) : 0L;
+                var partialSha = safeBytes > 0 ? ComputePartialPrefixSha256(tempPath, safeBytes) : null;
+                lock (_lock)
                 {
-                    session.State = FileTransferState.Cancelled;
-                    session.ErrorCode = "cancelled";
-                    session.ErrorMessage = "Upload cancelled.";
-                    ClearActivePeerLocked(session);
+                    session.BytesTransferred = safeBytes;
+                    session.ExpectedPartialSha256Hex = partialSha;
+                }
+                if (session.State != FileTransferState.Paused)
+                {
+                    PauseOrDisconnectSession(session, isManualPause: false, "Upload interrupted; ready to resume.", partialShaOverride: partialSha);
+                }
+                else
+                {
+                    PersistCheckpoint(session, confirmedOffsetOverride: safeBytes, partialShaOverride: partialSha);
                 }
             }
-            EmitUpdate(session);
+            else
+            {
+                CleanupTempFile(session);
+                _checkpointStore?.Remove(transferId);
+                lock (_lock)
+                {
+                    if (!IsTerminal(session.State))
+                    {
+                        session.State = FileTransferState.Cancelled;
+                        session.ErrorCode = "cancelled";
+                        session.ErrorMessage = "Upload cancelled.";
+                        ClearActivePeerLocked(session);
+                    }
+                }
+                EmitUpdate(session);
+            }
             context.Response.StatusCode = 499;
         }
         catch (Exception ex)
@@ -805,10 +1280,26 @@ public sealed class FileTransferEngine
 
     public async Task HandleDownloadAsync(HttpContext context, string transferId, CancellationToken hostCt)
     {
-        if (!TryConsumeAuthorization(context, transferId, FileTransferDirection.WindowsToAndroid, out var session, out var errStatus, out var errMsg))
+        if (!TryConsumeAuthorization(context, transferId, FileTransferDirection.WindowsToAndroid, out var session, out var authOffset, out var errStatus, out var errMsg))
         {
             context.Response.StatusCode = errStatus;
             await context.Response.WriteAsJsonAsync(new { error = errMsg }, hostCt);
+            return;
+        }
+
+        if (!TryReadRequestedOffset(context, authOffset, out var resumeOffset, out var offsetErr))
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = offsetErr }, hostCt);
+            return;
+        }
+
+        if (context.Request.ContentLength.HasValue &&
+            (resumeOffset + context.Request.ContentLength.Value) != session!.TotalBytes)
+        {
+            FailSession(session, "size_mismatch", $"Declared Content-Length ({context.Request.ContentLength.Value}) does not match remaining file size ({session.TotalBytes - resumeOffset}).", notifyPeer: true);
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = "size_mismatch" }, hostCt);
             return;
         }
 
@@ -819,8 +1310,21 @@ public sealed class FileTransferEngine
             return;
         }
 
+        var sourceInfo = new FileInfo(session.LocalSourcePath);
+        var currentFingerprint = ComputeSourceFingerprint(sourceInfo);
+        if (!string.IsNullOrEmpty(session.SourceFingerprint) &&
+            !string.Equals(session.SourceFingerprint, currentFingerprint, StringComparison.Ordinal))
+        {
+            FailSession(session, "source_changed", "Source file was modified before transfer could resume.", notifyPeer: true);
+            context.Response.StatusCode = StatusCodes.Status409Conflict;
+            return;
+        }
+
         lock (_lock)
         {
+            session.ResumeOffsetBytes = resumeOffset;
+            session.BytesTransferred = resumeOffset;
+            session.Cts = new CancellationTokenSource();
             session.State = FileTransferState.Transferring;
         }
         EmitUpdate(session);
@@ -829,16 +1333,12 @@ public sealed class FileTransferEngine
         var ct = linkedCts.Token;
         var buffer = ArrayPool<byte>.Shared.Rent(_options.BufferSizeBytes);
         using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        long sent = 0;
+        long sent = resumeOffset;
         var sw = Stopwatch.StartNew();
         long lastProgressMs = 0;
 
         try
         {
-            context.Response.StatusCode = StatusCodes.Status200OK;
-            context.Response.ContentType = "application/octet-stream";
-            context.Response.ContentLength = session.TotalBytes;
-
             await using var fs = new FileStream(
                 session.LocalSourcePath,
                 FileMode.Open,
@@ -846,6 +1346,33 @@ public sealed class FileTransferEngine
                 FileShare.Read,
                 _options.BufferSizeBytes,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            if (resumeOffset > 0)
+            {
+                long hashed = 0;
+                while (hashed < resumeOffset)
+                {
+                    var toRead = (int)Math.Min(buffer.Length, resumeOffset - hashed);
+                    var n = await fs.ReadAsync(buffer.AsMemory(0, toRead), ct);
+                    if (n <= 0)
+                    {
+                        FailSession(session, "source_changed", "Source file shrank before resume offset.", notifyPeer: true);
+                        context.Response.StatusCode = StatusCodes.Status409Conflict;
+                        return;
+                    }
+                    hasher.AppendData(buffer, 0, n);
+                    hashed += n;
+                }
+                context.Response.StatusCode = StatusCodes.Status206PartialContent;
+                context.Response.Headers.ContentRange = $"bytes {resumeOffset}-{session.TotalBytes - 1}/{session.TotalBytes}";
+                context.Response.ContentLength = session.TotalBytes - resumeOffset;
+            }
+            else
+            {
+                context.Response.StatusCode = StatusCodes.Status200OK;
+                context.Response.ContentLength = session.TotalBytes;
+            }
+            context.Response.ContentType = "application/octet-stream";
 
             while (true)
             {
@@ -860,7 +1387,7 @@ public sealed class FileTransferEngine
                 if (elapsedMs - lastProgressMs >= _options.ProgressIntervalMs || sent == session.TotalBytes)
                 {
                     lastProgressMs = elapsedMs;
-                    UpdateProgress(session, sent, sw.Elapsed, notifyPeer: false);
+                    UpdateProgress(session, sent, sent - resumeOffset, sw.Elapsed, notifyPeer: false);
                 }
             }
             await context.Response.Body.FlushAsync(ct);
@@ -877,21 +1404,33 @@ public sealed class FileTransferEngine
             _sendControlMessage(session.PeerDeviceId, MessageTypes.FileComplete,
                 new FileCompletePayload(transferId, sent, sha256, Verified: false));
 
-            _log?.Invoke($"[Transfer] Streamed '{session.SanitizedFileName}' ({sent} bytes, sha256={sha256[..12]}...) to {session.PeerDeviceId}.");
+            _log?.Invoke($"[Transfer] Streamed '{session.SanitizedFileName}' ({sent} bytes, offset={resumeOffset}, sha256={sha256[..12]}...) to {session.PeerDeviceId}.");
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or IOException)
         {
-            lock (_lock)
+            var isResumable = session.State != FileTransferState.Cancelled;
+            if (isResumable)
             {
-                if (!IsTerminal(session.State))
+                if (session.State != FileTransferState.Paused)
                 {
-                    session.State = FileTransferState.Cancelled;
-                    session.ErrorCode = "cancelled";
-                    session.ErrorMessage = "Download cancelled.";
-                    ClearActivePeerLocked(session);
+                    PauseOrDisconnectSession(session, isManualPause: false, "Download interrupted; ready to resume.");
                 }
             }
-            EmitUpdate(session);
+            else
+            {
+                lock (_lock)
+                {
+                    if (!IsTerminal(session.State))
+                    {
+                        session.State = FileTransferState.Cancelled;
+                        session.ErrorCode = "cancelled";
+                        session.ErrorMessage = "Download cancelled.";
+                        ClearActivePeerLocked(session);
+                    }
+                }
+                _checkpointStore?.Remove(transferId);
+                EmitUpdate(session);
+            }
         }
         catch (Exception ex)
         {
@@ -903,15 +1442,35 @@ public sealed class FileTransferEngine
         }
     }
 
+    private static bool TryReadRequestedOffset(HttpContext context, long authorizedOffset, out long offset, out string error)
+    {
+        offset = authorizedOffset;
+        error = string.Empty;
+        var raw = context.Request.Headers[OffsetHeader].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return true;
+        }
+        if (!long.TryParse(raw, out var parsed) || parsed < 0 || parsed != authorizedOffset)
+        {
+            error = "Requested offset does not match authorized resume offset.";
+            return false;
+        }
+        offset = parsed;
+        return true;
+    }
+
     private bool TryConsumeAuthorization(
         HttpContext context,
         string transferId,
         FileTransferDirection expectedDirection,
         out TransferSession? session,
+        out long authorizedOffsetBytes,
         out int errorStatus,
         out string errorMessage)
     {
         session = null;
+        authorizedOffsetBytes = 0;
         var peerId = context.Request.Headers[DeviceIdHeader].FirstOrDefault();
         var token = context.Request.Headers[TransferTokenHeader].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(peerId) || string.IsNullOrWhiteSpace(token))
@@ -958,6 +1517,7 @@ public sealed class FileTransferEngine
             }
 
             auth.Consumed = true;
+            authorizedOffsetBytes = auth.AuthorizedOffsetBytes;
             errorStatus = StatusCodes.Status200OK;
             errorMessage = string.Empty;
             return true;
@@ -988,17 +1548,17 @@ public sealed class FileTransferEngine
         }
     }
 
-    private void UpdateProgress(TransferSession session, long transferred, TimeSpan elapsed, bool notifyPeer)
+    private void UpdateProgress(TransferSession session, long totalTransferred, long deltaSinceResume, TimeSpan elapsed, bool notifyPeer)
     {
         var secs = Math.Max(0.001, elapsed.TotalSeconds);
-        var speed = (long)(transferred / secs);
-        long? eta = speed > 0 && session.TotalBytes > transferred
-            ? (session.TotalBytes - transferred) / speed
+        var speed = (long)(Math.Max(0, deltaSinceResume) / secs);
+        long? eta = speed > 0 && session.TotalBytes > totalTransferred
+            ? (session.TotalBytes - totalTransferred) / speed
             : 0L;
 
         lock (_lock)
         {
-            session.BytesTransferred = transferred;
+            session.BytesTransferred = totalTransferred;
             session.SpeedBytesPerSec = speed;
             session.EtaSeconds = eta;
         }
@@ -1007,8 +1567,103 @@ public sealed class FileTransferEngine
         if (notifyPeer)
         {
             _sendControlMessage(session.PeerDeviceId, MessageTypes.FileProgress,
-                new FileProgressPayload(session.TransferId, transferred, session.TotalBytes, speed, eta));
+                new FileProgressPayload(session.TransferId, totalTransferred, session.TotalBytes, speed, eta));
         }
+    }
+
+    private void PauseOrDisconnectSession(TransferSession session, bool isManualPause, string reason, string? partialShaOverride = null)
+    {
+        lock (_lock)
+        {
+            if (IsTerminal(session.State)) return;
+            session.IsManuallyPaused = isManualPause;
+            session.State = isManualPause ? FileTransferState.Paused : FileTransferState.Disconnected;
+            session.ErrorCode = isManualPause ? "paused" : "disconnected";
+            session.ErrorMessage = reason;
+            session.SpeedBytesPerSec = 0;
+            RevokeAuthLocked(session.TransferId);
+            ClearActivePeerLocked(session);
+        }
+        PersistCheckpoint(session, partialShaOverride: partialShaOverride);
+        EmitUpdate(session);
+    }
+
+    private void PersistCheckpoint(TransferSession session, long? confirmedOffsetOverride = null, string? partialShaOverride = null)
+    {
+        if (_checkpointStore is null) return;
+        TransferCheckpoint cp;
+        lock (_lock)
+        {
+            if (IsTerminal(session.State)) return;
+            var offset = confirmedOffsetOverride ?? session.BytesTransferred;
+            cp = new TransferCheckpoint(
+                TransferId: session.TransferId,
+                PeerDeviceId: session.PeerDeviceId,
+                PeerDeviceName: session.PeerDeviceId,
+                Direction: session.Direction,
+                FileName: session.SanitizedFileName,
+                TotalBytes: session.TotalBytes,
+                ConfirmedOffsetBytes: offset,
+                State: session.State,
+                IsManuallyPaused: session.IsManuallyPaused,
+                RelativePath: session.RelativePath,
+                IsDirectory: session.IsDirectory,
+                SourcePath: session.LocalSourcePath,
+                SourceFingerprint: session.SourceFingerprint,
+                DestinationDirectory: session.DestinationDirectory,
+                TempFilePath: session.TempFilePath,
+                PartialSha256Hex: partialShaOverride ?? session.ExpectedPartialSha256Hex,
+                CollisionPolicy: session.CollisionPolicy,
+                BatchId: session.BatchId,
+                BatchIndex: session.BatchIndex,
+                BatchTotalFiles: session.BatchTotalFiles,
+                BatchTotalBytes: session.BatchTotalBytes);
+        }
+        _checkpointStore.Upsert(cp);
+    }
+
+    private static bool VerifyPartialPrefix(string tempPath, long confirmedBytes, string? expectedPrefixSha256Hex)
+    {
+        if (confirmedBytes <= 0) return true;
+        if (!File.Exists(tempPath)) return false;
+        var fi = new FileInfo(tempPath);
+        if (fi.Length < confirmedBytes) return false;
+        if (string.IsNullOrEmpty(expectedPrefixSha256Hex)) return true;
+        var actual = ComputePartialPrefixSha256(tempPath, confirmedBytes);
+        return string.Equals(actual, expectedPrefixSha256Hex, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ComputePartialPrefixSha256(string path, long bytesToHash)
+    {
+        if (bytesToHash <= 0 || !File.Exists(path)) return null;
+        var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+        try
+        {
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 64 * 1024, FileOptions.SequentialScan);
+            long remaining = Math.Min(bytesToHash, fs.Length);
+            while (remaining > 0)
+            {
+                var read = fs.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                if (read <= 0) break;
+                hasher.AppendData(buffer, 0, read);
+                remaining -= read;
+            }
+            return Convert.ToHexStringLower(hasher.GetHashAndReset());
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch { }
     }
 
     private void FailSession(TransferSession session, string code, string message, bool notifyPeer)
@@ -1018,6 +1673,7 @@ public sealed class FileTransferEngine
             if (IsTerminal(session.State)) return;
             FailSessionLocked(session, code, message);
             CleanupTempFile(session);
+            _checkpointStore?.Remove(session.TransferId);
         }
         if (notifyPeer)
         {

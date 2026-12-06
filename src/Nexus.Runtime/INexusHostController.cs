@@ -91,11 +91,14 @@ public interface INexusHostController : IAsyncDisposable
     void CancelFileTransfer(string transferId, string? reason = null) { }
 
     (int QueuedCount, IReadOnlyList<string> Errors) EnqueueFiles(string deviceId, IReadOnlyList<string> filePaths) => (0, []);
+    (int QueuedCount, IReadOnlyList<string> Errors) EnqueueFolder(string deviceId, string folderPath, FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename) => (0, []);
     IReadOnlyList<QueuedTransferView> GetTransferQueue() => [];
     TransferBatchSummary GetTransferBatchSummary() => new(0, 0, 0, 0, 0, 0, 0, null, null);
     bool RemoveQueuedTransfer(string queueId) => false;
     void CancelAllTransfers() { }
     bool RetryTransfer(string idOrTransferId) => false;
+    bool PauseTransfer(string idOrTransferId) => false;
+    bool ResumeTransfer(string idOrTransferId) => false;
     void AcceptIncomingBatch(string batchId, string? destinationDirectory = null) { }
     void RejectIncomingBatch(string batchId) { }
     void SetAutoAcceptForDevice(string deviceId, bool enabled) { }

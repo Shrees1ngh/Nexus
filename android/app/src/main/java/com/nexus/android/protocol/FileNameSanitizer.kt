@@ -6,6 +6,29 @@ package com.nexus.android.protocol
  */
 object FileNameSanitizer {
     const val MAX_FILE_NAME_LENGTH = 200
+    const val MAX_RELATIVE_PATH_LENGTH = 512
+    const val MAX_RELATIVE_PATH_DEPTH = 16
+
+    fun sanitizeRelativePath(rawRelativePath: String?): String? {
+        if (rawRelativePath.isNullOrBlank() || rawRelativePath.length > MAX_RELATIVE_PATH_LENGTH) return null
+        if (rawRelativePath.startsWith('/') || rawRelativePath.startsWith('\\') ||
+            rawRelativePath.endsWith('/') || rawRelativePath.endsWith('\\')
+        ) return null
+        if (rawRelativePath.contains(':')) return null
+        if (rawRelativePath.any { it.isISOControl() }) return null
+
+        val parts = rawRelativePath.split('/', '\\')
+        if (parts.isEmpty() || parts.size > MAX_RELATIVE_PATH_DEPTH) return null
+
+        val sanitized = ArrayList<String>(parts.size)
+        for (rawSeg in parts) {
+            val seg = rawSeg.trim()
+            if (seg.isEmpty() || seg == "." || seg == ".." || seg.contains("..")) return null
+            sanitized.add(sanitize(seg))
+        }
+        val joined = sanitized.joinToString("/")
+        return if (joined.length <= MAX_RELATIVE_PATH_LENGTH) joined else null
+    }
     private val INVALID_CHARS = setOf('<', '>', ':', '"', '/', '\\', '|', '?', '*')
     private val RESERVED_STEMS = setOf(
         "CON", "PRN", "AUX", "NUL",

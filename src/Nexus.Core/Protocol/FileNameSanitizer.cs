@@ -80,6 +80,153 @@ public static class FileNameSanitizer
         return sanitized;
     }
 
+    public const int MaxRelativePathLength = 512;
+    public const int MaxRelativePathDepth = 16;
+
+    /// <summary>
+    /// Validates and normalizes a relative path (using '/' separators) for folder transfers.
+    /// Rejects drive letters, UNC paths, leading/trailing separators, empty segments, '.' / '..',
+    /// control characters, and excessive depth/length.
+    /// </summary>
+    public static bool TrySanitizeRelativePath(string? rawRelativePath, out string? sanitizedRelativePath)
+    {
+        sanitizedRelativePath = null;
+        if (string.IsNullOrWhiteSpace(rawRelativePath) || rawRelativePath.Length > MaxRelativePathLength)
+        {
+            return false;
+        }
+
+        if (rawRelativePath.StartsWith('/') || rawRelativePath.StartsWith('\\') ||
+            rawRelativePath.EndsWith('/') || rawRelativePath.EndsWith('\\'))
+        {
+            return false;
+        }
+
+        if (rawRelativePath.Contains(':'))
+        {
+            return false;
+        }
+
+        foreach (var ch in rawRelativePath)
+        {
+            if (char.IsControl(ch)) return false;
+        }
+
+        var parts = rawRelativePath.Split(['/', '\\']);
+        if (parts.Length == 0 || parts.Length > MaxRelativePathDepth)
+        {
+            return false;
+        }
+
+        var sanitizedParts = new string[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var seg = parts[i].Trim();
+            if (string.IsNullOrEmpty(seg) || seg is "." or ".." || seg.Contains(".."))
+            {
+                return false;
+            }
+            sanitizedParts[i] = Sanitize(seg);
+        }
+
+        sanitizedRelativePath = string.Join('/', sanitizedParts);
+        return sanitizedRelativePath.Length <= MaxRelativePathLength;
+    }
+
+    public static string EnsureSubdirectorySafe(string rootDirectory, string? relativeDirectory)
+    {
+        var fullRoot = Path.GetFullPath(rootDirectory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (string.IsNullOrWhiteSpace(relativeDirectory))
+        {
+            Directory.CreateDirectory(fullRoot);
+            return fullRoot;
+        }
+
+        if (!TrySanitizeRelativePath(relativeDirectory, out var safeRel) || safeRel is null)
+        {
+            throw new InvalidOperationException("Invalid relative directory path.");
+        }
+
+        var current = fullRoot;
+        foreach (var segment in safeRel.Split('/'))
+        {
+            current = Path.Combine(current, segment);
+            var fullCurrent = Path.GetFullPath(current);
+            if (!fullCurrent.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Resolved directory escapes destination root.");
+            }
+            if (Directory.Exists(fullCurrent))
+            {
+                var attrs = File.GetAttributes(fullCurrent);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidOperationException("Destination subdirectory is a symbolic link or reparse point.");
+                }
+            }
+            else
+            {
+                Directory.CreateDirectory(fullCurrent);
+            }
+        }
+        return current;
+    }
+
+    public static string ResolveDestinationPath(
+        string rootDirectory,
+        string? relativePath,
+        string sanitizedFileName,
+        FileCollisionPolicy policy,
+        out bool shouldSkip)
+    {
+        shouldSkip = false;
+        string? parentRel = null;
+        var leafName = sanitizedFileName;
+
+        if (!string.IsNullOrWhiteSpace(relativePath))
+        {
+            if (!TrySanitizeRelativePath(relativePath, out var safeRel) || safeRel is null)
+            {
+                throw new InvalidOperationException("Invalid relative path.");
+            }
+            var slash = safeRel.LastIndexOf('/');
+            if (slash >= 0)
+            {
+                parentRel = safeRel[..slash];
+                leafName = safeRel[(slash + 1)..];
+            }
+            else
+            {
+                leafName = safeRel;
+            }
+        }
+
+        var targetDir = EnsureSubdirectorySafe(rootDirectory, parentRel);
+        var fullDir = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var safeLeaf = Sanitize(leafName);
+        var candidate = Path.GetFullPath(Path.Combine(fullDir, safeLeaf));
+        if (!candidate.StartsWith(fullDir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Resolved path escapes destination directory.");
+        }
+
+        if (!File.Exists(candidate))
+        {
+            return candidate;
+        }
+
+        switch (policy)
+        {
+            case FileCollisionPolicy.Skip:
+                shouldSkip = true;
+                return candidate;
+            case FileCollisionPolicy.Replace:
+                return candidate;
+            default:
+                return ResolveUniquePath(fullDir, safeLeaf);
+        }
+    }
+
     public static string ResolveUniquePath(string directory, string sanitizedFileName)
     {
         var safeName = Sanitize(sanitizedFileName);

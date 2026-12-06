@@ -157,6 +157,13 @@ public partial class App : System.Windows.Application
         var pending = Windows.OfType<ShareWindow>().ToList();
         var existing = pending.FirstOrDefault(w => w.Request.Paths.SequenceEqual(request.Paths, StringComparer.OrdinalIgnoreCase));
         if (existing != null) { existing.Activate(); return; }
+        var recent = pending.LastOrDefault(w => DateTime.UtcNow - w.OpenedUtc < TimeSpan.FromSeconds(2));
+        if (recent != null)
+        {
+            recent.AddPaths(request.Paths);
+            recent.Activate();
+            return;
+        }
         if (pending.Count >= 8) { System.Windows.MessageBox.Show("Finish an open share before adding more files.", "Send with Nexus"); return; }
         new ShareWindow(_mainViewModel, request) { Owner = _mainWindow }.Show();
     }

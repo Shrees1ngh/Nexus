@@ -106,9 +106,78 @@ public static class ProtocolValidator
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "File size cannot be negative.");
         }
+        if (offer.IsDirectory && offer.FileSizeBytes != 0)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Directory offer must have zero byte size.");
+        }
+        if (offer.RelativePath is not null && !FileNameSanitizer.TrySanitizeRelativePath(offer.RelativePath, out _))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid or unsafe relative path.");
+        }
+        if (offer.ResumeFromOffset is < 0)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Resume offset cannot be negative.");
+        }
+        if (offer.ResumeFromOffset.HasValue && offer.ResumeFromOffset.Value > offer.FileSizeBytes)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Resume offset cannot exceed file size.");
+        }
+        if (offer.SourceFingerprint is not null && (offer.SourceFingerprint.Length > 128 || ContainsControlCharacters(offer.SourceFingerprint)))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid source fingerprint.");
+        }
         if (offer.Sha256Hex is not null && !IsValidSha256Hex(offer.Sha256Hex))
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid SHA-256 hex digest.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateFileAccept(FileAcceptPayload? accept)
+    {
+        if (accept is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "File accept payload is required.");
+        }
+        var idCheck = ValidateTransferId(accept.TransferId);
+        if (!idCheck.IsValid) return idCheck;
+        if (accept.ResumeOffsetBytes is < 0)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Resume offset cannot be negative.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateFilePause(FilePausePayload? pause)
+    {
+        if (pause is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "File pause payload is required.");
+        }
+        var idCheck = ValidateTransferId(pause.TransferId);
+        if (!idCheck.IsValid) return idCheck;
+        if (pause.Reason is not null && (pause.Reason.Length > MaxTypeLength || ContainsControlCharacters(pause.Reason)))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid pause reason.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateFileResume(FileResumePayload? resume)
+    {
+        if (resume is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "File resume payload is required.");
+        }
+        var idCheck = ValidateTransferId(resume.TransferId);
+        if (!idCheck.IsValid) return idCheck;
+        if (resume.ExpectedOffsetBytes is < 0)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Expected offset cannot be negative.");
+        }
+        if (resume.SourceFingerprint is not null && (resume.SourceFingerprint.Length > 128 || ContainsControlCharacters(resume.SourceFingerprint)))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid source fingerprint.");
         }
         return ValidationResult.Ok();
     }

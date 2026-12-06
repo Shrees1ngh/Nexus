@@ -33,7 +33,7 @@ RestartApplications=no
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "explorershare"; Description: "Show Nexus in Explorer's Send to menu"; GroupDescription: "File sharing:"
+Name: "explorershare"; Description: "Add 'Send with Nexus' to Explorer's context menu and Send to menu"; GroupDescription: "File sharing:"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "firewallprivate"; Description: "Add Windows Firewall rules for Private networks (TCP 5443, UDP 5353, LocalSubnet only)"; GroupDescription: "Windows Firewall:"
 Name: "firewallpublic"; Description: "Also allow on Public networks for mobile hotspots and USB tethering (LocalSubnet only)"; GroupDescription: "Windows Firewall:"; Flags: unchecked
@@ -51,6 +51,10 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
+; Per-user Explorer file context menu ("Show more options" on Windows 11, top-level on Windows 10).
+Root: HKCU; Subkey: "Software\Classes\*\shell\SendWithNexus"; ValueType: string; ValueName: ""; ValueData: "Send with Nexus"; Tasks: explorershare; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\*\shell\SendWithNexus"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#MyAppExeName},0"; Tasks: explorershare
+Root: HKCU; Subkey: "Software\Classes\*\shell\SendWithNexus\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" --share ""%1"""; Tasks: explorershare
 ; Clean up only Nexus-owned per-user Run entry on uninstall (if enabled by user in Settings).
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Nexus"; Flags: uninsdeletevalue
 
@@ -58,48 +62,82 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
-procedure RunElevatedNetsh(const Args: string);
+function HasNexusFirewallRules(): Boolean;
 var
+  Code1, Code2, Code3, Code4: Integer;
+begin
+  Result :=
+    (Exec('netsh.exe', 'advfirewall firewall show rule name="Project Nexus (TCP 5443 - Private)"', '', SW_HIDE, ewWaitUntilTerminated, Code1) and (Code1 = 0)) or
+    (Exec('netsh.exe', 'advfirewall firewall show rule name="Project Nexus (UDP 5353 - Private)"', '', SW_HIDE, ewWaitUntilTerminated, Code2) and (Code2 = 0)) or
+    (Exec('netsh.exe', 'advfirewall firewall show rule name="Project Nexus (TCP 5443 - Public)"', '', SW_HIDE, ewWaitUntilTerminated, Code3) and (Code3 = 0)) or
+    (Exec('netsh.exe', 'advfirewall firewall show rule name="Project Nexus (UDP 5353 - Public)"', '', SW_HIDE, ewWaitUntilTerminated, Code4) and (Code4 = 0));
+end;
+
+procedure RunElevatedNetshScript(const ScriptBody: string);
+var
+  ScriptPath: string;
   ErrorCode: Integer;
 begin
-  ShellExec('runas', 'netsh.exe', Args, '', SW_HIDE, ewWaitUntilTerminated, ErrorCode);
+  ScriptPath := ExpandConstant('{tmp}\nexus-firewall.netsh');
+  if SaveStringToFile(ScriptPath, ScriptBody, False) then
+  begin
+    ShellExec('runas', 'netsh.exe', '-f "' + ScriptPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ErrorCode);
+    DeleteFile(ScriptPath);
+  end;
+end;
+
+function BuildCleanupCommands(): string;
+begin
+  Result :=
+    'advfirewall firewall delete rule name="Project Nexus (TCP 5443 - Private)"' + #13#10 +
+    'advfirewall firewall delete rule name="Project Nexus (UDP 5353 - Private)"' + #13#10 +
+    'advfirewall firewall delete rule name="Project Nexus (TCP 5443 - Public)"' + #13#10 +
+    'advfirewall firewall delete rule name="Project Nexus (UDP 5353 - Public)"' + #13#10;
 end;
 
 procedure CleanupNexusFirewallRules();
 begin
-  RunElevatedNetsh('advfirewall firewall delete rule name="Project Nexus (TCP 5443 - Private)"');
-  RunElevatedNetsh('advfirewall firewall delete rule name="Project Nexus (UDP 5353 - Private)"');
-  RunElevatedNetsh('advfirewall firewall delete rule name="Project Nexus (TCP 5443 - Public)"');
-  RunElevatedNetsh('advfirewall firewall delete rule name="Project Nexus (UDP 5353 - Public)"');
+  if not HasNexusFirewallRules() then
+    Exit;
+  RunElevatedNetshScript(BuildCleanupCommands());
 end;
 
 procedure ApplyNexusFirewallRules();
 var
   ExePath: string;
+  Script: string;
 begin
   if not (WizardIsTaskSelected('firewallprivate') or WizardIsTaskSelected('firewallpublic')) then
     Exit;
 
   ExePath := ExpandConstant('{app}\{#MyAppExeName}');
-  CleanupNexusFirewallRules();
+  Script := BuildCleanupCommands();
 
   if WizardIsTaskSelected('firewallprivate') then
   begin
-    RunElevatedNetsh('advfirewall firewall add rule name="Project Nexus (TCP 5443 - Private)" dir=in action=allow program="' + ExePath + '" protocol=TCP localport=5443 remoteip=localsubnet edge=no profile=private');
-    RunElevatedNetsh('advfirewall firewall add rule name="Project Nexus (UDP 5353 - Private)" dir=in action=allow program="' + ExePath + '" protocol=UDP localport=5353 remoteip=localsubnet edge=no profile=private');
+    Script := Script +
+      'advfirewall firewall add rule name="Project Nexus (TCP 5443 - Private)" dir=in action=allow program="' + ExePath + '" protocol=TCP localport=5443 remoteip=localsubnet edge=no profile=private' + #13#10 +
+      'advfirewall firewall add rule name="Project Nexus (UDP 5353 - Private)" dir=in action=allow program="' + ExePath + '" protocol=UDP localport=5353 remoteip=localsubnet edge=no profile=private' + #13#10;
   end;
 
   if WizardIsTaskSelected('firewallpublic') then
   begin
-    RunElevatedNetsh('advfirewall firewall add rule name="Project Nexus (TCP 5443 - Public)" dir=in action=allow program="' + ExePath + '" protocol=TCP localport=5443 remoteip=localsubnet edge=no profile=public');
-    RunElevatedNetsh('advfirewall firewall add rule name="Project Nexus (UDP 5353 - Public)" dir=in action=allow program="' + ExePath + '" protocol=UDP localport=5353 remoteip=localsubnet edge=no profile=public');
+    Script := Script +
+      'advfirewall firewall add rule name="Project Nexus (TCP 5443 - Public)" dir=in action=allow program="' + ExePath + '" protocol=TCP localport=5443 remoteip=localsubnet edge=no profile=public' + #13#10 +
+      'advfirewall firewall add rule name="Project Nexus (UDP 5353 - Public)" dir=in action=allow program="' + ExePath + '" protocol=UDP localport=5353 remoteip=localsubnet edge=no profile=public' + #13#10;
   end;
+
+  RunElevatedNetshScript(Script);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
+    if not WizardIsTaskSelected('explorershare') then
+      RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\*\shell\SendWithNexus');
     ApplyNexusFirewallRules();
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

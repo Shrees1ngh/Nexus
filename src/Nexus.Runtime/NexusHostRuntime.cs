@@ -80,7 +80,10 @@ public sealed class NexusHostRuntime : INexusHostController
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
+    private TransferCheckpointStore? _transferCheckpointStore;
     private TransferQueueManager? _transferQueueManager;
+    private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
+    private readonly object _peerTrackingLock = new();
 
     public async Task<bool> StartAsync(int port = 5443, CancellationToken ct = default)
     {
@@ -132,19 +135,39 @@ public sealed class NexusHostRuntime : INexusHostController
                     _pairingManager,
                     log: EmitLog);
 
-                _wsHandler.SessionsChanged += () => RaiseSafe(DevicesChanged);
+                _wsHandler.SessionsChanged += () =>
+                {
+                    var currentPeers = (_wsHandler?.GetAuthenticatedSessions() ?? [])
+                        .Select(s => s.DeviceId)
+                        .ToHashSet(StringComparer.Ordinal);
+                    List<string> connectedNow;
+                    List<string> disconnectedNow;
+                    lock (_peerTrackingLock)
+                    {
+                        connectedNow = currentPeers.Where(id => !_connectedPeerIds.Contains(id)).ToList();
+                        disconnectedNow = _connectedPeerIds.Where(id => !currentPeers.Contains(id)).ToList();
+                        _connectedPeerIds.Clear();
+                        foreach (var id in currentPeers) _connectedPeerIds.Add(id);
+                    }
+                    foreach (var id in disconnectedNow) _transferQueueManager?.OnPeerDisconnected(id);
+                    foreach (var id in connectedNow) _transferQueueManager?.OnPeerConnected(id);
+                    RaiseSafe(DevicesChanged);
+                };
                 _wsHandler.ChatMessageReceived += (devId, sender, text) => RaiseSafe(ChatMessageReceived, devId, sender, text);
                 _wsHandler.PongReceived += (devId, rtt) => RaiseSafe(PongReceived, devId, rtt);
 
+                _transferCheckpointStore = new TransferCheckpointStore(_dataDir);
                 _fileTransferEngine = new FileTransferEngine(
                     sendControlMessage: (devId, msgType, payload) => _wsHandler?.SendControlMessageToDevice(devId, msgType, payload) ?? false,
                     isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
-                    log: EmitLog);
+                    log: EmitLog,
+                    checkpointStore: _transferCheckpointStore);
                 _transferHistoryStore = new TransferHistoryStore(_dataDir);
                 _transferQueueManager = new TransferQueueManager(
                     _fileTransferEngine,
                     _transferHistoryStore,
-                    resolvePeerName: devId => _deviceStore?.GetDevice(devId)?.DeviceName ?? devId);
+                    resolvePeerName: devId => _deviceStore?.GetDevice(devId)?.DeviceName ?? devId,
+                    checkpointStore: _transferCheckpointStore);
                 _transferQueueManager.QueueChanged += () => RaiseSafe(TransferQueueChanged);
                 _fileTransferEngine.TransferUpdated += snap => RaiseSafe(FileTransferUpdated, snap);
                 _wsHandler.FileTransferMessageReceived += (devId, msgType, payload) =>
@@ -411,11 +434,16 @@ public sealed class NexusHostRuntime : INexusHostController
 
         if (_transferQueueManager is not null)
         {
-            try { _transferQueueManager.CancelAll(); } catch { }
-        }
-        if (_fileTransferEngine is not null)
-        {
-            try { _fileTransferEngine.CancelAllActive("host_stopping"); } catch { }
+            List<string> peers;
+            lock (_peerTrackingLock)
+            {
+                peers = _connectedPeerIds.ToList();
+                _connectedPeerIds.Clear();
+            }
+            foreach (var p in peers)
+            {
+                try { _transferQueueManager.OnPeerDisconnected(p); } catch { }
+            }
         }
         if (_wsHandler is not null)
         {
@@ -441,6 +469,7 @@ public sealed class NexusHostRuntime : INexusHostController
         _wsHandler = null;
         _fileTransferEngine = null;
         _transferQueueManager = null;
+        _transferCheckpointStore = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -475,6 +504,9 @@ public sealed class NexusHostRuntime : INexusHostController
     public (int QueuedCount, IReadOnlyList<string> Errors) EnqueueFiles(string deviceId, IReadOnlyList<string> filePaths) =>
         _transferQueueManager?.EnqueueOutgoingFiles(deviceId, filePaths) ?? (0, ["Host runtime is not running."]);
 
+    public (int QueuedCount, IReadOnlyList<string> Errors) EnqueueFolder(string deviceId, string folderPath, FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename) =>
+        _transferQueueManager?.EnqueueOutgoingFolder(deviceId, folderPath, collisionPolicy) ?? (0, ["Host runtime is not running."]);
+
     public IReadOnlyList<QueuedTransferView> GetTransferQueue() =>
         _transferQueueManager?.GetQueueItems() ?? [];
 
@@ -489,6 +521,12 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public bool RetryTransfer(string idOrTransferId) =>
         _transferQueueManager?.RetryItem(idOrTransferId) ?? false;
+
+    public bool PauseTransfer(string idOrTransferId) =>
+        _transferQueueManager?.PauseItem(idOrTransferId) ?? false;
+
+    public bool ResumeTransfer(string idOrTransferId) =>
+        _transferQueueManager?.ResumeItem(idOrTransferId) ?? false;
 
     public void AcceptIncomingBatch(string batchId, string? destinationDirectory = null) =>
         _transferQueueManager?.AcceptIncomingBatch(batchId, destinationDirectory);

@@ -59,7 +59,7 @@
         <service android:name=".service.ShareTransferService" android:exported="false" android:foregroundServiceType="connectedDevice" />
         <activity android:name=".sharing.ShareActivity" android:exported="true"
             android:excludeFromRecents="true" android:taskAffinity="com.nexus.android.share"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+            android:theme="@style/Theme.Nexus.ShareSheet">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

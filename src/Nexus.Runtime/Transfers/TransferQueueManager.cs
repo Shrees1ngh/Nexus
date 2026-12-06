@@ -20,7 +20,11 @@ public sealed record QueuedTransferView(
     string? SourceFilePath,
     string? FinalFilePath,
     string? ErrorCode,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    string? RelativePath = null,
+    bool IsDirectory = false,
+    bool IsManuallyPaused = false,
+    int RecoveryAttempt = 0);
 
 public sealed record TransferBatchSummary(
     int TotalFiles,
@@ -58,6 +62,12 @@ public sealed class TransferQueueManager
         public int TotalInBatch { get; set; }
         public long BatchTotalBytes { get; set; }
         public string? SourceFilePath { get; init; }
+        public string? RelativePath { get; init; }
+        public bool IsDirectory { get; init; }
+        public string? SourceFingerprint { get; set; }
+        public FileCollisionPolicy CollisionPolicy { get; init; } = FileCollisionPolicy.Rename;
+        public bool IsManuallyPaused { get; set; }
+        public int RecoveryAttempt { get; set; }
         public string? FinalFilePath { get; set; }
         public string? ErrorCode { get; set; }
         public string? ErrorMessage { get; set; }
@@ -80,11 +90,18 @@ public sealed class TransferQueueManager
             SourceFilePath,
             FinalFilePath,
             ErrorCode,
-            ErrorMessage);
+            ErrorMessage,
+            RelativePath,
+            IsDirectory,
+            IsManuallyPaused,
+            RecoveryAttempt);
     }
+
+    public const int MaxRecoveryAttempts = 5;
 
     private readonly FileTransferEngine _engine;
     private readonly TransferHistoryStore _historyStore;
+    private readonly TransferCheckpointStore? _checkpointStore;
     private readonly Func<string, string> _resolvePeerName;
     private readonly Func<string> _getDefaultReceiveDir;
     private readonly object _lock = new();
@@ -93,6 +110,7 @@ public sealed class TransferQueueManager
     private readonly HashSet<string> _rejectedBatchIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string?> _acceptedBatchDestinations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, QueueItem> _inFlightOffers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> _recoveryCtsByPeer = new(StringComparer.Ordinal);
 
     public event Action? QueueChanged;
 
@@ -100,17 +118,53 @@ public sealed class TransferQueueManager
         FileTransferEngine engine,
         TransferHistoryStore historyStore,
         Func<string, string>? resolvePeerName = null,
-        Func<string>? getDefaultReceiveDir = null)
+        Func<string>? getDefaultReceiveDir = null,
+        TransferCheckpointStore? checkpointStore = null)
     {
         _engine = engine;
         _historyStore = historyStore;
+        _checkpointStore = checkpointStore;
         _resolvePeerName = resolvePeerName ?? (id => id);
         _getDefaultReceiveDir = getDefaultReceiveDir ?? (() => Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             "Downloads",
             "Nexus"));
 
+        RestoreCheckpoints();
         _engine.TransferUpdated += OnEngineTransferUpdated;
+    }
+
+    private void RestoreCheckpoints()
+    {
+        if (_checkpointStore is null) return;
+        foreach (var cp in _checkpointStore.GetAll())
+        {
+            if (cp.Direction != FileTransferDirection.WindowsToAndroid) continue;
+            _items.Insert(0, new QueueItem
+            {
+                QueueId = cp.TransferId,
+                EngineTransferId = cp.TransferId,
+                PeerDeviceId = cp.PeerDeviceId,
+                PeerDeviceName = _resolvePeerName(cp.PeerDeviceId),
+                Direction = cp.Direction,
+                FileName = cp.FileName,
+                TotalBytes = cp.TotalBytes,
+                BytesTransferred = cp.ConfirmedOffsetBytes,
+                State = cp.IsManuallyPaused ? FileTransferState.Paused : FileTransferState.Disconnected,
+                BatchId = cp.BatchId,
+                QueuePosition = cp.BatchIndex ?? 1,
+                TotalInBatch = cp.BatchTotalFiles ?? 1,
+                BatchTotalBytes = cp.BatchTotalBytes ?? cp.TotalBytes,
+                SourceFilePath = cp.SourcePath,
+                RelativePath = cp.RelativePath,
+                IsDirectory = cp.IsDirectory,
+                SourceFingerprint = cp.SourceFingerprint,
+                CollisionPolicy = cp.CollisionPolicy,
+                IsManuallyPaused = cp.IsManuallyPaused,
+                RecoveryAttempt = cp.RetryCount,
+                ErrorMessage = cp.IsManuallyPaused ? "Paused." : "Interrupted; will resume when device reconnects."
+            });
+        }
     }
 
     public bool IsAutoAcceptEnabledForDevice(string deviceId)
@@ -178,14 +232,25 @@ public sealed class TransferQueueManager
 
     public (int QueuedCount, List<string> Errors) EnqueueOutgoingFiles(
         string peerDeviceId,
-        IReadOnlyList<string> filePaths)
+        IReadOnlyList<string> filePaths,
+        FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename)
     {
         var errors = new List<string>();
-        var validFiles = new List<(string Path, string Name, long Size)>();
+        var validEntries = new List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)>();
 
         foreach (var path in filePaths)
         {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                errors.Add("Missing path.");
+                continue;
+            }
+            if (Directory.Exists(path))
+            {
+                CollectFolderEntries(path, errors, validEntries);
+                continue;
+            }
+            if (!File.Exists(path))
             {
                 errors.Add($"Missing file: {path}");
                 continue;
@@ -193,7 +258,12 @@ public sealed class TransferQueueManager
             try
             {
                 var fi = new FileInfo(path);
-                validFiles.Add((fi.FullName, FileNameSanitizer.Sanitize(fi.Name), fi.Length));
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    errors.Add($"{fi.Name}: Symbolic links cannot be transferred.");
+                    continue;
+                }
+                validEntries.Add((fi.FullName, FileNameSanitizer.Sanitize(fi.Name), fi.Length, null, false, FileTransferEngine.ComputeSourceFingerprint(fi)));
             }
             catch (Exception ex)
             {
@@ -201,21 +271,123 @@ public sealed class TransferQueueManager
             }
         }
 
-        if (validFiles.Count == 0) return (0, errors);
+        return EnqueuePreparedEntries(peerDeviceId, validEntries, collisionPolicy, errors);
+    }
+
+    public (int QueuedCount, List<string> Errors) EnqueueOutgoingFolder(
+        string peerDeviceId,
+        string folderPath,
+        FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename)
+    {
+        var errors = new List<string>();
+        var validEntries = new List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)>();
+        CollectFolderEntries(folderPath, errors, validEntries);
+        return EnqueuePreparedEntries(peerDeviceId, validEntries, collisionPolicy, errors);
+    }
+
+    private static void CollectFolderEntries(
+        string folderPath,
+        List<string> errors,
+        List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)> output)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+        {
+            errors.Add($"Missing folder: {folderPath}");
+            return;
+        }
+
+        var rootInfo = new DirectoryInfo(folderPath);
+        if ((rootInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            errors.Add($"{rootInfo.Name}: Symbolic link folders cannot be transferred.");
+            return;
+        }
+
+        var rootName = FileNameSanitizer.Sanitize(rootInfo.Name);
+        var stack = new Stack<(DirectoryInfo Dir, string RelPrefix)>();
+        stack.Push((rootInfo, rootName));
+
+        while (stack.Count > 0)
+        {
+            var (currentDir, relPrefix) = stack.Pop();
+            FileInfo[] files;
+            DirectoryInfo[] subdirs;
+            try
+            {
+                files = currentDir.GetFiles();
+                subdirs = currentDir.GetDirectories();
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{relPrefix}: {ex.Message}");
+                continue;
+            }
+
+            if (files.Length == 0 && subdirs.Length == 0)
+            {
+                if (FileNameSanitizer.TrySanitizeRelativePath(relPrefix, out var safeDirRel) && safeDirRel is not null)
+                {
+                    output.Add((null, FileNameSanitizer.Sanitize(currentDir.Name), 0, safeDirRel, true, null));
+                }
+                continue;
+            }
+
+            foreach (var sub in subdirs)
+            {
+                if ((sub.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    errors.Add($"{sub.Name}: Skipped symbolic link folder.");
+                    continue;
+                }
+                var subRel = $"{relPrefix}/{FileNameSanitizer.Sanitize(sub.Name)}";
+                if (!FileNameSanitizer.TrySanitizeRelativePath(subRel, out _))
+                {
+                    errors.Add($"{sub.Name}: Nested path exceeds maximum depth or length.");
+                    continue;
+                }
+                stack.Push((sub, subRel));
+            }
+
+            foreach (var fi in files)
+            {
+                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                {
+                    errors.Add($"{fi.Name}: Skipped symbolic link file.");
+                    continue;
+                }
+                var fileRel = $"{relPrefix}/{FileNameSanitizer.Sanitize(fi.Name)}";
+                if (!FileNameSanitizer.TrySanitizeRelativePath(fileRel, out var safeFileRel) || safeFileRel is null)
+                {
+                    errors.Add($"{fi.Name}: Path exceeds maximum depth or length.");
+                    continue;
+                }
+                output.Add((fi.FullName, FileNameSanitizer.Sanitize(fi.Name), fi.Length, safeFileRel, false, FileTransferEngine.ComputeSourceFingerprint(fi)));
+            }
+        }
+    }
+
+    private (int QueuedCount, List<string> Errors) EnqueuePreparedEntries(
+        string peerDeviceId,
+        List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)> validEntries,
+        FileCollisionPolicy collisionPolicy,
+        List<string> errors)
+    {
+        if (validEntries.Count == 0) return (0, errors);
 
         var batchId = Guid.NewGuid().ToString("N")[..12];
-        var batchTotalBytes = validFiles.Sum(f => f.Size);
+        var batchTotalBytes = validEntries.Sum(f => f.Size);
         var peerName = _resolvePeerName(peerDeviceId);
 
         lock (_lock)
         {
-            for (var i = 0; i < validFiles.Count; i++)
+            for (var i = 0; i < validEntries.Count; i++)
             {
-                var (fullPath, name, size) = validFiles[i];
+                var (fullPath, name, size, relPath, isDir, fingerprint) = validEntries[i];
                 var qId = Guid.NewGuid().ToString("N");
                 var item = new QueueItem
                 {
                     QueueId = qId,
+                    EngineTransferId = qId,
                     PeerDeviceId = peerDeviceId,
                     PeerDeviceName = peerName,
                     Direction = FileTransferDirection.WindowsToAndroid,
@@ -224,9 +396,13 @@ public sealed class TransferQueueManager
                     State = FileTransferState.Queued,
                     BatchId = batchId,
                     QueuePosition = i + 1,
-                    TotalInBatch = validFiles.Count,
+                    TotalInBatch = validEntries.Count,
                     BatchTotalBytes = batchTotalBytes,
-                    SourceFilePath = fullPath
+                    SourceFilePath = fullPath,
+                    RelativePath = relPath,
+                    IsDirectory = isDir,
+                    SourceFingerprint = fingerprint,
+                    CollisionPolicy = collisionPolicy
                 };
                 _items.Insert(0, item);
             }
@@ -234,7 +410,212 @@ public sealed class TransferQueueManager
 
         PumpNextForPeer(peerDeviceId);
         QueueChanged?.Invoke();
-        return (validFiles.Count, errors);
+        return (validEntries.Count, errors);
+    }
+
+    public bool PauseItem(string idOrTransferId)
+    {
+        string? engineId = null;
+        string? peerId = null;
+        bool pausedQueued = false;
+
+        lock (_lock)
+        {
+            var item = _items.FirstOrDefault(i => i.QueueId == idOrTransferId || i.EngineTransferId == idOrTransferId);
+            if (item is null || IsTerminal(item.State) || item.State == FileTransferState.Paused) return false;
+
+            if (item.State == FileTransferState.Queued)
+            {
+                item.IsManuallyPaused = true;
+                item.State = FileTransferState.Paused;
+                item.ErrorCode = "paused";
+                item.ErrorMessage = "Paused by user.";
+                item.SmoothedSpeed = 0;
+                pausedQueued = true;
+                peerId = item.PeerDeviceId;
+                _checkpointStore?.Upsert(new TransferCheckpoint(
+                    TransferId: item.EngineTransferId ?? item.QueueId,
+                    PeerDeviceId: item.PeerDeviceId,
+                    PeerDeviceName: item.PeerDeviceName,
+                    Direction: item.Direction,
+                    FileName: item.FileName,
+                    TotalBytes: item.TotalBytes,
+                    ConfirmedOffsetBytes: item.BytesTransferred,
+                    State: FileTransferState.Paused,
+                    IsManuallyPaused: true,
+                    RelativePath: item.RelativePath,
+                    IsDirectory: item.IsDirectory,
+                    SourcePath: item.SourceFilePath,
+                    SourceFingerprint: item.SourceFingerprint,
+                    CollisionPolicy: item.CollisionPolicy,
+                    BatchId: item.BatchId,
+                    BatchIndex: item.QueuePosition,
+                    BatchTotalFiles: item.TotalInBatch,
+                    BatchTotalBytes: item.BatchTotalBytes));
+            }
+            else
+            {
+                engineId = item.EngineTransferId;
+                item.IsManuallyPaused = true;
+            }
+        }
+
+        if (pausedQueued)
+        {
+            QueueChanged?.Invoke();
+            if (peerId is not null) PumpNextForPeer(peerId);
+            return true;
+        }
+
+        if (engineId is not null)
+        {
+            _engine.PauseTransfer(engineId, "paused_by_user");
+            return true;
+        }
+        return false;
+    }
+
+    public bool ResumeItem(string idOrTransferId)
+    {
+        string? peerId = null;
+        lock (_lock)
+        {
+            var item = _items.FirstOrDefault(i => i.QueueId == idOrTransferId || i.EngineTransferId == idOrTransferId);
+            if (item is null || item.Direction != FileTransferDirection.WindowsToAndroid) return false;
+            if (item.State is not (FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering))
+            {
+                return false;
+            }
+            if (!item.IsDirectory && !string.IsNullOrEmpty(item.SourceFingerprint) && !string.IsNullOrEmpty(item.SourceFilePath))
+            {
+                if (!File.Exists(item.SourceFilePath) ||
+                    !string.Equals(
+                        FileTransferEngine.ComputeSourceFingerprint(new FileInfo(item.SourceFilePath)),
+                        item.SourceFingerprint,
+                        StringComparison.Ordinal))
+                {
+                    item.IsManuallyPaused = false;
+                    item.State = FileTransferState.Failed;
+                    item.ErrorCode = "source_changed";
+                    item.ErrorMessage = "Source file was modified or removed while paused.";
+                    _checkpointStore?.Remove(item.EngineTransferId ?? item.QueueId);
+                    RecordHistory(item);
+                    QueueChanged?.Invoke();
+                    return false;
+                }
+            }
+            item.IsManuallyPaused = false;
+            item.State = FileTransferState.Queued;
+            item.ErrorCode = null;
+            item.ErrorMessage = null;
+            peerId = item.PeerDeviceId;
+        }
+
+        QueueChanged?.Invoke();
+        if (peerId is not null) PumpNextForPeer(peerId);
+        return true;
+    }
+
+    public void OnPeerDisconnected(string peerDeviceId)
+    {
+        lock (_lock)
+        {
+            if (_recoveryCtsByPeer.TryGetValue(peerDeviceId, out var cts))
+            {
+                try { cts.Cancel(); cts.Dispose(); } catch { }
+                _recoveryCtsByPeer.Remove(peerDeviceId);
+            }
+        }
+        _engine.HandlePeerDisconnected(peerDeviceId);
+        QueueChanged?.Invoke();
+    }
+
+    public void OnPeerConnected(string peerDeviceId)
+    {
+        CancellationTokenSource cts;
+        bool hasRecoverable;
+        lock (_lock)
+        {
+            hasRecoverable = _items.Any(i =>
+                i.PeerDeviceId == peerDeviceId &&
+                i.Direction == FileTransferDirection.WindowsToAndroid &&
+                !i.IsManuallyPaused &&
+                i.State is FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Queued);
+
+            if (!hasRecoverable) return;
+
+            if (_recoveryCtsByPeer.TryGetValue(peerDeviceId, out var prev))
+            {
+                try { prev.Cancel(); prev.Dispose(); } catch { }
+            }
+            cts = new CancellationTokenSource();
+            _recoveryCtsByPeer[peerDeviceId] = cts;
+        }
+
+        _ = Task.Run(() => RecoverPeerTransfersAsync(peerDeviceId, cts.Token));
+    }
+
+    private async Task RecoverPeerTransfersAsync(string peerDeviceId, CancellationToken ct)
+    {
+        for (var attempt = 1; attempt <= MaxRecoveryAttempts && !ct.IsCancellationRequested; attempt++)
+        {
+            List<QueueItem> toRecover;
+            lock (_lock)
+            {
+                toRecover = _items.Where(i =>
+                    i.PeerDeviceId == peerDeviceId &&
+                    i.Direction == FileTransferDirection.WindowsToAndroid &&
+                    !i.IsManuallyPaused &&
+                    i.State is FileTransferState.Disconnected or FileTransferState.Interrupted)
+                    .ToList();
+
+                foreach (var item in toRecover)
+                {
+                    item.RecoveryAttempt = attempt;
+                    item.State = FileTransferState.Recovering;
+                    item.ErrorMessage = $"Recovering (attempt {attempt}/{MaxRecoveryAttempts})…";
+                }
+            }
+
+            if (toRecover.Count == 0)
+            {
+                PumpNextForPeer(peerDeviceId);
+                return;
+            }
+
+            QueueChanged?.Invoke();
+
+            var delayMs = Math.Min(16_000, 1_000 * (1 << (attempt - 1)));
+            try { await Task.Delay(delayMs, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+
+            lock (_lock)
+            {
+                foreach (var item in toRecover)
+                {
+                    if (item.State == FileTransferState.Recovering && !item.IsManuallyPaused)
+                    {
+                        item.State = FileTransferState.Queued;
+                    }
+                }
+            }
+
+            PumpNextForPeer(peerDeviceId);
+
+            // Give the active transfer a moment to start; if none remain Disconnected/Recovering, exit recovery loop.
+            try { await Task.Delay(500, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+
+            lock (_lock)
+            {
+                var stillPending = _items.Any(i =>
+                    i.PeerDeviceId == peerDeviceId &&
+                    i.Direction == FileTransferDirection.WindowsToAndroid &&
+                    !i.IsManuallyPaused &&
+                    i.State is FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering);
+                if (!stillPending) return;
+            }
+        }
     }
 
     public bool RemoveQueuedItem(string queueId)
@@ -261,13 +642,15 @@ public sealed class TransferQueueManager
             var item = _items.FirstOrDefault(i => i.QueueId == idOrTransferId || i.EngineTransferId == idOrTransferId);
             if (item is null || IsTerminal(item.State)) return;
 
-            if (item.State == FileTransferState.Queued || item.EngineTransferId is null)
+            if (item.State is FileTransferState.Queued or FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering || item.EngineTransferId is null)
             {
                 item.State = FileTransferState.Cancelled;
+                item.IsManuallyPaused = false;
                 item.ErrorCode = "cancelled";
-                item.ErrorMessage = "Cancelled while queued.";
+                item.ErrorMessage = "Cancelled by user.";
                 queuedOnly = item;
                 peerId = item.PeerDeviceId;
+                _checkpointStore?.Remove(item.EngineTransferId ?? item.QueueId);
             }
             else
             {
@@ -295,12 +678,14 @@ public sealed class TransferQueueManager
         List<QueueItem> cancelledQueued;
         lock (_lock)
         {
-            cancelledQueued = _items.Where(i => i.State == FileTransferState.Queued).ToList();
+            cancelledQueued = _items.Where(i => i.State is FileTransferState.Queued or FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering).ToList();
             foreach (var q in cancelledQueued)
             {
                 q.State = FileTransferState.Cancelled;
+                q.IsManuallyPaused = false;
                 q.ErrorCode = "cancelled";
                 q.ErrorMessage = "Cancelled all transfers.";
+                _checkpointStore?.Remove(q.EngineTransferId ?? q.QueueId);
             }
             activeEngineIds = _items
                 .Where(i => !IsTerminal(i.State) && i.EngineTransferId is not null)
@@ -404,11 +789,17 @@ public sealed class TransferQueueManager
 
         var (accepted, transferId, err) = _engine.OfferOutgoingFile(
             peerDeviceId,
-            nextToStart.SourceFilePath!,
+            nextToStart.SourceFilePath ?? string.Empty,
             nextToStart.BatchId,
             nextToStart.QueuePosition,
             nextToStart.TotalInBatch,
-            nextToStart.BatchTotalBytes);
+            nextToStart.BatchTotalBytes,
+            transferId: nextToStart.EngineTransferId ?? nextToStart.QueueId,
+            relativePath: nextToStart.RelativePath,
+            isDirectory: nextToStart.IsDirectory,
+            resumeFromOffset: nextToStart.BytesTransferred,
+            collisionPolicy: nextToStart.CollisionPolicy,
+            expectedFingerprint: nextToStart.SourceFingerprint);
 
         lock (_lock)
         {
@@ -418,11 +809,18 @@ public sealed class TransferQueueManager
                 nextToStart.EngineTransferId = transferId;
                 if (nextToStart.State == FileTransferState.Queued) nextToStart.State = FileTransferState.Offered;
             }
+            else if (err is not null && err.Contains("not currently connected", StringComparison.OrdinalIgnoreCase))
+            {
+                nextToStart.State = FileTransferState.Disconnected;
+                nextToStart.ErrorCode = "disconnected";
+                nextToStart.ErrorMessage = err;
+            }
             else
             {
                 nextToStart.State = FileTransferState.Failed;
                 nextToStart.ErrorCode = "offer_failed";
                 nextToStart.ErrorMessage = err ?? "Failed to offer file.";
+                _checkpointStore?.Remove(nextToStart.EngineTransferId ?? nextToStart.QueueId);
                 RecordHistory(nextToStart);
                 // Continue with remaining queued files after an individual failure
             }
@@ -475,6 +873,7 @@ public sealed class TransferQueueManager
             }
 
             item.State = snap.State;
+            item.IsManuallyPaused = snap.IsManuallyPaused;
             item.BytesTransferred = snap.BytesTransferred;
             item.FinalFilePath = snap.FinalFilePath;
             item.ErrorCode = snap.ErrorCode;
@@ -506,7 +905,7 @@ public sealed class TransferQueueManager
                     shouldAutoAccept = true;
                     autoAcceptDestination = batchDest;
                 }
-                else if (_autoAcceptDeviceIds.Contains(snap.PeerDeviceId))
+                else if (snap.WasAccepted || _autoAcceptDeviceIds.Contains(snap.PeerDeviceId))
                 {
                     shouldAutoAccept = true;
                 }
@@ -554,5 +953,5 @@ public sealed class TransferQueueManager
     }
 
     private static bool IsTerminal(FileTransferState state) =>
-        state is FileTransferState.Completed or FileTransferState.Rejected or FileTransferState.Cancelled or FileTransferState.Failed or FileTransferState.Interrupted;
+        state is FileTransferState.Completed or FileTransferState.Rejected or FileTransferState.Cancelled or FileTransferState.Failed;
 }
