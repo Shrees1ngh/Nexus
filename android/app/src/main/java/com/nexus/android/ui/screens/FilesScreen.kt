@@ -51,7 +51,10 @@ fun FilesScreen(
     onClearTransferHistory: () -> Unit = {},
     onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {},
     onClipboardSyncForActiveHostChanged: (Boolean) -> Unit = {},
+    onClipboardAutoSendChanged: (Boolean) -> Unit = {},
+    onClipboardAutoReceiveChanged: (Boolean) -> Unit = {},
     onSendClipboard: () -> Unit = {},
+    onCopyReceivedClipboard: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -204,6 +207,14 @@ fun FilesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.weight(1f)
                             )
+                            if (state.hasPendingReceivedClipboard) {
+                                OutlinedButton(
+                                    onClick = onCopyReceivedClipboard,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                ) {
+                                    Text("Copy received")
+                                }
+                            }
                             OutlinedButton(
                                 onClick = onSendClipboard,
                                 enabled = state.connectionState == ConnectionState.PairedReady,
@@ -214,6 +225,37 @@ fun FilesScreen(
                             Switch(
                                 checked = state.clipboardSyncForActiveHost,
                                 onCheckedChange = onClipboardSyncForActiveHostChanged
+                            )
+                        }
+                        if (state.clipboardSyncForActiveHost) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Auto-send", style = MaterialTheme.typography.labelSmall)
+                                    Switch(
+                                        checked = state.clipboardAutoSendForActiveHost,
+                                        onCheckedChange = onClipboardAutoSendChanged,
+                                        modifier = Modifier.padding(start = 6.dp)
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Auto-receive", style = MaterialTheme.typography.labelSmall)
+                                    Switch(
+                                        checked = state.clipboardAutoReceiveForActiveHost,
+                                        onCheckedChange = onClipboardAutoReceiveChanged,
+                                        modifier = Modifier.padding(start = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        state.clipboardAvailabilityText?.let { avail ->
+                            Text(
+                                text = avail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         state.clipboardStatusText?.let { status ->

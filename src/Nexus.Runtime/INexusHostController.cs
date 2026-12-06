@@ -32,7 +32,8 @@ public sealed record AuthenticatedSessionInfo(
     string DeviceId,
     string DeviceName,
     string DeviceKind,
-    DateTimeOffset ConnectedAtUtc);
+    DateTimeOffset ConnectedAtUtc,
+    IReadOnlyList<string>? Capabilities = null);
 
 public sealed record SendMessageOutcome(
     bool Queued,
@@ -112,5 +113,10 @@ public interface INexusHostController : IAsyncDisposable
     ClipboardSyncSnapshot GetClipboardStatus() => new(null, 0, null, null, null);
     (bool Sent, string? StatusMessage) PublishClipboard(string deviceId, string? text, bool isSensitive = false, bool requireAutoSyncEnabled = false) => (false, "Not supported.");
     void SetClipboardSyncForDevice(string deviceId, bool enabled) { }
+    void SetClipboardAutoSendForDevice(string deviceId, bool enabled) { }
+    void SetClipboardAutoReceiveForDevice(string deviceId, bool enabled) { }
     bool IsClipboardSyncEnabledForDevice(string deviceId) => false;
+    bool IsClipboardAutoSendEnabledForDevice(string deviceId) => false;
+    bool IsClipboardAutoReceiveEnabledForDevice(string deviceId) => false;
+    (bool Copied, string StatusMessage) CopyPendingReceivedClipboard() => (false, "Not supported.");
 }

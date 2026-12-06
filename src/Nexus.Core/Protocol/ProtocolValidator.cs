@@ -24,6 +24,7 @@ public static class ProtocolValidator
     public const int MaxCapabilityNameLength = 64;
     public const int MaxClipboardTextLength = 8 * 1024;
     public const int MaxClipboardUtf8Bytes = 12 * 1024;
+    public const int MaxClipboardEnvelopeBytes = 16 * 1024;
 
     public static bool ContainsControlCharacters(string? value)
     {
@@ -190,17 +191,25 @@ public static class ProtocolValidator
         return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
     }
 
-    public static ValidationResult ValidateClipboardSync(ClipboardSyncPayload? clipboard)
+    public static ValidationResult ValidateClipboardSync(ClipboardSyncPayload? clipboard, int? serializedEnvelopeBytes = null)
     {
         if (clipboard is null)
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard payload is required.");
         }
+        if (serializedEnvelopeBytes is > MaxClipboardEnvelopeBytes)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.PayloadTooLarge, $"Clipboard envelope exceeds {MaxClipboardEnvelopeBytes} bytes.");
+        }
         var idCheck = ValidateTransferId(clipboard.SyncId);
         if (!idCheck.IsValid) return idCheck;
+        if (clipboard.SequenceNumber < 1)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard sequenceNumber must be >= 1.");
+        }
         if (!string.Equals(clipboard.ContentType, "text/plain", StringComparison.Ordinal))
         {
-            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Unsupported clipboard contentType.");
+            return ValidationResult.Fail(ProtocolErrorCodes.UnsupportedType, "Unsupported clipboard contentType.");
         }
         if (clipboard.IsSensitive)
         {
@@ -234,6 +243,21 @@ public static class ProtocolValidator
         }
         var idCheck = ValidateTransferId(ack.SyncId);
         if (!idCheck.IsValid) return idCheck;
+        if (ack.Status is not null)
+        {
+            var validStatus = ack.Status is ClipboardAckStatuses.Applied
+                or ClipboardAckStatuses.PendingManualCopy
+                or ClipboardAckStatuses.Rejected
+                or ClipboardAckStatuses.Unsupported;
+            if (!validStatus)
+            {
+                return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid clipboard ack status.");
+            }
+            if (ack.Applied && !string.Equals(ack.Status, ClipboardAckStatuses.Applied, StringComparison.Ordinal))
+            {
+                return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard ack applied=true requires status='applied'.");
+            }
+        }
         if (ack.Reason is not null && (ack.Reason.Length > MaxTypeLength || ContainsControlCharacters(ack.Reason)))
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid clipboard ack reason.");

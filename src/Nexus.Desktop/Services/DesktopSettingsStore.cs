@@ -13,7 +13,9 @@ public sealed record DesktopSettings(
     bool AutoAcceptTrustedFiles = false,
     IReadOnlyList<string>? AutoAcceptDeviceIds = null,
     int SettingsVersion = 0,
-    IReadOnlyList<string>? ClipboardSyncDeviceIds = null
+    IReadOnlyList<string>? ClipboardSyncDeviceIds = null,
+    IReadOnlyList<string>? ClipboardAutoSendDeviceIds = null,
+    IReadOnlyList<string>? ClipboardAutoReceiveDeviceIds = null
 )
 {
     public const int CurrentSettingsVersion = 3;

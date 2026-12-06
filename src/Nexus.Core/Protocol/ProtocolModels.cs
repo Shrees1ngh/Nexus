@@ -71,6 +71,7 @@ public static class Capabilities
     public const string FileTransferV1 = "file.transfer.v1";
     public const string FileTransferV2 = "file.transfer.v2";
     public const string ClipboardV1 = "clipboard.v1";
+    public const string ClipboardSyncV1 = "clipboard.sync.v1";
 }
 
 /// <summary>
@@ -312,15 +313,26 @@ public sealed record FileFailedPayload(
     string Code,
     string Message);
 
+public static class ClipboardAckStatuses
+{
+    public const string Applied = "applied";
+    public const string PendingManualCopy = "pending_manual_copy";
+    public const string Rejected = "rejected";
+    public const string Unsupported = "unsupported";
+}
+
 public sealed record ClipboardSyncPayload(
     string SyncId,
     string ContentType,
     string Text,
     string ContentHash,
     string OriginDeviceId,
-    bool IsSensitive = false);
+    bool IsSensitive = false,
+    long SequenceNumber = 1,
+    DateTimeOffset? CreatedAtUtc = null);
 
 public sealed record ClipboardAckPayload(
     string SyncId,
     bool Applied,
-    string? Reason = null);
+    string? Reason = null,
+    string? Status = null);

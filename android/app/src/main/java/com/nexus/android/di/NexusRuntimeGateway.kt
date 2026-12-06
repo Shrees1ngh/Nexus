@@ -122,7 +122,12 @@ interface NexusRuntimeGateway {
         get() = kotlinx.coroutines.flow.MutableStateFlow(ClipboardSyncSnapshot())
     fun isClipboardSyncEnabledForHost(hostId: String): Boolean = false
     fun setClipboardSyncForHost(hostId: String, enabled: Boolean) {}
+    fun isClipboardAutoSendEnabledForHost(hostId: String): Boolean = false
+    fun setClipboardAutoSendForHost(hostId: String, enabled: Boolean) {}
+    fun isClipboardAutoReceiveEnabledForHost(hostId: String): Boolean = false
+    fun setClipboardAutoReceiveForHost(hostId: String, enabled: Boolean) {}
     fun sendCurrentClipboard(): Pair<Boolean, String> = false to "Not supported."
+    fun copyPendingReceivedClipboard(): Pair<Boolean, String> = false to "Not supported."
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

@@ -84,7 +84,8 @@ public sealed class SecureWebSocketHandler
                     c.AuthenticatedDeviceId!,
                     c.AuthenticatedDeviceName ?? c.AuthenticatedDeviceId!,
                     c.AuthenticatedDeviceKind ?? "unknown",
-                    c.AuthenticatedAtUtc))
+                    c.AuthenticatedAtUtc,
+                    c.PeerCapabilities))
                 .ToList();
         }
     }
@@ -579,6 +580,7 @@ public sealed class SecureWebSocketHandler
         }
 
         client.ExpectedHelloDeviceId = hello.DeviceId;
+        client.PeerCapabilities = hello.Capabilities.ToList();
         client.State = ConnectionState.Authenticating;
 
         var welcome = new WelcomePayload(
@@ -589,7 +591,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardV1]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardV1]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -1235,6 +1237,7 @@ public sealed class SecureWebSocketHandler
         public CancellationTokenSource SessionCts { get; }
         public ConnectionState State { get; set; } = ConnectionState.Connecting;
         public string? ExpectedHelloDeviceId { get; set; }
+        public IReadOnlyList<string> PeerCapabilities { get; set; } = Array.Empty<string>();
         public string? AuthenticatedDeviceId { get; set; }
         public string? AuthenticatedDeviceName { get; set; }
         public string? AuthenticatedDeviceKind { get; set; }

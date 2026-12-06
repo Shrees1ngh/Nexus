@@ -204,42 +204,61 @@ public partial class MainWindow : Window
 
     private static (string? Text, bool IsSensitive) ReadLocalClipboardSafe()
     {
-        try
+        for (var attempt = 0; attempt < 4; attempt++)
         {
-            var data = System.Windows.Clipboard.GetDataObject();
-            if (data is null) return (null, false);
-            if (data.GetDataPresent("Clipboard Viewer Ignore") ||
-                data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing"))
+            try
             {
-                return (null, true);
+                var data = System.Windows.Clipboard.GetDataObject();
+                if (data is null) return (null, false);
+                if (data.GetDataPresent("Clipboard Viewer Ignore") ||
+                    data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing"))
+                {
+                    return (null, true);
+                }
+                if (data.GetDataPresent("CanIncludeInClipboardHistory") &&
+                    data.GetData("CanIncludeInClipboardHistory") is int canInclude && canInclude == 0)
+                {
+                    return (null, true);
+                }
+                if (System.Windows.Clipboard.ContainsText(System.Windows.TextDataFormat.UnicodeText))
+                {
+                    return (System.Windows.Clipboard.GetText(System.Windows.TextDataFormat.UnicodeText), false);
+                }
+                return (null, false);
             }
-            if (data.GetDataPresent("CanIncludeInClipboardHistory") &&
-                data.GetData("CanIncludeInClipboardHistory") is int canInclude && canInclude == 0)
+            catch (System.Runtime.InteropServices.ExternalException) when (attempt < 3)
             {
-                return (null, true);
+                System.Threading.Thread.Sleep(20);
             }
-            if (System.Windows.Clipboard.ContainsText())
+            catch
             {
-                return (System.Windows.Clipboard.GetText(), false);
+                return (null, false);
             }
-        }
-        catch
-        {
-            // Clipboard may be temporarily locked by another process.
         }
         return (null, false);
     }
 
     private static bool WriteLocalClipboardSafe(string text)
     {
-        try
+        for (var attempt = 0; attempt < 4; attempt++)
         {
-            System.Windows.Clipboard.SetText(text);
-            return true;
+            try
+            {
+                var data = new System.Windows.DataObject();
+                data.SetText(text, System.Windows.TextDataFormat.UnicodeText);
+                data.SetData("CanUploadToCloudClipboard", 0);
+                System.Windows.Clipboard.SetDataObject(data, copy: true);
+                return true;
+            }
+            catch (System.Runtime.InteropServices.ExternalException) when (attempt < 3)
+            {
+                System.Threading.Thread.Sleep(20);
+            }
+            catch
+            {
+                return false;
+            }
         }
-        catch
-        {
-            return false;
-        }
+        return false;
     }
 }

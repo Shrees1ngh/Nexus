@@ -91,6 +91,10 @@ data class NexusUiState(
     val transferHistory: List<TransferHistoryEntry> = emptyList(),
     val autoAcceptForActiveHost: Boolean = false,
     val clipboardSyncForActiveHost: Boolean = false,
+    val clipboardAutoSendForActiveHost: Boolean = false,
+    val clipboardAutoReceiveForActiveHost: Boolean = false,
+    val hasPendingReceivedClipboard: Boolean = false,
+    val clipboardAvailabilityText: String? = null,
     val clipboardStatusText: String? = null,
     val storageError: String? = null,
     val pairingFeedback: String? = null

@@ -91,7 +91,10 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         localDeviceId = { identity.deviceId },
         activePeerDeviceId = { wsClient.activeTransferConnection()?.third },
         sendControlJson = { type, payload -> wsClient.sendControlJson(type, payload) },
-        isAutoSyncEnabledForHost = { hostId -> autoConnectPrefs.isClipboardSyncEnabledForHost(hostId) },
+        isClipboardSyncEnabledForHost = { hostId -> autoConnectPrefs.isClipboardSyncEnabledForHost(hostId) },
+        isAutoSendEnabledForHost = { hostId -> autoConnectPrefs.isClipboardAutoSendEnabledForHost(hostId) },
+        isAutoReceiveEnabledForHost = { hostId -> autoConnectPrefs.isClipboardAutoReceiveEnabledForHost(hostId) },
+        peerSupportsClipboard = { wsClient.peerSupportsClipboard() },
         applyLocalClipboard = { text -> clipboardBridge.writePrimaryText(text) },
         onStatusLog = { msg -> appendDiagnosticLog(msg) }
     )
@@ -251,6 +254,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             }
         }
         containerScope.launch {
+            var wasPairedReady = false
             wsClient.sessionSnapshot.collect { snap ->
                 if (snap.state == ConnectionState.PairedReady &&
                     AutoConnectPrefs.shouldInvalidateVerificationOnLanConnect(
@@ -264,6 +268,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                     coordinator.onCompanionUnavailable()
                 }
                 fileTransferManager.onAuthenticatedPeerChanged(wsClient.activeTransferConnection()?.third)
+                val isPairedReady = snap.state == ConnectionState.PairedReady
+                if (isPairedReady && !wasPairedReady) {
+                    clipboardSyncManager.onPeerConnected(wsClient.peerSupportsClipboard())
+                } else if (!isPairedReady && wasPairedReady) {
+                    clipboardSyncManager.onPeerDisconnected()
+                }
+                wasPairedReady = isPairedReady
                 coordinator.onConnectionStateChanged(snap.state)
             }
         }
@@ -727,16 +738,43 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun setAutoAcceptForHost(hostId: String, enabled: Boolean) =
         autoConnectPrefs.setAutoAcceptForHost(hostId, enabled)
 
+    fun setWindowFocus(hasFocus: Boolean) {
+        if (::clipboardBridge.isInitialized) {
+            clipboardBridge.setWindowFocus(hasFocus)
+        }
+    }
+
     override fun isClipboardSyncEnabledForHost(hostId: String): Boolean =
         autoConnectPrefs.isClipboardSyncEnabledForHost(hostId)
 
-    override fun setClipboardSyncForHost(hostId: String, enabled: Boolean) =
+    override fun setClipboardSyncForHost(hostId: String, enabled: Boolean) {
         autoConnectPrefs.setClipboardSyncForHost(hostId, enabled)
+        autoConnectPrefs.setClipboardAutoSendForHost(hostId, enabled)
+        autoConnectPrefs.setClipboardAutoReceiveForHost(hostId, enabled)
+        if (!enabled) clipboardSyncManager.onSyncSettingDisabled()
+    }
+
+    override fun isClipboardAutoSendEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isClipboardAutoSendEnabledForHost(hostId)
+
+    override fun setClipboardAutoSendForHost(hostId: String, enabled: Boolean) =
+        autoConnectPrefs.setClipboardAutoSendForHost(hostId, enabled)
+
+    override fun isClipboardAutoReceiveEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isClipboardAutoReceiveEnabledForHost(hostId)
+
+    override fun setClipboardAutoReceiveForHost(hostId: String, enabled: Boolean) {
+        autoConnectPrefs.setClipboardAutoReceiveForHost(hostId, enabled)
+        if (!enabled) clipboardSyncManager.onSyncSettingDisabled()
+    }
 
     override fun sendCurrentClipboard(): Pair<Boolean, String> {
         val (text, isSensitive) = clipboardBridge.readPrimaryText()
         return clipboardSyncManager.publishLocalClipboard(text, isSensitive, requireAutoSyncEnabled = false)
     }
+
+    override fun copyPendingReceivedClipboard(): Pair<Boolean, String> =
+        clipboardSyncManager.copyPendingReceivedText()
 
     override fun appendDiagnosticLog(entry: String) {
         android.util.Log.i("Nexus", entry)

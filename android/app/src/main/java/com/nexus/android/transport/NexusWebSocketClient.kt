@@ -170,6 +170,13 @@ class NexusWebSocketClient(
     private val _sessionSnapshot = MutableStateFlow(SessionSnapshot())
     val sessionSnapshot: StateFlow<SessionSnapshot> = _sessionSnapshot.asStateFlow()
 
+    @Volatile
+    private var activePeerCapabilities: Set<String> = emptySet()
+
+    fun peerSupportsClipboard(): Boolean =
+        activePeerCapabilities.contains(Capabilities.CLIPBOARD_SYNC_V1) ||
+            activePeerCapabilities.contains(Capabilities.CLIPBOARD_V1)
+
     private val stateLock = Any()
     private val sessionGeneration = AtomicLong(0L)
     private val pendingPings = ConcurrentHashMap<String, Pair<Long, Boolean>>()
@@ -899,7 +906,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_V1)
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_V1)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -1054,6 +1061,7 @@ class NexusWebSocketClient(
         val qr: QrPairingPayload?
         synchronized(stateLock) {
             if (gen != sessionGeneration.get() || activeWebSocket !== ws) return
+            activePeerCapabilities = payload.capabilities.toSet()
             transitionStateLocked(ConnectionState.Authenticating)
             qr = pendingPairing
         }

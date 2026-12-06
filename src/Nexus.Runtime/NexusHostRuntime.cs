@@ -141,7 +141,8 @@ public sealed class NexusHostRuntime : INexusHostController
 
                 _wsHandler.SessionsChanged += () =>
                 {
-                    var currentPeers = (_wsHandler?.GetAuthenticatedSessions() ?? [])
+                    var sessions = _wsHandler?.GetAuthenticatedSessions() ?? [];
+                    var currentPeers = sessions
                         .Select(s => s.DeviceId)
                         .ToHashSet(StringComparer.Ordinal);
                     List<string> connectedNow;
@@ -153,8 +154,17 @@ public sealed class NexusHostRuntime : INexusHostController
                         _connectedPeerIds.Clear();
                         foreach (var id in currentPeers) _connectedPeerIds.Add(id);
                     }
-                    foreach (var id in disconnectedNow) _transferQueueManager?.OnPeerDisconnected(id);
-                    foreach (var id in connectedNow) _transferQueueManager?.OnPeerConnected(id);
+                    foreach (var id in disconnectedNow)
+                    {
+                        _transferQueueManager?.OnPeerDisconnected(id);
+                        _clipboardSyncEngine?.OnPeerDisconnected(id);
+                    }
+                    foreach (var id in connectedNow)
+                    {
+                        _transferQueueManager?.OnPeerConnected(id);
+                        var session = sessions.FirstOrDefault(s => string.Equals(s.DeviceId, id, StringComparison.Ordinal));
+                        _clipboardSyncEngine?.OnPeerConnected(id, session?.Capabilities);
+                    }
                     RaiseSafe(DevicesChanged);
                 };
                 _wsHandler.ChatMessageReceived += (devId, sender, text) => RaiseSafe(ChatMessageReceived, devId, sender, text);
@@ -186,7 +196,12 @@ public sealed class NexusHostRuntime : INexusHostController
                 _clipboardSyncEngine.ClipboardUpdated += snap => RaiseSafe(ClipboardUpdated, snap);
                 _wsHandler.ClipboardMessageReceived += (devId, msgType, payload) =>
                     _clipboardSyncEngine?.HandleControlMessage(devId, msgType, payload);
-                _wsHandler.DeviceRevoked += devId => _fileTransferEngine?.RevokePeer(devId);
+                _wsHandler.DeviceRevoked += devId =>
+                {
+                    _fileTransferEngine?.RevokePeer(devId);
+                    _clipboardSyncEngine?.SetClipboardSyncEnabledForDevice(devId, false);
+                    _clipboardSyncEngine?.OnPeerDisconnected(devId);
+                };
 
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 _lanHost = new SupervisedLanHost(
@@ -576,10 +591,25 @@ public sealed class NexusHostRuntime : INexusHostController
         ?? (false, "Host runtime is not running.");
 
     public void SetClipboardSyncForDevice(string deviceId, bool enabled) =>
-        _clipboardSyncEngine?.SetAutoSyncForDevice(deviceId, enabled);
+        _clipboardSyncEngine?.SetClipboardSyncEnabledForDevice(deviceId, enabled);
+
+    public void SetClipboardAutoSendForDevice(string deviceId, bool enabled) =>
+        _clipboardSyncEngine?.SetAutoSendForDevice(deviceId, enabled);
+
+    public void SetClipboardAutoReceiveForDevice(string deviceId, bool enabled) =>
+        _clipboardSyncEngine?.SetAutoReceiveForDevice(deviceId, enabled);
 
     public bool IsClipboardSyncEnabledForDevice(string deviceId) =>
-        _clipboardSyncEngine?.IsAutoSyncEnabledForDevice(deviceId) ?? false;
+        _clipboardSyncEngine?.IsClipboardSyncEnabledForDevice(deviceId) ?? false;
+
+    public bool IsClipboardAutoSendEnabledForDevice(string deviceId) =>
+        _clipboardSyncEngine?.IsAutoSendEnabledForDevice(deviceId) ?? false;
+
+    public bool IsClipboardAutoReceiveEnabledForDevice(string deviceId) =>
+        _clipboardSyncEngine?.IsAutoReceiveEnabledForDevice(deviceId) ?? false;
+
+    public (bool Copied, string StatusMessage) CopyPendingReceivedClipboard() =>
+        _clipboardSyncEngine?.CopyPendingReceivedText() ?? (false, "Host runtime is not running.");
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

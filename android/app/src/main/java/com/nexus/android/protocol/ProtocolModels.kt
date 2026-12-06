@@ -55,6 +55,7 @@ object Capabilities {
     const val FILE_TRANSFER_V1 = "file.transfer.v1"
     const val FILE_TRANSFER_V2 = "file.transfer.v2"
     const val CLIPBOARD_V1 = "clipboard.v1"
+    const val CLIPBOARD_SYNC_V1 = "clipboard.sync.v1"
 }
 
 object ProtocolErrorCodes {
@@ -318,6 +319,13 @@ data class FileFailedPayload(
     val message: String
 )
 
+object ClipboardAckStatuses {
+    const val APPLIED = "applied"
+    const val PENDING_MANUAL_COPY = "pending_manual_copy"
+    const val REJECTED = "rejected"
+    const val UNSUPPORTED = "unsupported"
+}
+
 @Serializable
 data class ClipboardSyncPayload(
     val syncId: String,
@@ -325,12 +333,15 @@ data class ClipboardSyncPayload(
     val text: String,
     val contentHash: String,
     val originDeviceId: String,
-    val isSensitive: Boolean = false
+    val isSensitive: Boolean = false,
+    val sequenceNumber: Long = 1L,
+    val createdAtUtc: String? = null
 )
 
 @Serializable
 data class ClipboardAckPayload(
     val syncId: String,
     val applied: Boolean,
-    val reason: String? = null
+    val reason: String? = null,
+    val status: String? = null
 )

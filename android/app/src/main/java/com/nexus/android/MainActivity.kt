@@ -14,6 +14,11 @@ import com.nexus.android.ui.theme.NexusTheme
 class MainActivity : ComponentActivity() {
     private val openFiles = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        (application as? NexusApplication)?.container?.setWindowFocus(hasFocus)
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -78,7 +83,10 @@ class MainActivity : ComponentActivity() {
                     onClearTransferHistory = viewModel::clearTransferHistory,
                     onAutoAcceptForActiveHostChanged = viewModel::setAutoAcceptForActiveHost,
                     onClipboardSyncForActiveHostChanged = viewModel::setClipboardSyncForActiveHost,
-                    onSendClipboard = viewModel::sendCurrentClipboard
+                    onClipboardAutoSendChanged = viewModel::setClipboardAutoSendForActiveHost,
+                    onClipboardAutoReceiveChanged = viewModel::setClipboardAutoReceiveForActiveHost,
+                    onSendClipboard = viewModel::sendCurrentClipboard,
+                    onCopyReceivedClipboard = viewModel::copyPendingReceivedClipboard
                 )
             }
         }

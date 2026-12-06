@@ -153,14 +153,20 @@ object ProtocolValidator {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun validateClipboardSync(clipboard: ClipboardSyncPayload?): ValidationResult {
+    fun validateClipboardSync(clipboard: ClipboardSyncPayload?, serializedEnvelopeBytes: Int? = null): ValidationResult {
         if (clipboard == null) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard payload is required.")
         }
+        if (serializedEnvelopeBytes != null && serializedEnvelopeBytes > 16 * 1024) {
+            return ValidationResult.fail(ProtocolErrorCodes.PAYLOAD_TOO_LARGE, "Clipboard envelope exceeds 16384 bytes.")
+        }
         val idCheck = validateTransferId(clipboard.syncId)
         if (!idCheck.isValid) return idCheck
+        if (clipboard.sequenceNumber < 1L) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard sequenceNumber must be >= 1.")
+        }
         if (clipboard.contentType != "text/plain") {
-            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Unsupported clipboard contentType.")
+            return ValidationResult.fail(ProtocolErrorCodes.UNSUPPORTED_TYPE, "Unsupported clipboard contentType.")
         }
         if (clipboard.isSensitive) {
             return ValidationResult.fail(ProtocolErrorCodes.FORBIDDEN, "Sensitive clipboard content cannot be synced.")
@@ -188,6 +194,18 @@ object ProtocolValidator {
         }
         val idCheck = validateTransferId(ack.syncId)
         if (!idCheck.isValid) return idCheck
+        if (ack.status != null) {
+            val validStatus = ack.status == com.nexus.android.protocol.ClipboardAckStatuses.APPLIED ||
+                ack.status == com.nexus.android.protocol.ClipboardAckStatuses.PENDING_MANUAL_COPY ||
+                ack.status == com.nexus.android.protocol.ClipboardAckStatuses.REJECTED ||
+                ack.status == com.nexus.android.protocol.ClipboardAckStatuses.UNSUPPORTED
+            if (!validStatus) {
+                return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid clipboard ack status.")
+            }
+            if (ack.applied && ack.status != com.nexus.android.protocol.ClipboardAckStatuses.APPLIED) {
+                return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard ack applied=true requires status='applied'.")
+            }
+        }
         if (ack.reason != null && (ack.reason.length > MAX_TYPE_LENGTH || containsControlCharacters(ack.reason))) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid clipboard ack reason.")
         }

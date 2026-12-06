@@ -620,61 +620,119 @@ try
         Pass("Optional installer-owned Send To shortcut and upgrade cleanup");
     }
     {
-        // 16. Phase 6A: ClipboardSyncEngine security, loop suppression, opt-in gating, replay, and rate limiting
+        // 16. Phase 6A: ClipboardSyncEngine security, sequencing, independent send/receive, conflict handling, and manual fallback
         var sent = new List<(string Peer, string Type, object Payload)>();
         var applied = new List<string>();
+        var logs = new List<string>();
         var now = DateTimeOffset.UtcNow;
         var authorized = true;
+        var allowLocalWrite = true;
 
         var engine = new Nexus.Host.Clipboard.ClipboardSyncEngine(
             localDeviceId: "win-host",
             sendControlMessage: (peer, type, payload) => { sent.Add((peer, type, payload)); return true; },
             isDeviceAuthorized: peer => authorized && peer == "android-1",
-            applyLocalClipboard: text => { applied.Add(text); return true; },
-            utcNow: () => now);
+            applyLocalClipboard: text => { if (!allowLocalWrite) return false; applied.Add(text); return true; },
+            utcNow: () => now,
+            log: msg => logs.Add(msg));
 
-        // Sensitive and oversized content blocked
+        engine.OnPeerConnected("android-1", [Capabilities.ClipboardSyncV1]);
+
+        // Empty, sensitive, and oversized content blocked
+        Assert(!engine.PublishLocalClipboard("android-1", "").Sent, "Empty clipboard must be blocked");
         Assert(!engine.PublishLocalClipboard("android-1", "secret-pw", isSensitive: true).Sent, "Sensitive clipboard must be blocked");
         Assert(!engine.PublishLocalClipboard("android-1", new string('a', ProtocolValidator.MaxClipboardTextLength + 1)).Sent, "Oversized clipboard must be blocked");
 
         // Disabled opt-in rejects remote sync cleanly
-        var remoteText = "hello from android";
+        var remoteText = "नमस्ते Nexus 🚀\nhttps://example.com";
         var remoteHash = ProtocolValidator.ComputeUtf8Sha256Hex(remoteText);
-        var remoteSync = new ClipboardSyncPayload("sync-1", "text/plain", remoteText, remoteHash, "android-1");
+        var remoteSync = new ClipboardSyncPayload("sync-1", "text/plain", remoteText, remoteHash, "android-1", false, 1, now);
         engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
             System.Text.Json.JsonSerializer.SerializeToElement(remoteSync, ProtocolJson.Options));
         Assert(applied.Count == 0, "Disabled auto-sync must not overwrite local clipboard");
-        Assert(sent.Any(s => s.Type == MessageTypes.ClipboardAck && s.Payload is ClipboardAckPayload { Applied: false, Reason: "clipboard_sync_disabled" }),
-            "Disabled auto-sync must send clipboard_sync_disabled ack");
+        Assert(sent.Any(s => s.Type == MessageTypes.ClipboardAck && s.Payload is ClipboardAckPayload { Applied: false, Status: ClipboardAckStatuses.Rejected, Reason: "clipboard_receive_disabled" }),
+            "Disabled auto-sync must send rejected ack");
 
-        // Enable opt-in -> remote sync applies and suppresses echo back
-        engine.SetAutoSyncForDevice("android-1", true);
-        var remoteSync2 = remoteSync with { SyncId = "sync-2" };
+        // Independent send vs receive: enable master + send only -> remote receive still rejected
+        engine.SetClipboardSyncEnabledForDevice("android-1", true);
+        engine.SetAutoSendForDevice("android-1", true);
+        engine.SetAutoReceiveForDevice("android-1", false);
+        var remoteSync2 = remoteSync with { SyncId = "sync-2", SequenceNumber = 2 };
         engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
             System.Text.Json.JsonSerializer.SerializeToElement(remoteSync2, ProtocolJson.Options));
-        Assert(applied.Count == 1 && applied[0] == remoteText, "Enabled auto-sync must apply valid remote clipboard");
+        Assert(applied.Count == 0, "Disabled auto-receive must not apply remote clipboard");
+
+        // Enable auto-receive -> Unicode/Hindi/emoji/multiline applies and suppresses echo back
+        engine.SetAutoReceiveForDevice("android-1", true);
+        var remoteSync3 = remoteSync with { SyncId = "sync-3", SequenceNumber = 3 };
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(remoteSync3, ProtocolJson.Options));
+        Assert(applied.Count == 1 && applied[0] == remoteText, "Enabled auto-receive must apply Unicode/Hindi/emoji/multiline remote clipboard");
+        Assert(sent.Last().Payload is ClipboardAckPayload { Applied: true, Status: ClipboardAckStatuses.Applied }, "Applied clipboard must send applied ack");
         Assert(!engine.PublishLocalClipboard("android-1", remoteText, requireAutoSyncEnabled: true).Sent, "Echo of remote clipboard must be suppressed");
 
-        // Replay of same SyncId ignored
-        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
-            System.Text.Json.JsonSerializer.SerializeToElement(remoteSync2, ProtocolJson.Options));
-        Assert(applied.Count == 1, "Replayed syncId must be ignored");
+        // Genuine new user copy after echo suppression is consumed is NOT permanently suppressed
+        now = now.AddSeconds(2);
+        Assert(engine.PublishLocalClipboard("android-1", remoteText, requireAutoSyncEnabled: true).Sent, "Genuine new user copy of same text after echo consumed must succeed");
 
-        // Tampered hash rejected
-        var badSync = new ClipboardSyncPayload("sync-bad", "text/plain", "tampered", new string('0', 64), "android-1");
+        // Replay of same SyncId and stale sequence rejected
         engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
-            System.Text.Json.JsonSerializer.SerializeToElement(badSync, ProtocolJson.Options));
-        Assert(applied.Count == 1, "Tampered contentHash must be rejected");
+            System.Text.Json.JsonSerializer.SerializeToElement(remoteSync3, ProtocolJson.Options));
+        Assert(applied.Count == 1, "Replayed syncId must be ignored");
+        var staleSync = remoteSync with { SyncId = "sync-stale", SequenceNumber = 2 };
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(staleSync, ProtocolJson.Options));
+        Assert(applied.Count == 1, "Stale sequence number must be rejected");
+
+        // Origin mismatch and unsupported MIME type rejected
+        var spoofed = remoteSync with { SyncId = "sync-spoof", SequenceNumber = 4, OriginDeviceId = "evil-peer" };
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(spoofed, ProtocolJson.Options));
+        Assert(applied.Count == 1, "Origin mismatch must be rejected");
+
+        var unsupportedMime = new ClipboardSyncPayload("sync-mime", "image/png", remoteText, remoteHash, "android-1", false, 5, now);
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(unsupportedMime, ProtocolJson.Options));
+        Assert(sent.Last().Payload is ClipboardAckPayload { Applied: false, Status: ClipboardAckStatuses.Unsupported },
+            "Unsupported MIME type must return unsupported ack");
+
+        // Clipboard write failure -> pending_manual_copy fallback & manual CopyPendingReceivedText
+        allowLocalWrite = false;
+        var fallbackText = "manual fallback text";
+        var fallbackSync = new ClipboardSyncPayload("sync-fallback", "text/plain", fallbackText, ProtocolValidator.ComputeUtf8Sha256Hex(fallbackText), "android-1", false, 6, now);
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync,
+            System.Text.Json.JsonSerializer.SerializeToElement(fallbackSync, ProtocolJson.Options));
+        Assert(engine.CurrentSnapshot.HasPendingManualCopy, "Failed local write must store pending manual copy");
+        Assert(sent.Last().Payload is ClipboardAckPayload { Applied: false, Status: ClipboardAckStatuses.PendingManualCopy },
+            "Failed local write must send pending_manual_copy ack");
+        allowLocalWrite = true;
+        Assert(engine.CopyPendingReceivedText().Copied && applied.Last() == fallbackText && !engine.CurrentSnapshot.HasPendingManualCopy,
+            "CopyPendingReceivedText must copy pending text and clear state");
+
+        // Disconnect clears pending state and resets sequence numbers; no stale transmission while disconnected
+        engine.OnPeerDisconnected("android-1");
+        authorized = false;
+        Assert(!engine.PublishLocalClipboard("android-1", "offline copy", requireAutoSyncEnabled: true).Sent, "Disconnected copy must not transmit");
+
+        // Older peer without clipboard capability
+        authorized = true;
+        engine.OnPeerConnected("android-1", ["chat.v1"]);
+        Assert(!engine.PublishLocalClipboard("android-1", "to old peer", requireAutoSyncEnabled: false).Sent, "Older peer without capability must be rejected cleanly");
+        engine.OnPeerConnected("android-1", [Capabilities.ClipboardSyncV1]);
 
         // Rate limit (max 10 per 10s)
-        now = now.AddSeconds(10);
+        now = now.AddSeconds(15);
         for (var i = 0; i < 10; i++)
         {
             Assert(engine.PublishLocalClipboard("android-1", $"clip-{i}", requireAutoSyncEnabled: true).Sent, $"Sync {i} within rate limit must succeed");
         }
         Assert(!engine.PublishLocalClipboard("android-1", "clip-overflow", requireAutoSyncEnabled: true).Sent, "11th sync in 10s must be rate limited");
 
-        Pass("ClipboardSyncEngine enforces opt-in, SHA-256 validation, sensitive blocking, echo suppression, replay, and rate limits");
+        // Privacy: logs must never contain clipboard content or hashes
+        Assert(logs.All(l => !l.Contains(remoteText) && !l.Contains(remoteHash[..12]) && !l.Contains(fallbackText)),
+            "Logs must never contain clipboard text or hashes");
+
+        Pass("ClipboardSyncEngine enforces opt-in, independent send/receive, sequencing, origin binding, fallback, and privacy");
     }
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;

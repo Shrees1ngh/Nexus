@@ -249,6 +249,26 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Universal Clipboard -->
+                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Universal Clipboard (Selected Device)" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
+                            <DockPanel Margin="0,0,0,4">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <Button Content="Copy Received Text" Command="{Binding CopyReceivedClipboardCommand}" Visibility="{Binding HasPendingReceivedClipboard, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="Send Clipboard" Command="{Binding SendClipboardCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                                </StackPanel>
+                                <CheckBox Content="Universal Clipboard Sync (opt-in, off by default)" IsChecked="{Binding ClipboardSyncForSelectedDevice}" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
+                            </DockPanel>
+                            <StackPanel Orientation="Horizontal" Margin="18,2,0,4" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
+                                <CheckBox Content="Send clipboard automatically" IsChecked="{Binding ClipboardAutoSendForSelectedDevice}" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,16,0" />
+                                <CheckBox Content="Receive clipboard automatically" IsChecked="{Binding ClipboardAutoReceiveForSelectedDevice}" Foreground="{StaticResource TextSecondaryBrush}" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding ClipboardAvailabilityText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
+                            <TextBlock Text="{Binding ClipboardStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- Bidirectional Test Messaging -->
                     <Border Style="{StaticResource CardBorderStyle}">
                         <StackPanel>
@@ -263,11 +283,6 @@
                             </Grid>
                             <TextBlock Text="{Binding LastSendStatus}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,8" />
                             <ListBox ItemsSource="{Binding ChatMessages}" Height="180" Background="{StaticResource BgInputBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" />
-                            <DockPanel Margin="0,12,0,4">
-                                <Button DockPanel.Dock="Right" Content="Send Clipboard" Command="{Binding SendClipboardCommand}" Style="{StaticResource SecondaryButtonStyle}" />
-                                <CheckBox Content="Universal Clipboard Sync (auto-sync text with selected device)" IsChecked="{Binding ClipboardSyncForSelectedDevice}" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <TextBlock Text="{Binding ClipboardStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

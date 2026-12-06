@@ -276,6 +276,16 @@ class NexusMainViewModel(
                 ?.let { gateway.isAutoAcceptEnabledForHost(it) } ?: false,
             clipboardSyncForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId)
                 ?.let { gateway.isClipboardSyncEnabledForHost(it) } ?: false,
+            clipboardAutoSendForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId)
+                ?.let { gateway.isClipboardAutoSendEnabledForHost(it) } ?: false,
+            clipboardAutoReceiveForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId)
+                ?.let { gateway.isClipboardAutoReceiveEnabledForHost(it) } ?: false,
+            hasPendingReceivedClipboard = gateway.clipboardStatus.value.hasPendingManualCopy,
+            clipboardAvailabilityText = when {
+                snap.state != ConnectionState.PairedReady -> "Offline: connect to PC to sync."
+                !gateway.clipboardStatus.value.peerSupportsClipboard -> "PC does not support clipboard.sync.v1."
+                else -> "Android 10+: auto-send requires Nexus in focus; use Send clip anytime."
+            },
             clipboardStatusText = gateway.clipboardStatus.value.lastStatus,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
@@ -517,8 +527,25 @@ class NexusMainViewModel(
         _autoAcceptVersion.update { it + 1 }
     }
 
+    fun setClipboardAutoSendForActiveHost(enabled: Boolean) {
+        val hostId = gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: return
+        gateway.setClipboardAutoSendForHost(hostId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setClipboardAutoReceiveForActiveHost(enabled: Boolean) {
+        val hostId = gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: return
+        gateway.setClipboardAutoReceiveForHost(hostId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
     fun sendCurrentClipboard() {
         gateway.sendCurrentClipboard()
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun copyPendingReceivedClipboard() {
+        gateway.copyPendingReceivedClipboard()
         _autoAcceptVersion.update { it + 1 }
     }
 

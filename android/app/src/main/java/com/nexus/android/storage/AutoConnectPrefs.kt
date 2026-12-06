@@ -279,4 +279,18 @@ class AutoConnectPrefs(context: Context) {
     fun setClipboardSyncForHost(hostDeviceId: String, enabled: Boolean) {
         prefs.edit().putBoolean("clipboard_sync_$hostDeviceId", enabled).apply()
     }
+
+    fun isClipboardAutoSendEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("clipboard_autosend_$hostDeviceId", false)
+
+    fun setClipboardAutoSendForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("clipboard_autosend_$hostDeviceId", enabled).apply()
+    }
+
+    fun isClipboardAutoReceiveEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("clipboard_autoreceive_$hostDeviceId", false)
+
+    fun setClipboardAutoReceiveForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("clipboard_autoreceive_$hostDeviceId", enabled).apply()
+    }
 }
