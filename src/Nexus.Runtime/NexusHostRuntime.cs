@@ -27,6 +27,8 @@ public sealed class NexusHostRuntime : INexusHostController
     private readonly Func<IReadOnlyList<IPAddress>>? _getActiveLanIps;
     private readonly Func<string[], Task<WebApplication>>? _customHostStarter;
     private readonly Func<string, Action<string>?, IBlePresenceAdvertiser>? _bleAdvertiserFactory;
+    private readonly Action<Action> _runClipboardOperation;
+    private readonly Func<uint>? _clipboardRevision;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingApprovals = new();
 
@@ -47,12 +49,16 @@ public sealed class NexusHostRuntime : INexusHostController
         string? dataDir = null,
         Func<IReadOnlyList<IPAddress>>? getActiveLanIps = null,
         Func<string[], Task<WebApplication>>? customHostStarter = null,
-        Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null)
+        Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null,
+        Action<Action>? runClipboardOperation = null,
+        Func<uint>? clipboardRevision = null)
     {
         _dataDir = dataDir ?? CertificateManager.GetDefaultDataDir();
         _getActiveLanIps = getActiveLanIps;
         _customHostStarter = customHostStarter;
         _bleAdvertiserFactory = bleAdvertiserFactory;
+        _runClipboardOperation = runClipboardOperation ?? (operation => operation());
+        _clipboardRevision = clipboardRevision;
 
         CurrentStatus = new HostStatusSnapshot(
             LifecycleState: HostLifecycleState.Stopped,
@@ -79,7 +85,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<FileTransferSnapshot>? FileTransferUpdated;
     public event Action? TransferQueueChanged;
     public event Action<ClipboardSyncSnapshot>? ClipboardUpdated;
-    public event Func<string, bool>? ApplyLocalClipboardRequested;
+    public event Func<string, uint?, bool>? ApplyLocalClipboardRequested;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
@@ -162,8 +168,11 @@ public sealed class NexusHostRuntime : INexusHostController
                     foreach (var id in connectedNow)
                     {
                         _transferQueueManager?.OnPeerConnected(id);
-                        var session = sessions.FirstOrDefault(s => string.Equals(s.DeviceId, id, StringComparison.Ordinal));
-                        _clipboardSyncEngine?.OnPeerConnected(id, session?.Capabilities);
+                    }
+                    foreach (var session in sessions.OrderByDescending(s => s.ConnectedAtUtc)
+                        .ThenBy(s => s.SessionId, StringComparer.Ordinal).DistinctBy(s => s.DeviceId))
+                    {
+                        _clipboardSyncEngine?.OnPeerConnected(session.DeviceId, session.Capabilities, session.SessionId);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -189,13 +198,27 @@ public sealed class NexusHostRuntime : INexusHostController
                     _fileTransferEngine?.HandleControlMessage(devId, msgType, payload);
                 _clipboardSyncEngine = new ClipboardSyncEngine(
                     localDeviceId: _hostIdentity.DeviceId,
-                    sendControlMessage: (devId, msgType, payload) => _wsHandler?.SendControlMessageToDevice(devId, msgType, payload) ?? false,
+                    sendControlMessage: (devId, sessionId, msgType, payload) =>
+                        _wsHandler is { } handler && handler.WithCurrentClipboardSession(devId, sessionId,
+                            () => handler.SendControlMessageToDevice(devId, msgType, payload, sessionId)),
                     isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
-                    applyLocalClipboard: text => ApplyLocalClipboardRequested?.Invoke(text) ?? false,
+                    applyLocalClipboard: (text, revision) => ApplyLocalClipboardRequested?.Invoke(text, revision) ?? false,
                     log: EmitLog);
                 _clipboardSyncEngine.ClipboardUpdated += snap => RaiseSafe(ClipboardUpdated, snap);
-                _wsHandler.ClipboardMessageReceived += (devId, msgType, payload) =>
-                    _clipboardSyncEngine?.HandleControlMessage(devId, msgType, payload);
+                _wsHandler.ClipboardMessageReceived += (devId, sessionId, msgType, payload) =>
+                {
+                    var handler = _wsHandler;
+                    var engine = _clipboardSyncEngine;
+                    var revision = _clipboardRevision?.Invoke();
+                    var receivedAt = Environment.TickCount64;
+                    bool Commit(Func<bool> operation) =>
+                        handler?.WithCurrentClipboardSession(devId, sessionId, operation) == true;
+                    _runClipboardOperation(() =>
+                    {
+                        if (Environment.TickCount64 - receivedAt >= ClipboardSyncEngine.PendingLifetime.TotalMilliseconds) return;
+                        engine?.HandleControlMessage(devId, msgType, payload, () => Commit(() => true), revision, Commit, sessionId);
+                    });
+                };
                 _wsHandler.DeviceRevoked += devId =>
                 {
                     _fileTransferEngine?.RevokePeer(devId);
@@ -356,7 +379,9 @@ public sealed class NexusHostRuntime : INexusHostController
             return new DisconnectDeviceOutcome(false, false, "Host is not running.");
         }
 
-        var outcome = await handler.DisconnectDeviceAsync(deviceId, ct: ct);
+        var disconnect = handler.DisconnectDeviceAsync(deviceId, ct: ct);
+        _clipboardSyncEngine?.OnPeerDisconnected(deviceId);
+        var outcome = await disconnect;
         if (outcome.Disconnected)
         {
             EmitLog($"Disconnect '{deviceId}': {outcome.Message}");
@@ -499,6 +524,7 @@ public sealed class NexusHostRuntime : INexusHostController
         _fileTransferEngine = null;
         _transferQueueManager = null;
         _transferCheckpointStore = null;
+        _clipboardSyncEngine?.Dispose();
         _clipboardSyncEngine = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
@@ -578,6 +604,8 @@ public sealed class NexusHostRuntime : INexusHostController
         if (_transferQueueManager is not null) _transferQueueManager.ClearHistory();
         else new TransferHistoryStore(_dataDir).Clear();
     }
+
+    public void RecordLocalClipboardChange() => _clipboardSyncEngine?.RecordLocalChange();
 
     public ClipboardSyncSnapshot GetClipboardStatus() =>
         _clipboardSyncEngine?.CurrentSnapshot ?? new(null, 0, null, null, null);

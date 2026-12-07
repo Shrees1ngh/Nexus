@@ -1,5 +1,5 @@
 using System.ComponentModel;
-using System.Runtime.InteropServices;
+using Nexus.Desktop.Services;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
@@ -14,18 +14,9 @@ public partial class MainWindow : Window
     private readonly Action<string, string> _showTrayNotice;
     private readonly Func<Task> _onFullExitRequested;
 
-    private const int WmClipboardUpdate = 0x031D;
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool AddClipboardFormatListener(IntPtr hwnd);
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
-
+    private readonly WindowsClipboardAdapter _clipboard;
     private WindowState _lastNonMinimizedState = WindowState.Normal;
     private bool _isExplicitExit;
-    private HwndSource? _hwndSource;
-    private bool _clipboardListenerAttached;
 
     public MainWindow(
         MainViewModel viewModel,
@@ -41,7 +32,8 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         _viewModel.SetHideToTrayAction(Hide);
         _viewModel.SetTransferNoticeAction(_showTrayNotice);
-        _viewModel.SetClipboardHandlers(ReadLocalClipboardSafe, WriteLocalClipboardSafe);
+        _clipboard = new WindowsClipboardAdapter(() => _viewModel.NotifyLocalClipboardChanged());
+        _viewModel.SetClipboardHandlers(_clipboard.Read, _clipboard.Write, _clipboard.SetMonitoring);
         SourceInitialized += OnMainWindowSourceInitialized;
         Closed += OnMainWindowClosed;
         _viewModel.SetMultiFilePickers(
@@ -173,92 +165,9 @@ public partial class MainWindow : Window
     {
         var handle = new WindowInteropHelper(this).Handle;
         if (handle == IntPtr.Zero) return;
-        _hwndSource = HwndSource.FromHwnd(handle);
-        _hwndSource?.AddHook(WndProc);
-        _clipboardListenerAttached = AddClipboardFormatListener(handle);
+        _clipboard.Attach(HwndSource.FromHwnd(handle));
+        _viewModel.RefreshClipboardMonitoring();
     }
 
-    private void OnMainWindowClosed(object? sender, EventArgs e)
-    {
-        if (_hwndSource is not null)
-        {
-            if (_clipboardListenerAttached && _hwndSource.Handle != IntPtr.Zero)
-            {
-                RemoveClipboardFormatListener(_hwndSource.Handle);
-                _clipboardListenerAttached = false;
-            }
-            _hwndSource.RemoveHook(WndProc);
-            _hwndSource = null;
-        }
-    }
-
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (msg == WmClipboardUpdate)
-        {
-            var (text, isSensitive) = ReadLocalClipboardSafe();
-            _viewModel.NotifyLocalClipboardChanged(text, isSensitive);
-        }
-        return IntPtr.Zero;
-    }
-
-    private static (string? Text, bool IsSensitive) ReadLocalClipboardSafe()
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            try
-            {
-                var data = System.Windows.Clipboard.GetDataObject();
-                if (data is null) return (null, false);
-                if (data.GetDataPresent("Clipboard Viewer Ignore") ||
-                    data.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing"))
-                {
-                    return (null, true);
-                }
-                if (data.GetDataPresent("CanIncludeInClipboardHistory") &&
-                    data.GetData("CanIncludeInClipboardHistory") is int canInclude && canInclude == 0)
-                {
-                    return (null, true);
-                }
-                if (System.Windows.Clipboard.ContainsText(System.Windows.TextDataFormat.UnicodeText))
-                {
-                    return (System.Windows.Clipboard.GetText(System.Windows.TextDataFormat.UnicodeText), false);
-                }
-                return (null, false);
-            }
-            catch (System.Runtime.InteropServices.ExternalException) when (attempt < 3)
-            {
-                System.Threading.Thread.Sleep(20);
-            }
-            catch
-            {
-                return (null, false);
-            }
-        }
-        return (null, false);
-    }
-
-    private static bool WriteLocalClipboardSafe(string text)
-    {
-        for (var attempt = 0; attempt < 4; attempt++)
-        {
-            try
-            {
-                var data = new System.Windows.DataObject();
-                data.SetText(text, System.Windows.TextDataFormat.UnicodeText);
-                data.SetData("CanUploadToCloudClipboard", 0);
-                System.Windows.Clipboard.SetDataObject(data, copy: true);
-                return true;
-            }
-            catch (System.Runtime.InteropServices.ExternalException) when (attempt < 3)
-            {
-                System.Threading.Thread.Sleep(20);
-            }
-            catch
-            {
-                return false;
-            }
-        }
-        return false;
-    }
+    private void OnMainWindowClosed(object? sender, EventArgs e) => _clipboard.Dispose();
 }

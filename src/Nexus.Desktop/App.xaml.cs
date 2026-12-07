@@ -42,7 +42,13 @@ public partial class App : System.Windows.Application
 
         var startMinimizedArg = e.Args.Any(a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase));
 
-        var controller = new NexusHostRuntime();
+        var controller = new NexusHostRuntime(
+            runClipboardOperation: operation =>
+            {
+                if (Dispatcher.HasShutdownStarted) return;
+                Dispatcher.Invoke(operation, DispatcherPriority.Background);
+            },
+            clipboardRevision: () => WindowsClipboardAdapter.Revision);
         var dispatcher = new WpfUiDispatcher(Dispatcher);
         var settingsStore = new DesktopSettingsStore(controller.CurrentStatus.DataDir);
         var startupService = new WindowsStartupService();

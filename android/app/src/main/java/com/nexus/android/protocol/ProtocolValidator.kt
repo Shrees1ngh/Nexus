@@ -202,8 +202,8 @@ object ProtocolValidator {
             if (!validStatus) {
                 return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid clipboard ack status.")
             }
-            if (ack.applied && ack.status != com.nexus.android.protocol.ClipboardAckStatuses.APPLIED) {
-                return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard ack applied=true requires status='applied'.")
+            if (ack.applied != (ack.status == com.nexus.android.protocol.ClipboardAckStatuses.APPLIED)) {
+                return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard ack applied flag must match its status.")
             }
         }
         if (ack.reason != null && (ack.reason.length > MAX_TYPE_LENGTH || containsControlCharacters(ack.reason))) {

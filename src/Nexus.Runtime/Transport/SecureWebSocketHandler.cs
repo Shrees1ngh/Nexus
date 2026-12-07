@@ -68,7 +68,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string>? ChatMessageReceived;
     public event Action<string, long>? PongReceived;
     public event Action<string, string, JsonElement?>? FileTransferMessageReceived;
-    public event Action<string, string, JsonElement?>? ClipboardMessageReceived;
+    public event Action<string, string, string, JsonElement?>? ClipboardMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -150,7 +150,22 @@ public sealed class SecureWebSocketHandler
         }
     }
 
-    public bool SendControlMessageToDevice(string deviceId, string messageType, object payload)
+    public bool WithCurrentClipboardSession(string deviceId, string sessionId, Func<bool> operation)
+    {
+        lock (_authRevokeLock)
+        {
+            var trusted = _deviceStore.GetDevice(deviceId);
+            if (trusted is null || trusted.RevokedAtUtc is not null) return false;
+            var session = _activeSessions.Values
+                .Where(s => s.State == ConnectionState.PairedReady && s.AuthenticatedDeviceId == deviceId)
+                .OrderByDescending(s => s.AuthenticatedAtUtc)
+                .ThenBy(s => s.SessionId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            return session?.SessionId == sessionId && !session.ClipboardClosing && operation();
+        }
+    }
+
+    public bool SendControlMessageToDevice(string deviceId, string messageType, object payload, string? sessionId = null)
     {
         SessionClient? target;
         lock (_authRevokeLock)
@@ -162,7 +177,8 @@ public sealed class SecureWebSocketHandler
             }
             target = _activeSessions.Values.FirstOrDefault(s =>
                 s.State == ConnectionState.PairedReady &&
-                s.AuthenticatedDeviceId == deviceId);
+                s.AuthenticatedDeviceId == deviceId &&
+                (sessionId == null || s.SessionId == sessionId));
         }
         if (target is null) return false;
 
@@ -271,6 +287,7 @@ public sealed class SecureWebSocketHandler
                 .Where(c => c.State == ConnectionState.PairedReady &&
                             string.Equals(c.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
                 .ToList();
+            foreach (var client in targets) client.ClipboardClosing = true;
         }
 
         if (targets.Count == 0)
@@ -469,8 +486,11 @@ public sealed class SecureWebSocketHandler
             if (client is not null)
             {
                 var wasAuthenticated = client.AuthenticatedDeviceId is not null;
-                client.MarkDisposing();
-                _activeSessions.TryRemove(client.SessionId, out _);
+                lock (_authRevokeLock)
+                {
+                    client.MarkDisposing();
+                    _activeSessions.TryRemove(client.SessionId, out _);
+                }
                 _pairingManager.AbortForConnection(client.SessionId);
                 client.CompleteOutgoing();
                 if (wasAuthenticated)
@@ -712,7 +732,7 @@ public sealed class SecureWebSocketHandler
                 case MessageTypes.ClipboardAck:
                     if (client.State == ConnectionState.PairedReady && !string.IsNullOrEmpty(client.AuthenticatedDeviceId))
                     {
-                        ClipboardMessageReceived?.Invoke(client.AuthenticatedDeviceId, env.Type, env.Payload);
+                        ClipboardMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
                     }
                     break;
 
@@ -1243,6 +1263,7 @@ public sealed class SecureWebSocketHandler
         public string? AuthenticatedDeviceKind { get; set; }
         public DateTimeOffset AuthenticatedAtUtc { get; set; }
         public PendingAuthChallenge? PendingChallenge { get; set; }
+        public bool ClipboardClosing { get; set; }
 
         private readonly ConcurrentDictionary<string, long> _pendingPings = new();
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingDisconnectAcks = new();

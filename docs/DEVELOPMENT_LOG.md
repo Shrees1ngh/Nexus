@@ -200,3 +200,10 @@ The refreshed builds display version `0.5.2`. Android uses version code 6 for in
 - **Android (`ClipboardSyncManager` + `AndroidClipboardBridge`):** Added focus-aware `OnPrimaryClipChangedListener` (`MainActivity.onWindowFocusChanged`), `ClipDescription.EXTRA_IS_SENSITIVE` (API 33+) blocking, synchronous main-thread `writePrimaryText` with `pending_manual_copy` fallback when backgrounded, independent master / auto-send / auto-receive per-device opt-in (`AutoConnectPrefs`), and **Universal Clipboard**, **Send clip**, and **Copy received** UI in `Files`.
 - **Privacy & Security:** Clipboard text and content hashes are never written to logs, transfer history, or settings files; pending manual-copy text is held in short-lived memory only and cleared on disable, disconnect, or revocation.
 - **Tests & Artifacts:** `Nexus.Core.Tests` (10/10), `Nexus.Pairing.Tests` (20/20), `Nexus.Desktop.Tests` (16/16), Android `testDebugUnitTest` (71/71). Built `ProjectNexus-Setup-0.6.0-win-x64.exe` and `app-debug.apk` (`versionCode = 10`, `versionName = "0.6.0"`). Physical cross-device clipboard verification remains pending.
+
+## 2026-12-07 — Phase 6A.1 Smart Clipboard (v0.6.1, version code 11)
+
+- Replaced the Android clipboard bridge with a native provider and coordinator. A synchronous clipboard write cannot be left queued after a timeout. Android confirms focused writes by readback and reports unconfirmed background writes with a manual fallback.
+- Windows now registers for clipboard notifications only when a connected, opted-in device needs them. The native adapter checks clipboard revisions and Windows privacy formats.
+- Added per-peer rate limits, legacy-only sequence handling, session-bound send and receive, stale acknowledgement checks, simultaneous-copy rules, and a 60-second in-memory fallback.
+- [Audit, reference source and licenses, changed files, and verification](SMART_CLIPBOARD.md).

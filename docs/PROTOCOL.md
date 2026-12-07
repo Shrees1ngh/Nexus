@@ -128,3 +128,9 @@ Nexus requests **only** permissions required for implemented features:
 - **Binary Data Plane (Pinned HTTPS on Windows Host):**
   - **Android → Windows:** `PUT /api/files/upload/{transferId}` with `X-Nexus-Device-Id` and `X-Nexus-Transfer-Token`. Streams directly to `.nexus-part-{transferId}` with incremental SHA-256 and atomic non-overwriting finalization after verification.
   - **Windows → Android:** `GET /api/files/download/{transferId}` with `X-Nexus-Device-Id` and `X-Nexus-Transfer-Token`. Streams via Android `MediaStore.Downloads` (`IS_PENDING = 1` until SHA-256 matches) or `Downloads/Nexus` on API 26–28.
+
+## Smart Clipboard 0.6.1
+
+- Negotiated peers use the existing authenticated WebSocket for `clipboard.sync` and `clipboard.ack`. `clipboard.sync.v1` requires an explicit, increasing per-session `sequenceNumber`. Peers advertising only `clipboard.v1` can omit the sequence and still undergo sync-ID replay checks.
+- The receiver accepts plain text within 12 KiB UTF-8 and a 16 KiB envelope, validates the content hash and the authenticated origin, and limits incoming sync frames to ten per peer in ten seconds. Unsupported MIME types receive `unsupported` when the payload identifies the sync.
+- The `applied` flag must agree with the acknowledgement status. An unconfirmed Android background write uses `pending_manual_copy` with reason `clipboard_write_unverified`. A manual copy may send a later `applied` acknowledgement for the same sync ID within the 60-second fallback lifetime.

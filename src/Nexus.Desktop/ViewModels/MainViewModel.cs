@@ -740,6 +740,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         AuthenticatedCount = activeSessions.Select(s => s.DeviceId).Distinct(StringComparer.Ordinal).Count();
         SelectedDevice = selectedId is not null ? Devices.FirstOrDefault(x => x.DeviceId == selectedId) : Devices.FirstOrDefault();
         SyncAutoAcceptToController();
+        RefreshClipboardMonitoring();
     }
 
     private void UpdateCountdownTick()
@@ -896,9 +897,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private string _clipboardStatusText = "Clipboard sync is off for this device.";
     private bool _hasPendingReceivedClipboard;
-    private bool _peerSupportsClipboard = true;
     private Func<(string? Text, bool IsSensitive)>? _readLocalClipboardAction;
-    private Func<string, bool>? _writeLocalClipboardAction;
+    private Func<string, uint?, bool>? _writeLocalClipboardAction;
+    private Action<bool>? _setClipboardMonitoring;
 
     public string ClipboardStatusText
     {
@@ -925,7 +926,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             var dev = _selectedDevice;
             if (dev is null) return "Availability: Select a paired device.";
             if (!dev.IsAuthenticatedOnline) return "Availability: Device offline (sync paused).";
-            if (!_peerSupportsClipboard) return "Availability: Peer does not support clipboard.sync.v1.";
+            if (!SupportsClipboard(dev.DeviceId)) return "Availability: Peer does not support clipboard sync.";
             if (!ClipboardSyncForSelectedDevice) return "Availability: Opt-in disabled.";
             return "Availability: Ready over TLS WebSocket.";
         }
@@ -944,8 +945,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             var dev = _selectedDevice;
             if (dev is null) return;
             var list = (_desktopSettings.ClipboardSyncDeviceIds ?? []).ToList();
-            var sendList = (_desktopSettings.ClipboardAutoSendDeviceIds ?? []).ToList();
-            var receiveList = (_desktopSettings.ClipboardAutoReceiveDeviceIds ?? []).ToList();
+            var sendList = (_desktopSettings.ClipboardAutoSendDeviceIds ?? _desktopSettings.ClipboardSyncDeviceIds ?? []).ToList();
+            var receiveList = (_desktopSettings.ClipboardAutoReceiveDeviceIds ?? _desktopSettings.ClipboardSyncDeviceIds ?? []).ToList();
             if (value)
             {
                 if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
@@ -968,6 +969,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _controller.SetClipboardSyncForDevice(dev.DeviceId, value);
             _controller.SetClipboardAutoSendForDevice(dev.DeviceId, value);
             _controller.SetClipboardAutoReceiveForDevice(dev.DeviceId, value);
+            RefreshClipboardMonitoring();
             ClipboardStatusText = value
                 ? $"Universal clipboard enabled for {dev.DeviceName}."
                 : $"Universal clipboard disabled for {dev.DeviceName}.";
@@ -991,7 +993,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             var dev = _selectedDevice;
             if (dev is null) return;
-            var list = (_desktopSettings.ClipboardAutoSendDeviceIds ?? []).ToList();
+            var list = (_desktopSettings.ClipboardAutoSendDeviceIds ?? _desktopSettings.ClipboardSyncDeviceIds ?? []).ToList();
             if (value)
             {
                 if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
@@ -1003,6 +1005,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _desktopSettings = _desktopSettings with { ClipboardAutoSendDeviceIds = list };
             _settingsStore.Save(_desktopSettings);
             _controller.SetClipboardAutoSendForDevice(dev.DeviceId, value);
+            RefreshClipboardMonitoring();
             OnPropertyChanged();
         }
     }
@@ -1020,7 +1023,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             var dev = _selectedDevice;
             if (dev is null) return;
-            var list = (_desktopSettings.ClipboardAutoReceiveDeviceIds ?? []).ToList();
+            var list = (_desktopSettings.ClipboardAutoReceiveDeviceIds ?? _desktopSettings.ClipboardSyncDeviceIds ?? []).ToList();
             if (value)
             {
                 if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
@@ -1032,23 +1035,42 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _desktopSettings = _desktopSettings with { ClipboardAutoReceiveDeviceIds = list };
             _settingsStore.Save(_desktopSettings);
             _controller.SetClipboardAutoReceiveForDevice(dev.DeviceId, value);
+            RefreshClipboardMonitoring();
             OnPropertyChanged();
         }
     }
 
     public void SetClipboardHandlers(
         Func<(string? Text, bool IsSensitive)> readClipboard,
-        Func<string, bool> writeClipboard)
+        Func<string, uint?, bool> writeClipboard,
+        Action<bool> setMonitoring)
     {
         _readLocalClipboardAction = readClipboard;
         _writeLocalClipboardAction = writeClipboard;
+        _setClipboardMonitoring = setMonitoring;
     }
 
-    public void NotifyLocalClipboardChanged(string? text, bool isSensitive)
+    private bool SupportsClipboard(string id) => _controller.GetAuthenticatedSessions()
+        .Where(s => s.DeviceId == id)
+        .OrderByDescending(s => s.ConnectedAtUtc).ThenBy(s => s.SessionId, StringComparer.Ordinal)
+        .FirstOrDefault()?.Capabilities?.Any(c => c is Capabilities.ClipboardSyncV1 or Capabilities.ClipboardV1) == true;
+
+    public void RefreshClipboardMonitoring()
     {
-        foreach (var dev in Devices.Where(d => d.IsAuthenticatedOnline))
+        _setClipboardMonitoring?.Invoke(Devices.Any(d => d.IsAuthenticatedOnline &&
+            (_controller.IsClipboardAutoSendEnabledForDevice(d.DeviceId) ||
+                _controller.IsClipboardAutoReceiveEnabledForDevice(d.DeviceId)) && SupportsClipboard(d.DeviceId)));
+    }
+
+    public void NotifyLocalClipboardChanged()
+    {
+        _controller.RecordLocalClipboardChange();
+        var targets = Devices.Where(d => d.IsAuthenticatedOnline &&
+            _controller.IsClipboardAutoSendEnabledForDevice(d.DeviceId) && SupportsClipboard(d.DeviceId)).ToList();
+        if (targets.Count == 0 || _readLocalClipboardAction is null) return;
+        var (text, isSensitive) = _readLocalClipboardAction();
+        foreach (var dev in targets)
         {
-            if (!_controller.IsClipboardAutoSendEnabledForDevice(dev.DeviceId)) continue;
             var (sent, msg) = _controller.PublishClipboard(dev.DeviceId, text, isSensitive, requireAutoSyncEnabled: true);
             if (sent && msg is not null)
             {
@@ -1061,6 +1083,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         var dev = _selectedDevice;
         if (dev is null || !dev.IsAuthenticatedOnline || _readLocalClipboardAction is null) return;
+        if (!ClipboardSyncForSelectedDevice || !SupportsClipboard(dev.DeviceId))
+        {
+            ClipboardStatusText = ClipboardAvailabilityText;
+            return;
+        }
         var (text, isSensitive) = _readLocalClipboardAction();
         var (_, msg) = _controller.PublishClipboard(dev.DeviceId, text, isSensitive, requireAutoSyncEnabled: false);
         if (msg is not null) ClipboardStatusText = msg;
@@ -1072,24 +1099,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         ClipboardStatusText = msg;
     }
 
-    private bool OnApplyLocalClipboardRequested(string text)
-    {
-        if (_writeLocalClipboardAction is null) return false;
-        var ok = false;
-        _dispatcher.Invoke(() => { ok = _writeLocalClipboardAction(text); });
-        return ok;
-    }
+    private bool OnApplyLocalClipboardRequested(string text, uint? revision) =>
+        _writeLocalClipboardAction?.Invoke(text, revision) == true;
 
     private void OnClipboardUpdated(ClipboardSyncSnapshot snap)
     {
         _dispatcher.Invoke(() =>
         {
             HasPendingReceivedClipboard = snap.HasPendingManualCopy;
-            if (_peerSupportsClipboard != snap.PeerSupportsClipboard)
-            {
-                _peerSupportsClipboard = snap.PeerSupportsClipboard;
-                OnPropertyChanged(nameof(ClipboardAvailabilityText));
-            }
+            OnPropertyChanged(nameof(ClipboardAvailabilityText));
             if (!string.IsNullOrEmpty(snap.LastStatus))
             {
                 ClipboardStatusText = snap.LastStatus!;

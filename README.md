@@ -14,6 +14,8 @@ The desktop sidebar has Overview, My Devices, Files, and Settings. On Android, H
 - **Phase 4D (`src/Nexus.Desktop/`, `installer/` — Implemented, Lifecycle Refined):** Windows system tray (`NotifyIcon`), taskbar-visible normal minimize (`MinimizeToTray = false` default), close-to-tray with in-app modal (`HasSeenTrayNotice`), `ShutdownCoordinator`, per-user `HKCU\...\Run` startup registration, ACL-scoped `DesktopSingleInstance`, multi-res `nexus.ico`, self-contained `win-x64` Release publish, and Inno Setup 6 installer (`ProjectNexus-Setup-0.4.0-win-x64.exe`).
 - **Phase 4E (`src/Nexus.Runtime/`, `android/` — Implemented, Pending Physical Verification):** Seamless companion connectivity: hotspot-aware discovery (`NsdDiscoveryManager` + rate-limited UDP port `5444` `HostAnnouncementBroadcaster`/`UdpDiscoveryListener`), `SystemEvents.PowerModeChanged` sleep/resume rebind, discovery-triggered auto-reconnect in `ConnectionLifecycleCoordinator`, Smart Connect-style quiet notification (`Nexus` / `<Host> is online` / `Disconnect`), optional `BlePresenceAdvertiser` + `NexusCompanionService` (`CompanionDeviceManager`), and opt-in `NexusBootReceiver`.
 
+- **Phase 6A.1 (v0.6.1):** Smart Clipboard sends supported text over the paired connection after per-device opt-in. Windows can send automatically. Android can receive in the background while connected and can send explicitly while focused. Unconfirmed incoming writes offer a 60-second **Copy Received Text** fallback. See the [Smart Clipboard audit and architecture](docs/SMART_CLIPBOARD.md).
+
 ### Running `Nexus.Desktop` (Windows Desktop App)
 
 If Nexus is already open, choose **Exit Nexus** from its system tray menu first. Run the current source from PowerShell.

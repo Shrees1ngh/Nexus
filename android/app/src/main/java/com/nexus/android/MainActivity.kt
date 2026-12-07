@@ -14,6 +14,25 @@ import com.nexus.android.ui.theme.NexusTheme
 class MainActivity : ComponentActivity() {
     private val openFiles = kotlinx.coroutines.flow.MutableStateFlow(false)
 
+    override fun onStart() {
+        super.onStart()
+        val container = (application as? NexusApplication)?.container ?: return
+        container.setForeground(true)
+        container.setWindowFocus(hasWindowFocus())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val container = (application as? NexusApplication)?.container ?: return
+        container.setForeground(true)
+        container.setWindowFocus(hasWindowFocus())
+    }
+
+    override fun onStop() {
+        super.onStop()
+        (application as? NexusApplication)?.container?.setForeground(false)
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         (application as? NexusApplication)?.container?.setWindowFocus(hasFocus)

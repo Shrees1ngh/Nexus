@@ -3,9 +3,12 @@
 ; Preserves %LocalAppData%\Nexus (DPAPI identity/cert, SQLite pairings, settings) on upgrade & uninstall.
 
 #define MyAppName "Project Nexus"
-#define MyAppVersion "0.6.0"
+#define MyAppVersion "0.6.1"
 #define MyAppPublisher "Project Nexus"
 #define MyAppExeName "Nexus.Desktop.exe"
+#ifndef PublishDir
+  #define PublishDir "..\dist\Nexus.Desktop-win-x64"
+#endif
 
 [Setup]
 AppId={{7B7E8E64-5D4B-4E12-9B2D-7F6D5A9D3F10}
@@ -39,7 +42,7 @@ Name: "firewallprivate"; Description: "Add Windows Firewall rules for Private ne
 Name: "firewallpublic"; Description: "Also allow on Public networks for mobile hotspots and USB tethering (LocalSubnet only)"; GroupDescription: "Windows Firewall:"; Flags: unchecked
 
 [Files]
-Source: "..\dist\Nexus.Desktop-win-x64\*"; DestDir: "{app}"; Excludes: "SHA256SUMS.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "SHA256SUMS.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [InstallDelete]
 Type: files; Name: "{userappdata}\Microsoft\Windows\SendTo\Send with Nexus.lnk"; Tasks: not explorershare

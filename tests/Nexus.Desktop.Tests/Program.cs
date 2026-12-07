@@ -623,18 +623,16 @@ try
         // 16. Phase 6A: ClipboardSyncEngine security, sequencing, independent send/receive, conflict handling, and manual fallback
         var sent = new List<(string Peer, string Type, object Payload)>();
         var applied = new List<string>();
-        var logs = new List<string>();
         var now = DateTimeOffset.UtcNow;
         var authorized = true;
         var allowLocalWrite = true;
 
-        var engine = new Nexus.Host.Clipboard.ClipboardSyncEngine(
+        using var engine = new Nexus.Host.Clipboard.ClipboardSyncEngine(
             localDeviceId: "win-host",
-            sendControlMessage: (peer, type, payload) => { sent.Add((peer, type, payload)); return true; },
-            isDeviceAuthorized: peer => authorized && peer == "android-1",
-            applyLocalClipboard: text => { if (!allowLocalWrite) return false; applied.Add(text); return true; },
-            utcNow: () => now,
-            log: msg => logs.Add(msg));
+            sendControlMessage: (peer, _, type, payload) => { sent.Add((peer, type, payload)); return true; },
+            isDeviceAuthorized: peer => authorized && peer is "android-1" or "android-2",
+            applyLocalClipboard: (text, revision) => { if (!allowLocalWrite || revision == 17) return false; applied.Add(text); return true; },
+            utcNow: () => now);
 
         engine.OnPeerConnected("android-1", [Capabilities.ClipboardSyncV1]);
 
@@ -669,9 +667,7 @@ try
             System.Text.Json.JsonSerializer.SerializeToElement(remoteSync3, ProtocolJson.Options));
         Assert(applied.Count == 1 && applied[0] == remoteText, "Enabled auto-receive must apply Unicode/Hindi/emoji/multiline remote clipboard");
         Assert(sent.Last().Payload is ClipboardAckPayload { Applied: true, Status: ClipboardAckStatuses.Applied }, "Applied clipboard must send applied ack");
-        Assert(!engine.PublishLocalClipboard("android-1", remoteText, requireAutoSyncEnabled: true).Sent, "Echo of remote clipboard must be suppressed");
-
-        // Genuine new user copy after echo suppression is consumed is NOT permanently suppressed
+        // The Windows adapter filters its own revision. A new copy of the same text can be sent.
         now = now.AddSeconds(2);
         Assert(engine.PublishLocalClipboard("android-1", remoteText, requireAutoSyncEnabled: true).Sent, "Genuine new user copy of same text after echo consumed must succeed");
 
@@ -716,7 +712,7 @@ try
 
         // Older peer without clipboard capability
         authorized = true;
-        engine.OnPeerConnected("android-1", ["chat.v1"]);
+        engine.OnPeerConnected("android-1", ["chat.v1"], "unsupported");
         Assert(!engine.PublishLocalClipboard("android-1", "to old peer", requireAutoSyncEnabled: false).Sent, "Older peer without capability must be rejected cleanly");
         engine.OnPeerConnected("android-1", [Capabilities.ClipboardSyncV1]);
 
@@ -728,11 +724,51 @@ try
         }
         Assert(!engine.PublishLocalClipboard("android-1", "clip-overflow", requireAutoSyncEnabled: true).Sent, "11th sync in 10s must be rate limited");
 
-        // Privacy: logs must never contain clipboard content or hashes
-        Assert(logs.All(l => !l.Contains(remoteText) && !l.Contains(remoteHash[..12]) && !l.Contains(fallbackText)),
-            "Logs must never contain clipboard text or hashes");
+        // Same local clipboard can be sent to each peer. Legacy peers can omit the sequence.
+        engine.OnPeerConnected("android-2", [Capabilities.ClipboardV1], "legacy");
+        engine.SetClipboardSyncEnabledForDevice("android-2", true);
+        engine.SetAutoSendForDevice("android-2", true);
+        engine.SetAutoReceiveForDevice("android-2", true);
+        now = now.AddSeconds(11);
+        Assert(engine.PublishLocalClipboard("android-1", "both", requireAutoSyncEnabled: true).Sent, "First peer gets copy");
+        var previousSend = (ClipboardSyncPayload)sent.Last().Payload;
+        Assert(engine.PublishLocalClipboard("android-2", "both", requireAutoSyncEnabled: true).Sent, "Second peer gets same copy");
+        var currentSend = (ClipboardSyncPayload)sent.Last().Payload;
+        var ack = new ClipboardAckPayload(currentSend.SyncId, true, Status: ClipboardAckStatuses.Applied);
+        void Handle(string id, string type, object payload) =>
+            engine.HandleControlMessage(id, type, System.Text.Json.JsonSerializer.SerializeToElement(payload, ProtocolJson.Options));
+        Handle("android-1", MessageTypes.ClipboardAck, ack);
+        Handle("android-1", MessageTypes.ClipboardAck, ack with { SyncId = previousSend.SyncId });
+        Handle("android-2", MessageTypes.ClipboardAck, ack with { Applied = false });
+        Assert(engine.CurrentSnapshot.LastStatus?.Contains("awaiting") == true, "Cross-peer, stale and contradictory acknowledgements must be ignored");
+        Handle("android-2", MessageTypes.ClipboardAck, ack);
+        Assert(engine.CurrentSnapshot.LastStatus == "Delivered to peer clipboard", "Matching acknowledgement must apply");
 
-        Pass("ClipboardSyncEngine enforces opt-in, independent send/receive, sequencing, origin binding, fallback, and privacy");
+        object Legacy(string id) => new { syncId = id, contentType = "text/plain", text = remoteText,
+            contentHash = remoteHash, originDeviceId = "android-2" };
+        var beforeLegacy = applied.Count;
+        for (var i = 0; i < 11; i++) Handle("android-2", MessageTypes.ClipboardSync, Legacy($"legacy-{i}"));
+        Assert(applied.Count == beforeLegacy + 10, "Legacy messages without sequences are rate limited per peer");
+        Handle("android-1", MessageTypes.ClipboardSync, remoteSync with { SyncId = "legacy-0", SequenceNumber = 1 });
+        Assert(applied.Count == beforeLegacy + 11, "Another peer can reuse a sync ID and has an independent rate limit");
+
+        now = now.AddSeconds(11);
+        engine.RecordLocalChange();
+        Handle("android-1", MessageTypes.ClipboardSync, remoteSync with { SyncId = "older", SequenceNumber = 2, CreatedAtUtc = now });
+        Assert(engine.CurrentSnapshot.HasPendingManualCopy && applied.Count == beforeLegacy + 11,
+            "Simultaneous updates preserve the deterministic winner");
+        now += Nexus.Host.Clipboard.ClipboardSyncEngine.PendingLifetime;
+        Assert(!engine.CurrentSnapshot.HasPendingManualCopy && !engine.CopyPendingReceivedText().Copied, "Pending text expires after 60 seconds");
+
+        var next = remoteSync with { SyncId = "changed-native", SequenceNumber = 3, CreatedAtUtc = now };
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(next, ProtocolJson.Options);
+        engine.HandleControlMessage("android-1", MessageTypes.ClipboardSync, json, expectedRevision: 17);
+        Assert(engine.CurrentSnapshot.HasPendingManualCopy, "Native revision guard holds the update when an intervening copy wins");
+        authorized = false;
+        Assert(!engine.CopyPendingReceivedText().Copied && !engine.CurrentSnapshot.HasPendingManualCopy,
+            "Revocation prevents manual fallback and clears its content");
+
+        Pass("ClipboardSyncEngine opt-in, multi-peer sequencing, rate limits, acknowledgement, conflict and fallback");
     }
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
@@ -818,7 +854,7 @@ sealed class TestHandlerController : INexusHostController
     public event Action<Nexus.Host.Transfers.FileTransferSnapshot>? FileTransferUpdated;
     public event Action? TransferQueueChanged;
     public event Action<Nexus.Host.Clipboard.ClipboardSyncSnapshot>? ClipboardUpdated;
-    public event Func<string, bool>? ApplyLocalClipboardRequested;
+    public event Func<string, uint?, bool>? ApplyLocalClipboardRequested;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);

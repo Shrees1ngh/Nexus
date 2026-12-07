@@ -144,3 +144,9 @@ See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PRO
 - **Windows Explorer Integration (`ExplorerShare.cs`, `ShareWindow.xaml`, `DesktopSingleInstance.cs`, `Nexus.Desktop.iss`):**
   - `Nexus.Desktop.exe --share <paths...>` validates untrusted CLI/IPC paths (existence, size, Unicode/long-path support), forwards batches over the same-user single-instance pipe when already running or launches a compact confirmation `ShareWindow` without starting duplicate host instances.
   - `Nexus.Desktop.iss` registers an optional user-controlled `Send with Nexus` shortcut in `%AppData%\Microsoft\Windows\SendTo` (`--share`), cleans it up if deselected or uninstalled, and preserves the scoped `TCP 5443` / `UDP 5353` `LocalSubnet` firewall rules.
+
+## Smart Clipboard
+
+- The Windows clipboard adapter is attached to the WPF window and registers with Win32 only for eligible automatic clipboard operations. It uses native revision and privacy metadata when reading and writing. The shared runtime enforces peer authorization and sequences.
+- Android’s application-scoped clipboard coordinator manages platform capabilities, opt-in and focus. It calls the Android provider synchronously for writes, and the secure clipboard manager owns replay tracking and the in-memory fallback.
+- Both platforms use their existing authenticated WebSocket for clipboard control frames. See [Smart Clipboard 0.6.1](SMART_CLIPBOARD.md) for status semantics, the platform limits and the reference audit.

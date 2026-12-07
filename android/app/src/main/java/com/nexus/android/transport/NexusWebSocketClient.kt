@@ -1,6 +1,8 @@
 package com.nexus.android.transport
 
 import android.os.Build
+import com.nexus.android.clipboard.ClipboardPeer
+import com.nexus.android.clipboard.ClipboardProtocol
 import com.nexus.android.discovery.DiscoveredHostRegistry
 import com.nexus.android.protocol.AuthChallengePayload
 import com.nexus.android.protocol.AuthOkPayload
@@ -84,7 +86,7 @@ class NexusWebSocketClient(
     private val onRemoteExplicitDisconnect: (hostName: String?) -> Unit = {},
     private val onDiscoveryRefreshRequested: () -> Unit = {},
     private val onFileTransferMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
-    private val onClipboardMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
+    private val onClipboardMessage: (ClipboardPeer, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -173,9 +175,21 @@ class NexusWebSocketClient(
     @Volatile
     private var activePeerCapabilities: Set<String> = emptySet()
 
-    fun peerSupportsClipboard(): Boolean =
-        activePeerCapabilities.contains(Capabilities.CLIPBOARD_SYNC_V1) ||
-            activePeerCapabilities.contains(Capabilities.CLIPBOARD_V1)
+    fun activeClipboardPeer(): ClipboardPeer? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady || activeWebSocket == null) return null
+        val host = targetPairedHost ?: return null
+        val protocol = when {
+            Capabilities.CLIPBOARD_SYNC_V1 in activePeerCapabilities -> ClipboardProtocol.SEQUENCED
+            Capabilities.CLIPBOARD_V1 in activePeerCapabilities -> ClipboardProtocol.LEGACY
+            else -> ClipboardProtocol.NONE
+        }
+        ClipboardPeer(host.hostDeviceId, sessionGeneration.get(), protocol)
+    }
+
+    fun <T> withClipboardPeer(peer: ClipboardPeer, operation: () -> T): T? = synchronized(stateLock) {
+        if (activeClipboardPeer() != peer) return null
+        operation()
+    }
 
     private val stateLock = Any()
     private val sessionGeneration = AtomicLong(0L)
@@ -991,7 +1005,12 @@ class NexusWebSocketClient(
             MessageTypes.FILE_COMPLETE,
             MessageTypes.FILE_FAILED -> onFileTransferMessage(env.type, env.payload)
             MessageTypes.CLIPBOARD_SYNC,
-            MessageTypes.CLIPBOARD_ACK -> onClipboardMessage(env.type, env.payload)
+            MessageTypes.CLIPBOARD_ACK -> {
+                val peer = synchronized(stateLock) {
+                    if (activeWebSocket === ws && gen == sessionGeneration.get()) activeClipboardPeer() else null
+                }
+                if (peer != null) onClipboardMessage(peer, env.type, env.payload)
+            }
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)
             MessageTypes.ERROR -> {

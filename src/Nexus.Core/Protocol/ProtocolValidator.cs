@@ -253,9 +253,9 @@ public static class ProtocolValidator
             {
                 return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid clipboard ack status.");
             }
-            if (ack.Applied && !string.Equals(ack.Status, ClipboardAckStatuses.Applied, StringComparison.Ordinal))
+            if (ack.Applied != string.Equals(ack.Status, ClipboardAckStatuses.Applied, StringComparison.Ordinal))
             {
-                return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard ack applied=true requires status='applied'.");
+                return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard ack applied flag must match its status.");
             }
         }
         if (ack.Reason is not null && (ack.Reason.Length > MaxTypeLength || ContainsControlCharacters(ack.Reason)))

@@ -70,7 +70,8 @@ public interface INexusHostController : IAsyncDisposable
     event Action<FileTransferSnapshot>? FileTransferUpdated;
     event Action? TransferQueueChanged;
     event Action<ClipboardSyncSnapshot>? ClipboardUpdated;
-    event Func<string, bool>? ApplyLocalClipboardRequested;
+    event Func<string, uint?, bool>? ApplyLocalClipboardRequested;
+    void RecordLocalClipboardChange() { }
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
