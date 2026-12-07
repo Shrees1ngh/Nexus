@@ -205,23 +205,10 @@ fun FilesScreen(
                                 text = "Universal Clipboard with ${state.activeHostName ?: "PC"}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
                             )
-                            if (state.hasPendingReceivedClipboard) {
-                                OutlinedButton(
-                                    onClick = onCopyReceivedClipboard,
-                                    modifier = Modifier.padding(end = 6.dp)
-                                ) {
-                                    Text("Copy received")
-                                }
-                            }
-                            OutlinedButton(
-                                onClick = onSendClipboard,
-                                enabled = state.connectionState == ConnectionState.PairedReady,
-                                modifier = Modifier.padding(end = 8.dp)
-                            ) {
-                                Text("Send clip")
-                            }
                             Switch(
                                 checked = state.clipboardSyncForActiveHost,
                                 onCheckedChange = onClipboardSyncForActiveHostChanged
@@ -230,24 +217,50 @@ fun FilesScreen(
                         if (state.clipboardSyncForActiveHost) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Auto-send", style = MaterialTheme.typography.labelSmall)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Auto-send", style = MaterialTheme.typography.labelMedium)
                                     Switch(
                                         checked = state.clipboardAutoSendForActiveHost,
-                                        onCheckedChange = onClipboardAutoSendChanged,
-                                        modifier = Modifier.padding(start = 6.dp)
+                                        onCheckedChange = onClipboardAutoSendChanged
                                     )
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Auto-receive", style = MaterialTheme.typography.labelSmall)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Auto-receive", style = MaterialTheme.typography.labelMedium)
                                     Switch(
                                         checked = state.clipboardAutoReceiveForActiveHost,
-                                        onCheckedChange = onClipboardAutoReceiveChanged,
-                                        modifier = Modifier.padding(start = 6.dp)
+                                        onCheckedChange = onClipboardAutoReceiveChanged
                                     )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onSendClipboard,
+                                enabled = state.connectionState == ConnectionState.PairedReady,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Send clip")
+                            }
+                            if (state.hasPendingReceivedClipboard) {
+                                Button(
+                                    onClick = onCopyReceivedClipboard,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Copy received")
                                 }
                             }
                         }
