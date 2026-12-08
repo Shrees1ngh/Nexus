@@ -85,13 +85,14 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<FileTransferSnapshot>? FileTransferUpdated;
     public event Action? TransferQueueChanged;
     public event Action<ClipboardSyncSnapshot>? ClipboardUpdated;
-    public event Func<string, uint?, bool>? ApplyLocalClipboardRequested;
+    public event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
     private TransferCheckpointStore? _transferCheckpointStore;
     private TransferQueueManager? _transferQueueManager;
     private ClipboardSyncEngine? _clipboardSyncEngine;
+    private EncryptedClipboardHistoryStore? _clipboardHistoryStore;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
 
@@ -190,19 +191,26 @@ public sealed class NexusHostRuntime : INexusHostController
                     _fileTransferEngine,
                     _transferHistoryStore,
                     resolvePeerName: devId => _deviceStore?.GetDevice(devId)?.DeviceName ?? devId,
-                    checkpointStore: _transferCheckpointStore);
+                    checkpointStore: _transferCheckpointStore,
+                    isClipboardAutoReceiveEnabled: devId => _clipboardSyncEngine?.IsAutoReceiveEnabledForDevice(devId) ?? false);
                 _transferQueueManager.QueueChanged += () => RaiseSafe(TransferQueueChanged);
                 _fileTransferEngine.TransferUpdated += snap => RaiseSafe(FileTransferUpdated, snap);
                 try { _fileTransferEngine.CleanupStalePartialFiles(TimeSpan.FromDays(7)); } catch { }
                 _wsHandler.FileTransferMessageReceived += (devId, msgType, payload) =>
                     _fileTransferEngine?.HandleControlMessage(devId, msgType, payload);
+                _clipboardHistoryStore = new EncryptedClipboardHistoryStore(_dataDir);
                 _clipboardSyncEngine = new ClipboardSyncEngine(
                     localDeviceId: _hostIdentity.DeviceId,
                     sendControlMessage: (devId, sessionId, msgType, payload) =>
                         _wsHandler is { } handler && handler.WithCurrentClipboardSession(devId, sessionId,
                             () => handler.SendControlMessageToDevice(devId, msgType, payload, sessionId)),
                     isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
-                    applyLocalClipboard: (text, revision) => ApplyLocalClipboardRequested?.Invoke(text, revision) ?? false,
+                    applyLocalClipboard: (text, revision, html) =>
+                    {
+                        var ok = ApplyLocalClipboardRequested?.Invoke(text, revision, html) ?? false;
+                        if (ok) _clipboardHistoryStore?.AddIfEnabled(text, "Received", "peer", isSensitive: false, htmlText: html);
+                        return ok;
+                    },
                     log: EmitLog);
                 _clipboardSyncEngine.ClipboardUpdated += snap => RaiseSafe(ClipboardUpdated, snap);
                 _wsHandler.ClipboardMessageReceived += (devId, sessionId, msgType, payload) =>
@@ -614,9 +622,31 @@ public sealed class NexusHostRuntime : INexusHostController
         string deviceId,
         string? text,
         bool isSensitive = false,
-        bool requireAutoSyncEnabled = false) =>
-        _clipboardSyncEngine?.PublishLocalClipboard(deviceId, text, isSensitive, requireAutoSyncEnabled)
-        ?? (false, "Host runtime is not running.");
+        bool requireAutoSyncEnabled = false,
+        string? htmlText = null)
+    {
+        var result = _clipboardSyncEngine?.PublishLocalClipboard(deviceId, text, isSensitive, requireAutoSyncEnabled, htmlText)
+            ?? (false, "Host runtime is not running.");
+        if (result.Sent && !string.IsNullOrEmpty(text))
+        {
+            _clipboardHistoryStore?.AddIfEnabled(text, "Sent", deviceId, isSensitive, htmlText);
+        }
+        return result;
+    }
+
+    public bool IsClipboardPaused => _clipboardSyncEngine?.IsPaused ?? false;
+    public void SetClipboardPaused(bool paused) => _clipboardSyncEngine?.SetPaused(paused);
+    public bool IsClipboardHistoryEnabled => _clipboardHistoryStore?.IsEnabled ?? false;
+    public void SetClipboardHistoryEnabled(bool enabled) => _clipboardHistoryStore?.SetEnabled(enabled);
+    public IReadOnlyList<ClipboardHistoryEntry> GetClipboardHistory() => _clipboardHistoryStore?.GetEntries() ?? [];
+    public bool DeleteClipboardHistoryEntry(string id) => _clipboardHistoryStore?.Delete(id) ?? false;
+    public void ClearClipboardHistory() => _clipboardHistoryStore?.Clear();
+
+    public bool TryClaimClipboardImageSend(string deviceId, string? sha256Hex, bool requireAutoSyncEnabled) =>
+        _clipboardSyncEngine?.TryClaimImageSend(deviceId, sha256Hex, requireAutoSyncEnabled) ?? false;
+
+    public bool EnqueueClipboardImage(string deviceId, string imagePath) =>
+        _transferQueueManager?.EnqueueClipboardImage(deviceId, imagePath) ?? false;
 
     public void SetClipboardSyncForDevice(string deviceId, bool enabled) =>
         _clipboardSyncEngine?.SetClipboardSyncEnabledForDevice(deviceId, enabled);

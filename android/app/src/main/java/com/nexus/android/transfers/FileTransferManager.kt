@@ -86,6 +86,11 @@ interface FileTransferEnvironment {
         relativePath: String?,
         collisionPolicy: FileCollisionPolicy
     ): PendingReceiveTarget? = createPendingDestination(sanitizedFileName, mimeType)
+    fun createClipboardImageDestination(
+        transferId: String,
+        sanitizedFileName: String,
+        mimeType: String?
+    ): PendingReceiveTarget? = null
     fun ensureDirectory(relativePath: String): Boolean = FileNameSanitizer.sanitizeRelativePath(relativePath) != null
     fun finalizeDestination(target: PendingReceiveTarget)
     fun deletePendingDestination(target: PendingReceiveTarget)
@@ -93,7 +98,10 @@ interface FileTransferEnvironment {
     fun createPinnedHttpClient(tlsPinSha256: String): OkHttpClient
 }
 
-class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment {
+class AndroidFileTransferEnvironment(
+    context: Context,
+    private val clipboardMediaCache: com.nexus.android.clipboard.ClipboardMediaCache? = null
+) : FileTransferEnvironment {
     private val appContext = context.applicationContext
     @Volatile
     private var cachedHttpClient: Pair<String, OkHttpClient>? = null
@@ -236,10 +244,23 @@ class AndroidFileTransferEnvironment(context: Context) : FileTransferEnvironment
         }
     }
 
+    override fun createClipboardImageDestination(
+        transferId: String,
+        sanitizedFileName: String,
+        mimeType: String?
+    ): PendingReceiveTarget? {
+        val cache = clipboardMediaCache ?: return null
+        val file = cache.createIncomingFile(transferId, sanitizedFileName, mimeType)
+        return LegacyFileTarget(file, file.absolutePath)
+    }
+
     override fun deletePendingDestination(target: PendingReceiveTarget) {
         when (target) {
             is MediaStoreTarget -> runCatching { appContext.contentResolver.delete(target.uri, null, null) }
-            is LegacyFileTarget -> runCatching { if (target.file.exists()) target.file.delete() }
+            is LegacyFileTarget -> {
+                clipboardMediaCache?.releaseInProgress(target.file)
+                runCatching { if (target.file.exists()) target.file.delete() }
+            }
         }
     }
 
@@ -294,7 +315,8 @@ data class FileTransferSnapshot(
     val relativePath: String? = null,
     val isDirectory: Boolean = false,
     val isManuallyPaused: Boolean = false,
-    val recoveryAttempt: Int = 0
+    val recoveryAttempt: Int = 0,
+    val clipboardAction: String? = null
 )
 
 data class BatchProgressSnapshot(
@@ -324,7 +346,9 @@ class FileTransferManager(
     private val peerDisplayName: (String) -> String = { it },
     private val sendOfferToPeer: ((String, JsonElement) -> Boolean)? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val checkpointStore: TransferCheckpointStore? = null
+    private val checkpointStore: TransferCheckpointStore? = null,
+    private val isClipboardAutoReceiveEnabled: (String) -> Boolean = { false },
+    private val onClipboardImageReceived: (FileTransferSnapshot) -> Unit = {}
 ) {
     companion object {
         const val HEADER_DEVICE_ID = "X-Nexus-Device-Id"
@@ -377,7 +401,8 @@ class FileTransferManager(
         val paused: AtomicBoolean = AtomicBoolean(false),
         var activeCall: Call? = null,
         var pendingTarget: PendingReceiveTarget? = null,
-        var remoteCompleteDeferred: CompletableDeferred<FileCompletePayload>? = null
+        var remoteCompleteDeferred: CompletableDeferred<FileCompletePayload>? = null,
+        val clipboardAction: String? = null
     ) {
         fun toSnapshot() = FileTransferSnapshot(
             transferId = transferId,
@@ -400,7 +425,8 @@ class FileTransferManager(
             relativePath = relativePath,
             isDirectory = isDirectory,
             isManuallyPaused = isManuallyPaused,
-            recoveryAttempt = recoveryAttempt
+            recoveryAttempt = recoveryAttempt,
+            clipboardAction = clipboardAction
         )
     }
 
@@ -516,6 +542,9 @@ class FileTransferManager(
         item.sourceUri?.takeIf(ShareStaging::isStaged)?.let {
             environment.releaseTemporarySource(it)
             item.sourceUri = null
+        }
+        if (item.clipboardAction == com.nexus.android.protocol.ClipboardTransferActions.CLIPBOARD_IMAGE) {
+            return
         }
         val store = historyStore ?: return
         val hostId = item.destinationId ?: activeConnectionInfo()?.third ?: "windows"
@@ -860,7 +889,8 @@ class FileTransferManager(
             isDirectory = next.isDirectory,
             sourceFingerprint = next.sourceFingerprint,
             resumeFromOffset = next.resumeOffsetBytes.takeIf { it > 0L },
-            collisionPolicy = next.collisionPolicy.takeIf { it != FileCollisionPolicy.Rename }
+            collisionPolicy = next.collisionPolicy.takeIf { it != FileCollisionPolicy.Rename },
+            clipboardAction = next.clipboardAction
         )
         val payload = ProtocolJson.json.encodeToJsonElement(offer)
         val sent = next.destinationId == activeConnectionInfo()?.third &&
@@ -1095,7 +1125,8 @@ class FileTransferManager(
                     sourceFingerprint = offer.sourceFingerprint,
                     collisionPolicy = offer.collisionPolicy ?: FileCollisionPolicy.Rename,
                     resumeOffsetBytes = offer.resumeFromOffset ?: 0L,
-                    bytesTransferred = offer.resumeFromOffset ?: 0L
+                    bytesTransferred = offer.resumeFromOffset ?: 0L,
+                    clipboardAction = offer.clipboardAction
                 )
             }
         }
@@ -1128,6 +1159,19 @@ class FileTransferManager(
         }
         if (shouldRejectBatch) {
             rejectIncoming(offer.transferId, "batch_rejected_by_user")
+            return
+        }
+        if (offer.clipboardAction == com.nexus.android.protocol.ClipboardTransferActions.CLIPBOARD_IMAGE) {
+            val peerId = activeConnectionInfo()?.third
+            if (offer.fileSizeBytes > 25L * 1024 * 1024) {
+                rejectIncoming(offer.transferId, "payload_too_large")
+                return
+            }
+            if (peerId != null && isClipboardAutoReceiveEnabled(peerId)) {
+                acceptIncoming(offer.transferId)
+            } else {
+                rejectIncoming(offer.transferId, "clipboard_receive_disabled")
+            }
             return
         }
         onStatusLog("Incoming file offer: '$sanitized' (${offer.fileSizeBytes} bytes).")
@@ -1473,7 +1517,11 @@ class FileTransferManager(
         val client = environment.createPinnedHttpClient(tlsPin)
 
         val pendingTarget = synchronized(lock) { item.pendingTarget }
-            ?: environment.createPendingDestination(item.fileName, item.mimeType, item.relativePath, item.collisionPolicy)
+            ?: if (item.clipboardAction == com.nexus.android.protocol.ClipboardTransferActions.CLIPBOARD_IMAGE) {
+                environment.createClipboardImageDestination(item.transferId, item.fileName, item.mimeType)
+            } else {
+                environment.createPendingDestination(item.fileName, item.mimeType, item.relativePath, item.collisionPolicy)
+            }
         if (pendingTarget == null) {
             failTransfer(item.transferId, "io_error", "Unable to create destination file.", notifyPeer = true)
             return
@@ -1643,6 +1691,9 @@ class FileTransferManager(
                 )
             )
             onStatusLog("Saved '${item.fileName}' to ${pendingTarget.displayLocation}.")
+            if (completedSnap.clipboardAction == com.nexus.android.protocol.ClipboardTransferActions.CLIPBOARD_IMAGE) {
+                onClipboardImageReceived(completedSnap)
+            }
             onTransferCompleted(completedSnap)
         } catch (ex: Exception) {
             if (item.cancelled.get()) {

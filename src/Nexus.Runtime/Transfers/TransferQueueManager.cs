@@ -66,6 +66,7 @@ public sealed class TransferQueueManager
         public bool IsDirectory { get; init; }
         public string? SourceFingerprint { get; set; }
         public FileCollisionPolicy CollisionPolicy { get; init; } = FileCollisionPolicy.Rename;
+        public string? ClipboardAction { get; init; }
         public bool IsManuallyPaused { get; set; }
         public int RecoveryAttempt { get; set; }
         public string? FinalFilePath { get; set; }
@@ -112,6 +113,7 @@ public sealed class TransferQueueManager
     private readonly Dictionary<string, QueueItem> _inFlightOffers = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> _recoveryCtsByPeer = new(StringComparer.Ordinal);
 
+    private readonly Func<string, bool> _isClipboardAutoReceiveEnabled;
     public event Action? QueueChanged;
 
     public TransferQueueManager(
@@ -119,7 +121,8 @@ public sealed class TransferQueueManager
         TransferHistoryStore historyStore,
         Func<string, string>? resolvePeerName = null,
         Func<string>? getDefaultReceiveDir = null,
-        TransferCheckpointStore? checkpointStore = null)
+        TransferCheckpointStore? checkpointStore = null,
+        Func<string, bool>? isClipboardAutoReceiveEnabled = null)
     {
         _engine = engine;
         _historyStore = historyStore;
@@ -129,6 +132,7 @@ public sealed class TransferQueueManager
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             "Downloads",
             "Nexus"));
+        _isClipboardAutoReceiveEnabled = isClipboardAutoReceiveEnabled ?? (_ => false);
 
         RestoreCheckpoints();
         _engine.TransferUpdated += OnEngineTransferUpdated;
@@ -228,6 +232,37 @@ public sealed class TransferQueueManager
 
             return new TransferBatchSummary(totalFiles, completed, activeCount, transferred, totalBytes, pct, speed, eta, targetBatchId);
         }
+    }
+
+    public bool EnqueueClipboardImage(string peerDeviceId, string imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath) || !File.Exists(imagePath)) return false;
+        var fi = new FileInfo(imagePath);
+        if (fi.Length <= 0 || fi.Length > FileTransferEngine.MaxClipboardImageBytes) return false;
+        var queueId = Guid.NewGuid().ToString("N");
+        var peerName = _resolvePeerName(peerDeviceId);
+        lock (_lock)
+        {
+            _items.Insert(0, new QueueItem
+            {
+                QueueId = queueId,
+                PeerDeviceId = peerDeviceId,
+                PeerDeviceName = peerName,
+                Direction = FileTransferDirection.WindowsToAndroid,
+                FileName = fi.Name,
+                TotalBytes = fi.Length,
+                BatchId = Guid.NewGuid().ToString("N"),
+                QueuePosition = 1,
+                TotalInBatch = 1,
+                BatchTotalBytes = fi.Length,
+                SourceFilePath = fi.FullName,
+                SourceFingerprint = FileTransferEngine.ComputeSourceFingerprint(fi),
+                ClipboardAction = ClipboardTransferActions.ClipboardImage
+            });
+        }
+        QueueChanged?.Invoke();
+        PumpNextForPeer(peerDeviceId);
+        return true;
     }
 
     public (int QueuedCount, List<string> Errors) EnqueueOutgoingFiles(
@@ -799,7 +834,8 @@ public sealed class TransferQueueManager
             isDirectory: nextToStart.IsDirectory,
             resumeFromOffset: nextToStart.BytesTransferred,
             collisionPolicy: nextToStart.CollisionPolicy,
-            expectedFingerprint: nextToStart.SourceFingerprint);
+            expectedFingerprint: nextToStart.SourceFingerprint,
+            clipboardAction: nextToStart.ClipboardAction);
 
         lock (_lock)
         {
@@ -894,9 +930,14 @@ public sealed class TransferQueueManager
                 item.EtaSeconds = 0;
             }
 
+            var shouldRejectClipboard = false;
             if (snap.Direction == FileTransferDirection.AndroidToWindows && snap.State == FileTransferState.Offered)
             {
-                if (snap.BatchId is not null && _rejectedBatchIds.Contains(snap.BatchId))
+                if (snap.ClipboardAction == ClipboardTransferActions.ClipboardImage)
+                {
+                    shouldRejectClipboard = true;
+                }
+                else if (snap.BatchId is not null && _rejectedBatchIds.Contains(snap.BatchId))
                 {
                     shouldRejectBatch = true;
                 }
@@ -912,9 +953,20 @@ public sealed class TransferQueueManager
             }
 
             reachedTerminal = IsTerminal(snap.State);
-            if (reachedTerminal)
+            if (reachedTerminal && snap.ClipboardAction is null)
             {
                 RecordHistory(item);
+            }
+            if (reachedTerminal && snap.ClipboardAction == ClipboardTransferActions.ClipboardImage &&
+                item.Direction == FileTransferDirection.WindowsToAndroid &&
+                !string.IsNullOrEmpty(item.SourceFilePath) &&
+                item.SourceFilePath.Contains("NexusClipboard", StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(item.SourceFilePath); } catch { }
+            }
+            if (shouldRejectClipboard)
+            {
+                _ = Task.Run(() => _engine.RejectIncomingOffer(snap.TransferId, "clipboard_receive_disabled"));
             }
         }
 

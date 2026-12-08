@@ -256,6 +256,28 @@ try
             await Task.Delay(50);
             Assert(vm5.LastPingStatus.Contains("RTT:", StringComparison.Ordinal), "MainViewModel must update LastPingStatus with RTT");
 
+            // Clipboard media notification suppression vs normal file notifications
+            var transferNotices = new List<(string Title, string Body)>();
+            vm5.SetTransferNoticeAction((t, b) => transferNotices.Add((t, b)));
+            var clipSnap = new Nexus.Host.Transfers.FileTransferSnapshot(
+                "clip-tx-1", cliId, FileTransferDirection.AndroidToWindows,
+                "clip.png", 1024, 0, 0, null, FileTransferState.Offered,
+                null, null, null, null, null, null, null, null, false, false,
+                ClipboardAction: ClipboardTransferActions.ClipboardImage);
+            ctrl5.EmitTransfer(clipSnap);
+            ctrl5.EmitTransfer(clipSnap with { State = FileTransferState.Transferring, BytesTransferred = 512 });
+            ctrl5.EmitTransfer(clipSnap with { State = FileTransferState.Completed, BytesTransferred = 1024 });
+            Assert(transferNotices.Count == 0, "Clipboard media Offered/Transferring/Completed must not emit file notices");
+            ctrl5.EmitTransfer(clipSnap with { TransferId = "clip-tx-fail", State = FileTransferState.Failed, ErrorMessage = "Disk full" });
+            Assert(transferNotices.Count == 1 && transferNotices[0].Title == "Clipboard Transfer Failed", "Clipboard media failure must emit actionable error notice");
+
+            transferNotices.Clear();
+            var normalSnap = clipSnap with { TransferId = "normal-tx-1", FileName = "photo.jpg", ClipboardAction = null };
+            ctrl5.EmitTransfer(normalSnap);
+            ctrl5.EmitTransfer(normalSnap with { State = FileTransferState.Transferring, BytesTransferred = 512 });
+            ctrl5.EmitTransfer(normalSnap with { State = FileTransferState.Completed, BytesTransferred = 1024 });
+            Assert(transferNotices.Count == 3 && transferNotices[2].Title == "File Received", "Normal file transfer must preserve Incoming/Started/File Received notices");
+
             // Explicit disconnect with bounded ack before revocation
             var offlineOutcome = await ctrl5.DisconnectDeviceAsync("non-existent-device");
             Assert(!offlineOutcome.Disconnected && !offlineOutcome.RemoteAcknowledged,
@@ -631,7 +653,7 @@ try
             localDeviceId: "win-host",
             sendControlMessage: (peer, _, type, payload) => { sent.Add((peer, type, payload)); return true; },
             isDeviceAuthorized: peer => authorized && peer is "android-1" or "android-2",
-            applyLocalClipboard: (text, revision) => { if (!allowLocalWrite || revision == 17) return false; applied.Add(text); return true; },
+            applyLocalClipboard: (text, revision, _) => { if (!allowLocalWrite || revision == 17) return false; applied.Add(text); return true; },
             utcNow: () => now);
 
         engine.OnPeerConnected("android-1", [Capabilities.ClipboardSyncV1]);
@@ -733,6 +755,7 @@ try
         Assert(engine.PublishLocalClipboard("android-1", "both", requireAutoSyncEnabled: true).Sent, "First peer gets copy");
         var previousSend = (ClipboardSyncPayload)sent.Last().Payload;
         Assert(engine.PublishLocalClipboard("android-2", "both", requireAutoSyncEnabled: true).Sent, "Second peer gets same copy");
+
         var currentSend = (ClipboardSyncPayload)sent.Last().Payload;
         var ack = new ClipboardAckPayload(currentSend.SyncId, true, Status: ClipboardAckStatuses.Applied);
         void Handle(string id, string type, object payload) =>
@@ -743,6 +766,33 @@ try
         Assert(engine.CurrentSnapshot.LastStatus?.Contains("awaiting") == true, "Cross-peer, stale and contradictory acknowledgements must be ignored");
         Handle("android-2", MessageTypes.ClipboardAck, ack);
         Assert(engine.CurrentSnapshot.LastStatus == "Delivered to peer clipboard", "Matching acknowledgement must apply");
+
+        // Per-peer image deduplication & intentional manual resend
+        now = now.AddSeconds(11);
+        Assert(engine.TryClaimImageSend("android-1", "img-hash-1", requireAutoSyncEnabled: true), "First auto image send allowed");
+        Assert(!engine.TryClaimImageSend("android-1", "img-hash-1", requireAutoSyncEnabled: true), "Duplicate auto image send within 3s must be suppressed");
+        Assert(engine.TryClaimImageSend("android-1", "img-hash-1", requireAutoSyncEnabled: false), "Intentional manual image resend must be allowed");
+        Assert(engine.TryClaimImageSend("android-2", "img-hash-1", requireAutoSyncEnabled: true), "Second peer can receive same image");
+
+        // Pause / Resume gating
+        engine.SetPaused(true);
+        Assert(!engine.PublishLocalClipboard("android-1", "paused text", requireAutoSyncEnabled: false).Sent, "Paused engine must block sends");
+        engine.SetPaused(false);
+
+        // DPAPI EncryptedClipboardHistoryStore: disabled by default, sensitive skipped, 50-entry cap, clear wipes file
+        var histDir = Path.Combine(tempRoot, "clip-hist-test");
+        var histStore = new Nexus.Host.Clipboard.EncryptedClipboardHistoryStore(histDir, () => now);
+        Assert(!histStore.IsEnabled, "Clipboard history must be disabled by default");
+        histStore.AddIfEnabled("should not save", "Sent", "android-1");
+        Assert(histStore.GetEntries().Count == 0, "Disabled history must not retain entries");
+        histStore.SetEnabled(true);
+        histStore.AddIfEnabled("secret", "Sent", "android-1", isSensitive: true);
+        Assert(histStore.GetEntries().Count == 0, "Sensitive items must never be stored in history");
+        histStore.AddIfEnabled("Visit https://example.com", "Received", "android-1");
+        var hEntries = histStore.GetEntries();
+        Assert(hEntries.Count == 1 && hEntries[0].DetectedKind == "url", "History must detect URL context safely");
+        histStore.SetEnabled(false);
+        Assert(!File.Exists(Path.Combine(histDir, "clipboard-history.dat")), "Disabling history must wipe encrypted store");
 
         object Legacy(string id) => new { syncId = id, contentType = "text/plain", text = remoteText,
             contentHash = remoteHash, originDeviceId = "android-2" };
@@ -852,9 +902,10 @@ sealed class TestHandlerController : INexusHostController
     public event Action<string, long>? PongReceived;
     public event Action<string>? LogEmitted;
     public event Action<Nexus.Host.Transfers.FileTransferSnapshot>? FileTransferUpdated;
+    public void EmitTransfer(Nexus.Host.Transfers.FileTransferSnapshot snap) => FileTransferUpdated?.Invoke(snap);
     public event Action? TransferQueueChanged;
     public event Action<Nexus.Host.Clipboard.ClipboardSyncSnapshot>? ClipboardUpdated;
-    public event Func<string, uint?, bool>? ApplyLocalClipboardRequested;
+    public event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);

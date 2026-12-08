@@ -3,7 +3,7 @@
 ; Preserves %LocalAppData%\Nexus (DPAPI identity/cert, SQLite pairings, settings) on upgrade & uninstall.
 
 #define MyAppName "Project Nexus"
-#define MyAppVersion "0.6.1"
+#define MyAppVersion "0.6.3"
 #define MyAppPublisher "Project Nexus"
 #define MyAppExeName "Nexus.Desktop.exe"
 #ifndef PublishDir

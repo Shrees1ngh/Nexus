@@ -128,6 +128,14 @@ interface NexusRuntimeGateway {
     fun setClipboardAutoReceiveForHost(hostId: String, enabled: Boolean) {}
     fun sendCurrentClipboard(): Pair<Boolean, String> = false to "Not supported."
     fun copyPendingReceivedClipboard(): Pair<Boolean, String> = false to "Not supported."
+    fun saveActiveClipboardImageToGallery(): Pair<Boolean, String> = false to "Not supported."
+    fun setClipboardPaused(paused: Boolean) {}
+    fun isClipboardHistoryEnabled(): Boolean = false
+    fun setClipboardHistoryEnabled(enabled: Boolean) {}
+    fun getClipboardHistory(): List<com.nexus.android.clipboard.ClipboardHistoryEntry> = emptyList()
+    fun copyClipboardHistoryEntry(entry: com.nexus.android.clipboard.ClipboardHistoryEntry): Pair<Boolean, String> = false to "Not supported."
+    fun deleteClipboardHistoryEntry(id: String): Boolean = false
+    fun clearClipboardHistory() {}
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

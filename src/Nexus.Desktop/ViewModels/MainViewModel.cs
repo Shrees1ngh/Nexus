@@ -158,6 +158,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
         SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         CopyReceivedClipboardCommand = new RelayCommand(CopyReceivedClipboard, () => HasPendingReceivedClipboard);
+        ToggleClipboardPauseCommand = new RelayCommand(() => IsClipboardSyncPaused = !IsClipboardSyncPaused);
+        CopyHistoryEntryCommand = new RelayCommand<ClipboardHistoryEntry>(CopyHistoryEntry);
+        DeleteHistoryEntryCommand = new RelayCommand<ClipboardHistoryEntry>(DeleteHistoryEntry);
+        ClearClipboardHistoryCommand = new RelayCommand(ClearClipboardHistory);
+        RunHistoryContextActionCommand = new RelayCommand<ClipboardHistoryEntry>(RunHistoryContextAction);
         PickFileToSendCommand = new RelayCommand(PickFileToSend);
         PickFolderToSendCommand = new RelayCommand(PickFolderToSend);
         SendSelectedFileCommand = new RelayCommand(SendSelectedFile, () => _selectedDevice is { IsAuthenticatedOnline: true } && (SelectedFilesToSend.Count > 0 || !string.IsNullOrWhiteSpace(_selectedFileToSendPath)));
@@ -220,6 +225,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand SendPingCommand { get; }
     public RelayCommand SendClipboardCommand { get; }
     public RelayCommand CopyReceivedClipboardCommand { get; }
+    public RelayCommand ToggleClipboardPauseCommand { get; }
+    public RelayCommand<ClipboardHistoryEntry> CopyHistoryEntryCommand { get; }
+    public RelayCommand<ClipboardHistoryEntry> DeleteHistoryEntryCommand { get; }
+    public RelayCommand ClearClipboardHistoryCommand { get; }
+    public RelayCommand<ClipboardHistoryEntry> RunHistoryContextActionCommand { get; }
+    public ObservableCollection<ClipboardHistoryEntry> ClipboardHistoryEntries { get; } = [];
     public RelayCommand PickFileToSendCommand { get; }
     public RelayCommand PickFolderToSendCommand { get; }
     public RelayCommand SendSelectedFileCommand { get; }
@@ -897,9 +908,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private string _clipboardStatusText = "Clipboard sync is off for this device.";
     private bool _hasPendingReceivedClipboard;
-    private Func<(string? Text, bool IsSensitive)>? _readLocalClipboardAction;
-    private Func<string, uint?, bool>? _writeLocalClipboardAction;
+    private Func<WindowsClipboardContent>? _readRichClipboardAction;
+    private Func<string, uint?, string?, bool>? _writeLocalClipboardAction;
+    private Func<IReadOnlyList<string>, bool>? _writeLocalClipboardFilesAction;
     private Action<bool>? _setClipboardMonitoring;
+    private Action<bool>? _setIncludeClipboardHistory;
 
     public string ClipboardStatusText
     {
@@ -1040,20 +1053,140 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
-    public void SetClipboardHandlers(
-        Func<(string? Text, bool IsSensitive)> readClipboard,
-        Func<string, uint?, bool> writeClipboard,
-        Action<bool> setMonitoring)
+    public bool IncludeReceivedClipsInHistory
     {
-        _readLocalClipboardAction = readClipboard;
+        get => _desktopSettings.IncludeReceivedClipsInHistory;
+        set
+        {
+            if (_desktopSettings.IncludeReceivedClipsInHistory == value) return;
+            _desktopSettings = _desktopSettings with { IncludeReceivedClipsInHistory = value };
+            _settingsStore.Save(_desktopSettings);
+            _setIncludeClipboardHistory?.Invoke(value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool IsClipboardSyncPaused
+    {
+        get => _controller.IsClipboardPaused;
+        set
+        {
+            _controller.SetClipboardPaused(value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(ClipboardPauseButtonText));
+            OnPropertyChanged(nameof(ClipboardAvailabilityText));
+        }
+    }
+
+    public string ClipboardPauseButtonText => IsClipboardSyncPaused ? "Resume Sync" : "Pause Sync";
+
+    public bool ClipboardHistoryEnabled
+    {
+        get => _desktopSettings.ClipboardHistoryEnabled;
+        set
+        {
+            if (_desktopSettings.ClipboardHistoryEnabled == value) return;
+            _desktopSettings = _desktopSettings with { ClipboardHistoryEnabled = value };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetClipboardHistoryEnabled(value);
+            RefreshClipboardHistory();
+            OnPropertyChanged();
+        }
+    }
+
+    public bool CopyReceivedFilesToClipboard
+    {
+        get => _desktopSettings.CopyReceivedFilesToClipboard;
+        set
+        {
+            if (_desktopSettings.CopyReceivedFilesToClipboard == value) return;
+            _desktopSettings = _desktopSettings with { CopyReceivedFilesToClipboard = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    internal void SetClipboardHandlers(
+        Func<WindowsClipboardContent> readClipboard,
+        Func<string, uint?, string?, bool> writeClipboard,
+        Func<IReadOnlyList<string>, bool> writeClipboardFiles,
+        Action<bool> setMonitoring,
+        Action<bool>? setIncludeInHistory = null)
+    {
+        _readRichClipboardAction = readClipboard;
         _writeLocalClipboardAction = writeClipboard;
+        _writeLocalClipboardFilesAction = writeClipboardFiles;
         _setClipboardMonitoring = setMonitoring;
+        _setIncludeClipboardHistory = setIncludeInHistory;
+        _setIncludeClipboardHistory?.Invoke(_desktopSettings.IncludeReceivedClipsInHistory);
+        _controller.SetClipboardHistoryEnabled(_desktopSettings.ClipboardHistoryEnabled);
+        RefreshClipboardHistory();
+    }
+
+    private void RefreshClipboardHistory()
+    {
+        ClipboardHistoryEntries.Clear();
+        if (!ClipboardHistoryEnabled) return;
+        foreach (var entry in _controller.GetClipboardHistory())
+        {
+            ClipboardHistoryEntries.Add(entry);
+        }
+    }
+
+    private void CopyHistoryEntry(ClipboardHistoryEntry? entry)
+    {
+        if (entry is null) return;
+        if (_writeLocalClipboardAction?.Invoke(entry.Text, null, entry.HtmlText) == true)
+        {
+            ClipboardStatusText = $"Copied {entry.Text.Length} chars from history.";
+        }
+    }
+
+    private void DeleteHistoryEntry(ClipboardHistoryEntry? entry)
+    {
+        if (entry is null) return;
+        if (_controller.DeleteClipboardHistoryEntry(entry.Id))
+        {
+            RefreshClipboardHistory();
+        }
+    }
+
+    private void ClearClipboardHistory()
+    {
+        _controller.ClearClipboardHistory();
+        RefreshClipboardHistory();
+        ClipboardStatusText = "Encrypted clipboard history cleared.";
+    }
+
+    private void RunHistoryContextAction(ClipboardHistoryEntry? entry)
+    {
+        if (entry is null || string.IsNullOrWhiteSpace(entry.DetectedValue)) return;
+        try
+        {
+            var target = entry.DetectedKind switch
+            {
+                "url" => entry.DetectedValue,
+                "email" => $"mailto:{entry.DetectedValue}",
+                "phone" => $"tel:{entry.DetectedValue}",
+                _ => null
+            };
+            if (target is not null)
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true });
+            }
+        }
+        catch { }
     }
 
     private bool SupportsClipboard(string id) => _controller.GetAuthenticatedSessions()
         .Where(s => s.DeviceId == id)
         .OrderByDescending(s => s.ConnectedAtUtc).ThenBy(s => s.SessionId, StringComparer.Ordinal)
         .FirstOrDefault()?.Capabilities?.Any(c => c is Capabilities.ClipboardSyncV1 or Capabilities.ClipboardV1) == true;
+
+    private bool SupportsClipboardMedia(string id) => _controller.GetAuthenticatedSessions()
+        .Where(s => s.DeviceId == id)
+        .OrderByDescending(s => s.ConnectedAtUtc).ThenBy(s => s.SessionId, StringComparer.Ordinal)
+        .FirstOrDefault()?.Capabilities?.Contains(Capabilities.ClipboardMediaV1, StringComparer.Ordinal) == true;
 
     public void RefreshClipboardMonitoring()
     {
@@ -1067,30 +1200,76 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.RecordLocalClipboardChange();
         var targets = Devices.Where(d => d.IsAuthenticatedOnline &&
             _controller.IsClipboardAutoSendEnabledForDevice(d.DeviceId) && SupportsClipboard(d.DeviceId)).ToList();
-        if (targets.Count == 0 || _readLocalClipboardAction is null) return;
-        var (text, isSensitive) = _readLocalClipboardAction();
-        foreach (var dev in targets)
-        {
-            var (sent, msg) = _controller.PublishClipboard(dev.DeviceId, text, isSensitive, requireAutoSyncEnabled: true);
-            if (sent && msg is not null)
-            {
-                ClipboardStatusText = msg;
-            }
-        }
+        if (targets.Count == 0 || _readRichClipboardAction is null) return;
+        var content = _readRichClipboardAction();
+        DispatchClipboardContent(targets, content, requireAutoSyncEnabled: true);
     }
 
     private void SendCurrentClipboard()
     {
         var dev = _selectedDevice;
-        if (dev is null || !dev.IsAuthenticatedOnline || _readLocalClipboardAction is null) return;
+        if (dev is null || !dev.IsAuthenticatedOnline || _readRichClipboardAction is null) return;
         if (!ClipboardSyncForSelectedDevice || !SupportsClipboard(dev.DeviceId))
         {
             ClipboardStatusText = ClipboardAvailabilityText;
             return;
         }
-        var (text, isSensitive) = _readLocalClipboardAction();
-        var (_, msg) = _controller.PublishClipboard(dev.DeviceId, text, isSensitive, requireAutoSyncEnabled: false);
-        if (msg is not null) ClipboardStatusText = msg;
+        var content = _readRichClipboardAction();
+        DispatchClipboardContent([dev], content, requireAutoSyncEnabled: false);
+    }
+
+    private void DispatchClipboardContent(IReadOnlyList<DeviceViewItem> targets, WindowsClipboardContent content, bool requireAutoSyncEnabled)
+    {
+        if (content.IsSensitive || !string.IsNullOrEmpty(content.Text))
+        {
+            foreach (var dev in targets)
+            {
+                var (sent, msg) = _controller.PublishClipboard(dev.DeviceId, content.Text, content.IsSensitive, requireAutoSyncEnabled, content.HtmlText);
+                if (sent && msg is not null) ClipboardStatusText = msg;
+                else if (!requireAutoSyncEnabled && msg is not null) ClipboardStatusText = msg;
+            }
+            return;
+        }
+        if (!string.IsNullOrEmpty(content.ImagePngPath))
+        {
+            var anyClaimed = false;
+            foreach (var dev in targets)
+            {
+                if (!SupportsClipboardMedia(dev.DeviceId))
+                {
+                    if (!requireAutoSyncEnabled) ClipboardStatusText = $"{dev.DeviceName} does not support clipboard images.";
+                    continue;
+                }
+                if (!_controller.TryClaimClipboardImageSend(dev.DeviceId, content.ImageSha256Hex, requireAutoSyncEnabled)) continue;
+                if (_controller.EnqueueClipboardImage(dev.DeviceId, content.ImagePngPath))
+                {
+                    anyClaimed = true;
+                    ClipboardStatusText = $"Sending clipboard image to {dev.DeviceName}…";
+                }
+                else if (!requireAutoSyncEnabled)
+                {
+                    ClipboardStatusText = "Could not send clipboard image.";
+                }
+            }
+            if (!anyClaimed)
+            {
+                try { File.Delete(content.ImagePngPath); } catch { }
+            }
+            return;
+        }
+        if (content.FilePaths is { Count: > 0 })
+        {
+            foreach (var dev in targets)
+            {
+                var (queued, _) = _controller.EnqueueFiles(dev.DeviceId, content.FilePaths);
+                if (queued > 0) ClipboardStatusText = $"Queued {queued} clipboard file(s) for {dev.DeviceName}.";
+            }
+            return;
+        }
+        if (!requireAutoSyncEnabled)
+        {
+            ClipboardStatusText = "Clipboard is empty or unsupported.";
+        }
     }
 
     private void CopyReceivedClipboard()
@@ -1099,8 +1278,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         ClipboardStatusText = msg;
     }
 
-    private bool OnApplyLocalClipboardRequested(string text, uint? revision) =>
-        _writeLocalClipboardAction?.Invoke(text, revision) == true;
+    private bool OnApplyLocalClipboardRequested(string text, uint? revision, string? htmlText) =>
+        _writeLocalClipboardAction?.Invoke(text, revision, htmlText) == true;
 
     private void OnClipboardUpdated(ClipboardSyncSnapshot snap)
     {
@@ -1112,6 +1291,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             {
                 ClipboardStatusText = snap.LastStatus!;
             }
+            RefreshClipboardHistory();
         });
     }
 
@@ -1468,6 +1648,21 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             if (_lastTransferNotice.TryGetValue(snap.TransferId, out var previous) && previous == snap.State) return;
             if (_lastTransferNotice.Count >= 512) _lastTransferNotice.Remove(_lastTransferNotice.Keys.First());
             _lastTransferNotice[snap.TransferId] = snap.State;
+            if (!string.IsNullOrEmpty(snap.ClipboardAction))
+            {
+                if (snap.State == FileTransferState.Completed)
+                {
+                    ClipboardStatusText = snap.Direction == FileTransferDirection.AndroidToWindows
+                        ? "Clipboard image applied from peer."
+                        : "Clipboard image sent to peer.";
+                }
+                else if (snap.State == FileTransferState.Failed)
+                {
+                    ClipboardStatusText = $"Clipboard transfer failed: {snap.ErrorMessage}";
+                    _showTransferNoticeAction?.Invoke("Clipboard Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}");
+                }
+                return;
+            }
             if (snap.State == FileTransferState.Offered && snap.Direction == FileTransferDirection.AndroidToWindows)
                 _showTransferNoticeAction?.Invoke("Incoming file", $"{snap.FileName} · Open Nexus to accept or reject.");
             if (snap.State == FileTransferState.Transferring && (snap.BatchIndex ?? 1) <= 1)
@@ -1480,6 +1675,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             }
             if (snap.State == FileTransferState.Completed)
             {
+                if (snap.Direction == FileTransferDirection.AndroidToWindows &&
+                    CopyReceivedFilesToClipboard &&
+                    !string.IsNullOrEmpty(snap.FinalFilePath))
+                {
+                    _writeLocalClipboardFilesAction?.Invoke([snap.FinalFilePath]);
+                }
                 FileTransferStatusText = $"Completed: {snap.FileName}";
                 var verb = snap.Direction == FileTransferDirection.AndroidToWindows ? "Received" : "Sent";
                 if (snap.BatchTotalFiles > 1)

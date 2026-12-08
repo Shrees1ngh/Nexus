@@ -44,7 +44,7 @@ class ClipboardSyncManagerTests {
             override val available = true
             override fun setMonitoring(enabled: Boolean) { monitoring = enabled }
             override fun read(): LocalClipboard { reads++; return clip }
-            override fun write(text: String, canVerify: Boolean): ClipboardWriteResult {
+            override fun write(text: String, canVerify: Boolean, htmlText: String?): ClipboardWriteResult {
                 writes++
                 return result
             }
@@ -57,7 +57,7 @@ class ClipboardSyncManagerTests {
             isClipboardSyncEnabledForHost = { optIn },
             isAutoSendEnabledForHost = { autoSend },
             isAutoReceiveEnabledForHost = { autoReceive },
-            applyLocalClipboard = { _, text -> coordinator.write(text) },
+            applyLocalClipboard = { _, text, htmlText -> coordinator.write(text, htmlText) },
             scope = scope,
             nowMs = { now }
         )

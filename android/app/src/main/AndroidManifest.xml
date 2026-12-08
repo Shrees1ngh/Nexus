@@ -57,6 +57,40 @@
             </intent-filter>
         </receiver>
         <service android:name=".service.ShareTransferService" android:exported="false" android:foregroundServiceType="connectedDevice" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <service
+            android:name=".clipboard.SendClipboardTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="Send Clipboard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <activity
+            android:name=".clipboard.ClipboardSendActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Send to PC Clipboard"
+            android:launchMode="singleInstance"
+            android:noHistory="true"
+            android:taskAffinity="com.nexus.android.clipboard"
+            android:theme="@style/Theme.Nexus.ClipboardOverlay">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <activity android:name=".sharing.ShareActivity" android:exported="true"
             android:excludeFromRecents="true" android:taskAffinity="com.nexus.android.share"
             android:theme="@style/Theme.Nexus.ShareSheet">

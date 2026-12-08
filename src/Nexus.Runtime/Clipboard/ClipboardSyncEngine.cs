@@ -19,6 +19,7 @@ public sealed class ClipboardSyncEngine : IDisposable
 {
     public static readonly TimeSpan PendingLifetime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan DuplicateSendWindow = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan DuplicateImageWindow = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan ConflictClockSkewTolerance = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan RateWindow = TimeSpan.FromSeconds(10);
     private const int MaxSyncsPerWindow = 10;
@@ -37,6 +38,8 @@ public sealed class ClipboardSyncEngine : IDisposable
         public readonly Queue<DateTimeOffset> Outgoing = new();
         public string? LastSentHash;
         public DateTimeOffset LastSentAt;
+        public string? LastSentImageHash;
+        public DateTimeOffset LastSentImageAt;
     }
 
     private sealed record PendingCopy(string PeerId, ClipboardSyncPayload Payload, DateTimeOffset ExpiresAt,
@@ -46,7 +49,7 @@ public sealed class ClipboardSyncEngine : IDisposable
     private readonly string _localDeviceId;
     private readonly Func<string, string, string, object, bool> _send;
     private readonly Func<string, bool> _authorized;
-    private readonly Func<string, uint?, bool> _write;
+    private readonly Func<string, uint?, string?, bool> _write;
     private readonly Func<DateTimeOffset> _now;
     private readonly Action<string>? _log;
     private readonly object _gate = new();
@@ -67,7 +70,7 @@ public sealed class ClipboardSyncEngine : IDisposable
         string localDeviceId,
         Func<string, string, string, object, bool> sendControlMessage,
         Func<string, bool> isDeviceAuthorized,
-        Func<string, uint?, bool> applyLocalClipboard,
+        Func<string, uint?, string?, bool> applyLocalClipboard,
         Func<DateTimeOffset>? utcNow = null,
         Action<string>? log = null)
     {
@@ -78,6 +81,23 @@ public sealed class ClipboardSyncEngine : IDisposable
         _now = utcNow ?? (() => DateTimeOffset.UtcNow);
         _log = log;
         _pendingTimer = new Timer(_ => ExpirePending());
+    }
+
+    public bool IsPaused
+    {
+        get { lock (_gate) return _paused; }
+    }
+
+    private bool _paused;
+
+    public void SetPaused(bool paused)
+    {
+        lock (_gate)
+        {
+            if (_paused == paused) return;
+            _paused = paused;
+            Update(_snapshot with { LastStatus = paused ? "Clipboard sync paused." : "Clipboard sync resumed." });
+        }
     }
 
     public ClipboardSyncSnapshot CurrentSnapshot
@@ -168,7 +188,7 @@ public sealed class ClipboardSyncEngine : IDisposable
                 return (false, "The sending device is unavailable.");
             }
 
-            if (!pending.Commit(() => TryWrite(pending.Payload.Text, null)))
+            if (!pending.Commit(() => TryWrite(pending.Payload.Text, null, pending.Payload.HtmlText)))
                 return (false, "Clipboard is currently unavailable.");
 
             Applied(pending.PeerId, pending.Payload);
@@ -177,8 +197,32 @@ public sealed class ClipboardSyncEngine : IDisposable
         }
     }
 
+    public bool TryClaimImageSend(string peerDeviceId, string? sha256Hex, bool requireAutoSyncEnabled)
+    {
+        lock (_gate)
+        {
+            if (_paused || _disposed || !_authorized(peerDeviceId) || !_peers.TryGetValue(peerDeviceId, out var peer))
+                return false;
+            if (!_enabled.Contains(peerDeviceId) || requireAutoSyncEnabled && !_autoSend.Contains(peerDeviceId))
+                return false;
+            if (!peer.Supported) return false;
+            var now = _now();
+            if (requireAutoSyncEnabled && !string.IsNullOrEmpty(sha256Hex) &&
+                string.Equals(sha256Hex, peer.LastSentImageHash, StringComparison.Ordinal) &&
+                now - peer.LastSentImageAt < DuplicateImageWindow)
+            {
+                _log?.Invoke($"[Clipboard] Suppressed duplicate auto image send to {peerDeviceId}.");
+                return false;
+            }
+            if (!TakeRateSlot(peer.Outgoing, now)) return false;
+            peer.LastSentImageHash = sha256Hex;
+            peer.LastSentImageAt = now;
+            return true;
+        }
+    }
+
     public (bool Sent, string? StatusMessage) PublishLocalClipboard(
-        string peerDeviceId, string? text, bool isSensitive = false, bool requireAutoSyncEnabled = false)
+        string peerDeviceId, string? text, bool isSensitive = false, bool requireAutoSyncEnabled = false, string? htmlText = null)
     {
         if (isSensitive) return (false, "Skipped sensitive clipboard content.");
         if (string.IsNullOrEmpty(text)) return (false, "Clipboard is empty.");
@@ -188,6 +232,7 @@ public sealed class ClipboardSyncEngine : IDisposable
 
         lock (_gate)
         {
+            if (_paused) return (false, "Clipboard synchronization is paused.");
             if (_disposed || !_authorized(peerDeviceId) || !_peers.TryGetValue(peerDeviceId, out var peer))
                 return (false, "Target device is not connected or authorized.");
             if (!_enabled.Contains(peerDeviceId) || requireAutoSyncEnabled && !_autoSend.Contains(peerDeviceId))
@@ -199,8 +244,13 @@ public sealed class ClipboardSyncEngine : IDisposable
             if (requireAutoSyncEnabled && hash == peer.LastSentHash && now - peer.LastSentAt < DuplicateSendWindow)
                 return (false, "Duplicate clipboard change ignored.");
 
-            var sync = new ClipboardSyncPayload(Guid.NewGuid().ToString("N"), "text/plain", text, hash,
-                _localDeviceId, SequenceNumber: peer.NextSequence, CreatedAtUtc: now);
+            var textBytes = Encoding.UTF8.GetByteCount(text);
+            var usableHtml = !string.IsNullOrWhiteSpace(htmlText) &&
+                textBytes + Encoding.UTF8.GetByteCount(htmlText) <= ProtocolValidator.MaxClipboardUtf8Bytes
+                ? htmlText : null;
+            var contentType = usableHtml is not null ? "text/html" : "text/plain";
+            var sync = new ClipboardSyncPayload(Guid.NewGuid().ToString("N"), contentType, text, hash,
+                _localDeviceId, SequenceNumber: peer.NextSequence, CreatedAtUtc: now, HtmlText: usableHtml);
             var env = new ProtocolEnvelope(1, MessageTypes.ClipboardSync, Guid.NewGuid().ToString("N"), now,
                 JsonSerializer.SerializeToElement(sync, ProtocolJson.Options));
             if (JsonSerializer.SerializeToUtf8Bytes(env, ProtocolJson.Options).Length > ProtocolValidator.MaxClipboardEnvelopeBytes)
@@ -274,7 +324,7 @@ public sealed class ClipboardSyncEngine : IDisposable
             var preserveLocal = ShouldPreserveLocal(id, sync.CreatedAtUtc, now);
             var commitWrite = commit ?? (operation => operation());
             if (isCurrent?.Invoke() == false || !_authorized(id)) return;
-            if (!preserveLocal && commitWrite(() => TryWrite(sync.Text, expectedRevision)))
+            if (!preserveLocal && commitWrite(() => TryWrite(sync.Text, expectedRevision, sync.HtmlText)))
             {
                 _log?.Invoke($"[Clipboard] Applied syncId={sync.SyncId} from {id} chars={sync.Text.Length} seq={sync.SequenceNumber}");
                 Applied(id, sync);
@@ -305,10 +355,10 @@ public sealed class ClipboardSyncEngine : IDisposable
             difference >= -ConflictClockSkewTolerance && string.CompareOrdinal(_localDeviceId, id) > 0;
     }
 
-    private bool CanReceive(string id) => _authorized(id) && _enabled.Contains(id) && _autoReceive.Contains(id);
-    private bool TryWrite(string text, uint? expectedRevision)
+    private bool CanReceive(string id) => !_paused && _authorized(id) && _enabled.Contains(id) && _autoReceive.Contains(id);
+    private bool TryWrite(string text, uint? expectedRevision, string? htmlText)
     {
-        try { return _write(text, expectedRevision); }
+        try { return _write(text, expectedRevision, htmlText); }
         catch { return false; }
     }
 

@@ -30,7 +30,8 @@ class TransferNotifications(private val context: Context) {
     }
 
     fun update(items: List<FileTransferSnapshot>) {
-        val batches = items.groupBy { it.batchId ?: it.transferId }
+        val userFiles = items.filter { it.clipboardAction.isNullOrEmpty() }
+        val batches = userFiles.groupBy { it.batchId ?: it.transferId }
         (shown.keys - batches.keys).forEach { manager.cancel(it, 1); shown.remove(it) }
         if (batches.isEmpty() || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "File transfers", NotificationManager.IMPORTANCE_DEFAULT))

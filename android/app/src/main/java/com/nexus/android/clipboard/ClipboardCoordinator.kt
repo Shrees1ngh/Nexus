@@ -1,6 +1,11 @@
 package com.nexus.android.clipboard
 
-data class LocalClipboard(val text: String? = null, val sensitive: Boolean = false, val fromNexus: Boolean = false)
+data class LocalClipboard(
+    val text: String? = null,
+    val sensitive: Boolean = false,
+    val fromNexus: Boolean = false,
+    val htmlText: String? = null
+)
 
 data class ClipboardCapabilityState(val canRead: Boolean, val canWrite: Boolean)
 
@@ -9,7 +14,8 @@ interface NativeClipboardProvider {
     val available: Boolean
     fun setMonitoring(enabled: Boolean)
     fun read(): LocalClipboard
-    fun write(text: String, canVerify: Boolean): ClipboardWriteResult
+    fun write(text: String, canVerify: Boolean, htmlText: String? = null): ClipboardWriteResult
+    fun writeImageFile(file: java.io.File): ClipboardWriteResult = ClipboardWriteResult.UNAVAILABLE
 }
 
 class ClipboardCoordinator(
@@ -75,10 +81,37 @@ class ClipboardCoordinator(
         return result
     }
 
-    fun write(text: String): ClipboardWriteResult {
+    fun sendExplicitText(text: String, htmlText: String? = null): Pair<Boolean, String> {
+        val peer = activePeer()
+        if (peer == null) {
+            val msg = "Connect to a Windows PC before syncing clipboard."
+            manager.reportStatus(msg)
+            return false to msg
+        }
+        if (!syncEnabled(peer.id) || peer.protocol == ClipboardProtocol.NONE) {
+            val msg = "Clipboard sync is disabled or unsupported by peer."
+            manager.reportStatus(msg)
+            return false to msg
+        }
+        onDiagnosticLog("[Clipboard] Explicit text send: peer=${peer.id}, chars=${text.length}, hasHtml=${htmlText != null}.")
+        val result = manager.publishLocalClipboard(LocalClipboard(text = text, htmlText = htmlText), expectedPeer = peer)
+        if (!result.first) manager.reportStatus(result.second)
+        return result
+    }
+
+    fun write(text: String, htmlText: String? = null): ClipboardWriteResult {
         val state = capabilityState
         if (!state.canWrite) return ClipboardWriteResult.UNAVAILABLE
-        return provider.write(text, state.canRead)
+        return provider.write(text, state.canRead, htmlText)
+    }
+
+    fun readCurrentForHistoryIfSafe(): LocalClipboard? =
+        if (capabilityState.canRead) provider.read() else null
+
+    fun writeImageFile(file: java.io.File): ClipboardWriteResult {
+        val state = capabilityState
+        if (!state.canWrite) return ClipboardWriteResult.UNAVAILABLE
+        return provider.writeImageFile(file)
     }
 
     private fun monitoredPeer(): ClipboardPeer? {

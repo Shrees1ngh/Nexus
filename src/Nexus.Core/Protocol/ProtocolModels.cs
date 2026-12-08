@@ -72,6 +72,7 @@ public static class Capabilities
     public const string FileTransferV2 = "file.transfer.v2";
     public const string ClipboardV1 = "clipboard.v1";
     public const string ClipboardSyncV1 = "clipboard.sync.v1";
+    public const string ClipboardMediaV1 = "clipboard.media.v1";
 }
 
 /// <summary>
@@ -269,7 +270,8 @@ public sealed record FileOfferPayload(
     bool IsDirectory = false,
     string? SourceFingerprint = null,
     long? ResumeFromOffset = null,
-    FileCollisionPolicy? CollisionPolicy = null);
+    FileCollisionPolicy? CollisionPolicy = null,
+    string? ClipboardAction = null);
 
 public sealed record FileAcceptPayload(
     string TransferId,
@@ -321,6 +323,12 @@ public static class ClipboardAckStatuses
     public const string Unsupported = "unsupported";
 }
 
+public static class ClipboardTransferActions
+{
+    public const string ClipboardImage = "clipboard_image";
+    public const string ClipboardFiles = "clipboard_files";
+}
+
 public sealed record ClipboardSyncPayload(
     string SyncId,
     string ContentType,
@@ -329,7 +337,8 @@ public sealed record ClipboardSyncPayload(
     string OriginDeviceId,
     bool IsSensitive = false,
     long SequenceNumber = 1,
-    DateTimeOffset? CreatedAtUtc = null);
+    DateTimeOffset? CreatedAtUtc = null,
+    string? HtmlText = null);
 
 public sealed record ClipboardAckPayload(
     string SyncId,

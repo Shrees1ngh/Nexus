@@ -134,7 +134,13 @@ fun NexusAppShell(
     onClipboardAutoSendChanged: (Boolean) -> Unit = {},
     onClipboardAutoReceiveChanged: (Boolean) -> Unit = {},
     onSendClipboard: () -> Unit = {},
-    onCopyReceivedClipboard: () -> Unit = {}
+    onCopyReceivedClipboard: () -> Unit = {},
+    onSaveClipboardImageToGallery: () -> Unit = {},
+    onClipboardPausedChanged: (Boolean) -> Unit = {},
+    onClipboardHistoryEnabledChanged: (Boolean) -> Unit = {},
+    onCopyClipboardHistoryEntry: (com.nexus.android.clipboard.ClipboardHistoryEntry) -> Unit = {},
+    onDeleteClipboardHistoryEntry: (String) -> Unit = {},
+    onClearClipboardHistory: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -263,7 +269,13 @@ fun NexusAppShell(
                             onClipboardAutoSendChanged = onClipboardAutoSendChanged,
                             onClipboardAutoReceiveChanged = onClipboardAutoReceiveChanged,
                             onSendClipboard = onSendClipboard,
-                            onCopyReceivedClipboard = onCopyReceivedClipboard
+                            onCopyReceivedClipboard = onCopyReceivedClipboard,
+                            onSaveClipboardImageToGallery = onSaveClipboardImageToGallery,
+                            onClipboardPausedChanged = onClipboardPausedChanged,
+                            onClipboardHistoryEnabledChanged = onClipboardHistoryEnabledChanged,
+                            onCopyClipboardHistoryEntry = onCopyClipboardHistoryEntry,
+                            onDeleteClipboardHistoryEntry = onDeleteClipboardHistoryEntry,
+                            onClearClipboardHistory = onClearClipboardHistory
                         )
                     }
 

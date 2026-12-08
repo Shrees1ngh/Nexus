@@ -55,6 +55,12 @@ fun FilesScreen(
     onClipboardAutoReceiveChanged: (Boolean) -> Unit = {},
     onSendClipboard: () -> Unit = {},
     onCopyReceivedClipboard: () -> Unit = {},
+    onSaveClipboardImageToGallery: () -> Unit = {},
+    onClipboardPausedChanged: (Boolean) -> Unit = {},
+    onClipboardHistoryEnabledChanged: (Boolean) -> Unit = {},
+    onCopyClipboardHistoryEntry: (com.nexus.android.clipboard.ClipboardHistoryEntry) -> Unit = {},
+    onDeleteClipboardHistoryEntry: (String) -> Unit = {},
+    onClearClipboardHistory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -250,19 +256,139 @@ fun FilesScreen(
                         ) {
                             OutlinedButton(
                                 onClick = onSendClipboard,
-                                enabled = state.connectionState == ConnectionState.PairedReady,
+                                enabled = state.connectionState == ConnectionState.PairedReady && !state.isClipboardPaused,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("Send clip")
                             }
-                            if (state.hasPendingReceivedClipboard) {
-                                Button(
-                                    onClick = onCopyReceivedClipboard,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text("Copy received")
+                            OutlinedButton(
+                                onClick = { onClipboardPausedChanged(!state.isClipboardPaused) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (state.isClipboardPaused) "Resume sync" else "Pause sync")
+                            }
+                        }
+                        if (state.hasPendingReceivedClipboard || state.hasActiveClipboardImage) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (state.hasPendingReceivedClipboard) {
+                                    Button(
+                                        onClick = onCopyReceivedClipboard,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Copy received")
+                                    }
+                                }
+                                if (state.hasActiveClipboardImage) {
+                                    OutlinedButton(
+                                        onClick = onSaveClipboardImageToGallery,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text("Save to Gallery")
+                                    }
                                 }
                             }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Encrypted clipboard history (off by default)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f).padding(end = 12.dp)
+                            )
+                            Switch(
+                                checked = state.clipboardHistoryEnabled,
+                                onCheckedChange = onClipboardHistoryEnabledChanged
+                            )
+                        }
+                        if (state.clipboardHistoryEnabled && state.clipboardHistoryEntries.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Recent clips (${state.clipboardHistoryEntries.size}/50)", style = MaterialTheme.typography.labelMedium)
+                                    TextButton(onClick = onClearClipboardHistory) { Text("Clear") }
+                                }
+                                state.clipboardHistoryEntries.take(5).forEach { entry ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = entry.text,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            if (entry.detectedKind != null && entry.detectedValue != null) {
+                                                TextButton(onClick = {
+                                                    val uri = when (entry.detectedKind) {
+                                                        "url" -> android.net.Uri.parse(entry.detectedValue)
+                                                        "email" -> android.net.Uri.parse("mailto:${entry.detectedValue}")
+                                                        "phone" -> android.net.Uri.parse("tel:${entry.detectedValue}")
+                                                        else -> null
+                                                    }
+                                                    if (uri != null) {
+                                                        runCatching {
+                                                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+                                                        }
+                                                    }
+                                                }) { Text(entry.detectedKind.uppercase()) }
+                                            }
+                                            TextButton(onClick = { onCopyClipboardHistoryEntry(entry) }) { Text("Copy") }
+                                            TextButton(onClick = { onDeleteClipboardHistoryEntry(entry.id) }) { Text("Del") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                    val sbm = context.getSystemService(android.app.StatusBarManager::class.java)
+                                    sbm?.requestAddTileService(
+                                        android.content.ComponentName(
+                                            context,
+                                            com.nexus.android.clipboard.SendClipboardTileService::class.java
+                                        ),
+                                        "Send Clipboard",
+                                        android.graphics.drawable.Icon.createWithResource(
+                                            context,
+                                            com.nexus.android.R.mipmap.ic_launcher
+                                        ),
+                                        context.mainExecutor
+                                    ) { resultCode ->
+                                        val msg = when (resultCode) {
+                                            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
+                                                "Quick Settings tile added."
+                                            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
+                                                "Send Clipboard tile is already in Quick Settings."
+                                            else -> "Quick Settings tile request cancelled."
+                                        }
+                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Swipe down Quick Settings, tap Edit, and drag 'Send Clipboard' into your tiles.",
+                                        android.widget.Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Add Send Clipboard tile")
                         }
                         state.clipboardAvailabilityText?.let { avail ->
                             Text(

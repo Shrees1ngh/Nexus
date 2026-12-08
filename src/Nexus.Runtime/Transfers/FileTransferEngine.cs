@@ -43,7 +43,8 @@ public sealed record FileTransferSnapshot(
     string? RelativePath = null,
     bool IsDirectory = false,
     bool IsManuallyPaused = false,
-    bool WasAccepted = false);
+    bool WasAccepted = false,
+    string? ClipboardAction = null);
 
 internal sealed class TransferAuthorization
 {
@@ -88,8 +89,10 @@ internal sealed class TransferSession
     public int? BatchIndex { get; init; }
     public int? BatchTotalFiles { get; init; }
     public long? BatchTotalBytes { get; init; }
+    public string? ClipboardAction { get; init; }
     public CancellationTokenSource Cts { get; set; } = new();
     public TaskCompletionSource<FileCompletePayload>? RemoteCompleteTcs { get; set; }
+    public FileCompletePayload? PendingRemoteComplete { get; set; }
 
     public FileTransferSnapshot ToSnapshot() => new(
         TransferId,
@@ -111,7 +114,8 @@ internal sealed class TransferSession
         RelativePath,
         IsDirectory,
         IsManuallyPaused,
-        WasAccepted);
+        WasAccepted,
+        ClipboardAction);
 }
 
 /// <summary>
@@ -138,6 +142,7 @@ public sealed class FileTransferEngine
     private readonly Dictionary<string, TransferAuthorization> _authorizations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _activePeerTransfer = new(StringComparer.Ordinal);
 
+    public const long MaxClipboardImageBytes = 25L * 1024 * 1024;
     public event Action<FileTransferSnapshot>? TransferUpdated;
 
     public FileTransferEngine(
@@ -187,7 +192,8 @@ public sealed class FileTransferEngine
         bool isDirectory = false,
         long resumeFromOffset = 0,
         FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename,
-        string? expectedFingerprint = null)
+        string? expectedFingerprint = null,
+        string? clipboardAction = null)
     {
         if (!_isDeviceAuthorized(peerDeviceId))
         {
@@ -272,7 +278,8 @@ public sealed class FileTransferEngine
             BatchId = batchId,
             BatchIndex = batchIndex,
             BatchTotalFiles = batchTotalFiles,
-            BatchTotalBytes = batchTotalBytes
+            BatchTotalBytes = batchTotalBytes,
+            ClipboardAction = clipboardAction
         };
 
         lock (_lock)
@@ -304,7 +311,8 @@ public sealed class FileTransferEngine
             IsDirectory: isDirectory,
             SourceFingerprint: fingerprint,
             ResumeFromOffset: resumeFromOffset > 0 ? resumeFromOffset : null,
-            CollisionPolicy: collisionPolicy == FileCollisionPolicy.Rename ? null : collisionPolicy);
+            CollisionPolicy: collisionPolicy == FileCollisionPolicy.Rename ? null : collisionPolicy,
+            ClipboardAction: clipboardAction);
 
         if (!_sendControlMessage(peerDeviceId, MessageTypes.FileOffer, offer))
         {
@@ -692,6 +700,13 @@ public sealed class FileTransferEngine
             return;
         }
 
+        if (offer.ClipboardAction == ClipboardTransferActions.ClipboardImage && offer.FileSizeBytes > MaxClipboardImageBytes)
+        {
+            _sendControlMessage(peerDeviceId, MessageTypes.FileReject,
+                new FileRejectPayload(offer.TransferId, "payload_too_large"));
+            return;
+        }
+
         var sanitizedName = FileNameSanitizer.Sanitize(offer.FileName);
         string? safeRelative = null;
         if (offer.RelativePath is not null)
@@ -750,7 +765,8 @@ public sealed class FileTransferEngine
                 BatchId = offer.BatchId,
                 BatchIndex = offer.BatchIndex,
                 BatchTotalFiles = offer.BatchTotalFiles,
-                BatchTotalBytes = offer.BatchTotalBytes
+                BatchTotalBytes = offer.BatchTotalBytes,
+                ClipboardAction = offer.ClipboardAction
             };
             _sessions[offer.TransferId] = session;
             _activePeerTransfer[peerDeviceId] = offer.TransferId;
@@ -921,23 +937,34 @@ public sealed class FileTransferEngine
             {
                 if (session.State is FileTransferState.Verifying or FileTransferState.Transferring)
                 {
-                    if (!string.Equals(session.ActualSha256Hex, complete.Sha256Hex, StringComparison.OrdinalIgnoreCase) ||
-                        complete.BytesTransferred != session.TotalBytes)
+                    if (string.IsNullOrEmpty(session.ActualSha256Hex))
                     {
-                        FailSessionLocked(session, "sha256_mismatch", "Peer reported mismatched checksum or size.");
+                        session.PendingRemoteComplete = complete;
                     }
                     else
                     {
-                        session.State = FileTransferState.Completed;
-                        session.BytesTransferred = session.TotalBytes;
-                        session.EtaSeconds = 0;
-                        ClearActivePeerLocked(session);
-                        _checkpointStore?.Remove(session.TransferId);
+                        CompleteOrFailVerifiedDownloadLocked(session, complete);
                     }
                 }
             }
         }
         if (session is not null) EmitUpdate(session);
+    }
+
+    private void CompleteOrFailVerifiedDownloadLocked(TransferSession session, FileCompletePayload complete)
+    {
+        if (!string.Equals(session.ActualSha256Hex, complete.Sha256Hex, StringComparison.OrdinalIgnoreCase) ||
+            complete.BytesTransferred != session.TotalBytes)
+        {
+            FailSessionLocked(session, "sha256_mismatch", "Peer reported mismatched checksum or size.");
+            return;
+        }
+
+        session.State = FileTransferState.Completed;
+        session.BytesTransferred = session.TotalBytes;
+        session.EtaSeconds = 0;
+        ClearActivePeerLocked(session);
+        _checkpointStore?.Remove(session.TransferId);
     }
 
     private void HandleRemoteFailed(string peerDeviceId, JsonElement? payload)
@@ -1403,11 +1430,18 @@ public sealed class FileTransferEngine
             await context.Response.Body.FlushAsync(ct);
 
             var sha256 = Convert.ToHexStringLower(hasher.GetHashAndReset());
+            FileCompletePayload? pendingComplete;
             lock (_lock)
             {
                 session.ActualSha256Hex = sha256;
                 session.BytesTransferred = sent;
                 session.State = FileTransferState.Verifying;
+                pendingComplete = session.PendingRemoteComplete;
+                session.PendingRemoteComplete = null;
+                if (pendingComplete is not null)
+                {
+                    CompleteOrFailVerifiedDownloadLocked(session, pendingComplete);
+                }
             }
             EmitUpdate(session);
 

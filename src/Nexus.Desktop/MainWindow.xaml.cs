@@ -32,8 +32,9 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         _viewModel.SetHideToTrayAction(Hide);
         _viewModel.SetTransferNoticeAction(_showTrayNotice);
+        WindowsClipboardAdapter.CleanupTempClipboardCache();
         _clipboard = new WindowsClipboardAdapter(() => _viewModel.NotifyLocalClipboardChanged());
-        _viewModel.SetClipboardHandlers(_clipboard.Read, _clipboard.Write, _clipboard.SetMonitoring);
+        _viewModel.SetClipboardHandlers(_clipboard.ReadRich, _clipboard.Write, _clipboard.WriteFiles, _clipboard.SetMonitoring, v => _clipboard.IncludeReceivedInHistory = v);
         SourceInitialized += OnMainWindowSourceInitialized;
         Closed += OnMainWindowClosed;
         _viewModel.SetMultiFilePickers(

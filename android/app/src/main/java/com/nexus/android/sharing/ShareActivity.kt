@@ -58,7 +58,11 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
     private var attempt: Job? = null
     var files by mutableStateOf<List<StagedFile>>(emptyList())
         private set
-    var notice by mutableStateOf("Preparing files…")
+    var sharedText by mutableStateOf<String?>(null)
+        private set
+    var sharedHtml by mutableStateOf<String?>(null)
+        private set
+    var notice by mutableStateOf("Preparing…")
         private set
     var connecting by mutableStateOf(false)
         private set
@@ -66,6 +70,18 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
     fun prepare(intent: Intent) {
         if (initialized) return
         initialized = true
+        val hasStream = intent.hasExtra(Intent.EXTRA_STREAM) ||
+            (intent.clipData?.let { c -> (0 until c.itemCount).any { c.getItemAt(it).uri != null } } == true)
+        val extraText = if (intent.action == Intent.ACTION_SEND && !hasStream) {
+            intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?: intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        } else null
+        if (!extraText.isNullOrEmpty()) {
+            sharedText = extraText
+            sharedHtml = intent.getStringExtra(Intent.EXTRA_HTML_TEXT)
+            notice = ""
+            return
+        }
         viewModelScope.launch {
             val copies = mutableListOf<StagedFile>()
             try {
@@ -85,6 +101,13 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
                 copies.forEach { ShareStaging.release(nexus, it.source) }
             }
         }
+    }
+
+    fun sendSharedText(): Pair<Boolean, String> {
+        val text = sharedText ?: return false to "No text to send."
+        val res = gateway.sendExplicitClipboardText(text, sharedHtml)
+        if (!res.first) notice = res.second
+        return res
     }
 
     fun connect(id: String) {
@@ -185,7 +208,13 @@ class ShareActivity : ComponentActivity() {
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("Send with Nexus", style = MaterialTheme.typography.headlineSmall)
-                                if (draft.files.isNotEmpty()) {
+                                if (draft.sharedText != null) {
+                                    Text(
+                                        "Shared text · ${draft.sharedText!!.length} characters",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else if (draft.files.isNotEmpty()) {
                                     Text(
                                         "${draft.files.size} file(s) · ${android.text.format.Formatter.formatFileSize(this@ShareActivity, draft.files.sumOf { it.size })}",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -291,13 +320,21 @@ class ShareActivity : ComponentActivity() {
                                         onClick = { pairing = true },
                                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) { Text("Pair a PC") }
+                                    online && draft.sharedText != null -> Button(
+                                        onClick = {
+                                            val (ok, msg) = draft.sendSharedText()
+                                            android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                            if (ok) finish()
+                                        },
+                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                    ) { Text("Send to Clipboard") }
                                     online -> Button(
                                         enabled = draft.files.isNotEmpty(),
                                         onClick = { if (draft.send(selected.hostDeviceId)) finish() },
                                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) { Text("Send") }
                                     else -> Button(
-                                        enabled = !draft.connecting && draft.files.isNotEmpty(),
+                                        enabled = !draft.connecting && (draft.files.isNotEmpty() || draft.sharedText != null),
                                         onClick = { draft.connect(selected.hostDeviceId) },
                                         modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                     ) { Text("Connect") }

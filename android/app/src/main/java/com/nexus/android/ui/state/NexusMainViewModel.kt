@@ -281,6 +281,10 @@ class NexusMainViewModel(
             clipboardAutoReceiveForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId)
                 ?.let { gateway.isClipboardAutoReceiveEnabledForHost(it) } ?: false,
             hasPendingReceivedClipboard = gateway.clipboardStatus.value.hasPendingManualCopy,
+            hasActiveClipboardImage = gateway.clipboardStatus.value.hasActiveClipboardImage,
+            isClipboardPaused = gateway.clipboardStatus.value.isPaused,
+            clipboardHistoryEnabled = gateway.isClipboardHistoryEnabled(),
+            clipboardHistoryEntries = if (gateway.isClipboardHistoryEnabled()) gateway.getClipboardHistory() else emptyList(),
             clipboardAvailabilityText = when {
                 snap.state != ConnectionState.PairedReady -> "Offline: connect to PC to sync."
                 !gateway.clipboardStatus.value.peerSupportsClipboard -> "PC does not support clipboard.sync.v1."
@@ -546,6 +550,36 @@ class NexusMainViewModel(
 
     fun copyPendingReceivedClipboard() {
         gateway.copyPendingReceivedClipboard()
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun saveActiveClipboardImageToGallery() {
+        gateway.saveActiveClipboardImageToGallery()
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setClipboardPaused(paused: Boolean) {
+        gateway.setClipboardPaused(paused)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setClipboardHistoryEnabled(enabled: Boolean) {
+        gateway.setClipboardHistoryEnabled(enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun copyClipboardHistoryEntry(entry: com.nexus.android.clipboard.ClipboardHistoryEntry) {
+        gateway.copyClipboardHistoryEntry(entry)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun deleteClipboardHistoryEntry(id: String) {
+        gateway.deleteClipboardHistoryEntry(id)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun clearClipboardHistory() {
+        gateway.clearClipboardHistory()
         _autoAcceptVersion.update { it + 1 }
     }
 

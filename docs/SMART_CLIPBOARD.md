@@ -1,6 +1,10 @@
-# Smart Clipboard 0.6.1
+# Smart Clipboard 0.6.3 (Standard Mode)
 
-## Initial audit
+## Permanent architectural decision
+
+Nexus implements **Standard Mode only** using public Windows and Android APIs:
+- No privileged shell helpers, no root, no Shizuku, no Wireless Debugging requirement, no Accessibility Service workarounds, and no continuous clipboard polling.
+- `NativeClipboardProvider` isolates platform clipboard reads and writes cleanly behind `ClipboardCoordinator`.
 
 The working tree started clean at `d29fd93` (v0.6.0, Android version code 10). Both apps already exchanged text over the authenticated, TLS-pinned WebSocket. Windows attached a clipboard listener at startup. Android attached one for the process lifetime, gated its reads by focus, and queued writes to the main thread. Its 1.5-second wait could expire before the queued write ran. The clipboard write API returned no confirmation, yet Nexus reported a successful write when the call returned. Both engines could display an acknowledgement for an unrelated send and retain fallback text until another operation cleared it. Windows shared its deduplication state across peers. Neither engine limited incoming Clipboard Sync frames per peer.
 
@@ -39,15 +43,14 @@ Phase 6B entry points can route explicit text through the existing send policy. 
 - Tests [Windows regression suite](../tests/Nexus.Desktop.Tests/Program.cs), [Android clipboard unit tests](../android/app/src/test/java/com/nexus/android/ClipboardSyncManagerTests.kt), and [Android clipboard instrumentation](../android/app/src/androidTest/java/com/nexus/android/SmartClipboardInstrumentationTest.kt).
 - Packaging [Nexus.Desktop.csproj](../src/Nexus.Desktop/Nexus.Desktop.csproj), [Nexus.Desktop.iss](../installer/Nexus.Desktop.iss), and [Android app build](../android/app/build.gradle.kts).
 
-## Verification on 2026-12-07
+## Standard Clipboard 0.6.2–0.6.3 Summary
 
-| Check | Result |
-| --- | --- |
-| Windows protocol, TLS/WSS, pairing and transfers, and desktop suites | 10/10 Core, 15/15 TLS client, 20/20 Pairing, and 16/16 Desktop |
-| Android JVM tests | 76/76 |
-| Motorola Edge 50 Fusion, Android 16 | The Smart Clipboard instrumentation passed on its own and in the full suite. It verified a focused write, a write with no Nexus activity focused, restricted background readback, a later foreground read of the exact background-written value, origin marking, and sensitive metadata filtering. |
-| Full Android instrumentation | The first run passed 6/9. Its share recreation, rotation, and Compose navigation failures passed in isolation. A second combined run passed 7/9, with rotation recreation and the Compose navigation selector failing again. All nine tests passed at least once across the runs. |
-| Paired Windows-to-Android copy | Pending. The Windows test profile had no devices opted in to clipboard sync. The physical Android test verifies the platform write path, and automated suites verify the clipboard protocol and existing authenticated transport. |
-| Artifacts | Inno Setup 6 produced the Windows x64 installer. The Android debug APK was installed on the test phone and reported version 0.6.1, version code 11. The Windows installer was compiled and inspected for version metadata. |
+- **Android-to-Windows Entry Points:** `ClipboardSendActivity` (translucent `Theme.Nexus.ClipboardOverlay`, `1x1` focusable window with zero enter/exit transitions), `SendClipboardTileService` (with Android 13+ `requestAddTileService`), `ACTION_PROCESS_TEXT`, `ACTION_SEND` text (`Send to Clipboard`) in `ShareActivity`, and `"Send clipboard"` action on `NexusConnectionService`'s notification. Android-to-Windows image/screenshot sharing uses the standard `Send` file-transfer flow rather than direct Windows image clipboard injection.
+- **Multimedia & File Clipboard:** Rich HTML (`text/html`) with plain-text fallback, Windows-to-Android screenshots/images (`CF_DIB`/`PNG`) over existing HTTPS binary transfers (`clipboard_image`, `25 MiB` max image, `64 MiB` cache, 30-min inactive TTL, private `cacheDir/nexus-clipboard` + `FileProvider`, explicit **Save to Gallery**, silent transfer without ordinary File Sent/Received notifications), per-peer 3-second SHA-256 auto-image deduplication, and Windows `CF_HDROP` file clipboard copy/receive.
+- **History & Controls:** Pause/Resume sync controls, optional Windows `Win+V` inclusion (`CanIncludeInClipboardHistory`, keeping `CanUploadToCloudClipboard = 0` and `_ownRevision` echo prevention), and optional DPAPI / Android Keystore encrypted local clipboard history (disabled by default, max 50 entries, 7-day retention) with non-auto-executing URL/email/phone context actions.
 
-The artifacts are in `dist/installer/ProjectNexus-Setup-0.6.1-win-x64.exe` and `dist/android/ProjectNexus-0.6.1-android-debug.apk`. The build hashes are in `dist/SHA256SUMS-0.6.1.txt`.
+## Verification (v0.6.3)
+
+- Automated regression suites: `Nexus.Core.Tests` (10/10), `Nexus.Pairing.Tests` (20/20), `Nexus.Desktop.Tests` (16/16), Android `testDebugUnitTest` (`BUILD SUCCESSFUL`).
+- Artifacts: `dist/installer/ProjectNexus-Setup-0.6.3-win-x64.exe`, `android/app/build/outputs/apk/debug/app-debug.apk`, and `dist/SHA256SUMS-0.6.3.txt`.
+- Physical verification of `v0.6.3` end-to-end workflows on paired Android 16 and Windows desktop is pending user authorization to install updated builds.

@@ -120,17 +120,29 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         clipboardCoordinator.onLocalClipboardChanged()
     }
 
-    private fun writeClipboard(peer: ClipboardPeer, text: String): ClipboardWriteResult =
-        wsClient.withClipboardPeer(peer) { clipboardCoordinator.write(text) } ?: ClipboardWriteResult.CANCELED
+    private fun writeClipboard(peer: ClipboardPeer, text: String, htmlText: String?): ClipboardWriteResult {
+        val result = wsClient.withClipboardPeer(peer) { clipboardCoordinator.write(text, htmlText) } ?: ClipboardWriteResult.CANCELED
+        if (result == ClipboardWriteResult.APPLIED) {
+            clipboardHistoryStore.addIfEnabled(text, "Received", peer.id, isSensitive = false, htmlText = htmlText)
+        }
+        return result
+    }
 
     override val clipboardStatus: StateFlow<ClipboardSyncSnapshot>
         get() = clipboardSyncManager.statusFlow
+
+    private val clipboardMediaCache = com.nexus.android.clipboard.ClipboardMediaCache(context).also {
+        it.prune()
+    }
+    private val clipboardHistoryStore = com.nexus.android.clipboard.EncryptedClipboardHistoryStore(context).also {
+        it.setEnabled(autoConnectPrefs.isClipboardHistoryEnabled)
+    }
 
     private val fileTransferManager: FileTransferManager = FileTransferManager(
         localDeviceId = { identity.deviceId },
         activeConnectionInfo = { wsClient.activeTransferConnection() },
         sendControlJson = { type, payload -> wsClient.sendControlJson(type, payload) },
-        environment = AndroidFileTransferEnvironment(context),
+        environment = AndroidFileTransferEnvironment(context, clipboardMediaCache),
         sendOfferToPeer = { peer, payload -> wsClient.sendControlJson(com.nexus.android.protocol.MessageTypes.FILE_OFFER, payload, peer) },
         onStatusLog = { msg -> appendDiagnosticLog(msg) },
         autoAcceptTrustedFiles = {
@@ -141,8 +153,31 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         peerDisplayName = { hostId ->
             hostStore.listHosts().firstOrNull { it.hostDeviceId == hostId }?.hostName ?: "Windows"
         },
-        checkpointStore = TransferCheckpointStore(java.io.File(context.filesDir, "transfer-checkpoints.json"))
+        checkpointStore = TransferCheckpointStore(java.io.File(context.filesDir, "transfer-checkpoints.json")),
+        isClipboardAutoReceiveEnabled = { hostId ->
+            autoConnectPrefs.isClipboardSyncEnabledForHost(hostId) &&
+                autoConnectPrefs.isClipboardAutoReceiveEnabledForHost(hostId)
+        },
+        onClipboardImageReceived = { snap ->
+            handleReceivedClipboardImage(snap)
+        }
     )
+
+    private fun handleReceivedClipboardImage(snap: FileTransferSnapshot) {
+        val path = snap.savedLocation ?: return
+        val file = java.io.File(path)
+        if (!file.exists() || !file.isFile || file.length() <= 0L) return
+        clipboardMediaCache.markActive(file, snap.mimeType)
+        val res = clipboardCoordinator.writeImageFile(file)
+        appendDiagnosticLog("[Clipboard] Applied cached image transferId=${snap.transferId} result=$res.")
+        clipboardSyncManager.reportImageApplied(res == com.nexus.android.clipboard.ClipboardWriteResult.APPLIED)
+    }
+
+    override fun saveActiveClipboardImageToGallery(): Pair<Boolean, String> {
+        val result = clipboardMediaCache.saveActiveToGallery()
+        clipboardSyncManager.reportStatus(result.second)
+        return result
+    }
 
     override val fileTransfers: StateFlow<List<FileTransferSnapshot>>
         get() = fileTransferManager.transfersFlow
@@ -514,6 +549,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun setForeground(foreground: Boolean) {
         clipboardCoordinator.setForeground(foreground)
+        if (foreground) clipboardMediaCache.prune()
         coordinator.onUiVisibilityChanged(foreground)
     }
 
@@ -782,10 +818,50 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         clipboardCoordinator.refresh { autoConnectPrefs.setClipboardAutoReceiveForHost(hostId, enabled) }
     }
 
-    override fun sendCurrentClipboard(): Pair<Boolean, String> = clipboardCoordinator.sendCurrentClipboard()
+    override fun sendCurrentClipboard(): Pair<Boolean, String> {
+        val res = clipboardCoordinator.sendCurrentClipboard()
+        if (res.first) {
+            val clip = clipboardCoordinator.readCurrentForHistoryIfSafe()
+            val peerId = activeTrustedClipboardPeer()?.id ?: "windows"
+            if (clip != null && !clip.sensitive && !clip.text.isNullOrEmpty()) {
+                clipboardHistoryStore.addIfEnabled(clip.text, "Sent", peerId, isSensitive = false, htmlText = clip.htmlText)
+            }
+        }
+        return res
+    }
+
+    fun sendExplicitClipboardText(text: String, htmlText: String? = null): Pair<Boolean, String> {
+        val res = clipboardCoordinator.sendExplicitText(text, htmlText)
+        if (res.first) {
+            val peerId = activeTrustedClipboardPeer()?.id ?: "windows"
+            clipboardHistoryStore.addIfEnabled(text, "Sent", peerId, isSensitive = false, htmlText = htmlText)
+        }
+        return res
+    }
 
     override fun copyPendingReceivedClipboard(): Pair<Boolean, String> =
         clipboardSyncManager.copyPendingReceivedText()
+
+    override fun setClipboardPaused(paused: Boolean) = clipboardSyncManager.setPaused(paused)
+    override fun isClipboardHistoryEnabled(): Boolean = autoConnectPrefs.isClipboardHistoryEnabled
+    override fun setClipboardHistoryEnabled(enabled: Boolean) {
+        autoConnectPrefs.isClipboardHistoryEnabled = enabled
+        clipboardHistoryStore.setEnabled(enabled)
+    }
+    override fun getClipboardHistory(): List<com.nexus.android.clipboard.ClipboardHistoryEntry> =
+        clipboardHistoryStore.getEntries()
+    override fun copyClipboardHistoryEntry(entry: com.nexus.android.clipboard.ClipboardHistoryEntry): Pair<Boolean, String> {
+        val res = clipboardCoordinator.write(entry.text, entry.htmlText)
+        val ok = res == com.nexus.android.clipboard.ClipboardWriteResult.APPLIED
+        val msg = if (ok) "Copied ${entry.text.length} chars from history." else "Could not copy from history."
+        clipboardSyncManager.reportStatus(msg)
+        return ok to msg
+    }
+    override fun deleteClipboardHistoryEntry(id: String): Boolean = clipboardHistoryStore.delete(id)
+    override fun clearClipboardHistory() {
+        clipboardHistoryStore.clear()
+        clipboardSyncManager.reportStatus("Encrypted clipboard history cleared.")
+    }
 
     override fun appendDiagnosticLog(entry: String) {
         android.util.Log.i("Nexus", entry)

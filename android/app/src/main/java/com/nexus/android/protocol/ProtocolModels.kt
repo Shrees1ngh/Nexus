@@ -56,6 +56,7 @@ object Capabilities {
     const val FILE_TRANSFER_V2 = "file.transfer.v2"
     const val CLIPBOARD_V1 = "clipboard.v1"
     const val CLIPBOARD_SYNC_V1 = "clipboard.sync.v1"
+    const val CLIPBOARD_MEDIA_V1 = "clipboard.media.v1"
 }
 
 object ProtocolErrorCodes {
@@ -258,7 +259,8 @@ data class FileOfferPayload(
     val isDirectory: Boolean = false,
     val sourceFingerprint: String? = null,
     val resumeFromOffset: Long? = null,
-    val collisionPolicy: FileCollisionPolicy? = null
+    val collisionPolicy: FileCollisionPolicy? = null,
+    val clipboardAction: String? = null
 )
 
 @Serializable
@@ -326,6 +328,11 @@ object ClipboardAckStatuses {
     const val UNSUPPORTED = "unsupported"
 }
 
+object ClipboardTransferActions {
+    const val CLIPBOARD_IMAGE = "clipboard_image"
+    const val CLIPBOARD_FILES = "clipboard_files"
+}
+
 @Serializable
 data class ClipboardSyncPayload(
     val syncId: String,
@@ -335,7 +342,8 @@ data class ClipboardSyncPayload(
     val originDeviceId: String,
     val isSensitive: Boolean = false,
     val sequenceNumber: Long = 1L,
-    val createdAtUtc: String? = null
+    val createdAtUtc: String? = null,
+    val htmlText: String? = null
 )
 
 @Serializable

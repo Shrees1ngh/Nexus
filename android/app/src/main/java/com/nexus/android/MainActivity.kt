@@ -105,7 +105,13 @@ class MainActivity : ComponentActivity() {
                     onClipboardAutoSendChanged = viewModel::setClipboardAutoSendForActiveHost,
                     onClipboardAutoReceiveChanged = viewModel::setClipboardAutoReceiveForActiveHost,
                     onSendClipboard = viewModel::sendCurrentClipboard,
-                    onCopyReceivedClipboard = viewModel::copyPendingReceivedClipboard
+                    onCopyReceivedClipboard = viewModel::copyPendingReceivedClipboard,
+                    onSaveClipboardImageToGallery = viewModel::saveActiveClipboardImageToGallery,
+                    onClipboardPausedChanged = viewModel::setClipboardPaused,
+                    onClipboardHistoryEnabledChanged = viewModel::setClipboardHistoryEnabled,
+                    onCopyClipboardHistoryEntry = viewModel::copyClipboardHistoryEntry,
+                    onDeleteClipboardHistoryEntry = viewModel::deleteClipboardHistoryEntry,
+                    onClearClipboardHistory = viewModel::clearClipboardHistory
                 )
             }
         }

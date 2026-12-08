@@ -70,7 +70,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action<FileTransferSnapshot>? FileTransferUpdated;
     event Action? TransferQueueChanged;
     event Action<ClipboardSyncSnapshot>? ClipboardUpdated;
-    event Func<string, uint?, bool>? ApplyLocalClipboardRequested;
+    event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
     void RecordLocalClipboardChange() { }
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
@@ -112,7 +112,9 @@ public interface INexusHostController : IAsyncDisposable
     void ClearTransferHistory() { }
 
     ClipboardSyncSnapshot GetClipboardStatus() => new(null, 0, null, null, null);
-    (bool Sent, string? StatusMessage) PublishClipboard(string deviceId, string? text, bool isSensitive = false, bool requireAutoSyncEnabled = false) => (false, "Not supported.");
+    (bool Sent, string? StatusMessage) PublishClipboard(string deviceId, string? text, bool isSensitive = false, bool requireAutoSyncEnabled = false, string? htmlText = null) => (false, "Not supported.");
+    bool TryClaimClipboardImageSend(string deviceId, string? sha256Hex, bool requireAutoSyncEnabled) => false;
+    bool EnqueueClipboardImage(string deviceId, string imagePath) => false;
     void SetClipboardSyncForDevice(string deviceId, bool enabled) { }
     void SetClipboardAutoSendForDevice(string deviceId, bool enabled) { }
     void SetClipboardAutoReceiveForDevice(string deviceId, bool enabled) { }
@@ -120,4 +122,11 @@ public interface INexusHostController : IAsyncDisposable
     bool IsClipboardAutoSendEnabledForDevice(string deviceId) => false;
     bool IsClipboardAutoReceiveEnabledForDevice(string deviceId) => false;
     (bool Copied, string StatusMessage) CopyPendingReceivedClipboard() => (false, "Not supported.");
+    bool IsClipboardPaused => false;
+    void SetClipboardPaused(bool paused) { }
+    bool IsClipboardHistoryEnabled => false;
+    void SetClipboardHistoryEnabled(bool enabled) { }
+    IReadOnlyList<ClipboardHistoryEntry> GetClipboardHistory() => [];
+    bool DeleteClipboardHistoryEntry(string id) => false;
+    void ClearClipboardHistory() { }
 }

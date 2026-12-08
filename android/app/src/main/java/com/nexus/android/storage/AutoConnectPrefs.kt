@@ -293,4 +293,8 @@ class AutoConnectPrefs(context: Context) {
     fun setClipboardAutoReceiveForHost(hostDeviceId: String, enabled: Boolean) {
         prefs.edit().putBoolean("clipboard_autoreceive_$hostDeviceId", enabled).apply()
     }
+
+    var isClipboardHistoryEnabled: Boolean
+        get() = prefs.getBoolean("clipboard_history_enabled", false)
+        set(value) { prefs.edit().putBoolean("clipboard_history_enabled", value).apply() }
 }

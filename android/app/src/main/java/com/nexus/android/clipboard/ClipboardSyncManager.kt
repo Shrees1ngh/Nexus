@@ -30,7 +30,9 @@ data class ClipboardSyncSnapshot(
     val hasPendingManualCopy: Boolean = false,
     val pendingCharCount: Int = 0,
     val peerSupportsClipboard: Boolean = true,
-    val lastLatencyMs: Long? = null
+    val lastLatencyMs: Long? = null,
+    val hasActiveClipboardImage: Boolean = false,
+    val isPaused: Boolean = false
 )
 
 enum class ClipboardProtocol { NONE, LEGACY, SEQUENCED }
@@ -46,7 +48,7 @@ class ClipboardSyncManager(
     private val isClipboardSyncEnabledForHost: (String) -> Boolean,
     private val isAutoSendEnabledForHost: (String) -> Boolean,
     private val isAutoReceiveEnabledForHost: (String) -> Boolean,
-    private val applyLocalClipboard: (ClipboardPeer, String) -> ClipboardWriteResult,
+    private val applyLocalClipboard: (ClipboardPeer, String, String?) -> ClipboardWriteResult,
     private val scope: CoroutineScope,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val onDiagnosticLog: (String) -> Unit = {}
@@ -79,12 +81,32 @@ class ClipboardSyncManager(
     private var expiry: Job? = null
     private var awaiting: AwaitingAck? = null
     private var lastLocalChange: Long? = null
+    private var paused: Boolean = false
 
     private val status = MutableStateFlow(ClipboardSyncSnapshot())
     val statusFlow = status.asStateFlow()
 
+    fun setPaused(pause: Boolean) = synchronized(lock) {
+        if (paused == pause) return
+        paused = pause
+        status.value = status.value.copy(
+            isPaused = pause,
+            lastStatus = if (pause) "Clipboard sync paused." else "Clipboard sync resumed."
+        )
+    }
+
+    fun isPaused(): Boolean = synchronized(lock) { paused }
+
     fun reportStatus(message: String) {
         status.value = status.value.copy(lastStatus = message)
+    }
+
+    fun reportImageApplied(applied: Boolean) {
+        status.value = status.value.copy(
+            lastDirection = "Received",
+            lastStatus = if (applied) "Received clipboard image." else "Clipboard image cached.",
+            hasActiveClipboardImage = applied
+        )
     }
 
     fun updateAvailability(change: () -> Unit = {}) = synchronized(lock) {
@@ -106,6 +128,7 @@ class ClipboardSyncManager(
         expectedPeer: ClipboardPeer? = null): Pair<Boolean, String> =
         synchronized(lock) {
             val current = sessionLocked() ?: return false to "Connect to a Windows PC before syncing clipboard."
+            if (paused) return false to "Clipboard synchronization is paused."
             val peer = current.peer
             if (expectedPeer != null && expectedPeer != peer) return false to "The connected PC changed."
             if (!isClipboardSyncEnabledForHost(peer.id) || requireAutoSend && !isAutoSendEnabledForHost(peer.id))
@@ -122,10 +145,16 @@ class ClipboardSyncManager(
             val hash = ProtocolValidator.computeUtf8Sha256Hex(text)
             if (requireAutoSend && hash == current.lastSentHash && now - current.lastSentAt < DUPLICATE_SEND_WINDOW_MS)
                 return false to "Duplicate clipboard change ignored."
+            val rawHtml = clip.htmlText?.takeIf { it.isNotBlank() }
+            val textBytes = text.toByteArray(Charsets.UTF_8).size
+            val usableHtml = rawHtml?.takeIf {
+                textBytes + it.toByteArray(Charsets.UTF_8).size <= ProtocolValidator.MAX_CLIPBOARD_UTF8_BYTES
+            }
+            val contentType = if (usableHtml != null) "text/html" else "text/plain"
             val syncId = UUID.randomUUID().toString()
             val createdAt = Instant.ofEpochMilli(now).toString()
-            val sync = ClipboardSyncPayload(syncId, "text/plain", text, hash, localDeviceId(),
-                sequenceNumber = current.nextSequence, createdAtUtc = createdAt)
+            val sync = ClipboardSyncPayload(syncId, contentType, text, hash, localDeviceId(),
+                sequenceNumber = current.nextSequence, createdAtUtc = createdAt, htmlText = usableHtml)
             val payload = ProtocolJson.json.encodeToJsonElement(sync)
             val envelope = ProtocolEnvelope(1, MessageTypes.CLIPBOARD_SYNC, UUID.randomUUID().toString(), createdAt, payload)
             if (ProtocolJson.json.encodeToString(envelope).toByteArray(Charsets.UTF_8).size >
@@ -186,7 +215,7 @@ class ClipboardSyncManager(
             return
         }
         val preserveLocal = shouldPreserveLocal(peer, sync, now)
-        val result = if (preserveLocal) ClipboardWriteResult.UNAVAILABLE else write(peer, sync.text)
+        val result = if (preserveLocal) ClipboardWriteResult.UNAVAILABLE else write(peer, sync.text, sync.htmlText)
         when (result) {
             ClipboardWriteResult.APPLIED -> applied(peer, sync)
             ClipboardWriteResult.CANCELED -> Unit
@@ -218,7 +247,7 @@ class ClipboardSyncManager(
             clearPending("Pending clipboard cleared.")
             return false to "The sending device is unavailable."
         }
-        if (write(copy.peer, copy.payload.text) != ClipboardWriteResult.APPLIED)
+        if (write(copy.peer, copy.payload.text, copy.payload.htmlText) != ClipboardWriteResult.APPLIED)
             return false to "Clipboard write could not be verified. Keep Nexus focused and try again."
         applied(copy.peer, copy.payload)
         true to "Copied ${copy.payload.text.length} characters."
@@ -238,7 +267,7 @@ class ClipboardSyncManager(
     }
 
     private fun canReceive(peer: ClipboardPeer) =
-        isClipboardSyncEnabledForHost(peer.id) && isAutoReceiveEnabledForHost(peer.id)
+        !paused && isClipboardSyncEnabledForHost(peer.id) && isAutoReceiveEnabledForHost(peer.id)
 
     private fun shouldPreserveLocal(peer: ClipboardPeer, sync: ClipboardSyncPayload, now: Long): Boolean {
         val local = lastLocalChange ?: return false
@@ -248,9 +277,9 @@ class ClipboardSyncManager(
             remote <= local + CONFLICT_CLOCK_SKEW_MS && localDeviceId() > peer.id
     }
 
-    private fun write(peer: ClipboardPeer, text: String): ClipboardWriteResult {
+    private fun write(peer: ClipboardPeer, text: String, htmlText: String? = null): ClipboardWriteResult {
         if (activePeer() != peer || !canReceive(peer)) return ClipboardWriteResult.CANCELED
-        return runCatching { applyLocalClipboard(peer, text) }.getOrDefault(ClipboardWriteResult.UNAVAILABLE)
+        return runCatching { applyLocalClipboard(peer, text, htmlText) }.getOrDefault(ClipboardWriteResult.UNAVAILABLE)
     }
 
     private fun hold(peer: ClipboardPeer, sync: ClipboardSyncPayload, now: Long, message: String) {

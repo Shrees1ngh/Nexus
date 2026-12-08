@@ -133,6 +133,11 @@ public static class ProtocolValidator
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid SHA-256 hex digest.");
         }
+        if (offer.ClipboardAction is not null &&
+            offer.ClipboardAction is not (ClipboardTransferActions.ClipboardImage or ClipboardTransferActions.ClipboardFiles))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid clipboardAction.");
+        }
         return ValidationResult.Ok();
     }
 
@@ -207,7 +212,8 @@ public static class ProtocolValidator
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Clipboard sequenceNumber must be >= 1.");
         }
-        if (!string.Equals(clipboard.ContentType, "text/plain", StringComparison.Ordinal))
+        if (!string.Equals(clipboard.ContentType, "text/plain", StringComparison.Ordinal) &&
+            !string.Equals(clipboard.ContentType, "text/html", StringComparison.Ordinal))
         {
             return ValidationResult.Fail(ProtocolErrorCodes.UnsupportedType, "Unsupported clipboard contentType.");
         }
@@ -219,7 +225,9 @@ public static class ProtocolValidator
         {
             return ValidationResult.Fail(ProtocolErrorCodes.PayloadTooLarge, $"Clipboard text must be 1..{MaxClipboardTextLength} characters.");
         }
-        if (System.Text.Encoding.UTF8.GetByteCount(clipboard.Text) > MaxClipboardUtf8Bytes)
+        var totalUtf8Bytes = System.Text.Encoding.UTF8.GetByteCount(clipboard.Text) +
+            (clipboard.HtmlText is not null ? System.Text.Encoding.UTF8.GetByteCount(clipboard.HtmlText) : 0);
+        if (totalUtf8Bytes > MaxClipboardUtf8Bytes)
         {
             return ValidationResult.Fail(ProtocolErrorCodes.PayloadTooLarge, $"Clipboard UTF-8 payload exceeds {MaxClipboardUtf8Bytes} bytes.");
         }

@@ -106,6 +106,12 @@ object ProtocolValidator {
         if (offer.sha256Hex != null && !isValidSha256Hex(offer.sha256Hex)) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid SHA-256 hex digest.")
         }
+        if (offer.clipboardAction != null &&
+            offer.clipboardAction != com.nexus.android.protocol.ClipboardTransferActions.CLIPBOARD_IMAGE &&
+            offer.clipboardAction != com.nexus.android.protocol.ClipboardTransferActions.CLIPBOARD_FILES
+        ) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid clipboardAction.")
+        }
         return ValidationResult.ok()
     }
 
@@ -165,7 +171,7 @@ object ProtocolValidator {
         if (clipboard.sequenceNumber < 1L) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Clipboard sequenceNumber must be >= 1.")
         }
-        if (clipboard.contentType != "text/plain") {
+        if (clipboard.contentType != "text/plain" && clipboard.contentType != "text/html") {
             return ValidationResult.fail(ProtocolErrorCodes.UNSUPPORTED_TYPE, "Unsupported clipboard contentType.")
         }
         if (clipboard.isSensitive) {
@@ -174,7 +180,9 @@ object ProtocolValidator {
         if (clipboard.text.isEmpty() || clipboard.text.length > MAX_CLIPBOARD_TEXT_LENGTH) {
             return ValidationResult.fail(ProtocolErrorCodes.PAYLOAD_TOO_LARGE, "Clipboard text must be 1..$MAX_CLIPBOARD_TEXT_LENGTH characters.")
         }
-        if (clipboard.text.toByteArray(Charsets.UTF_8).size > MAX_CLIPBOARD_UTF8_BYTES) {
+        val totalUtf8Bytes = clipboard.text.toByteArray(Charsets.UTF_8).size +
+            (clipboard.htmlText?.toByteArray(Charsets.UTF_8)?.size ?: 0)
+        if (totalUtf8Bytes > MAX_CLIPBOARD_UTF8_BYTES) {
             return ValidationResult.fail(ProtocolErrorCodes.PAYLOAD_TOO_LARGE, "Clipboard UTF-8 payload exceeds $MAX_CLIPBOARD_UTF8_BYTES bytes.")
         }
         if (clipboard.originDeviceId.isBlank() || clipboard.originDeviceId.length > MAX_DEVICE_ID_LENGTH || containsControlCharacters(clipboard.originDeviceId)) {

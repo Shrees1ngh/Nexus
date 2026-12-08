@@ -14,11 +14,19 @@ The desktop sidebar has Overview, My Devices, Files, and Settings. On Android, H
 - **Phase 4D (`src/Nexus.Desktop/`, `installer/` — Implemented, Lifecycle Refined):** Windows system tray (`NotifyIcon`), taskbar-visible normal minimize (`MinimizeToTray = false` default), close-to-tray with in-app modal (`HasSeenTrayNotice`), `ShutdownCoordinator`, per-user `HKCU\...\Run` startup registration, ACL-scoped `DesktopSingleInstance`, multi-res `nexus.ico`, self-contained `win-x64` Release publish, and Inno Setup 6 installer (`ProjectNexus-Setup-0.4.0-win-x64.exe`).
 - **Phase 4E (`src/Nexus.Runtime/`, `android/` — Implemented, Pending Physical Verification):** Seamless companion connectivity: hotspot-aware discovery (`NsdDiscoveryManager` + rate-limited UDP port `5444` `HostAnnouncementBroadcaster`/`UdpDiscoveryListener`), `SystemEvents.PowerModeChanged` sleep/resume rebind, discovery-triggered auto-reconnect in `ConnectionLifecycleCoordinator`, Smart Connect-style quiet notification (`Nexus` / `<Host> is online` / `Disconnect`), optional `BlePresenceAdvertiser` + `NexusCompanionService` (`CompanionDeviceManager`), and opt-in `NexusBootReceiver`.
 
-- **Phase 6A.1 (v0.6.1):** Smart Clipboard sends supported text over the paired connection after per-device opt-in. Windows can send automatically. Android can receive in the background while connected and can send explicitly while focused. Unconfirmed incoming writes offer a 60-second **Copy Received Text** fallback. See the [Smart Clipboard audit and architecture](docs/SMART_CLIPBOARD.md).
+- **Phase 5 (5A–5E — Verified):** Authenticated HTTPS file transfers (`file.transfer.v1` / `file.transfer.v2`), SHA-256 verification, sequential queue, multi-file & folder sharing, Explorer `Send with Nexus`, Android `ShareActivity`, resumable checkpointed transfers, and bounded loopback benchmarks.
+- **Phase 6 — Standard Smart Clipboard (`v0.6.0`–`v0.6.3`):**
+  - Bidirectional plain text and rich HTML (`text/html` with plain-text fallback) clipboard sync (`clipboard.sync.v1`).
+  - Automatic Windows-to-Android screenshot/image clipboard sync over silent, bounded HTTPS binary transfers (`25 MiB` max image, `64 MiB` private `ClipboardMediaCache`, 30-minute inactive TTL, explicit **Save to Gallery**), without ordinary File Sent/Received notifications or Gallery clutter. Android-to-Windows image/screenshot sharing uses the standard **Send** file-transfer workflow.
+  - Windows `CF_HDROP` opt-in file clipboard copy, optional Windows `Win+V` history inclusion (cloud upload always disabled), Pause/Resume controls, and opt-in encrypted local clipboard history (DPAPI on Windows, Android Keystore AES-256-GCM on Android, disabled by default).
+  - **Android Background Clipboard Limitations:** On Android 10+, background apps cannot read the system clipboard without window focus. Nexus uses standard Android public APIs only (no Shizuku, root, Wireless Debugging, Accessibility Service, or background polling). Manual sends work reliably from the app, the **Send clipboard** notification action, the Quick Settings tile (`ClipboardSendActivity` translucent `1x1` focusable overlay), `ACTION_PROCESS_TEXT`, and Android's native **Share → Nexus → Send to Clipboard** (`ACTION_SEND`).
+  - See [Smart Clipboard architecture](docs/SMART_CLIPBOARD.md).
+- **Phase 7 *(Next Milestone)*:** Notification mirroring and device/battery telemetry.
 
-### Running `Nexus.Desktop` (Windows Desktop App)
+### Installing & Running `Nexus.Desktop` (Windows)
 
-If Nexus is already open, choose **Exit Nexus** from its system tray menu first. Run the current source from PowerShell.
+- **Windows Installer (`v0.6.3`):** Run `dist/installer/ProjectNexus-Setup-0.6.3-win-x64.exe` (self-contained `win-x64` build).
+- **From Source:** If Nexus is already open, choose **Exit Nexus** from its system tray menu first, then run:
 
 ```powershell
 dotnet run --project c:\Projects\Nexus\src\Nexus.Desktop\Nexus.Desktop.csproj

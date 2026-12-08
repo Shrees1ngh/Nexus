@@ -14,7 +14,8 @@ import com.nexus.android.transport.SessionSnapshot
 
 data class NexusNotificationContent(
     val title: String,
-    val text: String
+    val text: String,
+    val showSendClipboard: Boolean = false
 )
 
 object NexusNotificationHelper {
@@ -22,11 +23,18 @@ object NexusNotificationHelper {
     const val NOTIFICATION_ID = 4001
     const val REQUEST_CODE_OPEN = 1001
     const val REQUEST_CODE_DISCONNECT = 1002
+    const val REQUEST_CODE_SEND_CLIPBOARD = 1003
 
     fun buildOpenIntent(context: Context): Intent =
         Intent(context, MainActivity::class.java).apply {
             `package` = context.packageName
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+
+    fun buildSendClipboardIntent(context: Context): Intent =
+        Intent(context, com.nexus.android.clipboard.ClipboardSendActivity::class.java).apply {
+            `package` = context.packageName
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION
         }
 
     fun buildDisconnectIntent(context: Context): Intent =
@@ -62,7 +70,8 @@ object NexusNotificationHelper {
         return when (snapshot.state) {
             ConnectionState.PairedReady -> NexusNotificationContent(
                 title = "Nexus",
-                text = "${snapshot.activeHostName ?: "PC"} is online"
+                text = "${snapshot.activeHostName ?: "PC"} is online",
+                showSendClipboard = true
             )
             ConnectionState.Revoked -> NexusNotificationContent(
                 title = "Nexus",
@@ -119,7 +128,7 @@ object NexusNotificationHelper {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        return NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
             .setContentTitle(content.title)
             .setContentText(content.text)
@@ -129,6 +138,18 @@ object NexusNotificationHelper {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openPendingIntent)
             .addAction(0, "Open Nexus", openPendingIntent)
+
+        if (content.showSendClipboard) {
+            val sendClipPendingIntent = PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_SEND_CLIPBOARD,
+                buildSendClipboardIntent(context),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(0, "Send clipboard", sendClipPendingIntent)
+        }
+
+        return builder
             .addAction(0, "Disconnect", disconnectPendingIntent)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()

@@ -15,7 +15,10 @@ public sealed record DesktopSettings(
     int SettingsVersion = 0,
     IReadOnlyList<string>? ClipboardSyncDeviceIds = null,
     IReadOnlyList<string>? ClipboardAutoSendDeviceIds = null,
-    IReadOnlyList<string>? ClipboardAutoReceiveDeviceIds = null
+    IReadOnlyList<string>? ClipboardAutoReceiveDeviceIds = null,
+    bool IncludeReceivedClipsInHistory = false,
+    bool ClipboardHistoryEnabled = false,
+    bool CopyReceivedFilesToClipboard = false
 )
 {
     public const int CurrentSettingsVersion = 3;

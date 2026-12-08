@@ -8,18 +8,24 @@ dist/
 # IDE and user-specific files
 .vs/
 .vscode/
+.idea/
+*.iml
 *.user
 *.suo
 *.userosscache
 *.sln.docstates
-.idea/
 
-# Logs and temporary files
+# Logs, temporary files, and test outputs
 *.log
 *.tmp
+*.bak
+*.orig
+*.trx
+TestResults/
 
-# Secrets and local environment overrides
+# Secrets, certificates, databases, and local environment overrides
 .env
+.env.*
 *.local.json
 appsettings.Development.json
 appsettings.Local.json
@@ -27,13 +33,27 @@ appsettings.Local.json
 *.dpapi
 *.key
 *.pem
+*.p12
+*.jks
+*.keystore
+*.cer
+*.crt
+*.db
+*.sqlite
+*.sqlite3
 
 # Android build artifacts and local SDK config
+.gradle/
 android/.gradle/
+android/.kotlin/
 android/build/
 android/*/build/
 android/local.properties
+
+# Packaged binaries and installers
 *.apk
 *.aab
-
+*.exe
+*.msi
+*.msix
 
