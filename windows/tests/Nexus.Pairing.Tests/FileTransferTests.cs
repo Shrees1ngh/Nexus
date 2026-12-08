@@ -179,6 +179,10 @@ internal static class FileTransferTests
                 }
                 engine.HandleControlMessage("android-1", MessageTypes.FileComplete,
                     JsonSerializer.SerializeToElement(new FileCompletePayload(dlId!, largeSize, largeSha, Verified: true), ProtocolJson.Options));
+                for (var w = 0; w < 100 && engine.GetSnapshot(dlId!)?.State != FileTransferState.Completed; w++)
+                {
+                    await Task.Delay(20);
+                }
                 Assert(engine.GetSnapshot(dlId!)?.State == FileTransferState.Completed, "Download completed after peer verification");
 
                 // 2e. SHA-256 mismatch -> 422 + temp file deleted

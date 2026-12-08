@@ -58,14 +58,14 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 - Manual IP entry (automatic mDNS device discovery is planned for a future phase).
 - Browser-only UI (native Windows WPF and Android Jetpack Compose apps are planned for **Phase 4**).
 
-### Subphase 3B — Encrypted Host (`src/Nexus.Host/`)
+### Subphase 3B — Encrypted Host (`windows/src/Nexus.Host/`)
 
 - **Transport:** Kestrel configured for **HTTPS and `wss://` only** (`SslProtocols.Tls12 | SslProtocols.Tls13`); any `http://` URL fails closed at startup. Defaults to `https://127.0.0.1:5443`.
 - **Certificate Identity & DPAPI (`CertificateManager.cs`):** Generates an ECDSA P-256 server certificate (`Server Authentication` EKU, `DigitalSignature` key usage, non-CA) and persists it atomically outside the repo (`%LocalAppData%\Nexus\host-cert.dpapi`) using Windows DPAPI (`CurrentUser`) and user-only ACLs. Fails closed on corruption, decryption failure, or expiry.
 - **Pinned Leaf Validation (`PinnedCertificateValidator.cs`):** Validates exact SHA-256 leaf fingerprint + validity window + ECDSA P-256 server profile; tolerates self-signed chain/hostname mismatches only under explicit exact-pin trust, enabling resilience across changing LAN DHCP IP addresses (unlike CA-based hostname validation).
 - **WSS Handler (`SecureWebSocketHandler.cs`):** Integrates `Nexus.Core` `hello`/`welcome` negotiation, enforces an atomic 16-connection cap, 5s hello timeout, 60s idle timeout, 16 KB complete message limit, and blocks protected operations until Subphase 3C authentication is implemented.
 
-### Subphase 3C — Device Identity & Secure QR Pairing (`src/Nexus.Host/` & `android/`)
+### Subphase 3C — Device Identity & Secure QR Pairing (`windows/src/Nexus.Host/` & `android/`)
 
 - **Persistent Identities:** Windows stores a separate ECDSA P-256 `HostIdentityManager` (`host-identity.dpapi` via DPAPI `CurrentUser`), independent of `host-cert.dpapi`. Android generates a non-exportable ECDSA P-256 keypair in Android Keystore (StrongBox with TEE fallback) and encrypts `TrustedHostStore` (`paired_hosts.enc`) with Android Keystore AES-256-GCM (unique 12-byte IVs, atomic writes, backup exclusions).
 - **Secure QR Pairing & Auth:** `PairingManager` issues 256-bit single-use secrets with a 2-minute TTL, per-IP 5-attempt rate limiting, non-blocking user approval, and fresh private-key proof for ack recovery. `PairingQrImageManager` generates square PNGs outside the repo and deletes them on pairing, cancel, expiry, or shutdown. Session authentication binds `auth.challenge` to `sessionId`, `serverDeviceId`, `clientDeviceId`, `tlsCertSha256`, and `expiresAtUtc` using canonical UTC timestamp normalization.
@@ -82,7 +82,7 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 - **Heartbeat & Foreground Lifecycle (`MainActivity.kt` & `AutoConnectPrefs.kt`):** Runs a 15-second `ping` / 10-second `pong` heartbeat in `PairedReady`, supports explicit preferred-host foreground auto-connect and persisted manual disconnect suppression, and cleanly disconnects/stops discovery on `ON_STOP` without background services.
 - **Windows Supervised LAN Rebinding (`SupervisedLanHost.cs`):** In explicit `--lan` mode, debounces `NetworkChange.NetworkAddressChanged`, invalidates stale endpoint-bound pairing sessions, stops the previous Kestrel instance within a 5s deadline, retries temporary bind failures, and starts `MdnsAdvertiser` only after Kestrel is listening (pausing cleanly if no LAN IPv4 is active, never falling back to `0.0.0.0`).
 
-### Phase 4A — Shared Runtime (`src/Nexus.Runtime/`) & Windows WPF Desktop (`src/Nexus.Desktop/`)
+### Phase 4A — Shared Runtime (`windows/src/Nexus.Runtime/`) & Windows WPF Desktop (`windows/src/Nexus.Desktop/`)
 
 - **Shared Engine (`Nexus.Runtime`):** Houses `NexusHostRuntime` (`INexusHostController`), `RuntimeOwnershipGuard` (user + data-directory scoped named `Mutex`), `CertificateManager`, `HostIdentityManager`, `TrustedDeviceStore`, `PairingManager`, `MdnsAdvertiser`, `SecureWebSocketHandler`, and `SupervisedLanHost` without any WPF/UI dependencies.
 - **Desktop application** — Native WPF and MVVM on .NET 11. The app consumes `INexusHostController` in-process, renders pairing codes in memory with `QrBitmapRenderer`, dispatches runtime events to the UI thread, and performs bounded async shutdown. `Themes/NexusTheme.xaml` defines the light palette and shared controls. Page transitions respect the Windows animation preference.
@@ -100,14 +100,14 @@ Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, init
 - **Foreground Service (`NexusConnectionService.kt` & `NexusNotificationHelper.kt`):** Non-exported `connectedDevice` foreground service (`START_NOT_STICKY`), started only via explicit user interaction while the UI is visible. Uses a low-importance silent notification channel (`nexus_connection_channel`) with `Open Nexus` and `Disconnect` (`PendingIntent.FLAG_IMMUTABLE`) and never exposes messages, IPs, keys, or pairing secrets on the lock screen.
 - **Battery & OS Boundaries:** Pauses mDNS discovery in the background while `PairedReady`, resumes discovery on `Reconnecting`/`Disconnected` for endpoint recovery, avoids permanent wake locks and battery-exemption requests, and respects Doze, Battery Saver, Task Manager Stop, and Force Stop.
 
-### Phase 4D — Windows System Tray, Startup & Packaging (`src/Nexus.Desktop/`, `installer/`)
+### Phase 4D — Windows System Tray, Startup & Packaging (`windows/src/Nexus.Desktop/`, `windows/installer/`)
 
 - **System Tray (`TrayIconService.cs`):** Uses `System.Windows.Forms.NotifyIcon` with `ContextMenuStrip` (`Open Nexus`, `Start/Stop Host`, `Pair New Device`, `Settings`, `Exit Nexus`), double-click restoration, `TaskbarCreated` Explorer-restart recovery, and clean disposal.
 - **Lifecycle & Shutdown (`App.xaml.cs`, `MainWindow.xaml.cs`, `ShutdownCoordinator.cs`):** `ShutdownMode.OnExplicitShutdown` supports minimize-to-tray and close-to-tray (with first-time notice). Explicit Exit and Windows `SessionEnding` use `ShutdownCoordinator` to cancel pairing, stop `NexusHostRuntime`, unadvertise mDNS, dispose tray resources, and release single-instance ownership within bounded deadlines without Dispatcher deadlocks.
 - **Startup & Single Instance (`WindowsStartupService.cs`, `DesktopSingleInstance.cs`, `DesktopSettingsStore.cs`):** Persists preferences atomically in `%LocalAppData%\Nexus\desktop-settings.json`, registers only verified installed `.exe` paths in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` (rejecting `dotnet.exe` and dev `bin/Debug`/`bin/Release` paths), and enforces current-user ACL'd single-instance ownership with window-restore signaling.
-- **Packaging (`installer/publish-desktop.ps1`, `installer/Nexus.Desktop.iss`):** Self-contained `win-x64` Release publish + per-user Inno Setup 6 installer (`%LocalAppData%\Programs\Nexus`) preserving `%LocalAppData%\Nexus\` on upgrade and uninstall.
+- **Packaging (`windows/installer/publish-desktop.ps1`, `windows/installer/Nexus.Desktop.iss`):** Self-contained `win-x64` Release publish + per-user Inno Setup 6 installer (`%LocalAppData%\Programs\Nexus`) preserving `%LocalAppData%\Nexus\` on upgrade and uninstall.
 
-### Phase 4E — Seamless Companion Connectivity (`src/Nexus.Runtime/`, `android/`)
+### Phase 4E — Seamless Companion Connectivity (`windows/src/Nexus.Runtime/`, `android/`)
 
 - **Hotspot & Event-Driven Discovery:** `NsdDiscoveryManager.kt` detects active local tethering/hotspot IPv4 interfaces (`NetworkInterface`) alongside `TRANSPORT_WIFI`, and pairs `NsdManager` with a rate-limited `UdpDiscoveryListener` (port `5444`) receiving zero-secret `HostAnnouncementBroadcaster` packets from `SupervisedLanHost` (which also rebinds on Windows `PowerModes.Resume`).
 - **Authoritative Connection Manager:** `ConnectionLifecycleCoordinator` subscribes to discovered host updates and triggers `attemptPreferredAutoConnect()` when the preferred host appears (even after earlier transient retry exhaustion, while preserving manual-disconnect and terminal-security-failure suppression).
@@ -118,7 +118,7 @@ See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PRO
 
 ## Phase 5A — Bidirectional File Transfer Architecture
 
-- **Windows (`src/Nexus.Runtime/Transfers/FileTransferEngine.cs`, `src/Nexus.Desktop/`):**
+- **Windows (`windows/src/Nexus.Runtime/Transfers/FileTransferEngine.cs`, `windows/src/Nexus.Desktop/`):**
   - `FileTransferEngine` manages transfer state (`Offered → Accepted → Transferring → Verifying → Completed` plus `Rejected`, `Cancelled`, `Failed`), enforces one active transfer per peer, issues constant-time-verified single-use transfer tokens, disables Kestrel's 30 MB default body cap solely on `/api/files/upload/{transferId}`, streams via `ArrayPool<byte>` (64 KB default buffer) with `IncrementalHash` SHA-256, checks `DriveInfo` free space, sanitizes filenames (`FileNameSanitizer`), and cleans up `.nexus-part-*` files on any failure, cancellation, or device revocation.
   - `Nexus.Desktop` provides the `Files` navigation section (`MainViewModel` + `MainWindow.xaml`), native file/folder pickers, incoming offer acceptance, live progress/speed/ETA, cancellation, and Explorer folder reveal without executing received files.
 - **Android (`android/app/src/main/java/com/nexus/android/transfers/FileTransferManager.kt`):**

@@ -5,9 +5,9 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$repoRoot = Split-Path -Parent $PSScriptRoot
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
-    $OutputDir = Join-Path $repoRoot "dist\Nexus.Desktop-$Runtime"
+    $OutputDir = Join-Path $repoRoot "dist\windows\publish\Nexus.Desktop-$Runtime"
 }
 
 if (Test-Path $OutputDir) {
@@ -15,7 +15,7 @@ if (Test-Path $OutputDir) {
 }
 
 Write-Host "Publishing Nexus.Desktop ($Configuration, $Runtime, self-contained)..."
-dotnet publish (Join-Path $repoRoot "src\Nexus.Desktop\Nexus.Desktop.csproj") `
+dotnet publish (Join-Path $repoRoot "windows\src\Nexus.Desktop\Nexus.Desktop.csproj") `
     -c $Configuration `
     -r $Runtime `
     --self-contained true `

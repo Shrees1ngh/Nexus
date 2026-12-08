@@ -7,7 +7,7 @@
 #define MyAppPublisher "Project Nexus"
 #define MyAppExeName "Nexus.Desktop.exe"
 #ifndef PublishDir
-  #define PublishDir "..\dist\Nexus.Desktop-win-x64"
+  #define PublishDir "..\..\dist\windows\publish\Nexus.Desktop-win-x64"
 #endif
 
 [Setup]
@@ -19,8 +19,8 @@ DefaultDirName={localappdata}\Programs\Nexus
 DefaultGroupName={#MyAppName}
 PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
-OutputDir=..\dist\installer
-OutputBaseFilename=ProjectNexus-Setup-{#MyAppVersion}-win-x64
+OutputDir=..\..\dist\windows
+OutputBaseFilename=Nexus-Windows-v{#MyAppVersion}-x64-Setup
 SetupIconFile=..\src\Nexus.Desktop\Assets\nexus.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2

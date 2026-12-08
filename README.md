@@ -6,7 +6,7 @@ The desktop sidebar has Overview, My Devices, Files, and Settings. On Android, H
 
 ## Implementation history
 
-- **Phase 1 & Phase 2 (`prototype/`):** Preserved and verified (HTTP + WebSocket prototype).
+- **Phase 1 & Phase 2 (Historical):** Preserved in [Development Log](docs/DEVELOPMENT_LOG.md) (initial HTTP + WebSocket prototype; superseded by native Windows and Android apps in Phase 4+).
 - **Phase 3 (3A–3F — Verified):** Versioned camelCase JSON protocol, HTTPS/`wss://`-only transport, DPAPI + Android Keystore ECDSA P-256 identities, QR pairing, mDNS discovery (`_nexus._tcp.local.`), foreground auto-reconnect, and Subphase 3F security remediation (physically verified by user).
 - **Phase 4A (`src/Nexus.Runtime/`, `src/Nexus.Desktop/` — Physically Verified):** Native Windows WPF (`.NET 11`, MVVM) desktop application sharing `Nexus.Runtime` with `Nexus.Host` CLI via `RuntimeOwnershipGuard`. User-reported physical verification passed across 9 checks (desktop launch, automatic authentication, bidirectional messaging, desktop-initiated ping, QR generation/cancellation, host shutdown, and application restart); dedicated physical fresh pairing approval, revocation, and cross-process ownership-conflict checks remain untested physically.
 - **Phase 4B (`android/` — Physically Verified):** Native Android Material 3 / Jetpack Compose redesign matching `Nexus.Desktop`, with `NexusApplication` configuration-aware lifecycle coordination, non-blocking `NsdDiscoveryManager` / `QrScannerScreen`, and verified rotation stability across 25 JVM unit tests and 5 physical-device instrumentation tests.
@@ -25,23 +25,24 @@ The desktop sidebar has Overview, My Devices, Files, and Settings. On Android, H
 
 ### Installing & Running `Nexus.Desktop` (Windows)
 
-- **Windows Installer (`v0.6.3`):** Run `dist/installer/ProjectNexus-Setup-0.6.3-win-x64.exe` (self-contained `win-x64` build).
+- **Windows Installer (`v0.6.3`):** Run `dist/windows/Nexus-Windows-v0.6.3-x64-Setup.exe` (self-contained `win-x64` build).
+- **From Visual Studio / IDE:** Open `windows/Nexus.slnx`.
 - **From Source:** If Nexus is already open, choose **Exit Nexus** from its system tray menu first, then run:
 
 ```powershell
-dotnet run --project c:\Projects\Nexus\src\Nexus.Desktop\Nexus.Desktop.csproj
+dotnet run --project .\windows\src\Nexus.Desktop\Nexus.Desktop.csproj
 ```
 
-### Running the Android app
+### Installing & Running the Android App
 
-Open the `android` folder in Android Studio, select the **app** configuration and your phone or emulator, then click **Run**. To use the built debug APK directly, copy `android/app/build/outputs/apk/debug/app-debug.apk` to the phone and open it.
+Open the `android/` directory in Android Studio, select the **app** configuration and your phone or emulator, then click **Run**.
 
-For a USB update from PowerShell, enable **Developer options → USB debugging** on the phone, connect it with a data cable, and accept the debugging prompt. From the repository root, run the following commands. The device should appear as `device` before installation. The `-r` flag keeps app data when updating a build signed with the same key.
+To install the packaged debug APK directly (`dist/android/Nexus-Android-v0.6.3-debug.apk`), copy it to your phone or install via USB debugging (`-r` keeps app data when updating a build signed with the same key):
 
 ```powershell
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb devices -l
-& $adb -d install -r .\android\app\build\outputs\apk\debug\app-debug.apk
+& $adb -d install -r .\dist\android\Nexus-Android-v0.6.3-debug.apk
 & $adb -d shell am start -n com.nexus.android/.MainActivity
 ```
 
@@ -51,86 +52,66 @@ For first-time pairing, connect both devices to the same trusted Wi-Fi network. 
 
 - **Default (localhost-only, mDNS inactive):**
   ```powershell
-  dotnet run --project c:\Projects\Nexus\src\Nexus.Host\Nexus.Host.csproj
+  dotnet run --project .\windows\src\Nexus.Host\Nexus.Host.csproj
   ```
 - **Explicit LAN mode (binds only to active non-virtual private LAN IPv4s and advertises `_nexus._tcp.local.`):**
   ```powershell
-  dotnet run --project c:\Projects\Nexus\src\Nexus.Host\Nexus.Host.csproj -- --lan
+  dotnet run --project .\windows\src\Nexus.Host\Nexus.Host.csproj -- --lan
   ```
 
-> **Important Security Notice:**
-> Phase 2 uses **unencrypted HTTP and `ws://`** for local experimentation.
-> - Do **not** expose this server to the public internet.
-> - Do **not** send passwords, personal data, or sensitive information.
-> - Sender names are **self-declared** and do not represent verified device identities.
+## Unified Build, Test & Package Commands
 
-## Project Structure
+Run from the repository root:
+
+```powershell
+# Build
+.\scripts\build.ps1 -Platform Android
+.\scripts\build.ps1 -Platform Windows
+.\scripts\build.ps1 -Platform All
+
+# Run all Windows & Android regression suites
+.\scripts\test.ps1
+
+# Package Windows installer, Android debug APK, and SHA256SUMS.txt into dist/
+.\scripts\package.ps1
+```
+
+### Build Output Locations
+
+- `dist/android/Nexus-Android-v0.6.3-debug.apk` — Android debug APK
+- `dist/windows/Nexus-Windows-v0.6.3-x64-Setup.exe` — Windows x64 Inno Setup installer
+- `dist/SHA256SUMS.txt` — SHA-256 checksums for distributable artifacts
+
+## Repository Structure
 
 ```text
 Nexus/
-├── prototype/          # Phase 1 ASP.NET Core minimal web server & browser UI
-├── docs/               # Architecture, roadmap, and development log
-├── AGENTS.md           # Persistent engineering rules
-├── README.md           # Project overview and usage instructions
-└── .gitignore          # Git ignore rules
+├── android/            # Android Gradle project (Kotlin + Jetpack Compose)
+├── windows/
+│   ├── src/            # Nexus.Core, Nexus.Runtime, Nexus.Desktop, Nexus.Host
+│   ├── tests/          # .NET regression suites & transfer benchmark
+│   ├── installer/      # Inno Setup script, publish & firewall helpers
+│   └── Nexus.slnx      # Windows Visual Studio / .NET solution
+├── protocol/           # Shared protocol contracts & interoperability fixtures
+├── docs/               # Architecture, protocol, roadmap, and dev logs
+├── scripts/            # Unified build, test, and package PowerShell scripts
+├── dist/               # Packaged build outputs (git-ignored)
+├── README.md
+├── AGENTS.md
+└── .gitignore
 ```
 
 ## Prerequisites
 
 - [.NET 11 SDK](https://dotnet.microsoft.com/) (`11.0.100` verified)
-- Windows PC and Android phone on the **same trusted Wi-Fi network** (for cross-device testing)
-
-## Running Locally (Default: `localhost` only)
-
-By default, the server binds **only to `localhost`** (`http://localhost:5000`), so no other device on the network can reach it.
-
-```powershell
-cd c:\Projects\Nexus\prototype
-dotnet run
-```
-
-When the server starts, it generates a **temporary random access token** and prints it in the terminal. Copy that token and paste it into the browser UI at `http://localhost:5000`.
-
-## Trusted LAN Testing (Windows PC + Android Phone)
-
-To test from your Android phone on the same trusted Wi-Fi network, bind the server to your PC's **specific local Wi-Fi IPv4 address** (avoid binding to `0.0.0.0` / all interfaces).
-
-1. **Find your Windows Wi-Fi IPv4 address:**
-   ```powershell
-   Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias "*Wi-Fi*" | Select-Object IPAddress
-   ```
-   *(Or run `ipconfig` and look for `IPv4 Address` under your Wireless LAN adapter, e.g. `192.168.1.42`.)*
-
-2. **Start the server bound to that specific IP:**
-   ```powershell
-   cd c:\Projects\Nexus\prototype
-   dotnet run --urls "http://192.168.1.42:5000"
-   ```
-   *(Replace `192.168.1.42` with your actual Wi-Fi IPv4 address.)*
-
-3. **Allow local access in Windows Firewall (if prompted):**
-   Windows Defender Firewall may ask whether to allow `Nexus.Prototype` on your **Private** (home/trusted) network. Allow only on Private networks—never Public networks.
-
-4. **Open on your Android phone:**
-   Open Chrome (or any browser) on your Android phone and navigate to:
-   ```text
-   http://192.168.1.42:5000
-   ```
-   Enter the temporary access token shown in your Windows terminal, choose a sender name (e.g., `Android Phone`), and exchange messages with your Windows browser.
-
-5. **Stop the server** when finished by pressing `Ctrl + C` in the terminal. All in-memory messages and the temporary token are discarded immediately.
+- Android Studio / Android SDK + JDK 17+ (for Android builds)
+- [Inno Setup 6](https://jrsoftware.org/isinfo.php) (for Windows installer packaging)
+- Windows PC and Android phone on the **same trusted Wi-Fi network**
 
 ## Documentation
 
 - [Architecture](docs/ARCHITECTURE.md)
-- [Roadmap](docs/ROADMAP.md) — Phase 1 (prototype) → Phase 2 (WebSockets + mDNS) → Phase 3 (TLS + pairing + SQLite) → Phase 4 (native Windows/Android apps) → Phase 5+ (ecosystem features)
+- [Protocol](docs/PROTOCOL.md)
+- [Smart Clipboard](docs/SMART_CLIPBOARD.md)
+- [Roadmap](docs/ROADMAP.md)
 - [Development Log](docs/DEVELOPMENT_LOG.md)
-
-## Automated Smoke Test
-
-You can run the built-in PowerShell smoke test to verify API endpoints, auth, input/body limits, storage cap, and server restarts:
-
-```powershell
-pwsh -File c:\Projects\Nexus\prototype\smoke-test.ps1
-```
-*(Or in Windows PowerShell: `powershell -ExecutionPolicy Bypass -File c:\Projects\Nexus\prototype\smoke-test.ps1`)*

@@ -10,7 +10,7 @@ using Nexus.Core.Protocol;
 using Nexus.Core.Security;
 
 var repoRoot = FindRepoRoot();
-var hostProj = Path.Combine(repoRoot, "src", "Nexus.Host", "Nexus.Host.csproj");
+var hostProj = Path.Combine(repoRoot, "windows", "src", "Nexus.Host", "Nexus.Host.csproj");
 var hostBinDir = Path.Combine(Path.GetTempPath(), $"nexus_host_test_bin_{Guid.NewGuid():N}");
 var hostDll = Path.Combine(hostBinDir, "Nexus.Host.dll");
 var dataDir = Path.Combine(Path.GetTempPath(), $"nexus_host_data_{Guid.NewGuid():N}");
@@ -395,7 +395,7 @@ static string FindRepoRoot()
     var dir = new DirectoryInfo(AppContext.BaseDirectory);
     while (dir is not null)
     {
-        if (Directory.Exists(Path.Combine(dir.FullName, "src", "Nexus.Host")))
+        if (Directory.Exists(Path.Combine(dir.FullName, "windows", "src", "Nexus.Host")))
             return dir.FullName;
         dir = dir.Parent;
     }

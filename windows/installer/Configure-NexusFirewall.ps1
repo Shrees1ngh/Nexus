@@ -6,12 +6,18 @@ Requires an elevated (Administrator) PowerShell prompt.
 #>
 [CmdletBinding()]
 param(
-    [string]$ExePath = "C:\Projects\Nexus\dist\Nexus.Desktop-win-x64\Nexus.Desktop.exe",
+    [string]$ExePath = "",
     [switch]$IncludePublic,
     [switch]$Remove
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($ExePath)) {
+    $installedExe = Join-Path $env:LOCALAPPDATA "Programs\Nexus\Nexus.Desktop.exe"
+    $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+    $publishedExe = Join-Path $repoRoot "dist\windows\publish\Nexus.Desktop-win-x64\Nexus.Desktop.exe"
+    $ExePath = if (Test-Path $installedExe) { $installedExe } else { $publishedExe }
+}
 
 $ruleNames = @(
     "Project Nexus (TCP 5443 - Private)",
