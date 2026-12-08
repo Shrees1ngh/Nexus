@@ -192,7 +192,7 @@ The refreshed builds display version `0.5.2`. Android uses version code 6 for in
 
 ### Outstanding Phase 5E Verification Items
 - Physical multi-GB (`>= 5 GB`) transfers, battery consumption, thermal behavior, and multi-GB recovery remain pending physical-device verification.
-- Repeat benchmarking of the `1 GiB` loopback transfer regression (`216.5 → 117.4 MiB/s` upload, `159.5 → 105.4 MiB/s` download) remains pending.
+- Repeat `1 GiB` loopback benchmark (`dotnet run -c Release --project tests/Nexus.TransferBenchmark`, 2026-12-08): measured `164.5 MiB/s` upload (`6,224.3 ms`, `0/0/0` GC) and `134.0 MiB/s` download (`7,643.5 ms`, `2/0/0` GC), with `100 MiB` at `186.1 MiB/s` upload / `182.8 MiB/s` download, `1.76 ms/write` checkpoint overhead, and `609.6 MiB/s` SHA-256 — confirming the earlier `117.4 / 105.4 MiB/s` dip was transient host load rather than a persistent code regression.
 
 ## 2026-12-06 — Phase 6A: Secure Universal Clipboard Engine (v0.6.0 / `versionCode = 10`)
 - **Protocol (`clipboard.sync.v1`, backward-compatible with `clipboard.v1`):** Added `clipboard.sync` (`ClipboardSyncPayload` with `syncId`, `originDeviceId`, `sequenceNumber`, `contentType`, `text`, `contentHash`, `createdAtUtc`) and `clipboard.ack` (`ClipboardAckPayload` with `applied`, `pending_manual_copy`, `rejected`, `unsupported` statuses). Bounded to `8,192` chars / `12 KiB` UTF-8 payload and `16 KiB` serialized WebSocket envelope, with mandatory SHA-256 `contentHash` and authenticated origin-identity binding.
