@@ -2,7 +2,7 @@
 
 Nexus is a brand-independent, privacy-focused ecosystem designed to connect Windows and Android devices on a local network.
 
-The desktop sidebar has Overview, My Devices, Files, and Settings. On Android, Home shows your PC and its connection action. Open **Files → Transfers** for the queue and **Files → History** for past transfers. Android supports system, light, and dark appearance.
+The desktop sidebar has Overview, My Devices, Notifications, Files, and Settings. On Android, Home shows your PC and its connection action. Open **Files → Transfers** for the queue and **Files → History** for past transfers. Android supports system, light, and dark appearance.
 
 ## Implementation history
 
@@ -21,7 +21,7 @@ The desktop sidebar has Overview, My Devices, Files, and Settings. On Android, H
   - Windows `CF_HDROP` opt-in file clipboard copy, optional Windows `Win+V` history inclusion (cloud upload always disabled), Pause/Resume controls, and opt-in encrypted local clipboard history (DPAPI on Windows, Android Keystore AES-256-GCM on Android, disabled by default).
   - **Android Background Clipboard Limitations:** On Android 10+, background apps cannot read the system clipboard without window focus. Nexus uses standard Android public APIs only (no Shizuku, root, Wireless Debugging, Accessibility Service, or background polling). Manual sends work reliably from the app, the **Send clipboard** notification action, the Quick Settings tile (`ClipboardSendActivity` translucent `1x1` focusable overlay), `ACTION_PROCESS_TEXT`, and Android's native **Share → Nexus → Send to Clipboard** (`ACTION_SEND`).
   - See [Smart Clipboard architecture](docs/SMART_CLIPBOARD.md).
-- **Phase 7 *(Next Milestone)*:** Notification mirroring and device/battery telemetry.
+- **Phase 7 *(In Progress — Feature 9 Implemented)*:** Android-to-Windows notification mirroring (`notifications.v1`, RAM-only Windows `Notifications` feed with **Mark as read** + unread-only watermarking, desktop alerts, privacy redaction, pause/resume, Android `NotificationListenerService` + per-app allowlist/blocklist filtering, atomic snapshot recovery, and two-phase single/batch dismissal); device/battery telemetry and later features remain upcoming.
 
 ### Installing & Running `Nexus.Desktop` (Windows)
 

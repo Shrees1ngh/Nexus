@@ -13,6 +13,7 @@ using Nexus.Core.Security;
 using Nexus.Desktop.Services;
 using Nexus.Desktop.ViewModels;
 using Nexus.Host.Discovery;
+using Nexus.Host.Notifications;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
 using Nexus.Host.Storage;
@@ -820,6 +821,392 @@ try
 
         Pass("ClipboardSyncEngine opt-in, multi-peer sequencing, rate limits, acknowledgement, conflict and fallback");
     }
+
+    // 18. Feature 9: DesktopSettings v3 legacy deserialization & NotificationSyncEngine full invariant suite
+    {
+        var dir18 = Path.Combine(tempRoot, "notif18");
+        Directory.CreateDirectory(dir18);
+        File.WriteAllText(Path.Combine(dir18, "desktop-settings.json"),
+            """{"startWithWindows":false,"closeToTray":true,"settingsVersion":3,"clipboardSyncDeviceIds":["dev-1"]}""");
+        var store18 = new DesktopSettingsStore(dir18);
+        var (loaded18, warn18) = store18.Load();
+        Assert(warn18 is null && loaded18.ShowDesktopNotificationAlerts && !loaded18.HideNotificationContent && loaded18.NotificationMirrorDeviceIds is null,
+            "Legacy v3 desktop-settings.json must preserve Feature 9 default privacy and alert values");
+
+        var now = new DateTimeOffset(2026, 12, 10, 12, 0, 0, TimeSpan.Zero);
+        var sentRaw = new List<(string DeviceId, string SessionId, string RawJson)>();
+        var alerts = new List<NotificationAlertEvent>();
+        var logs = new List<string>();
+        var engine = new NotificationSyncEngine(
+            sendRawEnvelope: (dev, sid, raw) => { sentRaw.Add((dev, sid, raw)); return true; },
+            utcNow: () => now,
+            log: msg => logs.Add(msg),
+            startBackgroundTimer: false);
+        engine.AlertRequested += a => alerts.Add(a);
+
+        const string devA = "android-notif-a";
+        const string sid1 = "session-1";
+        engine.SetNotificationMirrorEnabledForDevice(devA, true);
+        engine.OnPeerConnected(devA, [Capabilities.NotificationsV1], sid1);
+
+        NotificationPostPayload MakePost(string key, long seq, string? title, string? text, DateTimeOffset ts, bool isSnap = false, string? syncId = null, bool canDismiss = true, string app = "SecretChatApp")
+        {
+            var hash = NotificationProtocolValidator.ComputeCanonicalContentHash(key, "com.example.chat", app, title, text, null, ts, canDismiss);
+            return new NotificationPostPayload(key, "com.example.chat", app, title, text, null,
+                NotificationProtocolValidator.FormatCanonicalUtcTimestamp(ts), canDismiss, hash, seq, isSnap, syncId);
+        }
+
+        void Deliver(string sid, string type, object payload, string? envId = null, string? replyTo = null)
+        {
+            var env = new ProtocolEnvelope(1, type, envId ?? Guid.NewGuid().ToString("N"), now,
+                JsonSerializer.SerializeToElement(payload, ProtocolJson.Options), replyTo);
+            var raw = JsonSerializer.Serialize(env, ProtocolJson.Options);
+            engine.HandleIncomingControlMessage(devA, sid, type, env.Id, env.ReplyTo, env.Payload, Encoding.UTF8.GetByteCount(raw));
+        }
+
+        // Duplicate OnPeerConnected with identical sid1 must not reset sequence; send status(connected) -> request_snapshot
+        Deliver(sid1, MessageTypes.NotificationStatus, new NotificationStatusPayload(
+            NotificationMirrorStatuses.Connected, true, true, true, false, false, 1, NotificationProtocolValidator.FormatCanonicalUtcTimestamp(now)));
+        Assert(sentRaw.Count == 1 && sentRaw[0].RawJson.Contains("request_snapshot", StringComparison.Ordinal),
+            "Connected status must trigger snapshot request");
+        engine.OnPeerConnected(devA, [Capabilities.NotificationsV1], sid1); // duplicate connect
+        Assert(!engine.HandleIncomingControlMessage(devA, sid1, MessageTypes.NotificationStatus, "dup-1", null,
+            JsonSerializer.SerializeToElement(new NotificationStatusPayload(
+                NotificationMirrorStatuses.Connected, true, true, true, false, false, 1, NotificationProtocolValidator.FormatCanonicalUtcTimestamp(now)), ProtocolJson.Options), 256),
+            "Duplicate OnPeerConnected with identical SessionId must NOT reset LastSequence");
+
+        // Atomic snapshot staging: feed & alerts stay empty until end; invalid end must discard
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.Begin, "sync-bad", 1, null, 1, null, 1, null, null, false, null, 2));
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.ManifestChunk, "sync-bad", null, null, 1, 0, 1, ["k1"], null, null, null, 3));
+        Deliver(sid1, MessageTypes.NotificationPost, MakePost("k1", 4, "SecretSnapTitle", "SecretSnapBody", now, isSnap: true, syncId: "sync-bad"));
+        Assert(engine.CurrentSnapshot.Items.Count == 0 && alerts.Count == 0, "Pending snapshot must not publish items or alerts before End");
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.End, "sync-bad", 1, 0, 1, null, 1, null, true, false, null, 5)); // wrong sentItemCount
+        Assert(engine.CurrentSnapshot.Items.Count == 0, "Inconsistent snapshot end must discard buffer without committing");
+
+        // Valid snapshot commit
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.Begin, "sync-good", 2, null, 2, null, 1, null, null, false, null, 6));
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.ManifestChunk, "sync-good", null, null, 2, 0, 1, ["k1", "k2"], null, null, null, 7));
+        Deliver(sid1, MessageTypes.NotificationPost, MakePost("k1", 8, "SecretOTP1234", "HiddenSnapshotText", now, isSnap: true, syncId: "sync-good"));
+        Deliver(sid1, MessageTypes.NotificationPost, MakePost("k2", 9, "OngoingTitle", "OngoingBody", now.AddSeconds(-5), isSnap: true, syncId: "sync-good", canDismiss: false));
+        // Live post during snapshot (seq=10 > begin=6) must apply cleanly after atomic commit!
+        Deliver(sid1, MessageTypes.NotificationPost, MakePost("k3", 10, "LiveSecretTitle", "LiveSecretBody", now.AddSeconds(1)));
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.End, "sync-good", 2, 2, 2, null, 1, null, true, false, null, 11));
+        Assert(engine.CurrentSnapshot.Items.Count == 3, "Valid atomic snapshot + buffered live post must commit 3 items");
+        Assert(alerts.Count == 1 && alerts[0].NotificationKey == "k3", "Tray alert must fire ONLY for live event, not snapshot items");
+
+        // Pausing mid-snapshot discards pending snapshot & blocks delayed End even after resume
+        sentRaw.Clear();
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.Begin, "sync-paused", 1, null, 1, null, 1, null, null, false, null, 12));
+        engine.SetWindowsPaused(true);
+        engine.SetWindowsPaused(false); // sends request_snapshot for new sync
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.ManifestChunk, "sync-paused", null, null, 1, 0, 1, ["k1"], null, null, null, 13));
+        Deliver(sid1, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.End, "sync-paused", 1, 1, 1, null, 1, null, true, false, null, 14));
+        Assert(engine.CurrentSnapshot.Items.Count == 3, "Delayed end from pause-discarded syncId must remain ignored after resume");
+
+        // Removal works while Windows is paused; two-phase dismiss & late-ack timeout race
+        engine.SetWindowsPaused(true);
+        Deliver(sid1, MessageTypes.NotificationRemove, new NotificationRemovePayload(["k3"], NotificationRemoveReasons.UserDismissed, 15));
+        Assert(engine.CurrentSnapshot.Items.Count == 2, "Removals must continue while Windows is paused");
+        engine.SetWindowsPaused(false);
+
+        sentRaw.Clear();
+        var (dSent, _) = engine.DismissNotification($"{devA}::k1");
+        Assert(dSent && engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "k1").DismissState == NotificationDismissState.PendingAck,
+            "Dismiss must start in PendingAck");
+        var dismissEnv = JsonSerializer.Deserialize<ProtocolEnvelope>(sentRaw.Single().RawJson, ProtocolJson.Options)!;
+        now += TimeSpan.FromSeconds(11);
+        engine.RunMaintenanceTick();
+        Assert(engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "k1").DismissState == NotificationDismissState.Failed,
+            "10s timeout must transition PendingAck to Failed");
+        // Late accepted ack must NOT revive failed dismissal!
+        Deliver(sid1, MessageTypes.NotificationDismissAck,
+            new NotificationDismissAckPayload([new NotificationDismissResultPayload("k1", NotificationDismissAckStatuses.Accepted)], 16), replyTo: dismissEnv.Id);
+        Assert(engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "k1").DismissState == NotificationDismissState.Failed,
+            "Late ack after timeout must never revive Failed card");
+
+        // Disconnect during PendingAck marks Failed without deleting card; 15m offline grace clears it
+        sentRaw.Clear();
+        var (dSent2, _) = engine.DismissNotification($"{devA}::k1");
+        Assert(dSent2, "Second dismiss request must send");
+        engine.OnPeerDisconnected(devA);
+        Assert(engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "k1").DismissState == NotificationDismissState.Failed,
+            "Disconnect during PendingAck must retain card as Failed");
+        now += TimeSpan.FromMinutes(16);
+        engine.RunMaintenanceTick();
+        Assert(engine.CurrentSnapshot.Items.Count == 0, "15-minute offline retention grace must expire disconnected feed");
+
+        // Genuinely new session resets LastSequence and RemoteStatus (prevents snapshot request before new status frame arrives)
+        const string sid2 = "session-2";
+        sentRaw.Clear();
+        engine.OnPeerConnected(devA, [Capabilities.NotificationsV1], sid2);
+        Assert(!engine.RequestSnapshot(devA) && sentRaw.Count == 0,
+            "New session must reset RemoteStatus and block snapshot request until peer sends notification.status");
+        Deliver(sid2, MessageTypes.NotificationStatus, new NotificationStatusPayload(
+            NotificationMirrorStatuses.Connected, true, true, true, false, false, 1, NotificationProtocolValidator.FormatCanonicalUtcTimestamp(now)));
+        Assert(sentRaw.Count == 1, "Connected status on new session must request snapshot");
+
+        for (var i = 2; i <= 41; i++)
+        {
+            Deliver(sid2, MessageTypes.NotificationPost, MakePost($"b{i:D2}", i, $"Title {i}", $"Body {i}", now.AddSeconds(i)));
+        }
+        Assert(engine.CurrentSnapshot.Items.Count == 40, "New session must accept sequence starting at 1 and display 40 items");
+        // Live removal during active PendingSnapshot that subsequently times out must NOT lose removal; unknown Abort must be rejected
+        Deliver(sid2, MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.Begin, "sync-timeout", 1, null, 1, null, 1, null, null, false, null, 42));
+        Deliver(sid2, MessageTypes.NotificationRemove, new NotificationRemovePayload(["b41"], NotificationRemoveReasons.UserDismissed, 43));
+        Assert(engine.CurrentSnapshot.Items.Count == 39, "Removal during active PendingSnapshot must take effect immediately even if snapshot later fails");
+        Assert(!engine.HandleIncomingControlMessage(devA, sid2, MessageTypes.NotificationSync, "bad-abort", null,
+            JsonSerializer.SerializeToElement(new NotificationSyncPayload(
+                NotificationSyncActions.Snapshot, NotificationSyncStages.Abort, "unknown-sync-id", Complete: false, Reason: "fake", SequenceNumber: 44), ProtocolJson.Options), 256),
+            "Abort for unknown syncId must be rejected without advancing LastSequence");
+        now += TimeSpan.FromSeconds(16);
+        engine.RunMaintenanceTick();
+        // Verify rejected Abort(seq=44) did NOT consume sequence 44 (updating b02 to CanDismiss=false with seq=44 succeeds!)
+        Deliver(sid2, MessageTypes.NotificationPost, MakePost("b02", 44, "NowOngoing", "CannotDismiss", now.AddSeconds(50), canDismiss: false));
+        Assert(!engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "b02").CanDismiss,
+            "Updating item to CanDismiss=false must succeed with seq=44 and reflect ongoing status");
+
+        sentRaw.Clear();
+        var (qCount, chunkCount, dErr) = engine.DismissAll(devA);
+        Assert(qCount == 38 && chunkCount == 2 && dErr is null, $"DismissAll 38 remaining dismissible items must split into 2 chunks (got q={qCount}, chunks={chunkCount}, err={dErr})");
+        var chunkEnvs = sentRaw.Select(s => JsonSerializer.Deserialize<ProtocolEnvelope>(s.RawJson, ProtocolJson.Options)!).ToList();
+        Assert(chunkEnvs[0].Id != chunkEnvs[1].Id, "Split dismiss_all chunks must use unique envelope IDs");
+        var chunk1Results = chunkEnvs[0].Payload!.Value.Deserialize<NotificationDismissAllPayload>(ProtocolJson.Options)!
+            .NotificationKeys.Select(k => new NotificationDismissResultPayload(k, NotificationDismissAckStatuses.NotFound)).ToList();
+        Deliver(sid2, MessageTypes.NotificationDismissAck, new NotificationDismissAckPayload(chunk1Results, 45), replyTo: chunkEnvs[0].Id);
+        Assert(engine.CurrentSnapshot.Items.Count == 7, "First chunk ack settlement must clear its 32 items independently (39 - 32 = 7)");
+
+        // MarkNotificationAsRead validates cross-type ack rejection and removes card cleanly upon marked_read removal
+        sentRaw.Clear();
+        var (mrSent, mrErr) = engine.MarkNotificationAsRead($"{devA}::b02");
+        Assert(mrSent && mrErr is null && engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "b02").PendingAction == "mark_read",
+            "MarkNotificationAsRead must enter PendingAck even on non-dismissible items");
+        var markEnv = JsonSerializer.Deserialize<ProtocolEnvelope>(sentRaw.Single().RawJson, ProtocolJson.Options)!;
+        Assert(markEnv.Type == MessageTypes.NotificationMarkRead, "MarkNotificationAsRead must transmit notification.mark_read");
+        Deliver(sid2, MessageTypes.NotificationDismissAck,
+            new NotificationDismissAckPayload([new NotificationDismissResultPayload("b02", NotificationDismissAckStatuses.Accepted)], 46), replyTo: markEnv.Id);
+        Assert(engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "b02").DismissState == NotificationDismissState.PendingAck,
+            "Mismatched dismiss.ack must NOT transition pending mark_read request");
+        Deliver(sid2, MessageTypes.NotificationMarkReadAck,
+            new NotificationDismissAckPayload([new NotificationDismissResultPayload("b02", NotificationDismissAckStatuses.Accepted)], 47), replyTo: markEnv.Id);
+        Assert(engine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "b02").DismissState == NotificationDismissState.AwaitingRemoval,
+            "Accepted mark_read.ack must enter AwaitingRemoval");
+        Deliver(sid2, MessageTypes.NotificationRemove,
+            new NotificationRemovePayload(["b02"], NotificationRemoveReasons.MarkedRead, 48));
+        Assert(engine.CurrentSnapshot.Items.All(i => i.NotificationKey != "b02"),
+            "marked_read removal must clear notification cleanly");
+
+        now += TimeSpan.FromHours(24).Add(TimeSpan.FromSeconds(1));
+        engine.RunMaintenanceTick();
+        Assert(engine.CurrentSnapshot.Items.Count == 0, "24-hour notification TTL must expire connected feed");
+
+        // Verify zero notification content was ever logged
+        var allLogs = string.Join("\n", logs);
+        Assert(!allLogs.Contains("SecretOTP1234", StringComparison.Ordinal) &&
+               !allLogs.Contains("LiveSecretBody", StringComparison.Ordinal) &&
+               !allLogs.Contains("SecretChatApp", StringComparison.Ordinal),
+            "Notification logs must never contain titles, message bodies, or app names");
+
+        engine.Dispose();
+    }
+    Pass("NotificationSyncEngine atomic snapshot, pause fencing, dismiss races, TTL/offline expiry, and zero-content logging");
+
+    // 19. Feature 9: End-to-end live Kestrel WSS + NexusHostRuntime + MainViewModel + Revocation integration test
+    {
+        var dir19 = Path.Combine(tempRoot, "rt19");
+        using var cliKey19 = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var cliSpki19 = cliKey19.ExportSubjectPublicKeyInfo();
+        var cliId19 = DeviceIdentity.DeriveDeviceId(cliSpki19);
+        const int port19 = 5855;
+
+        await using var rt19 = new NexusHostRuntime(
+            dir19,
+            getActiveLanIps: () => [IPAddress.Loopback]);
+        var store19 = new TrustedDeviceStore(Path.Combine(dir19, "nexus.db"));
+        store19.CommitPairingTransactionally("pair-19", DateTimeOffset.UtcNow.AddMinutes(2), new TrustedDeviceRecord(
+            cliId19, "Pixel Test", "android", Convert.ToBase64String(cliSpki19), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null));
+
+        var settingsStore19 = new DesktopSettingsStore(dir19);
+        settingsStore19.Save(new DesktopSettings(
+            SettingsVersion: DesktopSettings.CurrentSettingsVersion,
+            NotificationMirrorDeviceIds: [cliId19]));
+        var trayNotices19 = new List<(string Title, string Body)>();
+        await using var vm19 = new MainViewModel(rt19, dispatcher, confirmRevoke: _ => true, qrRenderer: _ => null, settingsStore: settingsStore19);
+        vm19.SetNotificationNoticeAction((t, b) => trayNotices19.Add((t, b)));
+        Assert(vm19.Devices.Count == 1, "MainViewModel must list pre-paired test Android device");
+        vm19.SelectedDevice = vm19.Devices.Single();
+        Assert(vm19.NotificationMirrorForSelectedDevice, "Notification opt-in must load from settings before StartAsync");
+
+        Assert(await rt19.StartAsync(port19), "NexusHostRuntime must start for Feature 9 WSS integration test");
+        Assert(rt19.IsNotificationMirrorEnabledForDevice(cliId19),
+            "ApplyStatus on StartAsync(Running) must immediately push saved NotificationMirrorDeviceIds to NotificationSyncEngine");
+
+        using var ws19 = new ClientWebSocket();
+        ws19.Options.RemoteCertificateValidationCallback = (_, c, _, e) =>
+            PinnedCertificateValidator.Validate(c, e, rt19.CurrentStatus.TlsCertSha256);
+        await ws19.ConnectAsync(new Uri($"wss://127.0.0.1:{port19}/ws"), CancellationToken.None);
+
+        async Task<ProtocolEnvelope> Recv19Async()
+        {
+            var buf = new byte[16384];
+            var r = await ws19.ReceiveAsync(buf, CancellationToken.None);
+            return JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(buf, 0, r.Count), ProtocolJson.Options)!;
+        }
+        async Task Send19Async(string type, object payload, string? id = null)
+        {
+            var env = new ProtocolEnvelope(1, type, id ?? Guid.NewGuid().ToString("N"), DateTimeOffset.UtcNow,
+                JsonSerializer.SerializeToElement(payload, ProtocolJson.Options));
+            var json = JsonSerializer.Serialize(env, ProtocolJson.Options);
+            await ws19.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None);
+        }
+
+        await Send19Async(MessageTypes.Hello, new HelloPayload(
+            1, 1, cliId19, "Pixel Test", "android", "15", ["chat.v1", "heartbeat.v1", Capabilities.NotificationsV1]));
+        var welcome19 = await Recv19Async();
+        var welcomePayload19 = welcome19.Payload!.Value.Deserialize<WelcomePayload>(ProtocolJson.Options)!;
+        Assert(welcomePayload19.Capabilities.Contains(Capabilities.NotificationsV1), "Windows Welcome must advertise notifications.v1");
+
+        var ch19 = (await Recv19Async()).Payload!.Value.Deserialize<AuthChallengePayload>(ProtocolJson.Options)!;
+        var authTs19 = DateTimeOffset.UtcNow;
+        var sig19 = DeviceIdentity.SignDerBase64(cliKey19, DeviceIdentity.BuildAuthResponseTranscript(
+            ch19.SessionId!, ch19.NonceBase64, ch19.ServerDeviceId, cliId19, rt19.CurrentStatus.TlsCertSha256,
+            ch19.ExpiresAtUtc.ToString("O"), authTs19.ToString("O")));
+        await Send19Async(MessageTypes.AuthResponse, new AuthResponsePayload(cliId19, sig19, authTs19));
+        Assert((await Recv19Async()).Type == MessageTypes.AuthOk, "Expected auth.ok over WSS");
+
+        var statusTs = DateTimeOffset.UtcNow;
+        await Send19Async(MessageTypes.NotificationStatus, new NotificationStatusPayload(
+            NotificationMirrorStatuses.Connected, true, true, true, false, false, 1,
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(statusTs)));
+        var reqSnap = await Recv19Async();
+        Assert(reqSnap.Type == MessageTypes.NotificationSync &&
+               reqSnap.Payload!.Value.Deserialize<NotificationSyncPayload>(ProtocolJson.Options)!.Action == NotificationSyncActions.RequestSnapshot,
+            "Host runtime must request snapshot after client reports connected status");
+
+        var postKey = "0|com.demo.mail|77|inbox";
+        var postHash = NotificationProtocolValidator.ComputeCanonicalContentHash(
+            postKey, "com.demo.mail", "DemoMail", "SensitiveMailSubject", "SensitiveMailSnippet", null, statusTs, true);
+        await Send19Async(MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.Begin, "sync-ws-1", 1, null, 1, null, 1, null, null, false, null, 2));
+        await Send19Async(MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.ManifestChunk, "sync-ws-1", null, null, 1, 0, 1, [postKey], null, null, null, 3));
+        await Send19Async(MessageTypes.NotificationPost, new NotificationPostPayload(
+            postKey, "com.demo.mail", "DemoMail", "SensitiveMailSubject", "SensitiveMailSnippet", null,
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(statusTs), true, postHash, 4, true, "sync-ws-1"));
+        await Send19Async(MessageTypes.NotificationSync, new NotificationSyncPayload(
+            NotificationSyncActions.Snapshot, NotificationSyncStages.End, "sync-ws-1", 1, 1, 1, null, 1, null, true, false, null, 5));
+
+        await Task.Delay(80);
+        Assert(vm19.Notifications.Count == 1 && vm19.Notifications[0].TitleDisplay == "SensitiveMailSubject",
+            "MainViewModel must show committed snapshot notification");
+
+        // Bodyless non-redacted notification shows app name + fallback instead of misleading privacy message
+        var emptyBodyKey = "0|com.demo.ping|79|badge";
+        var emptyBodyHash = NotificationProtocolValidator.ComputeCanonicalContentHash(
+            emptyBodyKey, "com.demo.ping", "PingBadgeApp", null, null, "Status subtext", statusTs, true);
+        await Send19Async(MessageTypes.NotificationPost, new NotificationPostPayload(
+            emptyBodyKey, "com.demo.ping", "PingBadgeApp", null, null, "Status subtext",
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(statusTs), true, emptyBodyHash, 6, false, null));
+        await Task.Delay(80);
+        var badgeItem = vm19.Notifications.FirstOrDefault(n => n.NotificationKey == emptyBodyKey);
+        Assert(badgeItem is not null && badgeItem.TitleDisplay == "PingBadgeApp" && badgeItem.TextDisplay == "Status subtext",
+            "Non-redacted notification without title/text must show appName instead of privacy mask");
+
+        // Multi-line MessagingStyle body renders verbatim in feed and collapses newlines in tray notice
+        var chatKey = "0|com.whatsapp|80|chat";
+        var multiLineMsg = "Hey\nWhere are you?\nCall me";
+        var chatHash = NotificationProtocolValidator.ComputeCanonicalContentHash(
+            chatKey, "com.whatsapp", "WhatsApp", "Alice Contact", multiLineMsg, "3 new messages", statusTs, true);
+        trayNotices19.Clear();
+        await Task.Delay(1600);
+        await Send19Async(MessageTypes.NotificationPost, new NotificationPostPayload(
+            chatKey, "com.whatsapp", "WhatsApp", "Alice Contact", multiLineMsg, "3 new messages",
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(statusTs), true, chatHash, 7, false, null));
+        await Task.Delay(80);
+        var chatItem = vm19.Notifications.FirstOrDefault(n => n.NotificationKey == chatKey);
+        Assert(chatItem is not null && chatItem.TextDisplay == multiLineMsg && chatItem.SubTextDisplay == "3 new messages",
+            "Feed item must display full multiline message text and collapsed count subtext");
+        Assert(trayNotices19.Count == 1 && trayNotices19[0].Body.Contains("Hey • Where are you? • Call me", StringComparison.Ordinal),
+            "Tray alert must format multiline message lines cleanly on a single preview line");
+
+        await Send19Async(MessageTypes.NotificationRemove, new NotificationRemovePayload([emptyBodyKey, chatKey], NotificationRemoveReasons.Canceled, 8));
+        await Task.Delay(60);
+
+        // Privacy toggle hides visible content without dropping item
+        vm19.HideNotificationContent = true;
+        Assert(vm19.Notifications[0].TitleDisplay == "Notification content hidden",
+            "HideNotificationContent must mask UI title display");
+
+        // Dismiss over WSS: MainViewModel -> WSS -> Android accepted + remove
+        vm19.DismissNotificationCommand.Execute(vm19.Notifications[0].Id);
+        var dismissEnv19 = await Recv19Async();
+        Assert(dismissEnv19.Type == MessageTypes.NotificationDismiss, "Host must transmit notification.dismiss over WSS");
+        var ackEnv19 = new ProtocolEnvelope(1, MessageTypes.NotificationDismissAck, "ack-19", DateTimeOffset.UtcNow,
+            JsonSerializer.SerializeToElement(new NotificationDismissAckPayload(
+                [new NotificationDismissResultPayload(postKey, NotificationDismissAckStatuses.Accepted)], 9), ProtocolJson.Options),
+            ReplyTo: dismissEnv19.Id);
+        await ws19.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(ackEnv19, ProtocolJson.Options)), WebSocketMessageType.Text, true, CancellationToken.None);
+        await Task.Delay(50);
+        Assert(vm19.Notifications.Count == 1 && vm19.Notifications[0].DismissState == NotificationDismissState.AwaitingRemoval,
+            "Accepted ack must keep card in AwaitingRemoval until notification.remove");
+
+        await Send19Async(MessageTypes.NotificationRemove, new NotificationRemovePayload([postKey], NotificationRemoveReasons.UserDismissed, 10));
+        await Task.Delay(80);
+        Assert(vm19.Notifications.Count == 0, "notification.remove must complete dismissal and remove card");
+
+        // Live post triggers tray alert redacted when HideNotificationContent == true, then revocation clears feed
+        trayNotices19.Clear();
+        await Task.Delay(1600);
+        var postKey2 = "0|com.demo.mail|78|inbox";
+        var postHash2 = NotificationProtocolValidator.ComputeCanonicalContentHash(
+            postKey2, "com.demo.mail", "DemoMail", "TopSecretTitle", "TopSecretBody", null, statusTs, true);
+        await Send19Async(MessageTypes.NotificationPost, new NotificationPostPayload(
+            postKey2, "com.demo.mail", "DemoMail", "TopSecretTitle", "TopSecretBody", null,
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(statusTs), true, postHash2, 11, false, null));
+        await Task.Delay(80);
+        Assert(vm19.Notifications.Count == 1 && trayNotices19.Count == 1 && !trayNotices19[0].Body.Contains("TopSecret", StringComparison.Ordinal),
+            "Tray alert must honor HideNotificationContent privacy mode");
+
+        vm19.HideNotificationContent = false;
+        vm19.MarkNotificationReadCommand.Execute(vm19.Notifications[0].Id);
+        var markEnv19 = await Recv19Async();
+        Assert(markEnv19.Type == MessageTypes.NotificationMarkRead, "MarkNotificationReadCommand must send notification.mark_read over WSS");
+        var markAck19 = new ProtocolEnvelope(1, MessageTypes.NotificationMarkReadAck, "mark-ack-19", DateTimeOffset.UtcNow,
+            JsonSerializer.SerializeToElement(new NotificationDismissAckPayload(
+                [new NotificationDismissResultPayload(postKey2, NotificationDismissAckStatuses.Accepted)], 12), ProtocolJson.Options),
+            ReplyTo: markEnv19.Id);
+        await ws19.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(markAck19, ProtocolJson.Options)), WebSocketMessageType.Text, true, CancellationToken.None);
+        await Send19Async(MessageTypes.NotificationRemove, new NotificationRemovePayload([postKey2], NotificationRemoveReasons.MarkedRead, 13));
+        await Task.Delay(80);
+        Assert(vm19.Notifications.Count == 0, "Mark as read removal must clear old message card cleanly");
+
+        var freshMsgHash = NotificationProtocolValidator.ComputeCanonicalContentHash(
+            postKey2, "com.demo.mail", "DemoMail", "TopSecretTitle", "Only new message", null, statusTs.AddMinutes(1), true);
+        await Send19Async(MessageTypes.NotificationPost, new NotificationPostPayload(
+            postKey2, "com.demo.mail", "DemoMail", "TopSecretTitle", "Only new message", null,
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(statusTs.AddMinutes(1)), true, freshMsgHash, 14, false, null));
+        await Task.Delay(80);
+        Assert(vm19.Notifications.Count == 1 && vm19.Notifications[0].TextDisplay == "Only new message",
+            "Only subsequent unread message must display after marking old notification read");
+
+        vm19.RevokeDeviceCommand.Execute(vm19.Devices.Single());
+        await Task.Delay(80);
+        Assert(vm19.Notifications.Count == 0, "Revoking device must purge mirrored notifications");
+        Assert(settingsStore19.Load().Settings.NotificationMirrorDeviceIds?.Contains(cliId19, StringComparer.Ordinal) != true,
+            "Revoking device must clear notification mirror opt-in from desktop settings");
+        await rt19.StopAsync();
+    }
+    Pass("Live Kestrel WSS + NexusHostRuntime + MainViewModel Feature 9 end-to-end flow and revocation");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }
@@ -906,6 +1293,8 @@ sealed class TestHandlerController : INexusHostController
     public event Action? TransferQueueChanged;
     public event Action<Nexus.Host.Clipboard.ClipboardSyncSnapshot>? ClipboardUpdated;
     public event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
+    public event Action<Nexus.Host.Notifications.NotificationFeedSnapshot>? NotificationsUpdated;
+    public event Action<Nexus.Host.Notifications.NotificationAlertEvent>? NotificationAlertRequested;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);

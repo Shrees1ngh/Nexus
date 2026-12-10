@@ -19,6 +19,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as? NexusApplication)?.container ?: return
         container.setForeground(true)
         container.setWindowFocus(hasWindowFocus())
+        container.refreshNotificationMirrorPermission()
     }
 
     override fun onResume() {
@@ -26,6 +27,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as? NexusApplication)?.container ?: return
         container.setForeground(true)
         container.setWindowFocus(hasWindowFocus())
+        container.refreshNotificationMirrorPermission()
     }
 
     override fun onStop() {
@@ -111,7 +113,14 @@ class MainActivity : ComponentActivity() {
                     onClipboardHistoryEnabledChanged = viewModel::setClipboardHistoryEnabled,
                     onCopyClipboardHistoryEntry = viewModel::copyClipboardHistoryEntry,
                     onDeleteClipboardHistoryEntry = viewModel::deleteClipboardHistoryEntry,
-                    onClearClipboardHistory = viewModel::clearClipboardHistory
+                    onClearClipboardHistory = viewModel::clearClipboardHistory,
+                    onNotificationMirrorForActiveHostChanged = viewModel::setNotificationMirrorForActiveHost,
+                    onNotificationMirrorPausedChanged = viewModel::setNotificationMirrorPaused,
+                    onNotificationHideContentChanged = viewModel::setNotificationHideContent,
+                    onNotificationAllowedPackagesChanged = viewModel::setNotificationAllowedPackagesForActiveHost,
+                    onNotificationBlockedPackagesChanged = viewModel::setNotificationBlockedPackagesForActiveHost,
+                    onRefreshNotificationMirrorPermission = viewModel::refreshNotificationMirrorPermission,
+                    onListInstalledMirrorableApps = viewModel::listInstalledMirrorableApps
                 )
             }
         }

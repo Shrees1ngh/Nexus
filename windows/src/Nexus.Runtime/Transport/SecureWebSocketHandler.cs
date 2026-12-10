@@ -69,6 +69,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, long>? PongReceived;
     public event Action<string, string, JsonElement?>? FileTransferMessageReceived;
     public event Action<string, string, string, JsonElement?>? ClipboardMessageReceived;
+    public event Action<string, string, string, string?, string?, JsonElement?, int>? NotificationMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -163,6 +164,47 @@ public sealed class SecureWebSocketHandler
                 .FirstOrDefault();
             return session?.SessionId == sessionId && !session.ClipboardClosing && operation();
         }
+    }
+
+    public bool WithCurrentNotificationSession(string deviceId, string sessionId, Func<bool> operation)
+    {
+        lock (_authRevokeLock)
+        {
+            var trusted = _deviceStore.GetDevice(deviceId);
+            if (trusted is null || trusted.RevokedAtUtc is not null) return false;
+            var session = _activeSessions.Values
+                .Where(s => s.State == ConnectionState.PairedReady && s.AuthenticatedDeviceId == deviceId)
+                .OrderByDescending(s => s.AuthenticatedAtUtc)
+                .ThenBy(s => s.SessionId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            return session?.SessionId == sessionId && !session.NotificationsClosing && operation();
+        }
+    }
+
+    public bool SendRawEnvelopeToDevice(string deviceId, string rawJson, string? sessionId = null)
+    {
+        if (string.IsNullOrEmpty(rawJson) ||
+            Encoding.UTF8.GetByteCount(rawJson) > NotificationProtocolBounds.MaxEnvelopeBytes)
+        {
+            return false;
+        }
+
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null)
+            {
+                return false;
+            }
+            target = _activeSessions.Values.FirstOrDefault(s =>
+                s.State == ConnectionState.PairedReady &&
+                s.AuthenticatedDeviceId == deviceId &&
+                !s.NotificationsClosing &&
+                (sessionId == null || s.SessionId == sessionId));
+        }
+
+        return target is not null && target.TryEnqueue(rawJson);
     }
 
     public bool SendControlMessageToDevice(string deviceId, string messageType, object payload, string? sessionId = null)
@@ -287,7 +329,11 @@ public sealed class SecureWebSocketHandler
                 .Where(c => c.State == ConnectionState.PairedReady &&
                             string.Equals(c.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
                 .ToList();
-            foreach (var client in targets) client.ClipboardClosing = true;
+            foreach (var client in targets)
+            {
+                client.ClipboardClosing = true;
+                client.NotificationsClosing = true;
+            }
         }
 
         if (targets.Count == 0)
@@ -611,7 +657,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -736,6 +782,15 @@ public sealed class SecureWebSocketHandler
                     }
                     break;
 
+                case MessageTypes.NotificationStatus:
+                case MessageTypes.NotificationPost:
+                case MessageTypes.NotificationRemove:
+                case MessageTypes.NotificationSync:
+                case MessageTypes.NotificationDismissAck:
+                case MessageTypes.NotificationMarkReadAck:
+                    HandleNotificationControlMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
+                    break;
+
                 case MessageTypes.SessionDisconnectAck:
                     if (client.State == ConnectionState.PairedReady && env.ReplyTo is not null)
                     {
@@ -783,6 +838,39 @@ public sealed class SecureWebSocketHandler
             }
         }
         FileTransferMessageReceived?.Invoke(client.AuthenticatedDeviceId!, env.Type, env.Payload);
+    }
+
+    private void HandleNotificationControlMessage(SessionClient client, ProtocolEnvelope env, int serializedEnvelopeBytes)
+    {
+        string deviceId;
+        string sessionId;
+        lock (_authRevokeLock)
+        {
+            if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+            {
+                client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                return;
+            }
+            var currentRecord = _deviceStore.GetDevice(client.AuthenticatedDeviceId);
+            if (currentRecord is null || currentRecord.RevokedAtUtc is not null)
+            {
+                client.State = ConnectionState.Revoked;
+                client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+                client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+                return;
+            }
+            deviceId = client.AuthenticatedDeviceId;
+            sessionId = client.SessionId;
+        }
+
+        NotificationMessageReceived?.Invoke(
+            deviceId,
+            sessionId,
+            env.Type,
+            env.Id,
+            env.ReplyTo,
+            env.Payload,
+            serializedEnvelopeBytes);
     }
 
     private void HandleChatMessage(SessionClient client, ProtocolEnvelope env)
@@ -1264,6 +1352,7 @@ public sealed class SecureWebSocketHandler
         public DateTimeOffset AuthenticatedAtUtc { get; set; }
         public PendingAuthChallenge? PendingChallenge { get; set; }
         public bool ClipboardClosing { get; set; }
+        public bool NotificationsClosing { get; set; }
 
         private readonly ConcurrentDictionary<string, long> _pendingPings = new();
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingDisconnectAcks = new();

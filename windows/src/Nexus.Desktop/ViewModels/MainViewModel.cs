@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using Nexus.Core.Protocol;
 using Nexus.Desktop.Services;
 using Nexus.Host.Clipboard;
+using Nexus.Host.Notifications;
 using Nexus.Host.Pairing;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
@@ -16,8 +17,29 @@ public enum NavSection
 {
     Overview,
     Devices,
+    Notifications,
     FileTransfer,
     Settings
+}
+
+public sealed record NotificationItemView(
+    string Id,
+    string DeviceId,
+    string NotificationKey,
+    string DeviceName,
+    string AppName,
+    string TitleDisplay,
+    string TextDisplay,
+    string? SubTextDisplay,
+    string TimestampDisplay,
+    bool CanDismiss,
+    bool IsDismissPending,
+    bool IsDismissFailed,
+    string? DismissStateText,
+    NotificationDismissState DismissState)
+{
+    public bool CanClickDismiss => CanDismiss && !IsDismissPending;
+    public bool CanClickMarkRead => !IsDismissPending;
 }
 
 public sealed record DeviceViewItem(
@@ -159,6 +181,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         CopyReceivedClipboardCommand = new RelayCommand(CopyReceivedClipboard, () => HasPendingReceivedClipboard);
         ToggleClipboardPauseCommand = new RelayCommand(() => IsClipboardSyncPaused = !IsClipboardSyncPaused);
+        ToggleNotificationsPauseCommand = new RelayCommand(() => IsNotificationsPaused = !IsNotificationsPaused);
+        MarkNotificationReadCommand = new RelayCommand<string>(MarkNotificationRead);
+        DismissNotificationCommand = new RelayCommand<string>(DismissNotification);
+        DismissAllNotificationsCommand = new RelayCommand(DismissAllNotifications, () => _selectedDevice is not null && Notifications.Any(n => n.DeviceId == _selectedDevice.DeviceId && n.CanDismiss && !n.IsDismissPending));
+        ClearNotificationFeedCommand = new RelayCommand(ClearNotificationFeed, () => Notifications.Count > 0);
+        RefreshNotificationsSnapshotCommand = new RelayCommand(RefreshNotificationsSnapshot, () => _selectedDevice is { IsAuthenticatedOnline: true } && NotificationMirrorForSelectedDevice);
         CopyHistoryEntryCommand = new RelayCommand<ClipboardHistoryEntry>(CopyHistoryEntry);
         DeleteHistoryEntryCommand = new RelayCommand<ClipboardHistoryEntry>(DeleteHistoryEntry);
         ClearClipboardHistoryCommand = new RelayCommand(ClearClipboardHistory);
@@ -199,10 +227,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.TransferQueueChanged += OnTransferQueueChanged;
         _controller.ClipboardUpdated += OnClipboardUpdated;
         _controller.ApplyLocalClipboardRequested += OnApplyLocalClipboardRequested;
+        _controller.NotificationsUpdated += OnNotificationsUpdated;
+        _controller.NotificationAlertRequested += OnNotificationAlertRequested;
 
         _countdownTimer = new System.Threading.Timer(_ => UpdateCountdownTick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         ApplyStatus(_controller.CurrentStatus);
         RefreshDevices();
+        ApplyNotificationFeedSnapshot(_controller.GetNotificationFeed());
         RefreshTransferQueueAndHistory();
     }
 
@@ -212,6 +243,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public ObservableCollection<SelectedFileItem> SelectedFilesToSend { get; } = [];
     public ObservableCollection<FileTransferViewItem> FileTransfers { get; } = [];
     public ObservableCollection<TransferHistoryViewItem> TransferHistory { get; } = [];
+    public ObservableCollection<NotificationItemView> Notifications { get; } = [];
 
     public AsyncRelayCommand StartHostCommand { get; }
     public AsyncRelayCommand StopHostCommand { get; }
@@ -226,6 +258,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand SendClipboardCommand { get; }
     public RelayCommand CopyReceivedClipboardCommand { get; }
     public RelayCommand ToggleClipboardPauseCommand { get; }
+    public RelayCommand ToggleNotificationsPauseCommand { get; }
+    public RelayCommand<string> MarkNotificationReadCommand { get; }
+    public RelayCommand<string> DismissNotificationCommand { get; }
+    public RelayCommand DismissAllNotificationsCommand { get; }
+    public RelayCommand ClearNotificationFeedCommand { get; }
+    public RelayCommand RefreshNotificationsSnapshotCommand { get; }
     public RelayCommand<ClipboardHistoryEntry> CopyHistoryEntryCommand { get; }
     public RelayCommand<ClipboardHistoryEntry> DeleteHistoryEntryCommand { get; }
     public RelayCommand ClearClipboardHistoryCommand { get; }
@@ -398,6 +436,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             {
                 OnPropertyChanged(nameof(IsOverviewSelected));
                 OnPropertyChanged(nameof(IsDevicesSelected));
+                OnPropertyChanged(nameof(IsNotificationsSelected));
                 OnPropertyChanged(nameof(IsFileTransferSelected));
                 OnPropertyChanged(nameof(IsSettingsSelected));
             }
@@ -406,6 +445,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     public bool IsOverviewSelected { get => _selectedSection == NavSection.Overview; set { if (value) SelectedSection = NavSection.Overview; } }
     public bool IsDevicesSelected { get => _selectedSection == NavSection.Devices; set { if (value) SelectedSection = NavSection.Devices; } }
+    public bool IsNotificationsSelected { get => _selectedSection == NavSection.Notifications; set { if (value) SelectedSection = NavSection.Notifications; } }
     public bool IsFileTransferSelected { get => _selectedSection == NavSection.FileTransfer; set { if (value) SelectedSection = NavSection.FileTransfer; } }
     public bool IsSettingsSelected { get => _selectedSection == NavSection.Settings; set { if (value) SelectedSection = NavSection.Settings; } }
 
@@ -461,6 +501,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(ClipboardAutoSendForSelectedDevice));
                 OnPropertyChanged(nameof(ClipboardAutoReceiveForSelectedDevice));
                 OnPropertyChanged(nameof(ClipboardAvailabilityText));
+                OnPropertyChanged(nameof(NotificationMirrorForSelectedDevice));
+                RefreshNotificationStatusPresentation();
+                DismissAllNotificationsCommand.RaiseCanExecuteChanged();
+                RefreshNotificationsSnapshotCommand.RaiseCanExecuteChanged();
             }
         }
     }
@@ -605,6 +649,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         if (item is null || item.IsRevoked) return;
         if (!_confirmRevoke(item.DeviceName)) return;
+        var notifList = _desktopSettings.NotificationMirrorDeviceIds?.ToList();
+        if (notifList is not null && notifList.RemoveAll(id => string.Equals(id, item.DeviceId, StringComparison.Ordinal)) > 0)
+        {
+            _desktopSettings = _desktopSettings with { NotificationMirrorDeviceIds = notifList };
+            _settingsStore.Save(_desktopSettings);
+        }
         _controller.RevokeDevice(item.DeviceId);
         RefreshDevices();
     }
@@ -717,6 +767,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             ClearPairingUi("Pairing cleared because host stopped or rebound.");
         }
 
+        if (s.LifecycleState == HostLifecycleState.Running)
+        {
+            SyncAutoAcceptToController();
+        }
+
         RaiseCommandStates();
     }
 
@@ -825,6 +880,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.TransferQueueChanged -= OnTransferQueueChanged;
         _controller.ClipboardUpdated -= OnClipboardUpdated;
         _controller.ApplyLocalClipboardRequested -= OnApplyLocalClipboardRequested;
+        _controller.NotificationsUpdated -= OnNotificationsUpdated;
+        _controller.NotificationAlertRequested -= OnNotificationAlertRequested;
 
         await _controller.DisposeAsync();
     }
@@ -903,7 +960,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _controller.SetClipboardSyncForDevice(dev.DeviceId, clipEnabled);
             _controller.SetClipboardAutoSendForDevice(dev.DeviceId, autoSendEnabled);
             _controller.SetClipboardAutoReceiveForDevice(dev.DeviceId, autoReceiveEnabled);
+
+            var notifEnabled = _desktopSettings.NotificationMirrorDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+            _controller.SetNotificationMirrorForDevice(dev.DeviceId, notifEnabled);
         }
+        RefreshNotificationStatusPresentation();
     }
 
     private string _clipboardStatusText = "Clipboard sync is off for this device.";
@@ -1298,6 +1359,267 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public void SetTransferNoticeAction(Action<string, string> showNotice)
     {
         _showTransferNoticeAction = showNotice;
+    }
+
+    private NotificationFeedSnapshot _latestNotificationFeed = new([], new Dictionary<string, NotificationDeviceStatus>(), false, null);
+    private string _notificationStatusBannerText = "Select a paired device to view phone notifications.";
+    private string _notificationActionStatusText = string.Empty;
+    private bool _hasNotificationTruncatedNotice;
+    private Action<string, string>? _showNotificationNoticeAction;
+    private long? _lastTrayNotificationTickMs;
+
+    public void SetNotificationNoticeAction(Action<string, string> showNotice)
+    {
+        _showNotificationNoticeAction = showNotice;
+    }
+
+    public bool NotificationMirrorForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return false;
+            return _desktopSettings.NotificationMirrorDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var list = (_desktopSettings.NotificationMirrorDeviceIds ?? []).ToList();
+            if (value)
+            {
+                if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
+            }
+            else
+            {
+                list.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            _desktopSettings = _desktopSettings with { NotificationMirrorDeviceIds = list };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetNotificationMirrorForDevice(dev.DeviceId, value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NotificationsEmptyMessage));
+            RefreshNotificationStatusPresentation();
+            RefreshNotificationsSnapshotCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public bool ShowDesktopNotificationAlerts
+    {
+        get => _desktopSettings.ShowDesktopNotificationAlerts;
+        set
+        {
+            if (_desktopSettings.ShowDesktopNotificationAlerts == value) return;
+            _desktopSettings = _desktopSettings with { ShowDesktopNotificationAlerts = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool HideNotificationContent
+    {
+        get => _desktopSettings.HideNotificationContent;
+        set
+        {
+            if (_desktopSettings.HideNotificationContent == value) return;
+            _desktopSettings = _desktopSettings with { HideNotificationContent = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+            ApplyNotificationFeedSnapshot(_latestNotificationFeed);
+        }
+    }
+
+    public bool IsNotificationsPaused
+    {
+        get => _controller.IsNotificationsPaused;
+        set
+        {
+            _controller.SetNotificationsPaused(value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(NotificationsPauseButtonText));
+            RefreshNotificationStatusPresentation();
+        }
+    }
+
+    public string NotificationsPauseButtonText => IsNotificationsPaused ? "Resume Mirroring" : "Pause Mirroring";
+    public string NotificationStatusBannerText { get => _notificationStatusBannerText; private set => SetProperty(ref _notificationStatusBannerText, value); }
+    public string NotificationActionStatusText { get => _notificationActionStatusText; private set => SetProperty(ref _notificationActionStatusText, value); }
+    public bool HasNotificationTruncatedNotice { get => _hasNotificationTruncatedNotice; private set => SetProperty(ref _hasNotificationTruncatedNotice, value); }
+    public bool HasNotifications => Notifications.Count > 0;
+    public string NotificationsEmptyMessage => NotificationMirrorForSelectedDevice
+        ? "No active notifications from connected phones."
+        : "Enable notification mirroring for your phone to view live notifications here.";
+
+    private void DismissNotification(string? notificationId)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return;
+        var (_, err) = _controller.DismissNotification(notificationId);
+        NotificationActionStatusText = err ?? "Dismissal sent to phone...";
+    }
+
+    private void MarkNotificationRead(string? notificationId)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return;
+        var (_, err) = _controller.MarkNotificationAsRead(notificationId);
+        NotificationActionStatusText = err ?? "Marking notification as read on phone...";
+    }
+
+    private void DismissAllNotifications()
+    {
+        var dev = _selectedDevice;
+        if (dev is null) return;
+        var (queued, chunks, err) = _controller.DismissAllNotifications(dev.DeviceId);
+        NotificationActionStatusText = err ?? (queued > 0 ? $"Sent dismiss all for {queued} notification(s) ({chunks} chunk(s))." : "No dismissible notifications to clear.");
+    }
+
+    private void ClearNotificationFeed()
+    {
+        _controller.ClearNotificationFeed(null);
+        NotificationActionStatusText = "Cleared Windows notification feed (phone notifications unchanged).";
+    }
+
+    private void RefreshNotificationsSnapshot()
+    {
+        var dev = _selectedDevice;
+        if (dev is null) return;
+        NotificationActionStatusText = _controller.RequestNotificationSnapshot(dev.DeviceId)
+            ? $"Requested notification snapshot from {dev.DeviceName}."
+            : "Snapshot request unavailable right now (check connection and phone permission).";
+    }
+
+    private void OnNotificationsUpdated(NotificationFeedSnapshot feed) =>
+        _dispatcher.Invoke(() => ApplyNotificationFeedSnapshot(feed));
+
+    private void OnNotificationAlertRequested(NotificationAlertEvent alert) =>
+        _dispatcher.Invoke(() =>
+        {
+            if (!_desktopSettings.ShowDesktopNotificationAlerts || IsNotificationsPaused) return;
+            var nowTick = Environment.TickCount64;
+            if (_lastTrayNotificationTickMs is { } lastTick && nowTick - lastTick < 1500) return;
+            _lastTrayNotificationTickMs = nowTick;
+
+            var hideContent = _desktopSettings.HideNotificationContent ||
+                              (string.IsNullOrWhiteSpace(alert.Title) && string.IsNullOrWhiteSpace(alert.Text));
+            if (hideContent)
+            {
+                _showNotificationNoticeAction?.Invoke(alert.AppName, "New phone notification (content hidden)");
+            }
+            else
+            {
+                var singleLineText = alert.Text?
+                    .Replace("\r\n", "\n", StringComparison.Ordinal)
+                    .Replace("\n", " • ", StringComparison.Ordinal);
+                var body = string.Join(" — ", new[] { alert.Title, singleLineText }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                if (body.Length > 180) body = body[..177] + "...";
+                _showNotificationNoticeAction?.Invoke(alert.AppName, string.IsNullOrWhiteSpace(body) ? "New notification" : body);
+            }
+        });
+
+    private void ApplyNotificationFeedSnapshot(NotificationFeedSnapshot feed)
+    {
+        _latestNotificationFeed = feed;
+        var deviceNames = Devices.ToDictionary(d => d.DeviceId, d => d.DeviceName, StringComparer.Ordinal);
+        var hideLocal = _desktopSettings.HideNotificationContent;
+
+        Notifications.Clear();
+        foreach (var item in feed.Items)
+        {
+            var devName = deviceNames.TryGetValue(item.DeviceId, out var name) ? name : item.DeviceId[..Math.Min(12, item.DeviceId.Length)];
+            var hideOnPhone = feed.DeviceStatuses.TryGetValue(item.DeviceId, out var devStatus) && devStatus.HideContentOnAndroid;
+            var redacted = hideLocal || (hideOnPhone && string.IsNullOrEmpty(item.Title) && string.IsNullOrEmpty(item.Text));
+            var titleDisplay = redacted
+                ? "Notification content hidden"
+                : (!string.IsNullOrWhiteSpace(item.Title) ? item.Title! : item.AppName);
+            var textDisplay = redacted
+                ? "Enable content visibility on both devices to preview message text."
+                : (!string.IsNullOrWhiteSpace(item.Text) ? item.Text! : (!string.IsNullOrWhiteSpace(item.SubText) ? item.SubText! : "Notification received"));
+            var subTextDisplay = redacted ? null : item.SubText;
+            var isPending = item.DismissState is NotificationDismissState.PendingAck or NotificationDismissState.AwaitingRemoval;
+            var isFailed = item.DismissState == NotificationDismissState.Failed;
+            var stateText = item.DismissState switch
+            {
+                NotificationDismissState.PendingAck => string.Equals(item.PendingAction, "mark_read", StringComparison.Ordinal)
+                    ? "Marking as read..."
+                    : "Waiting for phone...",
+                NotificationDismissState.AwaitingRemoval => string.Equals(item.PendingAction, "mark_read", StringComparison.Ordinal)
+                    ? "Marking as read..."
+                    : "Dismissing on phone...",
+                NotificationDismissState.Failed => item.DismissFailureReason ?? "Action failed on phone.",
+                _ => null
+            };
+
+            Notifications.Add(new NotificationItemView(
+                Id: item.Id,
+                DeviceId: item.DeviceId,
+                NotificationKey: item.NotificationKey,
+                DeviceName: devName,
+                AppName: item.AppName,
+                TitleDisplay: titleDisplay,
+                TextDisplay: textDisplay,
+                SubTextDisplay: subTextDisplay,
+                TimestampDisplay: item.PostedAtUtc.ToLocalTime().ToString("g"),
+                CanDismiss: item.CanDismiss,
+                IsDismissPending: isPending,
+                IsDismissFailed: isFailed,
+                DismissStateText: stateText,
+                DismissState: item.DismissState));
+        }
+
+        OnPropertyChanged(nameof(HasNotifications));
+        OnPropertyChanged(nameof(NotificationsEmptyMessage));
+        OnPropertyChanged(nameof(IsNotificationsPaused));
+        OnPropertyChanged(nameof(NotificationsPauseButtonText));
+        RefreshNotificationStatusPresentation();
+        DismissAllNotificationsCommand.RaiseCanExecuteChanged();
+        ClearNotificationFeedCommand.RaiseCanExecuteChanged();
+        RefreshNotificationsSnapshotCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RefreshNotificationStatusPresentation()
+    {
+        var dev = _selectedDevice;
+        if (dev is null)
+        {
+            NotificationStatusBannerText = "Select a paired Android device to manage notification mirroring.";
+            HasNotificationTruncatedNotice = false;
+            return;
+        }
+
+        if (!NotificationMirrorForSelectedDevice)
+        {
+            NotificationStatusBannerText = $"Notification mirroring is turned off on this PC for {dev.DeviceName}.";
+            HasNotificationTruncatedNotice = false;
+            return;
+        }
+
+        if (IsNotificationsPaused)
+        {
+            NotificationStatusBannerText = "Notification mirroring is paused on Windows (removals still sync).";
+            HasNotificationTruncatedNotice = false;
+            return;
+        }
+
+        if (!_latestNotificationFeed.DeviceStatuses.TryGetValue(dev.DeviceId, out var status))
+        {
+            NotificationStatusBannerText = dev.IsAuthenticatedOnline
+                ? $"Connected to {dev.DeviceName} — waiting for notification status..."
+                : $"{dev.DeviceName} is offline. Notifications stay available briefly before expiring.";
+            HasNotificationTruncatedNotice = false;
+            return;
+        }
+
+        HasNotificationTruncatedNotice = status.TruncatedBeyondCap;
+        NotificationStatusBannerText = status.Status switch
+        {
+            NotificationMirrorStatuses.Connected => $"Live notification sync active with {dev.DeviceName}" + (status.HideContentOnAndroid ? " (phone redacting content)." : "."),
+            NotificationMirrorStatuses.Paused => $"Paused on {dev.DeviceName} (new notifications held; removals continue).",
+            NotificationMirrorStatuses.PermissionDenied => $"Grant Notification Access on {dev.DeviceName} in Nexus Android Settings to mirror notifications.",
+            NotificationMirrorStatuses.ListenerDisconnected => $"Notification listener temporarily unbound on {dev.DeviceName}; attempting recovery.",
+            NotificationMirrorStatuses.Disabled => $"Notification mirroring is turned off on {dev.DeviceName}.",
+            "unsupported" => $"{dev.DeviceName} does not advertise notifications.v1 support.",
+            "disconnected" => $"{dev.DeviceName} is offline — dismiss disabled; cached feed expires after 15 minutes.",
+            _ => $"Status for {dev.DeviceName}: {status.Status}"
+        };
     }
 
     public string SelectedBatchSummaryText

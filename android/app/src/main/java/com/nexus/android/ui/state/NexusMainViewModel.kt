@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.nexus.android.di.CoordinatorStatus
 import com.nexus.android.di.NexusRuntimeGateway
 import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.protocol.QrPairingPayload
@@ -150,7 +151,8 @@ class NexusMainViewModel(
         gateway.diagnosticLogs,
         _diagnosticMessages,
         gateway.coordinatorStatus,
-        transferBundleFlow
+        transferBundleFlow,
+        gateway.notificationMirrorStatus
     ) { arr ->
         val snap = arr[0] as SessionSnapshot
         @Suppress("UNCHECKED_CAST")
@@ -165,8 +167,9 @@ class NexusMainViewModel(
         val messages = arr[6] as List<DiagnosticMessageItem>
         val coordStatus = arr[7] as CoordinatorStatus
         val transferBundle = arr[8] as TransferUiBundle
+        val notificationState = arr[9] as NotificationMirrorUiState
 
-        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus, transferBundle)
+        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus, transferBundle, notificationState)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -186,7 +189,8 @@ class NexusMainViewModel(
         logs: List<String>,
         messages: List<DiagnosticMessageItem>,
         coordStatus: CoordinatorStatus,
-        transferBundle: TransferUiBundle
+        transferBundle: TransferUiBundle,
+        notificationState: NotificationMirrorUiState
     ): NexusUiState {
         val discoveredByHostId = discovered
             .filter { !it.hostDeviceId.isNullOrBlank() }
@@ -291,6 +295,15 @@ class NexusMainViewModel(
                 else -> "Android 10+: auto-send requires Nexus in focus; use Send clip anytime."
             },
             clipboardStatusText = gateway.clipboardStatus.value.lastStatus,
+            notificationMirrorState = notificationState,
+            notificationMirrorForActiveHost = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
+                ?.let { gateway.isNotificationMirrorEnabledForHost(it) } ?: false,
+            notificationMirrorPaused = gateway.isNotificationMirrorPaused(),
+            notificationHideContent = gateway.isNotificationHideContentEnabled(),
+            notificationAllowedPackages = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
+                ?.let { gateway.getNotificationAllowedPackages(it) } ?: emptySet(),
+            notificationBlockedPackages = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
+                ?.let { gateway.getNotificationBlockedPackages(it) } ?: emptySet(),
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -582,6 +595,45 @@ class NexusMainViewModel(
         gateway.clearClipboardHistory()
         _autoAcceptVersion.update { it + 1 }
     }
+
+    private fun resolveTargetHostIdForSettings(): String? =
+        gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: _preferredHostId.value
+
+    fun setNotificationMirrorForActiveHost(enabled: Boolean) {
+        val hostId = resolveTargetHostIdForSettings() ?: return
+        gateway.setNotificationMirrorForHost(hostId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setNotificationMirrorPaused(paused: Boolean) {
+        gateway.setNotificationMirrorPaused(paused)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setNotificationHideContent(hide: Boolean) {
+        gateway.setNotificationHideContent(hide)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setNotificationAllowedPackagesForActiveHost(packages: Set<String>) {
+        val hostId = resolveTargetHostIdForSettings() ?: return
+        gateway.setNotificationAllowedPackages(hostId, packages)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setNotificationBlockedPackagesForActiveHost(packages: Set<String>) {
+        val hostId = resolveTargetHostIdForSettings() ?: return
+        gateway.setNotificationBlockedPackages(hostId, packages)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun refreshNotificationMirrorPermission() {
+        gateway.refreshNotificationMirrorPermission()
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun listInstalledMirrorableApps(): List<Pair<String, String>> =
+        gateway.listInstalledMirrorableApps()
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode

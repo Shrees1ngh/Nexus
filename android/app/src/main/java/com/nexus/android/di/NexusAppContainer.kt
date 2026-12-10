@@ -15,6 +15,10 @@ import com.nexus.android.clipboard.ClipboardSyncManager
 import com.nexus.android.clipboard.ClipboardSyncSnapshot
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.discovery.NsdDiscoveryManager
+import com.nexus.android.notifications.NexusNotificationListenerService
+import com.nexus.android.notifications.NotificationMirrorManager
+import com.nexus.android.notifications.NotificationMirrorUiState
+import com.nexus.android.notifications.NotificationPeer
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.security.AndroidDeviceIdentity
@@ -85,8 +89,37 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onRemoteExplicitDisconnect = { hostName -> onRemoteExplicitDisconnect(hostName) },
         onDiscoveryRefreshRequested = { nsdDiscovery.start() },
         onFileTransferMessage = { type, payload -> fileTransferManager.handleControlMessage(type, payload) },
-        onClipboardMessage = { peer, type, payload -> clipboardSyncManager.handleControlMessage(peer, type, payload) }
+        onClipboardMessage = { peer, type, payload -> clipboardSyncManager.handleControlMessage(peer, type, payload) },
+        onNotificationMessage = { peer, type, envelopeId, replyTo, payload ->
+            notificationMirrorManager.handleIncomingControlMessage(peer, type, envelopeId, replyTo, payload)
+        }
     )
+
+    private fun activeTrustedNotificationPeer(): NotificationPeer? = wsClient.activeNotificationPeer()?.takeIf { peer ->
+        hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+    }
+
+    private val notificationMirrorManager: NotificationMirrorManager = NotificationMirrorManager(
+        ownPackageName = context.packageName,
+        gateway = NexusNotificationListenerService.createAndroidGateway(context),
+        activePeer = ::activeTrustedNotificationPeer,
+        sendSerializedEnvelope = { peer, rawJson ->
+            wsClient.withNotificationPeer(peer) {
+                wsClient.sendSerializedEnvelope(peer.id, peer.session, rawJson)
+            } == true
+        },
+        isMirroringEnabledForHost = { hostId -> autoConnectPrefs.isNotificationMirrorEnabledForHost(hostId) },
+        isPausedProvider = { autoConnectPrefs.isNotificationMirrorPaused },
+        isHideContentProvider = { autoConnectPrefs.isNotificationHideContent },
+        allowedPackagesProvider = { hostId -> autoConnectPrefs.getNotificationAllowedPackages(hostId) },
+        blockedPackagesProvider = { hostId -> autoConnectPrefs.getNotificationBlockedPackages(hostId) },
+        onDiagnosticLog = ::appendDiagnosticLog
+    ).also { mgr ->
+        NexusNotificationListenerService.attachManager(mgr)
+    }
+
+    override val notificationMirrorStatus: StateFlow<NotificationMirrorUiState>
+        get() = notificationMirrorManager.uiState
 
     private fun activeTrustedClipboardPeer(): ClipboardPeer? = wsClient.activeClipboardPeer()?.takeIf { peer ->
         hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
@@ -322,6 +355,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                     coordinator.onCompanionUnavailable()
                 }
                 fileTransferManager.onAuthenticatedPeerChanged(wsClient.activeTransferConnection()?.third)
+                notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
                 clipboardCoordinator.refresh()
                 coordinator.onConnectionStateChanged(snap.state)
             }
@@ -543,13 +577,21 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             removeCompanionAssociation()
         }
         clipboardCoordinator.refresh { hostStore.removeHost(hostDeviceId) }
+        notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
+        notificationMirrorManager.refreshEnvironmentAndSettings()
     }
 
-    override fun clearPrefsForHost(hostDeviceId: String) = autoConnectPrefs.clearForHost(hostDeviceId)
+    override fun clearPrefsForHost(hostDeviceId: String) {
+        autoConnectPrefs.clearForHost(hostDeviceId)
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
 
     override fun setForeground(foreground: Boolean) {
         clipboardCoordinator.setForeground(foreground)
-        if (foreground) clipboardMediaCache.prune()
+        if (foreground) {
+            clipboardMediaCache.prune()
+            notificationMirrorManager.refreshEnvironmentAndSettings()
+        }
         coordinator.onUiVisibilityChanged(foreground)
     }
 
@@ -862,6 +904,51 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         clipboardHistoryStore.clear()
         clipboardSyncManager.reportStatus("Encrypted clipboard history cleared.")
     }
+
+    override fun isNotificationMirrorEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isNotificationMirrorEnabledForHost(hostId)
+
+    override fun setNotificationMirrorForHost(hostId: String, enabled: Boolean) {
+        autoConnectPrefs.setNotificationMirrorForHost(hostId, enabled)
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun isNotificationMirrorPaused(): Boolean = autoConnectPrefs.isNotificationMirrorPaused
+
+    override fun setNotificationMirrorPaused(paused: Boolean) {
+        autoConnectPrefs.isNotificationMirrorPaused = paused
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun isNotificationHideContentEnabled(): Boolean = autoConnectPrefs.isNotificationHideContent
+
+    override fun setNotificationHideContent(hide: Boolean) {
+        autoConnectPrefs.isNotificationHideContent = hide
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun getNotificationAllowedPackages(hostId: String): Set<String> =
+        autoConnectPrefs.getNotificationAllowedPackages(hostId)
+
+    override fun setNotificationAllowedPackages(hostId: String, packages: Set<String>) {
+        autoConnectPrefs.setNotificationAllowedPackages(hostId, packages)
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun getNotificationBlockedPackages(hostId: String): Set<String> =
+        autoConnectPrefs.getNotificationBlockedPackages(hostId)
+
+    override fun setNotificationBlockedPackages(hostId: String, packages: Set<String>) {
+        autoConnectPrefs.setNotificationBlockedPackages(hostId, packages)
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun refreshNotificationMirrorPermission() {
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun listInstalledMirrorableApps(): List<Pair<String, String>> =
+        NexusNotificationListenerService.resolveMirrorableInstalledApps(context)
 
     override fun appendDiagnosticLog(entry: String) {
         android.util.Log.i("Nexus", entry)

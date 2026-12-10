@@ -269,6 +269,9 @@ class AutoConnectPrefs(context: Context) {
             editor.putBoolean(KEY_COMPANION_PRESENCE, false)
         }
         editor.putBoolean(KEY_MANUAL_DISCONNECT, false)
+        editor.remove("notif_mirror_$hostDeviceId")
+        editor.remove("notif_allow_$hostDeviceId")
+        editor.remove("notif_block_$hostDeviceId")
         editor.apply()
         _manualDisconnectFlow.value = false
     }
@@ -297,4 +300,33 @@ class AutoConnectPrefs(context: Context) {
     var isClipboardHistoryEnabled: Boolean
         get() = prefs.getBoolean("clipboard_history_enabled", false)
         set(value) { prefs.edit().putBoolean("clipboard_history_enabled", value).apply() }
+
+    fun isNotificationMirrorEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("notif_mirror_$hostDeviceId", false)
+
+    fun setNotificationMirrorForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("notif_mirror_$hostDeviceId", enabled).apply()
+    }
+
+    var isNotificationMirrorPaused: Boolean
+        get() = prefs.getBoolean("notif_mirror_paused", false)
+        set(value) { prefs.edit().putBoolean("notif_mirror_paused", value).apply() }
+
+    var isNotificationHideContent: Boolean
+        get() = prefs.getBoolean("notif_hide_content", false)
+        set(value) { prefs.edit().putBoolean("notif_hide_content", value).apply() }
+
+    fun getNotificationAllowedPackages(hostDeviceId: String): Set<String> =
+        prefs.getStringSet("notif_allow_$hostDeviceId", emptySet())?.toSet() ?: emptySet()
+
+    fun setNotificationAllowedPackages(hostDeviceId: String, packages: Set<String>) {
+        prefs.edit().putStringSet("notif_allow_$hostDeviceId", packages.toSet()).apply()
+    }
+
+    fun getNotificationBlockedPackages(hostDeviceId: String): Set<String> =
+        prefs.getStringSet("notif_block_$hostDeviceId", emptySet())?.toSet() ?: emptySet()
+
+    fun setNotificationBlockedPackages(hostDeviceId: String, packages: Set<String>) {
+        prefs.edit().putStringSet("notif_block_$hostDeviceId", packages.toSet()).apply()
+    }
 }

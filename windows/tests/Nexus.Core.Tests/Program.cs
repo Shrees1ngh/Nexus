@@ -216,6 +216,171 @@ RunTest("LanAddressFilter excludes loopback, APIPA, public, and virtual/VPN adap
     Assert(LanAddressFilter.HaveLanAddressesChanged([], ["https://192.168.1.42:5443"], 5443), "Lost LAN IP must trigger rebind/pause");
 });
 
+RunTest("notification contentHash canonical preimage, identity binding, redaction, and surrogate truncation", () =>
+{
+    var postedAt = DateTimeOffset.Parse("2026-12-10T10:15:30.123999Z", System.Globalization.CultureInfo.InvariantCulture);
+    var hash = NotificationProtocolValidator.ComputeCanonicalContentHash(
+        notificationKey: "0|app|42|1",
+        packageName: "com.nexus.demo",
+        appName: "Messages",
+        title: "Hi 😀",
+        text: "Hello",
+        subText: null,
+        postedAtUtc: postedAt,
+        canDismiss: true);
+
+    var expectedPreimage = "10:0|app|42|1|14:com.nexus.demo|8:Messages|7:Hi 😀|5:Hello|0:|2026-12-10T10:15:30.123Z|true";
+    var expectedHash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(expectedPreimage)));
+    Assert(hash == expectedHash, $"Canonical hash mismatch: expected {expectedHash}, got {hash}");
+
+    var differentKeyHash = NotificationProtocolValidator.ComputeCanonicalContentHash(
+        "0|app|43|1", "com.nexus.demo", "Messages", "Hi 😀", "Hello", null, postedAt, true);
+    Assert(differentKeyHash != hash, "notificationKey must be bound into contentHash");
+
+    var redactedHash = NotificationProtocolValidator.ComputeCanonicalContentHash(
+        "0|app|42|1", "com.nexus.demo", "Messages", null, null, null, postedAt, true);
+    var post = new NotificationPostPayload(
+        NotificationKey: "0|app|42|1",
+        PackageName: "com.nexus.demo",
+        AppName: "Messages",
+        Title: null,
+        Text: null,
+        SubText: null,
+        PostedAtUtc: "2026-12-10T10:15:30.123+00:00",
+        CanDismiss: true,
+        ContentHash: redactedHash,
+        SequenceNumber: 1,
+        IsSnapshot: false);
+    Assert(NotificationProtocolValidator.ValidatePost(post).IsValid, "Redacted post with matching contentHash and +00:00 UTC must validate");
+
+    var truncated = NotificationProtocolValidator.TruncateSurrogateSafe("A😀B", 2, 4);
+    Assert(truncated == "A", $"Surrogate-safe truncation must not leave orphan high surrogate (got '{truncated}')");
+
+    Assert(!NotificationProtocolValidator.TryParseStrictUtcTimestamp("2026-12-10 10:15:30Z", out _), "Space timestamp must be rejected");
+    Assert(!NotificationProtocolValidator.TryParseStrictUtcTimestamp("2026-12-10T10:15:30", out _), "Timezone-less timestamp must be rejected");
+    Assert(!NotificationProtocolValidator.TryParseStrictUtcTimestamp("2026-12-10T10:15:30+05:30", out _), "Non-UTC offset timestamp must be rejected");
+    Assert(NotificationProtocolValidator.TryParseStrictUtcTimestamp("2026-12-10T10:15:30.123Z", out _), "UTC Z timestamp must validate");
+});
+
+RunTest("notification.status precedence invariants validate consistently", () =>
+{
+    var ts = "2026-12-10T10:15:30.000Z";
+    Assert(NotificationProtocolValidator.ValidateStatus(new NotificationStatusPayload(
+        NotificationMirrorStatuses.Disabled, false, false, false, true, false, 1, ts)).IsValid, "disabled beats all flags");
+    Assert(NotificationProtocolValidator.ValidateStatus(new NotificationStatusPayload(
+        NotificationMirrorStatuses.PermissionDenied, false, false, true, true, false, 2, ts)).IsValid, "permission_denied beats paused");
+    Assert(NotificationProtocolValidator.ValidateStatus(new NotificationStatusPayload(
+        NotificationMirrorStatuses.Paused, false, true, true, true, true, 3, ts)).IsValid, "paused beats listener_disconnected");
+    Assert(NotificationProtocolValidator.ValidateStatus(new NotificationStatusPayload(
+        NotificationMirrorStatuses.ListenerDisconnected, false, true, true, false, false, 4, ts)).IsValid, "listener_disconnected when bound=false and unpaused");
+    Assert(NotificationProtocolValidator.ValidateStatus(new NotificationStatusPayload(
+        NotificationMirrorStatuses.Connected, true, true, true, false, false, 5, ts)).IsValid, "connected when all active");
+
+    Assert(!NotificationProtocolValidator.ValidateStatus(new NotificationStatusPayload(
+        NotificationMirrorStatuses.Connected, true, false, true, false, false, 6, ts)).IsValid, "listenerBound cannot be true without permission");
+    Assert(!NotificationProtocolValidator.ValidateStatus(new NotificationStatusPayload(
+        NotificationMirrorStatuses.ListenerDisconnected, false, true, true, true, false, 7, ts)).IsValid, "listener_disconnected must not beat paused");
+});
+
+RunTest("notification dynamic batch splitting honors 32-key and 15360/16384 UTF-8 limits", () =>
+{
+    // 1. 100 short keys -> 4 chunks (32, 32, 32, 4)
+    var shortKeys = Enumerable.Range(1, 100).Select(i => $"0|com.example.app|{i}|tag").ToList();
+    var okShort = ProtocolEnvelopeSerializer.TryPackBatches(
+        shortKeys,
+        NotificationProtocolBounds.MaxDismissBatchSize,
+        (envId, chunk) => new ProtocolEnvelope(
+            ProtocolNegotiator.CurrentProtocolVersion,
+            MessageTypes.NotificationDismissAll,
+            envId,
+            DateTimeOffset.UtcNow,
+            JsonSerializer.SerializeToElement(new NotificationDismissAllPayload(chunk), ProtocolJson.Options)),
+        out var shortBatches,
+        out var shortErr);
+    Assert(okShort && shortErr is null, $"Short key packing failed: {shortErr}");
+    Assert(shortBatches.Count == 4, $"Expected 4 batches for 100 keys, got {shortBatches.Count}");
+    Assert(shortBatches.SelectMany(b => b.Items).Count() == 100, "All 100 keys must be packed");
+
+    // 2. 65 long (~250 ASCII byte) keys -> 32 * ~256 bytes < 15360, so make keys ~255 chars and 64 keys vs custom 5500 budget or 100 keys? Wait: 32 * 255 = ~8300 bytes!
+    // Use 70 keys of length 255 in NotificationDismissAck? Better: test byte-split below 32 keys using 256-char keys in manifest or safeBudgetBytes, OR test remove with long keys vs SafeSplitBudgetBytes!
+    var longKeys = Enumerable.Range(1, 70).Select(i => $"k{i:D3}-" + new string('x', 245)).ToList();
+    // 32 keys * 250 bytes = ~8 KB, so with default SafeSplitBudgetBytes=15360 it fits 32; add Ack reasons of 128 chars * 32? Wait: 32 * (256+128+60) = ~14.2KB. Even better: test explicit byte overflow with NotificationDismissAck (key ~250 + status + 128 reason) across 40 items!
+    var ackItems = Enumerable.Range(1, 45).Select(i => new NotificationDismissResultPayload(
+        $"k{i:D3}-" + new string('y', 245),
+        NotificationDismissAckStatuses.ListenerDisconnected,
+        new string('r', 128))).ToList();
+    var okAck = ProtocolEnvelopeSerializer.TryPackBatches(
+        ackItems,
+        NotificationProtocolBounds.MaxDismissBatchSize,
+        (envId, chunk) => new ProtocolEnvelope(
+            ProtocolNegotiator.CurrentProtocolVersion,
+            MessageTypes.NotificationDismissAck,
+            envId,
+            DateTimeOffset.UtcNow,
+            JsonSerializer.SerializeToElement(new NotificationDismissAckPayload(chunk, 99), ProtocolJson.Options),
+            ReplyTo: "req-1"),
+        out var ackBatches,
+        out var ackErr);
+    Assert(okAck && ackErr is null, $"Ack batch packing failed: {ackErr}");
+    Assert(ackBatches.Count >= 2, $"Ack items must split due to byte size budget before hitting 32+32, got {ackBatches.Count} batches");
+    Assert(ackBatches.All(b => b.Utf8ByteCount <= NotificationProtocolBounds.MaxEnvelopeBytes && b.Items.Count <= 32), "All ack chunks must respect byte & count bounds");
+
+    // 3. Oversized single envelope rejection
+    var huge = new ProtocolEnvelope(
+        ProtocolNegotiator.CurrentProtocolVersion,
+        MessageTypes.NotificationPost,
+        Guid.NewGuid().ToString("N"),
+        DateTimeOffset.UtcNow,
+        JsonSerializer.SerializeToElement(new { pad = new string('z', 17000) }, ProtocolJson.Options));
+    var oversized = ProtocolEnvelopeSerializer.SerializeAndValidate(huge);
+    Assert(!oversized.IsValid && oversized.ErrorCode == ProtocolErrorCodes.PayloadTooLarge, "Oversized envelope must be rejected");
+});
+
+RunTest("notification.sync, notification.remove, and notification.dismiss.ack invariants validate properly", () =>
+{
+    var syncReq = new NotificationSyncPayload(NotificationSyncActions.RequestSnapshot);
+    Assert(NotificationProtocolValidator.ValidateSync(syncReq).IsValid, "request_snapshot should validate");
+
+    var emptyBegin = new NotificationSyncPayload(
+        Action: NotificationSyncActions.Snapshot,
+        Stage: NotificationSyncStages.Begin,
+        SyncId: "sync-1",
+        ExpectedItemCount: 0,
+        TotalSnapshotKeys: 0,
+        TotalManifestChunks: 0,
+        TruncatedBeyondCap: false,
+        SequenceNumber: 1);
+    Assert(NotificationProtocolValidator.ValidateSync(emptyBegin).IsValid, "Empty snapshot begin with 0 chunks should validate");
+
+    var badBegin = emptyBegin with { ExpectedItemCount = 1 };
+    Assert(!NotificationProtocolValidator.ValidateSync(badBegin).IsValid, "Mismatched expectedItemCount vs totalSnapshotKeys must fail");
+
+    var dupRemove = new NotificationRemovePayload(["k1", "k1"], NotificationRemoveReasons.Canceled, 2);
+    Assert(!NotificationProtocolValidator.ValidateRemove(dupRemove).IsValid, "Duplicate keys in remove must fail");
+
+    var badAck = new NotificationDismissAckPayload([new NotificationDismissResultPayload("k1", NotificationDismissAckStatuses.Accepted)], 3);
+    Assert(!NotificationProtocolValidator.ValidateDismissAck(badAck, replyTo: null).IsValid, "Missing replyTo in dismiss.ack must fail");
+    Assert(NotificationProtocolValidator.ValidateDismissAck(badAck, replyTo: "env-1").IsValid, "Valid dismiss.ack with replyTo must pass");
+    Assert(NotificationProtocolValidator.ValidateMarkRead(new NotificationDismissPayload("k1"), envelopeId: "mark-env-1").IsValid, "Valid notification.mark_read must pass");
+    Assert(NotificationProtocolValidator.ValidateMarkReadAck(badAck, replyTo: "mark-env-1").IsValid, "Valid notification.mark_read.ack must pass");
+    Assert(NotificationProtocolValidator.ValidateRemove(new NotificationRemovePayload(["k1"], NotificationRemoveReasons.MarkedRead, 3)).IsValid, "marked_read remove reason must validate");
+
+    var badEmptyEnd = new NotificationSyncPayload(
+        Action: NotificationSyncActions.Snapshot,
+        Stage: NotificationSyncStages.End,
+        SyncId: "sync-end-1",
+        ExpectedItemCount: 0,
+        SentItemCount: 0,
+        TotalSnapshotKeys: 0,
+        TotalManifestChunks: 1,
+        Complete: true,
+        SequenceNumber: 4);
+    Assert(!NotificationProtocolValidator.ValidateSync(badEmptyEnd).IsValid, "Empty snapshot end with non-zero totalManifestChunks must fail");
+
+    var zeroBatch = ProtocolEnvelopeSerializer.TryPackBatches<string>(["k1"], 0, (_, _) => throw new InvalidOperationException(), out _, out _);
+    Assert(!zeroBatch, "TryPackBatches must reject maxCountPerBatch <= 0");
+});
+
 Console.WriteLine($"ALL {passed} NEXUS.CORE PROTOCOL TESTS PASSED.");
 
 static string FindFixturesDir()

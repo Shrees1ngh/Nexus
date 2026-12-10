@@ -129,6 +129,7 @@ public partial class App : System.Windows.Application
             canHideToTray: () => _trayIconService?.IsAvailable == true,
             showTrayNotice: (title, msg) => _trayIconService?.ShowTrayBalloon(title, msg),
             onFullExitRequested: PerformFullExitAsync);
+        _mainViewModel.SetNotificationNoticeAction((title, msg) => _trayIconService?.ShowTrayBalloon(title, msg));
         MainWindow = _mainWindow;
 
         _mainWindow.SourceInitialized += (_, _) => _trayIconService?.AttachExplorerRestartHook(_mainWindow);

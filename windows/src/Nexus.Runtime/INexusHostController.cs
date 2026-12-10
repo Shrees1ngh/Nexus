@@ -1,5 +1,6 @@
 using Nexus.Core.Protocol;
 using Nexus.Host.Clipboard;
+using Nexus.Host.Notifications;
 using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
 using Nexus.Host.Transfers;
@@ -72,6 +73,8 @@ public interface INexusHostController : IAsyncDisposable
     event Action<ClipboardSyncSnapshot>? ClipboardUpdated;
     event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
     void RecordLocalClipboardChange() { }
+    event Action<NotificationFeedSnapshot>? NotificationsUpdated;
+    event Action<NotificationAlertEvent>? NotificationAlertRequested;
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -129,4 +132,16 @@ public interface INexusHostController : IAsyncDisposable
     IReadOnlyList<ClipboardHistoryEntry> GetClipboardHistory() => [];
     bool DeleteClipboardHistoryEntry(string id) => false;
     void ClearClipboardHistory() { }
+
+    NotificationFeedSnapshot GetNotificationFeed() =>
+        new([], new Dictionary<string, NotificationDeviceStatus>(), false, null);
+    void SetNotificationMirrorForDevice(string deviceId, bool enabled) { }
+    bool IsNotificationMirrorEnabledForDevice(string deviceId) => false;
+    bool IsNotificationsPaused => false;
+    void SetNotificationsPaused(bool paused) { }
+    bool RequestNotificationSnapshot(string deviceId) => false;
+    (bool Sent, string? ErrorMessage) DismissNotification(string notificationId) => (false, "Not supported.");
+    (bool Sent, string? ErrorMessage) MarkNotificationAsRead(string notificationId) => (false, "Not supported.");
+    (int QueuedCount, int ChunkCount, string? ErrorMessage) DismissAllNotifications(string deviceId) => (0, 0, "Not supported.");
+    void ClearNotificationFeed(string? deviceId = null) { }
 }

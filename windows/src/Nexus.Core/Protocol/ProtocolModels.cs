@@ -63,6 +63,17 @@ public static class MessageTypes
     // Phase 6A universal clipboard sync
     public const string ClipboardSync = "clipboard.sync";
     public const string ClipboardAck = "clipboard.ack";
+
+    // Feature 9 notification mirroring
+    public const string NotificationStatus = "notification.status";
+    public const string NotificationPost = "notification.post";
+    public const string NotificationRemove = "notification.remove";
+    public const string NotificationSync = "notification.sync";
+    public const string NotificationDismiss = "notification.dismiss";
+    public const string NotificationDismissAll = "notification.dismiss_all";
+    public const string NotificationDismissAck = "notification.dismiss.ack";
+    public const string NotificationMarkRead = "notification.mark_read";
+    public const string NotificationMarkReadAck = "notification.mark_read.ack";
 }
 
 public static class Capabilities
@@ -73,6 +84,7 @@ public static class Capabilities
     public const string ClipboardV1 = "clipboard.v1";
     public const string ClipboardSyncV1 = "clipboard.sync.v1";
     public const string ClipboardMediaV1 = "clipboard.media.v1";
+    public const string NotificationsV1 = "notifications.v1";
 }
 
 /// <summary>
@@ -345,3 +357,107 @@ public sealed record ClipboardAckPayload(
     bool Applied,
     string? Reason = null,
     string? Status = null);
+
+public static class NotificationMirrorStatuses
+{
+    public const string Connected = "connected";
+    public const string ListenerDisconnected = "listener_disconnected";
+    public const string PermissionDenied = "permission_denied";
+    public const string Paused = "paused";
+    public const string Disabled = "disabled";
+}
+
+public static class NotificationRemoveReasons
+{
+    public const string UserDismissed = "user_dismissed";
+    public const string MarkedRead = "marked_read";
+    public const string Canceled = "canceled";
+    public const string AppBlocked = "app_blocked";
+    public const string CapEvicted = "cap_evicted";
+    public const string Expired = "expired";
+}
+
+public static class NotificationDismissAckStatuses
+{
+    public const string Accepted = "accepted";
+    public const string NotFound = "not_found";
+    public const string NotClearable = "not_clearable";
+    public const string ListenerDisconnected = "listener_disconnected";
+    public const string PermissionDenied = "permission_denied";
+    public const string SyncDisabled = "sync_disabled";
+    public const string Paused = "paused";
+    public const string Failed = "failed";
+}
+
+public static class NotificationSyncActions
+{
+    public const string RequestSnapshot = "request_snapshot";
+    public const string Snapshot = "snapshot";
+}
+
+public static class NotificationSyncStages
+{
+    public const string Begin = "begin";
+    public const string ManifestChunk = "manifest_chunk";
+    public const string End = "end";
+    public const string Abort = "abort";
+}
+
+public sealed record NotificationStatusPayload(
+    string Status,
+    bool ListenerBound,
+    bool PermissionGranted,
+    bool MirroringEnabled,
+    bool Paused,
+    bool HideContent,
+    long SequenceNumber,
+    string UpdatedAtUtc);
+
+public sealed record NotificationPostPayload(
+    string NotificationKey,
+    string PackageName,
+    string AppName,
+    string? Title,
+    string? Text,
+    string? SubText,
+    string PostedAtUtc,
+    bool CanDismiss,
+    string ContentHash,
+    long SequenceNumber,
+    bool IsSnapshot = false,
+    string? SyncId = null);
+
+public sealed record NotificationRemovePayload(
+    IReadOnlyList<string> NotificationKeys,
+    string Reason,
+    long SequenceNumber);
+
+public sealed record NotificationSyncPayload(
+    string Action,
+    string? Stage = null,
+    string? SyncId = null,
+    int? ExpectedItemCount = null,
+    int? SentItemCount = null,
+    int? TotalSnapshotKeys = null,
+    int? ChunkIndex = null,
+    int? TotalManifestChunks = null,
+    IReadOnlyList<string>? SnapshotKeys = null,
+    bool? Complete = null,
+    bool? TruncatedBeyondCap = null,
+    string? Reason = null,
+    long? SequenceNumber = null);
+
+public sealed record NotificationDismissPayload(
+    string NotificationKey);
+
+public sealed record NotificationDismissAllPayload(
+    IReadOnlyList<string> NotificationKeys);
+
+public sealed record NotificationDismissResultPayload(
+    string NotificationKey,
+    string Status,
+    string? Reason = null);
+
+public sealed record NotificationDismissAckPayload(
+    IReadOnlyList<NotificationDismissResultPayload> Results,
+    long SequenceNumber);

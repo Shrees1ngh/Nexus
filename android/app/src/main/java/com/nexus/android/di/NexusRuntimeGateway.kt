@@ -2,6 +2,7 @@ package com.nexus.android.di
 
 import com.nexus.android.clipboard.ClipboardSyncSnapshot
 import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
 import com.nexus.android.storage.ThemeMode
@@ -136,6 +137,21 @@ interface NexusRuntimeGateway {
     fun copyClipboardHistoryEntry(entry: com.nexus.android.clipboard.ClipboardHistoryEntry): Pair<Boolean, String> = false to "Not supported."
     fun deleteClipboardHistoryEntry(id: String): Boolean = false
     fun clearClipboardHistory() {}
+
+    val notificationMirrorStatus: StateFlow<NotificationMirrorUiState>
+        get() = MutableStateFlow(NotificationMirrorUiState())
+    fun isNotificationMirrorEnabledForHost(hostId: String): Boolean = false
+    fun setNotificationMirrorForHost(hostId: String, enabled: Boolean) {}
+    fun isNotificationMirrorPaused(): Boolean = false
+    fun setNotificationMirrorPaused(paused: Boolean) {}
+    fun isNotificationHideContentEnabled(): Boolean = false
+    fun setNotificationHideContent(hide: Boolean) {}
+    fun getNotificationAllowedPackages(hostId: String): Set<String> = emptySet()
+    fun setNotificationAllowedPackages(hostId: String, packages: Set<String>) {}
+    fun getNotificationBlockedPackages(hostId: String): Set<String> = emptySet()
+    fun setNotificationBlockedPackages(hostId: String, packages: Set<String>) {}
+    fun refreshNotificationMirrorPermission() {}
+    fun listInstalledMirrorableApps(): List<Pair<String, String>> = emptyList()
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

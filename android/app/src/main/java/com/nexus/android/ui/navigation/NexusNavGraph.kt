@@ -140,7 +140,14 @@ fun NexusAppShell(
     onClipboardHistoryEnabledChanged: (Boolean) -> Unit = {},
     onCopyClipboardHistoryEntry: (com.nexus.android.clipboard.ClipboardHistoryEntry) -> Unit = {},
     onDeleteClipboardHistoryEntry: (String) -> Unit = {},
-    onClearClipboardHistory: () -> Unit = {}
+    onClearClipboardHistory: () -> Unit = {},
+    onNotificationMirrorForActiveHostChanged: (Boolean) -> Unit = {},
+    onNotificationMirrorPausedChanged: (Boolean) -> Unit = {},
+    onNotificationHideContentChanged: (Boolean) -> Unit = {},
+    onNotificationAllowedPackagesChanged: (Set<String>) -> Unit = {},
+    onNotificationBlockedPackagesChanged: (Set<String>) -> Unit = {},
+    onRefreshNotificationMirrorPermission: () -> Unit = {},
+    onListInstalledMirrorableApps: () -> List<Pair<String, String>> = { emptyList() }
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -316,7 +323,14 @@ fun NexusAppShell(
                             onStartOnBootChanged = onStartOnBootChanged,
                             onCompanionPresenceChanged = onCompanionPresenceChanged,
                             onThemeModeChanged = onThemeModeChanged,
-                            onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) }
+                            onOpenDiagnostics = { navController.navigate(NexusRoutes.DIAGNOSTICS) },
+                            onNotificationMirrorForActiveHostChanged = onNotificationMirrorForActiveHostChanged,
+                            onNotificationMirrorPausedChanged = onNotificationMirrorPausedChanged,
+                            onNotificationHideContentChanged = onNotificationHideContentChanged,
+                            onNotificationAllowedPackagesChanged = onNotificationAllowedPackagesChanged,
+                            onNotificationBlockedPackagesChanged = onNotificationBlockedPackagesChanged,
+                            onRefreshNotificationMirrorPermission = onRefreshNotificationMirrorPermission,
+                            onListInstalledMirrorableApps = onListInstalledMirrorableApps
                         )
                     }
 

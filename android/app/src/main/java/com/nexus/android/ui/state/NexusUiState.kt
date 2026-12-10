@@ -100,6 +100,12 @@ data class NexusUiState(
     val clipboardHistoryEntries: List<com.nexus.android.clipboard.ClipboardHistoryEntry> = emptyList(),
     val clipboardAvailabilityText: String? = null,
     val clipboardStatusText: String? = null,
+    val notificationMirrorState: com.nexus.android.notifications.NotificationMirrorUiState = com.nexus.android.notifications.NotificationMirrorUiState(),
+    val notificationMirrorForActiveHost: Boolean = false,
+    val notificationMirrorPaused: Boolean = false,
+    val notificationHideContent: Boolean = false,
+    val notificationAllowedPackages: Set<String> = emptySet(),
+    val notificationBlockedPackages: Set<String> = emptySet(),
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

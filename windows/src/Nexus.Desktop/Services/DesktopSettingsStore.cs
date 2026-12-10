@@ -18,7 +18,10 @@ public sealed record DesktopSettings(
     IReadOnlyList<string>? ClipboardAutoReceiveDeviceIds = null,
     bool IncludeReceivedClipsInHistory = false,
     bool ClipboardHistoryEnabled = false,
-    bool CopyReceivedFilesToClipboard = false
+    bool CopyReceivedFilesToClipboard = false,
+    IReadOnlyList<string>? NotificationMirrorDeviceIds = null,
+    bool ShowDesktopNotificationAlerts = true,
+    bool HideNotificationContent = false
 )
 {
     public const int CurrentSettingsVersion = 3;

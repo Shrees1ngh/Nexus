@@ -147,7 +147,9 @@ public sealed class TrayIconService : IDisposable
         if (!IsAvailable || _disposed || _notifyIcon is null) return;
         try
         {
-            _notifyIcon.ShowBalloonTip(3500, title, message, ToolTipIcon.Info);
+            var safeTitle = string.IsNullOrWhiteSpace(title) ? "Project Nexus" : title;
+            var safeMessage = string.IsNullOrWhiteSpace(message) ? "New notification" : message;
+            _notifyIcon.ShowBalloonTip(3500, safeTitle, safeMessage, ToolTipIcon.Info);
         }
         catch { }
     }

@@ -48,6 +48,16 @@ object MessageTypes {
     const val FILE_RESUME = "file.resume"
     const val CLIPBOARD_SYNC = "clipboard.sync"
     const val CLIPBOARD_ACK = "clipboard.ack"
+
+    const val NOTIFICATION_STATUS = "notification.status"
+    const val NOTIFICATION_POST = "notification.post"
+    const val NOTIFICATION_REMOVE = "notification.remove"
+    const val NOTIFICATION_SYNC = "notification.sync"
+    const val NOTIFICATION_DISMISS = "notification.dismiss"
+    const val NOTIFICATION_DISMISS_ALL = "notification.dismiss_all"
+    const val NOTIFICATION_DISMISS_ACK = "notification.dismiss.ack"
+    const val NOTIFICATION_MARK_READ = "notification.mark_read"
+    const val NOTIFICATION_MARK_READ_ACK = "notification.mark_read.ack"
 }
 
 object Capabilities {
@@ -57,6 +67,7 @@ object Capabilities {
     const val CLIPBOARD_V1 = "clipboard.v1"
     const val CLIPBOARD_SYNC_V1 = "clipboard.sync.v1"
     const val CLIPBOARD_MEDIA_V1 = "clipboard.media.v1"
+    const val NOTIFICATIONS_V1 = "notifications.v1"
 }
 
 object ProtocolErrorCodes {
@@ -352,4 +363,119 @@ data class ClipboardAckPayload(
     val applied: Boolean,
     val reason: String? = null,
     val status: String? = null
+)
+
+object NotificationMirrorStatuses {
+    const val CONNECTED = "connected"
+    const val LISTENER_DISCONNECTED = "listener_disconnected"
+    const val PERMISSION_DENIED = "permission_denied"
+    const val PAUSED = "paused"
+    const val DISABLED = "disabled"
+}
+
+object NotificationRemoveReasons {
+    const val USER_DISMISSED = "user_dismissed"
+    const val MARKED_READ = "marked_read"
+    const val CANCELED = "canceled"
+    const val APP_BLOCKED = "app_blocked"
+    const val CAP_EVICTED = "cap_evicted"
+    const val EXPIRED = "expired"
+}
+
+object NotificationDismissAckStatuses {
+    const val ACCEPTED = "accepted"
+    const val NOT_FOUND = "not_found"
+    const val NOT_CLEARABLE = "not_clearable"
+    const val LISTENER_DISCONNECTED = "listener_disconnected"
+    const val PERMISSION_DENIED = "permission_denied"
+    const val SYNC_DISABLED = "sync_disabled"
+    const val PAUSED = "paused"
+    const val FAILED = "failed"
+}
+
+object NotificationSyncActions {
+    const val REQUEST_SNAPSHOT = "request_snapshot"
+    const val SNAPSHOT = "snapshot"
+}
+
+object NotificationSyncStages {
+    const val BEGIN = "begin"
+    const val MANIFEST_CHUNK = "manifest_chunk"
+    const val END = "end"
+    const val ABORT = "abort"
+}
+
+@Serializable
+data class NotificationStatusPayload(
+    val status: String,
+    val listenerBound: Boolean,
+    val permissionGranted: Boolean,
+    val mirroringEnabled: Boolean,
+    val paused: Boolean,
+    val hideContent: Boolean,
+    val sequenceNumber: Long,
+    val updatedAtUtc: String
+)
+
+@Serializable
+data class NotificationPostPayload(
+    val notificationKey: String,
+    val packageName: String,
+    val appName: String,
+    val title: String? = null,
+    val text: String? = null,
+    val subText: String? = null,
+    val postedAtUtc: String,
+    val canDismiss: Boolean,
+    val contentHash: String,
+    val sequenceNumber: Long,
+    val isSnapshot: Boolean = false,
+    val syncId: String? = null
+)
+
+@Serializable
+data class NotificationRemovePayload(
+    val notificationKeys: List<String>,
+    val reason: String,
+    val sequenceNumber: Long
+)
+
+@Serializable
+data class NotificationSyncPayload(
+    val action: String,
+    val stage: String? = null,
+    val syncId: String? = null,
+    val expectedItemCount: Int? = null,
+    val sentItemCount: Int? = null,
+    val totalSnapshotKeys: Int? = null,
+    val chunkIndex: Int? = null,
+    val totalManifestChunks: Int? = null,
+    val snapshotKeys: List<String>? = null,
+    val complete: Boolean? = null,
+    val truncatedBeyondCap: Boolean? = null,
+    val reason: String? = null,
+    val sequenceNumber: Long? = null
+)
+
+@Serializable
+data class NotificationDismissPayload(
+    val notificationKey: String
+)
+
+@Serializable
+data class NotificationDismissAllPayload(
+    val notificationKeys: List<String>
+)
+
+@Serializable
+data class NotificationDismissResultPayload(
+    val notificationKey: String,
+    val status: String,
+    val reason: String? = null
+)
+
+@Serializable
+data class NotificationDismissAckPayload(
+    val results: List<NotificationDismissResultPayload>,
+    val sequenceNumber: Long
 )
