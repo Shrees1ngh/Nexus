@@ -1,0 +1,131 @@
+<Window x:Class="Nexus.Desktop.Views.TroubleshootingWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Troubleshoot connection — Nexus"
+        Width="660"
+        Height="640"
+        MinWidth="520"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        FontFamily="{StaticResource AppFontFamily}"
+        UseLayoutRounding="True"
+        Icon="pack://application:,,,/Nexus.Desktop;component/Assets/nexus.ico"
+        Background="{DynamicResource AppBackgroundBrush}"
+        Foreground="{DynamicResource PrimaryTextBrush}">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20">
+        <StackPanel>
+            <TextBlock Text="Troubleshoot connection" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,6" />
+            <TextBlock Text="Check connection availability, test your active device, or copy a sanitized diagnostic report."
+                       Style="{StaticResource SecondaryTextStyle}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,18" />
+
+            <!-- Connection Summary & Actions -->
+            <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,0,0,18">
+                <StackPanel>
+                    <DockPanel MinHeight="48">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding HostStatusDisplay}" FontSize="13" FontWeight="Medium" Foreground="{DynamicResource PrimaryAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Connection availability" FontSize="14" FontWeight="Medium" VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,4" />
+
+                    <DockPanel MinHeight="48">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding SelectedDeviceDisplayName}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Selected device" FontSize="14" FontWeight="Medium" VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,4,0,14" />
+
+                    <WrapPanel>
+                        <Button Content="Test connection" Command="{Binding SendPingCommand}" Margin="0,0,10,6" />
+                        <Button Content="Copy diagnostic report" Command="{Binding CopyDiagnosticReportCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,6" />
+                    </WrapPanel>
+
+                    <TextBlock Text="{Binding LastPingStatus}"
+                               Style="{StaticResource CaptionTextStyle}"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding DiagnosticReportNotice}"
+                               Foreground="{DynamicResource PrimaryAccentBrush}"
+                               FontSize="12"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Troubleshooting Guidance -->
+            <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,0,0,18">
+                <StackPanel>
+                    <TextBlock Text="Connection checklist" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+                    <TextBlock Text="• Make sure your PC and phone are connected to the same Wi-Fi network."
+                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <TextBlock Text="• Keep Nexus open on your phone, or check that background permissions are enabled."
+                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <TextBlock Text="• If discovery fails on a private network, ensure Windows Firewall allows Nexus on your local network."
+                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- Collapsed Advanced Technical Details -->
+            <Expander Header="Advanced technical details"
+                      IsExpanded="{Binding IsTroubleshootingExpanded}"
+                      Foreground="{DynamicResource SecondaryTextBrush}">
+                <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,8,0,0">
+                    <StackPanel>
+                        <TextBlock Text="{Binding LastError}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+                        <WrapPanel Margin="0,0,0,14">
+                            <Button Content="Start host" Command="{Binding StartHostCommand}" Margin="0,0,8,4" />
+                            <Button Content="Stop host" Command="{Binding StopHostCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,4" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Listener port (applied on Start host)" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBox Text="{Binding PortInput, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditSettings}" Width="160" HorizontalAlignment="Left" Margin="0,4,0,12" />
+
+                        <TextBlock Text="Local discovery" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding DiscoveryStatusText}" Margin="0,2,0,12" />
+
+                        <TextBlock Text="Network endpoints" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding BoundEndpointsText}" FontFamily="{StaticResource MonoFontFamily}" TextWrapping="Wrap" Margin="0,2,0,12" />
+
+                        <TextBlock Text="TLS information" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding SecurityStatusText}" TextWrapping="Wrap" Margin="0,2,0,12" />
+
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" Content="Copy" Command="{Binding CopyTextCommand}" CommandParameter="{Binding HostDeviceId}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" />
+                            <StackPanel>
+                                <TextBlock Text="Device identifier" Style="{StaticResource CaptionTextStyle}" />
+                                <TextBlock Text="{Binding HostDeviceId}" FontFamily="{StaticResource MonoFontFamily}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" Content="Copy" Command="{Binding CopyTextCommand}" CommandParameter="{Binding TlsFingerprint}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" />
+                            <StackPanel>
+                                <TextBlock Text="Certificate fingerprint (SHA-256)" Style="{StaticResource CaptionTextStyle}" />
+                                <TextBlock Text="{Binding TlsFingerprint}" FontFamily="{StaticResource MonoFontFamily}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <DockPanel Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Right" Content="Copy" Command="{Binding CopyTextCommand}" CommandParameter="{Binding DataDir}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" />
+                            <StackPanel>
+                                <TextBlock Text="Data directory" Style="{StaticResource CaptionTextStyle}" />
+                                <TextBlock Text="{Binding DataDir}" FontFamily="{StaticResource MonoFontFamily}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+
+                        <TextBlock Text="Diagnostic logs" Style="{StaticResource CaptionTextStyle}" Margin="0,0,0,6" />
+                        <ListBox ItemsSource="{Binding DiagnosticLogs}" Height="180" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" />
+                    </StackPanel>
+                </Border>
+            </Expander>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

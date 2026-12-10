@@ -79,7 +79,6 @@ class MainActivity : ComponentActivity() {
                     onClearPairingFeedback = viewModel::clearPairingFeedback,
                     onRefreshDiscovery = viewModel::refreshDiscovery,
                     onSendPing = { viewModel.sendPing() },
-                    onSendDiagnosticMessage = viewModel::sendDiagnosticMessage,
                     onClearLogs = viewModel::clearDiagnosticLogs,
                     onBuildDiagnosticsExport = viewModel::buildSanitizedDiagnosticsExport,
                     onRequestCompanionAssociation = viewModel::requestCompanionAssociation,

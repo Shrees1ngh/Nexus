@@ -46,7 +46,6 @@ import com.nexus.android.ui.theme.LocalNexusSemanticColors
 fun DiagnosticsScreen(
     state: NexusUiState,
     onSendPing: () -> Unit,
-    onSendMessage: (String) -> Boolean,
     onClearLogs: () -> Unit,
     onBuildExport: () -> String,
     onStartOnBootChanged: (Boolean) -> Unit = {},
@@ -58,7 +57,6 @@ fun DiagnosticsScreen(
     val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
     val clipboard = LocalClipboardManager.current
-    var messageInput by remember { mutableStateOf("") }
     var copiedNotice by remember { mutableStateOf(false) }
     var companionStatusNotice by remember { mutableStateOf<String?>(null) }
     val isReady = state.connectionState == ConnectionState.PairedReady
@@ -230,49 +228,6 @@ fun DiagnosticsScreen(
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Send Ping")
-                }
-            }
-        }
-
-        item {
-            NexusCard {
-                Text("Diagnostic Messaging", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Verify bidirectional encrypted message delivery with Nexus Desktop.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = messageInput,
-                        onValueChange = { messageInput = it },
-                        enabled = isReady,
-                        label = { Text("Diagnostic Message") },
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2
-                    )
-                    Button(
-                        enabled = isReady && messageInput.isNotBlank(),
-                        onClick = {
-                            if (onSendMessage(messageInput)) {
-                                messageInput = ""
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Send")
-                    }
-                }
-                state.diagnosticMessages.takeLast(6).forEach { msg ->
-                    Text(
-                        text = "[${msg.deliveryLabel}] ${msg.sender}: ${msg.text}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (msg.isIncoming) semantic.success else MaterialTheme.colorScheme.onSurface
-                    )
                 }
             }
         }

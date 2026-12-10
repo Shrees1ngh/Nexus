@@ -15,10 +15,14 @@ namespace Nexus.Desktop.ViewModels;
 
 public enum NavSection
 {
-    Overview,
-    Devices,
+    Home,
     Notifications,
-    FileTransfer,
+    Messages,
+    Calls,
+    Files,
+    Clipboard,
+    Tools,
+    Workspace,
     Settings
 }
 
@@ -42,6 +46,48 @@ public sealed record NotificationItemView(
     public bool CanClickMarkRead => !IsDismissPending;
 }
 
+public enum SettingsCategory
+{
+    Appearance,
+    General,
+    Devices,
+    Notifications,
+    FilesAndSync,
+    StorageAndPrivacy,
+    AboutNexus
+}
+
+public sealed record SettingsSearchItem(
+    string Title,
+    string Description,
+    SettingsCategory Category,
+    string CategoryLabel,
+    string Keywords,
+    bool ExpandTroubleshooting = false);
+
+public enum FilesTab
+{
+    Transfers,
+    PhoneStorage,
+    Gallery,
+    FolderSync
+}
+
+public enum WorkspaceSection
+{
+    Continuity,
+    SharedWorkspace,
+    CrossDeviceSearch,
+    Automation,
+    DeviceHealth
+}
+
+public enum CallsTab
+{
+    Recents,
+    Contacts
+}
+
 public sealed record DeviceViewItem(
     string DeviceId,
     string DeviceName,
@@ -49,7 +95,10 @@ public sealed record DeviceViewItem(
     string ConnectionStatus, // "Authenticated (Online)", "Trusted (Offline)", "Revoked"
     bool IsAuthenticatedOnline,
     bool IsRevoked,
-    string LastSeenDisplay);
+    string LastSeenDisplay)
+{
+    public string FriendlyStatus => IsRevoked ? "Removed" : (IsAuthenticatedOnline ? "Connected" : "Offline");
+}
 
 public sealed record SelectedFileItem(
     string FullPath,
@@ -69,7 +118,9 @@ public sealed record TransferHistoryViewItem(
     bool CanOpenFolder,
     bool CanRetry,
     string? SavedFilePath,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    string RelativeTimestamp = "",
+    string FileGlyph = "\uE7C3");
 
 public sealed record FileTransferViewItem(
     string TransferId,
@@ -100,7 +151,6 @@ public sealed record FileTransferViewItem(
 public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 {
     public const int MaxDiagnosticLogs = 250;
-    public const int MaxChatMessages = 200;
 
     private readonly INexusHostController _controller;
     private readonly IUiDispatcher _dispatcher;
@@ -108,6 +158,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private readonly Func<string, BitmapImage?> _qrRenderer;
     private readonly DesktopSettingsStore _settingsStore;
     private readonly IStartupRegistrationService? _startupService;
+    private readonly ThemeManager? _themeManager;
+    private readonly FeatureCapabilityRegistry _capabilityRegistry = new();
     private readonly Action? _requestExit;
     private readonly System.Threading.Timer _countdownTimer;
     private DesktopSettings _desktopSettings;
@@ -117,7 +169,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private bool _dontShowCloseToTrayPromptAgain;
     private Action? _hideToTrayAction;
 
-    private NavSection _selectedSection = NavSection.Overview;
+    private NavSection _selectedSection = NavSection.Home;
+    private SettingsCategory _selectedSettingsCategory = SettingsCategory.Appearance;
+    private string _settingsSearchQuery = string.Empty;
+    private bool _isTroubleshootingExpanded;
+    private bool _isDevicePreferencesExpanded = true;
+    private FilesTab _selectedFilesTab = FilesTab.Transfers;
+    private WorkspaceSection _selectedWorkspaceSection = WorkspaceSection.Continuity;
+    private CallsTab _selectedCallsTab = CallsTab.Recents;
+    private string _dialPadInput = string.Empty;
     private HostLifecycleState _lifecycleState = HostLifecycleState.Stopped;
     private bool _isTransitioning;
     private string _hostDeviceId = string.Empty;
@@ -134,8 +194,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private int _authenticatedCount;
 
     private DeviceViewItem? _selectedDevice;
-    private string _outgoingChatText = string.Empty;
-    private string _lastSendStatus = string.Empty;
     private string _lastPingStatus = "No ping sent yet";
 
     private bool _isPairingVisible;
@@ -154,7 +212,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         Func<string, BitmapImage?>? qrRenderer = null,
         DesktopSettingsStore? settingsStore = null,
         IStartupRegistrationService? startupService = null,
-        Action? requestExit = null)
+        Action? requestExit = null,
+        ThemeManager? themeManager = null)
     {
         _controller = controller;
         _dispatcher = dispatcher;
@@ -162,6 +221,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _qrRenderer = qrRenderer ?? (json => QrBitmapRenderer.RenderInMemory(json));
         _settingsStore = settingsStore ?? new DesktopSettingsStore(controller.CurrentStatus.DataDir);
         _startupService = startupService;
+        _themeManager = themeManager;
         _requestExit = requestExit;
 
         var (loadedSettings, settingsWarning) = _settingsStore.Load();
@@ -176,7 +236,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RejectPairingCommand = new RelayCommand(RejectPendingPairing, () => _pendingApproval is not null);
         DisconnectDeviceCommand = new AsyncRelayCommand(DisconnectSelectedDeviceAsync, () => !_isTransitioning && _selectedDevice is { IsAuthenticatedOnline: true });
         RevokeDeviceCommand = new RelayCommand<DeviceViewItem>(RevokeDevice, d => d is not null && !d.IsRevoked);
-        SendChatCommand = new RelayCommand(SendChatMessage, () => _selectedDevice is { IsAuthenticatedOnline: true } && !string.IsNullOrWhiteSpace(_outgoingChatText));
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
         SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         CopyReceivedClipboardCommand = new RelayCommand(CopyReceivedClipboard, () => HasPendingReceivedClipboard);
@@ -213,6 +272,60 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         ExitNexusCommand = new RelayCommand(() => _requestExit?.Invoke());
         ConfirmCloseToTrayPromptCommand = new RelayCommand(ConfirmCloseToTrayPrompt);
         DismissCloseToTrayPromptCommand = new RelayCommand(() => IsCloseToTrayPromptVisible = false);
+        OpenDevicesCommand = new RelayCommand(() =>
+        {
+            SelectedSettingsCategory = SettingsCategory.Devices;
+            SelectedSection = NavSection.Settings;
+        });
+        OpenSettingsCommand = new RelayCommand(() => SelectedSection = NavSection.Settings);
+        OpenFilesCommand = new RelayCommand(() => SelectedSection = NavSection.Files);
+        OpenClipboardCommand = new RelayCommand(() => SelectedSection = NavSection.Clipboard);
+        OpenNotificationsCommand = new RelayCommand(() => SelectedSection = NavSection.Notifications);
+        OpenMessagesCommand = new RelayCommand(() => SelectedSection = NavSection.Messages);
+        OpenCallsCommand = new RelayCommand(() => SelectedSection = NavSection.Calls);
+        OpenToolsCommand = new RelayCommand(() => SelectedSection = NavSection.Tools);
+        OpenWorkspaceCommand = new RelayCommand(() => SelectedSection = NavSection.Workspace);
+        DialDigitCommand = new RelayCommand<string>(d => { if (!string.IsNullOrEmpty(d)) DialPadInput += d; });
+        DialBackspaceCommand = new RelayCommand(() => { if (DialPadInput.Length > 0) DialPadInput = DialPadInput[..^1]; });
+        PairPhoneCommand = new AsyncRelayCommand(PairPhoneAsync);
+        QuickSendFilesHomeCommand = new RelayCommand(QuickSendFilesHome, () => _selectedDevice is { IsAuthenticatedOnline: true });
+        DismissHomeFeedbackCommand = new RelayCommand(() => { HomeFeedbackMessage = null; HomeFeedbackIsError = false; });
+        PairFromSelectorCommand = new RelayCommand(() => _ = PairPhoneAsync());
+        SelectSettingsSearchItemCommand = new RelayCommand<SettingsSearchItem>(SelectSettingsSearchItem);
+        OpenTroubleshootingCommand = new RelayCommand(() =>
+        {
+            IsTroubleshootingExpanded = false;
+            TroubleshootingRequested?.Invoke();
+        });
+        TroubleshootDeviceCommand = new RelayCommand<DeviceViewItem>(d =>
+        {
+            if (d is not null) SelectedDevice = d;
+            IsTroubleshootingExpanded = false;
+            TroubleshootingRequested?.Invoke();
+        });
+        CopyDiagnosticReportCommand = new RelayCommand(() =>
+        {
+            var report = BuildSanitizedDiagnosticReport();
+            try
+            {
+                System.Windows.Clipboard.SetText(report);
+                DiagnosticReportNotice = "Diagnostic report copied to clipboard.";
+            }
+            catch
+            {
+                DiagnosticReportNotice = "Could not access clipboard. Try again.";
+            }
+        });
+        ManageDeviceCommand = new RelayCommand<DeviceViewItem>(d =>
+        {
+            if (d is not null) SelectedDevice = d;
+            IsDevicePreferencesExpanded = true;
+        });
+        CopyTextCommand = new RelayCommand<string>(text =>
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            try { System.Windows.Clipboard.SetText(text); } catch { /* clipboard busy */ }
+        });
 
         ReconcileStartupStatus();
 
@@ -220,7 +333,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DevicesChanged += OnDevicesChanged;
         _controller.PairingApprovalRequested += OnPairingApprovalRequested;
         _controller.PairingStateChanged += OnPairingStateChanged;
-        _controller.ChatMessageReceived += OnChatMessageReceived;
         _controller.PongReceived += OnPongReceived;
         _controller.LogEmitted += OnLogEmitted;
         _controller.FileTransferUpdated += OnFileTransferUpdated;
@@ -238,12 +350,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     }
 
     public ObservableCollection<DeviceViewItem> Devices { get; } = [];
+    public ObservableCollection<DeviceViewItem> ActiveDevices { get; } = [];
     public ObservableCollection<string> DiagnosticLogs { get; } = [];
-    public ObservableCollection<string> ChatMessages { get; } = [];
     public ObservableCollection<SelectedFileItem> SelectedFilesToSend { get; } = [];
     public ObservableCollection<FileTransferViewItem> FileTransfers { get; } = [];
+    public ObservableCollection<FileTransferViewItem> ActiveHomeTransfers { get; } = [];
     public ObservableCollection<TransferHistoryViewItem> TransferHistory { get; } = [];
+    public ObservableCollection<TransferHistoryViewItem> RecentHomeTransfers { get; } = [];
     public ObservableCollection<NotificationItemView> Notifications { get; } = [];
+    public ObservableCollection<SettingsSearchItem> SettingsSearchResults { get; } = [];
 
     public AsyncRelayCommand StartHostCommand { get; }
     public AsyncRelayCommand StopHostCommand { get; }
@@ -253,7 +368,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand RejectPairingCommand { get; }
     public AsyncRelayCommand DisconnectDeviceCommand { get; }
     public RelayCommand<DeviceViewItem> RevokeDeviceCommand { get; }
-    public RelayCommand SendChatCommand { get; }
     public RelayCommand SendPingCommand { get; }
     public RelayCommand SendClipboardCommand { get; }
     public RelayCommand CopyReceivedClipboardCommand { get; }
@@ -291,8 +405,30 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand ExitNexusCommand { get; }
     public RelayCommand ConfirmCloseToTrayPromptCommand { get; }
     public RelayCommand DismissCloseToTrayPromptCommand { get; }
+    public RelayCommand OpenDevicesCommand { get; }
+    public RelayCommand OpenSettingsCommand { get; }
+    public RelayCommand OpenFilesCommand { get; }
+    public RelayCommand OpenClipboardCommand { get; }
+    public RelayCommand OpenNotificationsCommand { get; }
+    public RelayCommand OpenMessagesCommand { get; }
+    public RelayCommand OpenCallsCommand { get; }
+    public RelayCommand OpenToolsCommand { get; }
+    public RelayCommand OpenWorkspaceCommand { get; }
+    public RelayCommand<string> DialDigitCommand { get; }
+    public RelayCommand DialBackspaceCommand { get; }
+    public AsyncRelayCommand PairPhoneCommand { get; }
+    public RelayCommand QuickSendFilesHomeCommand { get; }
+    public RelayCommand DismissHomeFeedbackCommand { get; }
+    public RelayCommand PairFromSelectorCommand { get; }
+    public RelayCommand<SettingsSearchItem> SelectSettingsSearchItemCommand { get; }
+    public RelayCommand OpenTroubleshootingCommand { get; }
+    public RelayCommand<DeviceViewItem> TroubleshootDeviceCommand { get; }
+    public RelayCommand CopyDiagnosticReportCommand { get; }
+    public RelayCommand<DeviceViewItem> ManageDeviceCommand { get; }
+    public RelayCommand<string> CopyTextCommand { get; }
 
     public event Action<HostLifecycleState, bool>? TrayStateUpdated;
+    public event Action? TroubleshootingRequested;
 
     public bool IsTransitioning => _isTransitioning;
 
@@ -434,29 +570,340 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             if (SetProperty(ref _selectedSection, value))
             {
-                OnPropertyChanged(nameof(IsOverviewSelected));
-                OnPropertyChanged(nameof(IsDevicesSelected));
+                OnPropertyChanged(nameof(CurrentPageTitle));
+                OnPropertyChanged(nameof(IsHomeSelected));
                 OnPropertyChanged(nameof(IsNotificationsSelected));
-                OnPropertyChanged(nameof(IsFileTransferSelected));
+                OnPropertyChanged(nameof(IsMessagesSelected));
+                OnPropertyChanged(nameof(IsCallsSelected));
+                OnPropertyChanged(nameof(IsFilesSelected));
+                OnPropertyChanged(nameof(IsClipboardSelected));
+                OnPropertyChanged(nameof(IsToolsSelected));
+                OnPropertyChanged(nameof(IsWorkspaceSelected));
                 OnPropertyChanged(nameof(IsSettingsSelected));
             }
         }
     }
 
-    public bool IsOverviewSelected { get => _selectedSection == NavSection.Overview; set { if (value) SelectedSection = NavSection.Overview; } }
-    public bool IsDevicesSelected { get => _selectedSection == NavSection.Devices; set { if (value) SelectedSection = NavSection.Devices; } }
+    public string CurrentPageTitle => _selectedSection switch
+    {
+        NavSection.Home => "Home",
+        NavSection.Notifications => "Notifications",
+        NavSection.Messages => "Messages",
+        NavSection.Calls => "Calls",
+        NavSection.Files => "Files",
+        NavSection.Clipboard => "Clipboard",
+        NavSection.Tools => "Tools",
+        NavSection.Workspace => "Workspace",
+        NavSection.Settings => "Settings",
+        _ => "Home"
+    };
+
+    public bool IsHomeSelected { get => _selectedSection == NavSection.Home; set { if (value) SelectedSection = NavSection.Home; } }
     public bool IsNotificationsSelected { get => _selectedSection == NavSection.Notifications; set { if (value) SelectedSection = NavSection.Notifications; } }
-    public bool IsFileTransferSelected { get => _selectedSection == NavSection.FileTransfer; set { if (value) SelectedSection = NavSection.FileTransfer; } }
+    public bool IsMessagesSelected { get => _selectedSection == NavSection.Messages; set { if (value) SelectedSection = NavSection.Messages; } }
+    public bool IsCallsSelected { get => _selectedSection == NavSection.Calls; set { if (value) SelectedSection = NavSection.Calls; } }
+    public bool IsFilesSelected { get => _selectedSection == NavSection.Files; set { if (value) SelectedSection = NavSection.Files; } }
+    public bool IsClipboardSelected { get => _selectedSection == NavSection.Clipboard; set { if (value) SelectedSection = NavSection.Clipboard; } }
+    public bool IsToolsSelected { get => _selectedSection == NavSection.Tools; set { if (value) SelectedSection = NavSection.Tools; } }
+    public bool IsWorkspaceSelected { get => _selectedSection == NavSection.Workspace; set { if (value) SelectedSection = NavSection.Workspace; } }
     public bool IsSettingsSelected { get => _selectedSection == NavSection.Settings; set { if (value) SelectedSection = NavSection.Settings; } }
+
+    public SettingsCategory SelectedSettingsCategory
+    {
+        get => _selectedSettingsCategory;
+        set
+        {
+            if (SetProperty(ref _selectedSettingsCategory, value))
+            {
+                OnPropertyChanged(nameof(IsSettingsAppearanceSelected));
+                OnPropertyChanged(nameof(IsSettingsGeneralSelected));
+                OnPropertyChanged(nameof(IsSettingsDevicesSelected));
+                OnPropertyChanged(nameof(IsSettingsNotificationsSelected));
+                OnPropertyChanged(nameof(IsSettingsFilesSelected));
+                OnPropertyChanged(nameof(IsSettingsStorageSelected));
+                OnPropertyChanged(nameof(IsSettingsAboutSelected));
+            }
+        }
+    }
+
+    public bool IsSettingsAppearanceSelected { get => _selectedSettingsCategory == SettingsCategory.Appearance; set { if (value) SelectedSettingsCategory = SettingsCategory.Appearance; } }
+    public bool IsSettingsGeneralSelected { get => _selectedSettingsCategory == SettingsCategory.General; set { if (value) SelectedSettingsCategory = SettingsCategory.General; } }
+    public bool IsSettingsDevicesSelected { get => _selectedSettingsCategory == SettingsCategory.Devices; set { if (value) SelectedSettingsCategory = SettingsCategory.Devices; } }
+    public bool IsSettingsNotificationsSelected { get => _selectedSettingsCategory == SettingsCategory.Notifications; set { if (value) SelectedSettingsCategory = SettingsCategory.Notifications; } }
+    public bool IsSettingsFilesSelected { get => _selectedSettingsCategory == SettingsCategory.FilesAndSync; set { if (value) SelectedSettingsCategory = SettingsCategory.FilesAndSync; } }
+    public bool IsSettingsStorageSelected { get => _selectedSettingsCategory == SettingsCategory.StorageAndPrivacy; set { if (value) SelectedSettingsCategory = SettingsCategory.StorageAndPrivacy; } }
+    public bool IsSettingsAboutSelected { get => _selectedSettingsCategory == SettingsCategory.AboutNexus; set { if (value) SelectedSettingsCategory = SettingsCategory.AboutNexus; } }
+
+    private string? _diagnosticReportNotice;
+
+    public string? DiagnosticReportNotice
+    {
+        get => _diagnosticReportNotice;
+        private set => SetProperty(ref _diagnosticReportNotice, value);
+    }
+
+    public bool IsTroubleshootingExpanded
+    {
+        get => _isTroubleshootingExpanded;
+        set => SetProperty(ref _isTroubleshootingExpanded, value);
+    }
+
+    public string BuildSanitizedDiagnosticReport()
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Nexus Diagnostic Report");
+        sb.AppendLine($"Version: {AppVersionDisplay}");
+        sb.AppendLine($"Generated (UTC): {DateTime.UtcNow:O}");
+        sb.AppendLine($"Connection availability: {HostStatusDisplay} ({LifecycleState})");
+        sb.AppendLine($"Selected device: {SelectedDeviceDisplayName}");
+        sb.AppendLine($"Selected device status: {(SelectedDevice is null ? "None" : SelectedDevice.FriendlyStatus)}");
+        sb.AppendLine($"Listener port: {PortInput}");
+        sb.AppendLine($"Local discovery: {DiscoveryStatusText}");
+        sb.AppendLine($"Network endpoints: {BoundEndpointsText}");
+        sb.AppendLine($"TLS security: {SecurityStatusText}");
+        sb.AppendLine($"Certificate SHA-256 pin: {TlsFingerprint}");
+        sb.AppendLine($"Host device ID: {HostDeviceId}");
+        sb.AppendLine($"Data directory: {DataDir}");
+        if (!string.IsNullOrWhiteSpace(LastError))
+        {
+            sb.AppendLine($"Last error: {LastError}");
+        }
+        sb.AppendLine("Recent diagnostic logs:");
+        foreach (var line in DiagnosticLogs.TakeLast(50))
+        {
+            sb.AppendLine($"  {line}");
+        }
+        return sb.ToString();
+    }
+
+    public bool IsDevicePreferencesExpanded
+    {
+        get => _isDevicePreferencesExpanded;
+        set => SetProperty(ref _isDevicePreferencesExpanded, value);
+    }
+
+    public string SettingsSearchQuery
+    {
+        get => _settingsSearchQuery;
+        set
+        {
+            if (SetProperty(ref _settingsSearchQuery, value))
+            {
+                RefreshSettingsSearchResults();
+            }
+        }
+    }
+
+    public bool HasSettingsSearchQuery => !string.IsNullOrWhiteSpace(_settingsSearchQuery);
+    public bool HasSettingsSearchResults => SettingsSearchResults.Count > 0;
+
+    public string ClipboardHistoryCountText => ClipboardHistoryEntries.Count == 1
+        ? "1 item stored"
+        : $"{ClipboardHistoryEntries.Count} items stored";
+
+    public string TransferHistoryCountText => TransferHistory.Count == 1
+        ? "1 entry recorded"
+        : $"{TransferHistory.Count} entries recorded";
+
+    private static readonly SettingsSearchItem[] SettingsIndex =
+    [
+        new("Mode", "Switch between System, Light, or Dark", SettingsCategory.Appearance, "Appearance", "theme dark light system mode color"),
+        new("Background pattern", "Show subtle background illustrations", SettingsCategory.Appearance, "Appearance", "wallpaper pattern background doodle"),
+        new("Interactive background", "Highlight nearby background icons on hover", SettingsCategory.Appearance, "Appearance", "cursor hover glow illumination highlight"),
+        new("Reduced motion", "Minimize animations and transitions", SettingsCategory.Appearance, "Appearance", "motion animation accessibility"),
+        new("Start Nexus with Windows", "Launch automatically when you sign in", SettingsCategory.General, "General", "startup boot windows login"),
+        new("Start minimized", "Open directly into the system tray", SettingsCategory.General, "General", "minimized tray startup"),
+        new("Make Nexus available automatically", "Connect with your paired phone automatically on launch", SettingsCategory.General, "General", "auto host launch connect discoverable"),
+        new("Minimize to system tray", "Hide taskbar icon when minimized", SettingsCategory.General, "General", "minimize tray"),
+        new("Keep Nexus running when closed", "Stay connected in the background when closing the window", SettingsCategory.General, "General", "close tray background"),
+        new("Paired devices", "Pair, disconnect, test, or remove trusted phones", SettingsCategory.Devices, "Devices", "phone pair disconnect remove device trust"),
+        new("Mirror phone notifications", "Receive notifications from your paired phone", SettingsCategory.Notifications, "Notifications", "alerts mirror notifications"),
+        new("Windows notification pop-ups", "Show desktop alerts for incoming notifications", SettingsCategory.Notifications, "Notifications", "popup toast alert tray"),
+        new("Hide notification content", "Redact sensitive notification text", SettingsCategory.Notifications, "Notifications", "privacy redaction hide"),
+        new("Pause notification mirroring", "Temporarily pause incoming notifications", SettingsCategory.Notifications, "Notifications", "pause mute notifications"),
+        new("Received files destination", "Choose where incoming files are saved", SettingsCategory.FilesAndSync, "Files & Sync", "folder download path destination"),
+        new("Auto-accept incoming files", "Save incoming files without prompting", SettingsCategory.FilesAndSync, "Files & Sync", "auto accept files transfer"),
+        new("Smart Clipboard", "Synchronize clipboard items with your phone", SettingsCategory.FilesAndSync, "Files & Sync", "clipboard sync auto send receive win+v"),
+        new("Secure local clipboard history", "Keep up to 50 encrypted clips for 7 days", SettingsCategory.StorageAndPrivacy, "Storage & Privacy", "clipboard history retention privacy"),
+        new("Clear history", "Delete saved clipboard or transfer history", SettingsCategory.StorageAndPrivacy, "Storage & Privacy", "clear delete history storage"),
+        new("About Nexus", "Version, repository, open-source licences, and troubleshooting", SettingsCategory.AboutNexus, "About Nexus", "version github license licence about"),
+        new("Troubleshoot connection", "Connection availability, test connection, and advanced details", SettingsCategory.AboutNexus, "About Nexus", "port mdns discovery logs fingerprint tls diagnostics host troubleshoot", ExpandTroubleshooting: true)
+    ];
+
+    private void RefreshSettingsSearchResults()
+    {
+        SettingsSearchResults.Clear();
+        var q = _settingsSearchQuery.Trim();
+        if (!string.IsNullOrEmpty(q))
+        {
+            foreach (var item in SettingsIndex)
+            {
+                if (item.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || item.Description.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || item.CategoryLabel.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || item.Keywords.Contains(q, StringComparison.OrdinalIgnoreCase))
+                {
+                    SettingsSearchResults.Add(item);
+                }
+            }
+        }
+        OnPropertyChanged(nameof(HasSettingsSearchQuery));
+        OnPropertyChanged(nameof(HasSettingsSearchResults));
+    }
+
+    private void SelectSettingsSearchItem(SettingsSearchItem? item)
+    {
+        if (item is null) return;
+        SelectedSettingsCategory = item.Category;
+        if (item.ExpandTroubleshooting)
+        {
+            IsTroubleshootingExpanded = true;
+            TroubleshootingRequested?.Invoke();
+        }
+        SettingsSearchQuery = string.Empty;
+    }
+
+    public FilesTab SelectedFilesTab
+    {
+        get => _selectedFilesTab;
+        set
+        {
+            if (SetProperty(ref _selectedFilesTab, value))
+            {
+                OnPropertyChanged(nameof(IsFilesTransfersSelected));
+                OnPropertyChanged(nameof(IsFilesPhoneStorageSelected));
+                OnPropertyChanged(nameof(IsFilesGallerySelected));
+                OnPropertyChanged(nameof(IsFilesFolderSyncSelected));
+            }
+        }
+    }
+
+    public bool IsFilesTransfersSelected { get => _selectedFilesTab == FilesTab.Transfers; set { if (value) SelectedFilesTab = FilesTab.Transfers; } }
+    public bool IsFilesPhoneStorageSelected { get => _selectedFilesTab == FilesTab.PhoneStorage; set { if (value) SelectedFilesTab = FilesTab.PhoneStorage; } }
+    public bool IsFilesGallerySelected { get => _selectedFilesTab == FilesTab.Gallery; set { if (value) SelectedFilesTab = FilesTab.Gallery; } }
+    public bool IsFilesFolderSyncSelected { get => _selectedFilesTab == FilesTab.FolderSync; set { if (value) SelectedFilesTab = FilesTab.FolderSync; } }
+
+    public WorkspaceSection SelectedWorkspaceSection
+    {
+        get => _selectedWorkspaceSection;
+        set
+        {
+            if (SetProperty(ref _selectedWorkspaceSection, value))
+            {
+                OnPropertyChanged(nameof(IsWorkspaceContinuitySelected));
+                OnPropertyChanged(nameof(IsWorkspaceSharedSelected));
+                OnPropertyChanged(nameof(IsWorkspaceSearchSelected));
+                OnPropertyChanged(nameof(IsWorkspaceAutomationSelected));
+                OnPropertyChanged(nameof(IsWorkspaceHealthSelected));
+            }
+        }
+    }
+
+    public bool IsWorkspaceContinuitySelected { get => _selectedWorkspaceSection == WorkspaceSection.Continuity; set { if (value) SelectedWorkspaceSection = WorkspaceSection.Continuity; } }
+    public bool IsWorkspaceSharedSelected { get => _selectedWorkspaceSection == WorkspaceSection.SharedWorkspace; set { if (value) SelectedWorkspaceSection = WorkspaceSection.SharedWorkspace; } }
+    public bool IsWorkspaceSearchSelected { get => _selectedWorkspaceSection == WorkspaceSection.CrossDeviceSearch; set { if (value) SelectedWorkspaceSection = WorkspaceSection.CrossDeviceSearch; } }
+    public bool IsWorkspaceAutomationSelected { get => _selectedWorkspaceSection == WorkspaceSection.Automation; set { if (value) SelectedWorkspaceSection = WorkspaceSection.Automation; } }
+    public bool IsWorkspaceHealthSelected { get => _selectedWorkspaceSection == WorkspaceSection.DeviceHealth; set { if (value) SelectedWorkspaceSection = WorkspaceSection.DeviceHealth; } }
+
+    public CallsTab SelectedCallsTab
+    {
+        get => _selectedCallsTab;
+        set
+        {
+            if (SetProperty(ref _selectedCallsTab, value))
+            {
+                OnPropertyChanged(nameof(IsCallsRecentsSelected));
+                OnPropertyChanged(nameof(IsCallsContactsSelected));
+            }
+        }
+    }
+
+    public bool IsCallsRecentsSelected { get => _selectedCallsTab == CallsTab.Recents; set { if (value) SelectedCallsTab = CallsTab.Recents; } }
+    public bool IsCallsContactsSelected { get => _selectedCallsTab == CallsTab.Contacts; set { if (value) SelectedCallsTab = CallsTab.Contacts; } }
+
+    public string DialPadInput { get => _dialPadInput; set => SetProperty(ref _dialPadInput, value); }
+
+    public bool BackgroundPatternEnabled
+    {
+        get => _desktopSettings.BackgroundPatternEnabled;
+        set
+        {
+            if (_desktopSettings.BackgroundPatternEnabled == value) return;
+            _desktopSettings = _desktopSettings with { BackgroundPatternEnabled = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool InteractiveDoodleIllumination
+    {
+        get => _desktopSettings.InteractiveDoodleIllumination;
+        set
+        {
+            if (_desktopSettings.InteractiveDoodleIllumination == value) return;
+            _desktopSettings = _desktopSettings with { InteractiveDoodleIllumination = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ReducedMotion
+    {
+        get => _desktopSettings.ReducedMotion;
+        set
+        {
+            if (_desktopSettings.ReducedMotion == value) return;
+            _desktopSettings = _desktopSettings with { ReducedMotion = value };
+            _settingsStore.Save(_desktopSettings);
+            OnPropertyChanged();
+        }
+    }
+
+    public CapabilityDescriptor NotificationsCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.NotificationMirroring, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor MessagesCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.SmsMessages, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor CallsCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.PhoneCalls, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor FilesCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.FileSharing, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor PhoneStorageCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.RemoteFileExplorer, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor GalleryCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.PhoneGallery, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor FolderSyncCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.FolderSync, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor ClipboardCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.SmartClipboard, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor ToolsCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.ScreenMirroring, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor WorkspaceContinuityCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.WorkspaceContinuity, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor CrossDeviceSearchCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.CrossDeviceSearch, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor AutomationCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.SmartAutomation, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor DeviceHealthCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.DeviceHealth, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor DeviceTelemetryCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.DeviceTelemetry, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor MediaControlsCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.MediaControls, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor MultiDeviceCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.MultiDeviceConnections, HasPairedDevices, SelectedDeviceIsOnline);
+
+    public AppThemePreference ThemePreference
+    {
+        get => _desktopSettings.ThemePreference;
+        set
+        {
+            if (_desktopSettings.ThemePreference == value) return;
+            _desktopSettings = _desktopSettings with { ThemePreference = value };
+            _settingsStore.Save(_desktopSettings);
+            _themeManager?.Apply(value);
+            OnPropertyChanged(nameof(ThemePreference));
+            OnPropertyChanged(nameof(IsSystemThemeSelected));
+            OnPropertyChanged(nameof(IsLightThemeSelected));
+            OnPropertyChanged(nameof(IsDarkThemeSelected));
+        }
+    }
+
+    public bool IsSystemThemeSelected { get => ThemePreference == AppThemePreference.System; set { if (value) ThemePreference = AppThemePreference.System; } }
+    public bool IsLightThemeSelected { get => ThemePreference == AppThemePreference.Light; set { if (value) ThemePreference = AppThemePreference.Light; } }
+    public bool IsDarkThemeSelected { get => ThemePreference == AppThemePreference.Dark; set { if (value) ThemePreference = AppThemePreference.Dark; } }
 
     public HostLifecycleState LifecycleState { get => _lifecycleState; private set => SetProperty(ref _lifecycleState, value); }
     public string HostStatusDisplay => _lifecycleState switch
     {
         HostLifecycleState.Stopped => "Stopped",
         HostLifecycleState.Starting => "Starting...",
-        HostLifecycleState.Running => "Running (LAN Active)",
-        HostLifecycleState.PausedNoLan => "Paused — Waiting for LAN",
-        HostLifecycleState.BindFailed => "Bind / Startup Failed",
+        HostLifecycleState.Running => "Ready to connect",
+        HostLifecycleState.PausedNoLan => "Waiting for Wi-Fi",
+        HostLifecycleState.BindFailed => "Startup failed",
         _ => _lifecycleState.ToString()
     };
 
@@ -492,10 +939,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             {
                 DisconnectDeviceCommand.RaiseCanExecuteChanged();
                 RevokeDeviceCommand.RaiseCanExecuteChanged();
-                SendChatCommand.RaiseCanExecuteChanged();
                 SendPingCommand.RaiseCanExecuteChanged();
                 SendClipboardCommand.RaiseCanExecuteChanged();
                 SendSelectedFileCommand.RaiseCanExecuteChanged();
+                QuickSendFilesHomeCommand.RaiseCanExecuteChanged();
                 OnPropertyChanged(nameof(AutoAcceptForSelectedDevice));
                 OnPropertyChanged(nameof(ClipboardSyncForSelectedDevice));
                 OnPropertyChanged(nameof(ClipboardAutoSendForSelectedDevice));
@@ -505,23 +952,143 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 RefreshNotificationStatusPresentation();
                 DismissAllNotificationsCommand.RaiseCanExecuteChanged();
                 RefreshNotificationsSnapshotCommand.RaiseCanExecuteChanged();
+                OnPropertyChanged(nameof(SelectedDeviceDisplayName));
+                OnPropertyChanged(nameof(SelectedDeviceStatusLabel));
+                OnPropertyChanged(nameof(SelectedDeviceIsOnline));
+                OnPropertyChanged(nameof(SelectedDeviceKindLabel));
+                OnPropertyChanged(nameof(DropZoneSubtitle));
+                OnPropertyChanged(nameof(HomeClipboardSummary));
+                OnPropertyChanged(nameof(CanToggleClipboardPauseOnHome));
+                OnPropertyChanged(nameof(NotificationsCapability));
+                OnPropertyChanged(nameof(FilesCapability));
+                OnPropertyChanged(nameof(ClipboardCapability));
             }
         }
     }
 
-    public string OutgoingChatText
+    public string SelectedDeviceDisplayName => _selectedDevice?.DeviceName ?? "No device paired";
+    public string SelectedDeviceStatusLabel => _selectedDevice?.FriendlyStatus ?? "Not paired";
+    public bool SelectedDeviceIsOnline => _selectedDevice?.IsAuthenticatedOnline == true;
+    public string SelectedDeviceKindLabel => _selectedDevice?.DeviceKind ?? "Android";
+    public bool HasPairedDevices => TrustedCount > 0;
+    public bool HasNoPairedDevices => TrustedCount == 0;
+    public string DropZoneSubtitle => SelectedDeviceIsOnline
+        ? $"Drop files or folders here to send to {SelectedDeviceDisplayName}"
+        : (HasPairedDevices ? $"{SelectedDeviceDisplayName} is offline — connect to share files" : "Pair your phone first to start sharing");
+
+    public string HomeClipboardSummary
     {
-        get => _outgoingChatText;
-        set
+        get
         {
-            if (SetProperty(ref _outgoingChatText, value))
-            {
-                SendChatCommand.RaiseCanExecuteChanged();
-            }
+            if (!HasPairedDevices) return "Pair a phone to sync your clipboard.";
+            if (!SelectedDeviceIsOnline)
+                return ClipboardSyncForSelectedDevice
+                    ? "Sync paused while your phone is offline."
+                    : "Automatic sync is off.";
+            if (IsClipboardSyncPaused) return "Clipboard sync is paused.";
+            if (!ClipboardSyncForSelectedDevice) return "Automatic sync is off.";
+            return SupportsClipboard(_selectedDevice!.DeviceId)
+                ? $"Ready to sync with {SelectedDeviceDisplayName}."
+                : "Clipboard sync is unavailable for this connection.";
         }
     }
 
-    public string LastSendStatus { get => _lastSendStatus; private set => SetProperty(ref _lastSendStatus, value); }
+    public bool CanToggleClipboardPauseOnHome =>
+        HasPairedDevices && SelectedDeviceIsOnline && ClipboardSyncForSelectedDevice;
+
+    private string? _homeFeedbackMessage;
+    private bool _homeFeedbackIsError;
+    public string? HomeFeedbackMessage
+    {
+        get => _homeFeedbackMessage;
+        private set
+        {
+            if (SetProperty(ref _homeFeedbackMessage, value))
+            {
+                OnPropertyChanged(nameof(HasHomeFeedback));
+            }
+        }
+    }
+    public bool HasHomeFeedback => !string.IsNullOrEmpty(_homeFeedbackMessage);
+    public bool HomeFeedbackIsError { get => _homeFeedbackIsError; private set => SetProperty(ref _homeFeedbackIsError, value); }
+    public bool HasActiveHomeTransfers => ActiveHomeTransfers.Count > 0;
+    public bool HasRecentHomeTransfers => RecentHomeTransfers.Count > 0;
+    public bool HasNoRecentHomeTransfers => RecentHomeTransfers.Count == 0;
+
+    public void ShowHomeFeedback(string message, bool isError = false)
+    {
+        HomeFeedbackIsError = isError;
+        HomeFeedbackMessage = message;
+    }
+
+    private async Task PairPhoneAsync()
+    {
+        SelectedSection = NavSection.Home;
+        if (_lifecycleState is HostLifecycleState.Stopped or HostLifecycleState.BindFailed)
+        {
+            await StartHostAsync();
+        }
+        if (_lifecycleState == HostLifecycleState.Running)
+        {
+            StartPairing();
+        }
+    }
+
+    private void QuickSendFilesHome()
+    {
+        var dev = _selectedDevice;
+        if (dev is null || !dev.IsAuthenticatedOnline)
+        {
+            ShowHomeFeedback("Connect your phone before sending files.", isError: true);
+            return;
+        }
+        var paths = _pickFilesAction?.Invoke();
+        if (paths is not { Count: > 0 }) return;
+        var (queued, errs) = _controller.EnqueueFiles(dev.DeviceId, paths);
+        if (queued > 0)
+        {
+            ShowHomeFeedback($"Queued {queued} file(s) for {dev.DeviceName}.");
+        }
+        else if (errs.Count > 0)
+        {
+            ShowHomeFeedback(errs[0], isError: true);
+        }
+    }
+
+    public void HandleHomeDroppedPaths(string[] paths)
+    {
+        var dev = _selectedDevice;
+        if (dev is null || !dev.IsAuthenticatedOnline)
+        {
+            ShowHomeFeedback("Connect your phone before sharing files.", isError: true);
+            return;
+        }
+        var files = paths.Where(File.Exists).ToList();
+        var dirs = paths.Where(Directory.Exists).ToList();
+        var totalQueued = 0;
+        string? firstErr = null;
+        if (files.Count > 0)
+        {
+            var (q, errs) = _controller.EnqueueFiles(dev.DeviceId, files);
+            totalQueued += q;
+            firstErr ??= errs.FirstOrDefault();
+        }
+        foreach (var dir in dirs)
+        {
+            var (q, errs) = _controller.EnqueueFolder(dev.DeviceId, dir);
+            totalQueued += q;
+            firstErr ??= errs.FirstOrDefault();
+        }
+        if (totalQueued > 0)
+        {
+            ShowHomeFeedback($"Queued {totalQueued} item(s) for {dev.DeviceName}.");
+        }
+        else if (!string.IsNullOrEmpty(firstErr))
+        {
+            ShowHomeFeedback(firstErr, isError: true);
+        }
+    }
+
     public string LastPingStatus { get => _lastPingStatus; private set => SetProperty(ref _lastPingStatus, value); }
 
     public bool IsPairingVisible { get => _isPairingVisible; private set => SetProperty(ref _isPairingVisible, value); }
@@ -615,6 +1182,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.ApprovePairing(req.PairingId);
         PendingApproval = null;
         PairingStatusText = $"Approved {req.DeviceName}; completing cryptographic commit...";
+        ShowHomeFeedback($"Paired {req.DeviceName}.");
     }
 
     private void RejectPendingPairing()
@@ -659,25 +1227,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDevices();
     }
 
-    private void SendChatMessage()
-    {
-        var dev = _selectedDevice;
-        var text = _outgoingChatText.Trim();
-        if (dev is null || string.IsNullOrEmpty(text)) return;
-
-        var outcome = _controller.SendChatMessage(dev.DeviceId, text);
-        if (outcome.Queued)
-        {
-            AddBounded(ChatMessages, $"Me -> {dev.DeviceName} [Queued]: {text}", MaxChatMessages);
-            LastSendStatus = "Message queued for encrypted transmission.";
-            OutgoingChatText = string.Empty;
-        }
-        else
-        {
-            LastSendStatus = $"Send rejected [{outcome.ErrorCode}]: {outcome.ErrorMessage}";
-        }
-    }
-
     private void SendPing()
     {
         var dev = _selectedDevice;
@@ -715,14 +1264,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 ClearPairingUi("Pairing session finished or closed.");
                 RefreshDevices();
             }
-        });
-
-    private void OnChatMessageReceived(string deviceId, string senderName, string text) =>
-        _dispatcher.Invoke(() =>
-        {
-            var safeSender = ProtocolValidator.SanitizeForLog(senderName, 64);
-            var safeText = ProtocolValidator.SanitizeForLog(text, 512);
-            AddBounded(ChatMessages, $"{safeSender}: {safeText}", MaxChatMessages);
         });
 
     private void OnPongReceived(string deviceId, long rttMs) =>
@@ -783,6 +1324,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
         var selectedId = _selectedDevice?.DeviceId;
         Devices.Clear();
+        ActiveDevices.Clear();
 
         foreach (var d in trusted)
         {
@@ -792,19 +1334,32 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 ? "Revoked"
                 : (isOnline ? "Authenticated (Online)" : "Trusted (Offline)");
 
-            Devices.Add(new DeviceViewItem(
+            var viewItem = new DeviceViewItem(
                 d.DeviceId,
                 d.DeviceName,
                 d.DeviceKind,
                 status,
                 isOnline,
                 isRevoked,
-                d.LastSeenAtUtc.ToLocalTime().ToString("g")));
+                d.LastSeenAtUtc.ToLocalTime().ToString("g"));
+
+            Devices.Add(viewItem);
+            if (!isRevoked)
+            {
+                ActiveDevices.Add(viewItem);
+            }
         }
 
         TrustedCount = trusted.Count(d => d.RevokedAtUtc is null);
         AuthenticatedCount = activeSessions.Select(s => s.DeviceId).Distinct(StringComparer.Ordinal).Count();
-        SelectedDevice = selectedId is not null ? Devices.FirstOrDefault(x => x.DeviceId == selectedId) : Devices.FirstOrDefault();
+        OnPropertyChanged(nameof(HasPairedDevices));
+        OnPropertyChanged(nameof(HasNoPairedDevices));
+        OnPropertyChanged(nameof(DropZoneSubtitle));
+        SelectedDevice = selectedId is not null
+            ? ActiveDevices.FirstOrDefault(x => x.DeviceId == selectedId) ?? ActiveDevices.FirstOrDefault()
+            : ActiveDevices.FirstOrDefault();
+        OnPropertyChanged(nameof(FilesCapability));
+        OnPropertyChanged(nameof(ClipboardCapability));
         SyncAutoAcceptToController();
         RefreshClipboardMonitoring();
     }
@@ -849,7 +1404,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         StartPairingCommand.RaiseCanExecuteChanged();
         CancelPairingCommand.RaiseCanExecuteChanged();
         RevokeDeviceCommand.RaiseCanExecuteChanged();
-        SendChatCommand.RaiseCanExecuteChanged();
         SendPingCommand.RaiseCanExecuteChanged();
         TrayStateUpdated?.Invoke(_lifecycleState, _isTransitioning);
     }
@@ -873,7 +1427,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DevicesChanged -= OnDevicesChanged;
         _controller.PairingApprovalRequested -= OnPairingApprovalRequested;
         _controller.PairingStateChanged -= OnPairingStateChanged;
-        _controller.ChatMessageReceived -= OnChatMessageReceived;
         _controller.PongReceived -= OnPongReceived;
         _controller.LogEmitted -= OnLogEmitted;
         _controller.FileTransferUpdated -= OnFileTransferUpdated;
@@ -1049,6 +1602,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 : $"Universal clipboard disabled for {dev.DeviceName}.";
             OnPropertyChanged();
             OnPropertyChanged(nameof(ClipboardAvailabilityText));
+            OnPropertyChanged(nameof(HomeClipboardSummary));
+            OnPropertyChanged(nameof(CanToggleClipboardPauseOnHome));
             OnPropertyChanged(nameof(ClipboardAutoSendForSelectedDevice));
             OnPropertyChanged(nameof(ClipboardAutoReceiveForSelectedDevice));
         }
@@ -1136,6 +1691,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             OnPropertyChanged();
             OnPropertyChanged(nameof(ClipboardPauseButtonText));
             OnPropertyChanged(nameof(ClipboardAvailabilityText));
+            OnPropertyChanged(nameof(HomeClipboardSummary));
+            OnPropertyChanged(nameof(CanToggleClipboardPauseOnHome));
         }
     }
 
@@ -1187,11 +1744,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private void RefreshClipboardHistory()
     {
         ClipboardHistoryEntries.Clear();
-        if (!ClipboardHistoryEnabled) return;
-        foreach (var entry in _controller.GetClipboardHistory())
+        if (ClipboardHistoryEnabled)
         {
-            ClipboardHistoryEntries.Add(entry);
+            foreach (var entry in _controller.GetClipboardHistory())
+            {
+                ClipboardHistoryEntries.Add(entry);
+            }
         }
+        OnPropertyChanged(nameof(ClipboardHistoryCountText));
     }
 
     private void CopyHistoryEntry(ClipboardHistoryEntry? entry)
@@ -1273,10 +1833,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         if (!ClipboardSyncForSelectedDevice || !SupportsClipboard(dev.DeviceId))
         {
             ClipboardStatusText = ClipboardAvailabilityText;
+            ShowHomeFeedback(ClipboardAvailabilityText, isError: true);
             return;
         }
         var content = _readRichClipboardAction();
         DispatchClipboardContent([dev], content, requireAutoSyncEnabled: false);
+        if (!string.IsNullOrEmpty(ClipboardStatusText))
+        {
+            ShowHomeFeedback(ClipboardStatusText);
+        }
     }
 
     private void DispatchClipboardContent(IReadOnlyList<DeviceViewItem> targets, WindowsClipboardContent content, bool requireAutoSyncEnabled)
@@ -1915,10 +2480,17 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         var queue = _controller.GetTransferQueue();
         FileTransfers.Clear();
+        ActiveHomeTransfers.Clear();
         foreach (var q in queue.Take(50))
         {
-            FileTransfers.Add(ToTransferViewItem(q));
+            var vmItem = ToTransferViewItem(q);
+            FileTransfers.Add(vmItem);
+            if ((vmItem.IsActive || vmItem.IsQueued || vmItem.IsIncomingOffer) && ActiveHomeTransfers.Count < 4)
+            {
+                ActiveHomeTransfers.Add(vmItem);
+            }
         }
+        OnPropertyChanged(nameof(HasActiveHomeTransfers));
 
         var summary = _controller.GetTransferBatchSummary();
         HasBatchProgress = summary.TotalFiles > 0;
@@ -1939,13 +2511,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _historyDirty = false;
 
         TransferHistory.Clear();
+        RecentHomeTransfers.Clear();
+        var utcNow = DateTimeOffset.UtcNow;
         foreach (var h in _controller.GetTransferHistory().Take(50))
         {
             var exists = !string.IsNullOrEmpty(h.SavedFilePath) && File.Exists(h.SavedFilePath);
             var canRetry = h.Direction == FileTransferDirection.WindowsToAndroid &&
                 h.FinalStatus is FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted &&
                 !string.IsNullOrEmpty(h.SourceFilePath) && File.Exists(h.SourceFilePath);
-            TransferHistory.Add(new TransferHistoryViewItem(
+            var histItem = new TransferHistoryViewItem(
                 h.TransferId,
                 h.FileName,
                 FormatBytes(h.FileSizeBytes),
@@ -1957,8 +2531,40 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 CanOpenFolder: exists,
                 CanRetry: canRetry,
                 h.SavedFilePath,
-                h.ErrorMessage));
+                h.ErrorMessage,
+                RelativeTimestamp: FormatRelativeTimestamp(h.TimestampUtc, utcNow),
+                FileGlyph: ResolveFileGlyph(h.FileName));
+            TransferHistory.Add(histItem);
+            if (RecentHomeTransfers.Count < 4)
+            {
+                RecentHomeTransfers.Add(histItem);
+            }
         }
+        OnPropertyChanged(nameof(HasRecentHomeTransfers));
+        OnPropertyChanged(nameof(HasNoRecentHomeTransfers));
+        OnPropertyChanged(nameof(TransferHistoryCountText));
+    }
+
+    private static string FormatRelativeTimestamp(DateTimeOffset timestampUtc, DateTimeOffset nowUtc)
+    {
+        var diff = nowUtc - timestampUtc;
+        if (diff.TotalMinutes < 1) return "Just now";
+        if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes}m ago";
+        if (diff.TotalHours < 24) return $"{(int)diff.TotalHours}h ago";
+        if (diff.TotalDays < 2) return "Yesterday";
+        return timestampUtc.ToLocalTime().ToString("MMM d");
+    }
+
+    private static string ResolveFileGlyph(string fileName)
+    {
+        var ext = Path.GetExtension(fileName).ToLowerInvariant();
+        return ext switch
+        {
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".bmp" => "\uEB9F",
+            ".pdf" or ".doc" or ".docx" or ".txt" or ".md" => "\uE8A5",
+            ".zip" or ".rar" or ".7z" or ".tar" or ".gz" => "\uE7B8",
+            _ => "\uE7C3"
+        };
     }
 
     private readonly Dictionary<string, FileTransferState> _lastTransferNotice = new();
@@ -2005,6 +2611,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 }
                 FileTransferStatusText = $"Completed: {snap.FileName}";
                 var verb = snap.Direction == FileTransferDirection.AndroidToWindows ? "Received" : "Sent";
+                ShowHomeFeedback($"File {verb.ToLowerInvariant()}: {snap.FileName}");
                 if (snap.BatchTotalFiles > 1)
                 {
                     var entries = _controller.GetTransferQueue().Where(f => f.BatchId == snap.BatchId).ToList();
@@ -2016,6 +2623,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             else if (snap.State == FileTransferState.Failed)
             {
                 FileTransferStatusText = $"Failed ({snap.FileName}): {snap.ErrorMessage}";
+                ShowHomeFeedback($"Transfer failed: {snap.FileName} ({snap.ErrorMessage})", isError: true);
                 _showTransferNoticeAction?.Invoke("File Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}");
             }
         });

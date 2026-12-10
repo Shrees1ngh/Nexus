@@ -1,0 +1,617 @@
+<UserControl x:Class="Nexus.Desktop.Views.HomeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Nexus.Desktop.Controls"
+             SizeChanged="OnHomeSizeChanged">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+
+    <StackPanel>
+        <!-- Contextual Non-Blocking Feedback Banner -->
+        <Border Margin="0,0,0,14"
+                CornerRadius="{StaticResource RadiusCard}"
+                Padding="14,10"
+                BorderThickness="1"
+                Visibility="{Binding HasHomeFeedback, Converter={StaticResource BoolToVis}}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Background" Value="{DynamicResource PrimarySurfaceBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HomeFeedbackIsError}" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource ErrorSurfaceBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <DockPanel>
+                <Button DockPanel.Dock="Right"
+                        Padding="8,5"
+                        Style="{StaticResource TextIconButtonStyle}"
+                        Command="{Binding DismissHomeFeedbackCommand}"
+                        ToolTip="Dismiss">
+                    <Path Width="10" Height="10" Stretch="Uniform"
+                          Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.7"
+                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Data="{StaticResource IconClose}" />
+                </Button>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="8" Height="8" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HomeFeedbackIsError}" Value="True">
+                                        <Setter Property="Fill" Value="{DynamicResource DangerBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="{Binding HomeFeedbackMessage}"
+                               FontSize="{StaticResource FontSizeSecondary}"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               VerticalAlignment="Center"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- In-App QR Pairing Card (shown only while pairing) -->
+        <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,14" Visibility="{Binding IsPairingVisible, Converter={StaticResource BoolToVis}}">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Background="#FFFFFF" CornerRadius="10" Padding="8" Margin="0,0,20,0">
+                    <Image Source="{Binding PairingQrImage}" Width="168" Height="168" Stretch="Uniform" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Scan QR code with Nexus on your phone" Style="{StaticResource SectionHeadingStyle}" />
+                    <TextBlock Text="{Binding PairingCountdownText}" Foreground="{DynamicResource WarningBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding PairingStatusText}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,6,0,14" />
+                    <Button Content="Cancel" Command="{Binding CancelPairingCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Incoming Pairing Approval Prompt -->
+        <Border Style="{DynamicResource CardBorderStyle}" BorderBrush="{DynamicResource WarningBrush}" Margin="0,0,0,14" Visibility="{Binding HasPendingApproval, Converter={StaticResource BoolToVis}}">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Approve" Command="{Binding ApprovePairingCommand}" Margin="0,0,8,0" />
+                    <Button Content="Reject" Command="{Binding RejectPairingCommand}" Style="{StaticResource DangerButtonStyle}" />
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock Text="Confirm pairing request" Style="{StaticResource SectionHeadingStyle}" Foreground="{DynamicResource WarningBrush}" />
+                    <TextBlock Text="{Binding PendingApproval.DeviceName, StringFormat='Device: {0}'}" FontWeight="SemiBold" Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding PendingApproval.DeviceKind, StringFormat='Platform: {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Asymmetric Device Control Centre -->
+        <Grid x:Name="DashboardGrid">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.45*" />
+                <ColumnDefinition Width="18" />
+                <ColumnDefinition Width="1*" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- LEFT COLUMN: Device Hero + Quick Actions -->
+            <StackPanel x:Name="PrimaryColumn" Grid.Column="0" Grid.Row="0">
+
+                <!-- Main Device Hero Card -->
+                <Border Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="{StaticResource RadiusCardLarge}"
+                        Padding="22"
+                        Margin="0,0,0,14">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Generic Phone Illustration -->
+                            <controls:PhoneIllustration Grid.Column="0" Margin="0,0,22,0" VerticalAlignment="Center" />
+
+                            <!-- Device Status & Telemetry -->
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <DockPanel>
+                                    <!-- Overflow Menu -->
+                                    <Button x:Name="DeviceMenuButton"
+                                            DockPanel.Dock="Right"
+                                            Style="{StaticResource CompactIconButtonStyle}"
+                                            Click="OnDeviceOverflowClick"
+                                            ToolTip="Device options"
+                                            VerticalAlignment="Top">
+                                        <Button.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Pair new device" Command="{Binding PairPhoneCommand}" />
+                                                <MenuItem Header="Test connection" Command="{Binding SendPingCommand}" />
+                                                <MenuItem Header="Disconnect" Command="{Binding DisconnectDeviceCommand}" />
+                                                <Separator />
+                                                <MenuItem Header="Manage devices" Command="{Binding OpenDevicesCommand}" />
+                                            </ContextMenu>
+                                        </Button.ContextMenu>
+                                        <Viewbox Width="14" Height="14">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconMore}" Fill="{DynamicResource PrimaryTextBrush}" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
+
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding SelectedDeviceDisplayName}"
+                                                   FontSize="22"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+
+                                        <!-- Plain status dot + Connected / Offline (no coloured capsule) -->
+                                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
+                                            <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding SelectedDeviceIsOnline}" Value="True">
+                                                                <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Text="{Binding SelectedDeviceStatusLabel}"
+                                                       FontSize="{StaticResource FontSizeSecondary}"
+                                                       Foreground="{DynamicResource SecondaryTextBrush}" />
+                                            <TextBlock Text=" · "
+                                                       Foreground="{DynamicResource MutedTextBrush}"
+                                                       Visibility="{Binding HasPairedDevices, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding SelectedDeviceKindLabel}"
+                                                       FontSize="{StaticResource FontSizeSecondary}"
+                                                       Foreground="{DynamicResource MutedTextBrush}"
+                                                       Visibility="{Binding HasPairedDevices, Converter={StaticResource BoolToVis}}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <!-- Honest Telemetry Strip (no fabricated values) -->
+                                <WrapPanel Margin="0,14,0,14">
+                                    <Border Background="{DynamicResource PrimarySurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="10,7"
+                                            Margin="0,0,8,6">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Viewbox Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="{StaticResource IconBattery}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                </Canvas>
+                                            </Viewbox>
+                                            <TextBlock Text="Battery: —" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{DynamicResource PrimarySurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="10,7"
+                                            Margin="0,0,8,6">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="{StaticResource IconBolt}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                </Canvas>
+                                            </Viewbox>
+                                            <TextBlock Text="Charging: —" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Background="{DynamicResource PrimarySurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="10,7"
+                                            Margin="0,0,0,6">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="{StaticResource IconWifi}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                </Canvas>
+                                            </Viewbox>
+                                            <TextBlock Text="Telemetry unavailable" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                </WrapPanel>
+
+                                <!-- Primary Device Action Row -->
+                                <WrapPanel>
+                                    <Button Content="Pair phone"
+                                            Command="{Binding PairPhoneCommand}"
+                                            Visibility="{Binding HasNoPairedDevices, Converter={StaticResource BoolToVis}}"
+                                            Margin="0,0,8,4" />
+                                    <Button Content="Disconnect"
+                                            Command="{Binding DisconnectDeviceCommand}"
+                                            Style="{StaticResource HeroSecondaryButtonStyle}"
+                                            Visibility="{Binding SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
+                                            Margin="0,0,8,4" />
+                                    <Button Content="Test connection"
+                                            Command="{Binding SendPingCommand}"
+                                            Style="{StaticResource HeroSecondaryButtonStyle}"
+                                            Visibility="{Binding SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
+                                            Margin="0,0,8,4" />
+                                    <Button Content="Device settings"
+                                            Command="{Binding OpenDevicesCommand}"
+                                            Style="{StaticResource HeroSecondaryButtonStyle}"
+                                            Visibility="{Binding HasPairedDevices, Converter={StaticResource BoolToVis}}"
+                                            Margin="0,0,0,4" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Grid>
+
+                        <!-- Integrated Compact Media Player (Planned, honestly unavailable) -->
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="12"
+                                Margin="0,16,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Album Art Placeholder -->
+                                <Border Width="42" Height="42" CornerRadius="8" Background="{DynamicResource PrimarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Margin="0,0,12,0">
+                                    <Viewbox Width="18" Height="18">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+
+                                <!-- Track Info & Progress -->
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="Media playback unavailable" FontSize="{StaticResource FontSizeSecondary}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <TextBlock Text="Remote media session controls are planned" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" Margin="0,1,0,6" />
+                                    <ProgressBar Minimum="0" Maximum="100" Value="0" Height="3" IsEnabled="False" />
+                                </StackPanel>
+
+                                <!-- Transport Controls (Disabled until backend exists) -->
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Previous track (planned)" Margin="0,0,6,0">
+                                        <Viewbox Width="13" Height="13">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconPrevTrack}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Play / Pause (planned)" Margin="0,0,6,0">
+                                        <Viewbox Width="13" Height="13">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Next track (planned)">
+                                        <Viewbox Width="13" Height="13">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconNextTrack}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+                <!-- Quick Actions Tile Grid -->
+                <Border Style="{DynamicResource CardBorderStyle}" Padding="16">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <TextBlock DockPanel.Dock="Right" Text="Direct actions" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="Quick actions" Style="{StaticResource SectionHeadingStyle}" />
+                        </DockPanel>
+
+                        <UniformGrid x:Name="QuickActionsGrid" Columns="4">
+                            <!-- Implemented: Send files -->
+                            <Button Command="{Binding QuickSendFilesHomeCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Margin="4" Padding="10,12" Height="82"
+                                    ToolTip="Choose files and send to your connected phone">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconUpload}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Send files" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Implemented: Send clipboard -->
+                            <Button Command="{Binding SendClipboardCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Margin="4" Padding="10,12" Height="82"
+                                    ToolTip="Send current Windows clipboard to your connected phone">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconClipboard}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Send clipboard" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Planned: Find phone -->
+                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconLocate}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Find phone" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Planned: Mirror screen -->
+                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconCast}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Mirror screen" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Planned: Wireless webcam -->
+                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconCamera}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Wireless webcam" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Planned: Second screen -->
+                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconMonitor}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Second screen" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Planned: Control phone -->
+                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconSmartphone}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Control phone" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+
+                            <!-- Planned: PC remote -->
+                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconKeyboard}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="PC remote" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </UniformGrid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- RIGHT COLUMN: Phone Controls Panel -->
+            <StackPanel x:Name="SecondaryColumn" Grid.Column="2" Grid.Row="0">
+                <Border Style="{DynamicResource CardBorderStyle}" Padding="18">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,12">
+                            <Border DockPanel.Dock="Right" Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="8,3">
+                                <TextBlock Text="Coming soon" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                            </Border>
+                            <TextBlock Text="Phone controls" Style="{StaticResource SectionHeadingStyle}" />
+                        </DockPanel>
+
+                        <!-- Audio & Media Volume -->
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock DockPanel.Dock="Right" Text="—" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="14" Height="14" Margin="0,0,8,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Media volume" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <Slider Style="{StaticResource NexusSliderStyle}" Value="0" IsEnabled="False" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Display Brightness -->
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,10">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <TextBlock DockPanel.Dock="Right" Text="—" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="14" Height="14" Margin="0,0,8,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconBrightness}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Display brightness" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <Slider Style="{StaticResource NexusSliderStyle}" Value="0" IsEnabled="False" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Sound Routing & Proposed Toggles -->
+                        <UniformGrid Columns="2" Margin="-4,0,-4,8">
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="10,12" Margin="4" Opacity="0.65">
+                                <StackPanel>
+                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Audio routing" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <TextBlock Text="Unavailable" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="10,12" Margin="4" Opacity="0.65">
+                                <StackPanel>
+                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconMoon}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Do Not Disturb" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <TextBlock Text="Proposed" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="10,12" Margin="4" Opacity="0.65">
+                                <StackPanel>
+                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconFlashlight}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Torch" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <TextBlock Text="Proposed" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="10,12" Margin="4" Opacity="0.65">
+                                <StackPanel>
+                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconVolumeMute}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Ring mode" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <TextBlock Text="Proposed" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <TextBlock Text="Direct phone controls require Android companion capabilities and public APIs."
+                                   FontSize="{StaticResource FontSizeMicro}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- BOTTOM: Contextual Live Activity (only shown when active transfers or mirrored notifications exist) -->
+            <StackPanel Grid.Column="0" Grid.ColumnSpan="3" Grid.Row="2">
+                <Border Style="{DynamicResource CardBorderStyle}"
+                        Margin="0,14,0,0"
+                        Visibility="{Binding HasActiveHomeTransfers, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right" Content="Open Files" Command="{Binding OpenFilesCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" FontSize="{StaticResource FontSizeCaption}" />
+                            <TextBlock Text="Active transfers" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding ActiveHomeTransfers}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,6">
+                                        <StackPanel>
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding StateLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource PrimaryAccentBrush}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" TextTrimming="CharacterEllipsis" />
+                                            </DockPanel>
+                                            <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}" Height="4" Margin="0,6,0,4" />
+                                            <TextBlock Text="{Binding ProgressText}" Style="{StaticResource CaptionTextStyle}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+
+                <Border Style="{DynamicResource CardBorderStyle}"
+                        Margin="0,14,0,0"
+                        Visibility="{Binding HasNotifications, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <DockPanel Margin="0,0,0,10">
+                            <Button DockPanel.Dock="Right" Content="Open Notifications" Command="{Binding OpenNotificationsCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" FontSize="{StaticResource FontSizeCaption}" />
+                            <TextBlock Text="Phone notifications" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ItemsControl ItemsSource="{Binding Notifications}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,6">
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                                <Button Content="Mark read"
+                                                        Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding Id}"
+                                                        IsEnabled="{Binding CanClickMarkRead}"
+                                                        Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
+                                                <Button Content="Dismiss"
+                                                        Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding Id}"
+                                                        IsEnabled="{Binding CanClickDismiss}"
+                                                        Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                            </StackPanel>
+                                            <StackPanel>
+                                                <TextBlock FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" TextTrimming="CharacterEllipsis">
+                                                    <Run Text="{Binding AppName, Mode=OneWay}" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                                    <Run Text=" · " Foreground="{DynamicResource MutedTextBrush}" />
+                                                    <Run Text="{Binding TitleDisplay, Mode=OneWay}" />
+                                                </TextBlock>
+                                                <TextBlock Text="{Binding TextDisplay}" Style="{StaticResource CaptionTextStyle}" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
+    </StackPanel>
+</UserControl>

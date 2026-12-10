@@ -1,0 +1,81 @@
+<UserControl x:Class="Nexus.Desktop.Views.MessagesView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Nexus.Desktop.Controls">
+    <StackPanel>
+        <controls:CapabilityBanner Descriptor="{Binding MessagesCapability}" />
+
+        <Grid MinHeight="460">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="290" />
+                <ColumnDefinition Width="16" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Pane: Conversations -->
+            <Border Grid.Column="0" Style="{DynamicResource CardBorderStyle}" Padding="14">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <Button DockPanel.Dock="Right" Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="New SMS message (planned)" Margin="8,0,0,0">
+                            <Viewbox Width="14" Height="14">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="{StaticResource IconPlus}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
+                        </Button>
+                        <TextBox Tag="Search SMS threads…" Style="{StaticResource SearchTextBoxStyle}" IsEnabled="False" />
+                    </DockPanel>
+
+                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12">
+                        <Viewbox Width="26" Height="26" Margin="0,0,0,8">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconMessages}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock Text="No SMS conversations" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Phone SMS threads will appear here." FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Right Pane: Thread & Composer -->
+            <Border Grid.Column="2" Style="{DynamicResource CardBorderStyle}" Padding="16">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <!-- Header -->
+                    <Border Grid.Row="0" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,12" Margin="0,0,0,12">
+                        <StackPanel>
+                            <TextBlock Text="SMS Messages" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubtitle}" />
+                            <TextBlock Text="Select a conversation once SMS integration is enabled" Style="{StaticResource CaptionTextStyle}" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Message History Empty State -->
+                    <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="380">
+                        <TextBlock Text="Phone SMS integration is planned" Style="{StaticResource SectionHeadingStyle}" HorizontalAlignment="Center" />
+                        <TextBlock Text="Send and receive carrier SMS messages from your paired Android phone here. Standalone Nexus device chat has been retired."
+                                   Style="{StaticResource SecondaryTextStyle}"
+                                   TextAlignment="Center"
+                                   TextWrapping="Wrap"
+                                   Margin="0,6,0,0" />
+                    </StackPanel>
+
+                    <!-- Composer -->
+                    <Grid Grid.Row="2" Margin="0,12,0,0">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox Tag="Type an SMS message…" IsEnabled="False" Margin="0,0,8,0" />
+                        <Button Grid.Column="1" Content="Send" IsEnabled="False" />
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </StackPanel>
+</UserControl>

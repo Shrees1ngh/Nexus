@@ -3,6 +3,13 @@ using System.Text.Json;
 
 namespace Nexus.Desktop.Services;
 
+public enum AppThemePreference
+{
+    System,
+    Light,
+    Dark
+}
+
 public sealed record DesktopSettings(
     bool StartWithWindows = false,
     bool StartMinimized = false,
@@ -21,7 +28,11 @@ public sealed record DesktopSettings(
     bool CopyReceivedFilesToClipboard = false,
     IReadOnlyList<string>? NotificationMirrorDeviceIds = null,
     bool ShowDesktopNotificationAlerts = true,
-    bool HideNotificationContent = false
+    bool HideNotificationContent = false,
+    AppThemePreference ThemePreference = AppThemePreference.Dark,
+    bool BackgroundPatternEnabled = true,
+    bool InteractiveDoodleIllumination = true,
+    bool ReducedMotion = false
 )
 {
     public const int CurrentSettingsVersion = 3;

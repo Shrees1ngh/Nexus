@@ -104,7 +104,6 @@ fun NexusAppShell(
     onClearPairingFeedback: () -> Unit,
     onRefreshDiscovery: () -> Unit,
     onSendPing: () -> Unit,
-    onSendDiagnosticMessage: (String) -> Boolean,
     onClearLogs: () -> Unit,
     onBuildDiagnosticsExport: () -> String,
     onRequestCompanionAssociation: (String, (android.content.IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
@@ -347,7 +346,6 @@ fun NexusAppShell(
                         DiagnosticsScreen(
                             state = state,
                             onSendPing = onSendPing,
-                            onSendMessage = onSendDiagnosticMessage,
                             onClearLogs = onClearLogs,
                             onBuildExport = onBuildDiagnosticsExport,
                             onStartOnBootChanged = onStartOnBootChanged,

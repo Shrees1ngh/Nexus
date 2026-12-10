@@ -1,0 +1,173 @@
+<UserControl x:Class="Nexus.Desktop.Views.NotificationsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Nexus.Desktop.Controls">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+
+    <StackPanel>
+        <controls:CapabilityBanner Descriptor="{Binding NotificationsCapability}" />
+
+        <!-- Notifications Toolbar -->
+        <Border Style="{DynamicResource CardBorderStyle}" Padding="16" Margin="0,0,0,14">
+            <StackPanel>
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <Button Content="{Binding NotificationsPauseButtonText}"
+                                Command="{Binding ToggleNotificationsPauseCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,0,8,4" />
+                        <Button Content="Refresh"
+                                Command="{Binding RefreshNotificationsSnapshotCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,0,8,4" />
+                        <Button Content="Dismiss all"
+                                Command="{Binding DismissAllNotificationsCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,0,8,4" />
+                        <Button Content="Clear feed"
+                                Command="{Binding ClearNotificationFeedCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,0,8,4" />
+                        <Button Content="Preferences"
+                                Click="OnOpenNotificationSettingsClick"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Margin="0,0,0,4" />
+                    </WrapPanel>
+
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                        <CheckBox Content="Mirror phone notifications to this PC"
+                                  IsChecked="{Binding NotificationMirrorForSelectedDevice}"
+                                  Style="{StaticResource ToggleSwitchStyle}" />
+                        <TextBlock Text="{Binding NotificationStatusBannerText}"
+                                   Style="{StaticResource CaptionTextStyle}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,6,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <TextBlock Text="{Binding NotificationActionStatusText}"
+                           Foreground="{DynamicResource PrimaryAccentBrush}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           TextWrapping="Wrap"
+                           Margin="0,8,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding NotificationActionStatusText}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding NotificationActionStatusText}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <TextBlock Text="Showing the newest mirrored notifications (feed capped at 100 active items)."
+                           Foreground="{DynamicResource WarningBrush}"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Visibility="{Binding HasNotificationTruncatedNotice, Converter={StaticResource BoolToVis}}"
+                           Margin="0,6,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Empty State (shown when Notifications.Count == 0) -->
+        <Border Padding="36">
+            <Border.Style>
+                <Style TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasNotifications}" Value="False">
+                            <Setter Property="Visibility" Value="Visible" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <StackPanel HorizontalAlignment="Center" MaxWidth="440">
+                <Border Width="52" Height="52" CornerRadius="14" Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" HorizontalAlignment="Center" Margin="0,0,0,14">
+                    <Viewbox Width="22" Height="22">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconBell}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                </Border>
+                <TextBlock Text="No mirrored notifications" Style="{StaticResource SectionHeadingStyle}" HorizontalAlignment="Center" />
+                <TextBlock Text="{Binding NotificationsEmptyMessage}"
+                           Style="{StaticResource SecondaryTextStyle}"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Margin="0,6,0,0" />
+            </StackPanel>
+        </Border>
+
+        <!-- Mirrored Notification Feed -->
+        <ItemsControl ItemsSource="{Binding Notifications}" Visibility="{Binding HasNotifications, Converter={StaticResource BoolToVis}}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Style="{DynamicResource CardBorderStyle}" Padding="16" Margin="0,0,0,10">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                <Button Content="Mark as read"
+                                        Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding Id}"
+                                        IsEnabled="{Binding CanClickMarkRead}"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Margin="0,0,8,0" />
+                                <Button Content="Dismiss"
+                                        Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                        CommandParameter="{Binding Id}"
+                                        IsEnabled="{Binding CanClickDismiss}"
+                                        Style="{StaticResource SecondaryButtonStyle}" />
+                            </StackPanel>
+
+                            <StackPanel>
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                    <TextBlock Text="{Binding AppName}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                    <TextBlock Text=" · " Foreground="{DynamicResource MutedTextBrush}" FontSize="{StaticResource FontSizeCaption}" />
+                                    <TextBlock Text="{Binding DeviceName}" Style="{StaticResource CaptionTextStyle}" />
+                                    <TextBlock Text=" · " Foreground="{DynamicResource MutedTextBrush}" FontSize="{StaticResource FontSizeCaption}" />
+                                    <TextBlock Text="{Binding TimestampDisplay}" Style="{StaticResource CaptionTextStyle}" />
+                                </StackPanel>
+
+                                <TextBlock Text="{Binding TitleDisplay}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding TextDisplay}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                <TextBlock Text="{Binding SubTextDisplay}" TextWrapping="Wrap" Margin="0,2,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionTextStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding SubTextDisplay}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding SubTextDisplay}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding DismissStateText}" Foreground="{DynamicResource WarningBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DismissStateText}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding DismissStateText}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

@@ -17,6 +17,10 @@
 
   <ItemGroup>
     <Resource Include="Assets\nexus.ico" />
+    <Resource Include="Assets\Fonts\Figtree.ttf" />
+    <Content Include="Assets\Fonts\OFL.txt">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
   </ItemGroup>
 
   <ItemGroup>

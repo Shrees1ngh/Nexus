@@ -1,674 +1,374 @@
 <Window x:Class="Nexus.Desktop.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        xmlns:controls="clr-namespace:Nexus.Desktop.Controls"
+        xmlns:views="clr-namespace:Nexus.Desktop.Views"
         Title="Nexus"
-        Width="1120"
-        Height="760"
-        MinWidth="880"
-        MinHeight="600"
+        Width="1160"
+        Height="780"
+        MinWidth="760"
+        MinHeight="540"
         WindowStartupLocation="CenterScreen"
-        FontFamily="Segoe UI Variable, Segoe UI"
+        FontFamily="{StaticResource AppFontFamily}"
         UseLayoutRounding="True"
-        Icon="pack://application:,,,/Assets/nexus.ico"
-        Background="{StaticResource BgWindowBrush}"
-        Foreground="{StaticResource TextPrimaryBrush}">
+        Icon="pack://application:,,,/Nexus.Desktop;component/Assets/nexus.ico"
+        Background="{DynamicResource AppBackgroundBrush}"
+        Foreground="{DynamicResource PrimaryTextBrush}"
+        SizeChanged="OnWindowSizeChanged">
+
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="48"
+                            CornerRadius="0"
+                            GlassFrameThickness="0"
+                            ResizeBorderThickness="6"
+                            UseAeroCaptionButtons="False" />
+    </shell:WindowChrome.WindowChrome>
 
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
-        <Style x:Key="NavRadioStyle" TargetType="RadioButton">
-            <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Padding" Value="14,10" />
-            <Setter Property="Margin" Value="0,2" />
-            <Setter Property="FontSize" Value="14" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Root" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-                            <DockPanel VerticalAlignment="Center">
-                                <TextBlock DockPanel.Dock="Left" FontFamily="Segoe MDL2 Assets" FontSize="16" Margin="0,0,12,0"
-                                           Foreground="{TemplateBinding Foreground}" Text="{TemplateBinding Tag}" VerticalAlignment="Center" />
-                                <ContentPresenter VerticalAlignment="Center" />
-                            </DockPanel>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{StaticResource BgInputBrush}" />
-                            </Trigger>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Root" Property="Background" Value="{StaticResource AccentSurfaceBrush}" />
-                                <Setter Property="Foreground" Value="{StaticResource AccentBrush}" />
-                                <Setter Property="FontWeight" Value="SemiBold" />
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
     </Window.Resources>
 
-    <Grid>
-    <Grid>
+    <Grid x:Name="RootGrid">
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="205" />
+            <ColumnDefinition Width="86" />
             <ColumnDefinition Width="*" />
         </Grid.ColumnDefinitions>
 
-        <!-- Sidebar Navigation -->
-        <Border Grid.Column="0" Background="{StaticResource BgSidebarBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="14,20">
-            <DockPanel LastChildFill="False">
-                <DockPanel DockPanel.Dock="Top" Margin="4,4,4,28">
-                    <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="10" Background="{StaticResource AccentBrush}" Margin="0,0,10,0">
-                        <Path Fill="White" Width="17" Height="17" Stretch="Fill"
+        <!-- LEFT: Compact Vertical Navigation Rail -->
+        <Border Grid.Column="0"
+                Background="{DynamicResource RailBackgroundBrush}"
+                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                BorderThickness="0,0,1,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Brand Logo -->
+                <StackPanel Grid.Row="0" HorizontalAlignment="Center" Margin="0,14,0,10">
+                    <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource PrimaryAccentBrush}">
+                        <Path Fill="{DynamicResource PrimaryAccentForegroundBrush}" Width="15" Height="15" Stretch="Fill"
                               Data="M0,0 H5 L12,11 V0 H17 V17 H12 L5,6 V17 H0 Z" />
                     </Border>
-                    <TextBlock Text="Nexus" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </DockPanel>
-
-                <StackPanel DockPanel.Dock="Top">
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE80F;" Content="Overview" IsChecked="{Binding IsOverviewSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE772;" Content="My Devices" IsChecked="{Binding IsDevicesSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xEA8F;" Content="Notifications" IsChecked="{Binding IsNotificationsSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE8B7;" Content="Files" IsChecked="{Binding IsFileTransferSelected}" GroupName="Nav" />
-                    <RadioButton Style="{StaticResource NavRadioStyle}" Tag="&#xE713;" Content="Settings" IsChecked="{Binding IsSettingsSelected}" GroupName="Nav" />
                 </StackPanel>
 
-                <StackPanel DockPanel.Dock="Bottom">
-                    <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
-                        <StackPanel>
-                            <TextBlock Text="Host status" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                            <TextBlock Text="{Binding HostStatusDisplay}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
-                        </StackPanel>
-                    </Border>
-                    <TextBlock Text="{Binding AppVersionDisplay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="6,0,0,10" />
-                    <Button Content="Exit Nexus" Command="{Binding ExitNexusCommand}" Style="{StaticResource SecondaryButtonStyle}" />
-                </StackPanel>
-            </DockPanel>
-        </Border>
+                <!-- 9 Primary Navigation Items (Scrollable on short windows) -->
+                <ScrollViewer Grid.Row="1"
+                              VerticalScrollBarVisibility="Auto"
+                              HorizontalScrollBarVisibility="Disabled"
+                              Padding="0,2">
+                    <StackPanel>
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconHome}" Content="Home" IsChecked="{Binding IsHomeSelected}" GroupName="PrimaryNav" ToolTip="Home" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconBell}" Content="Alerts" IsChecked="{Binding IsNotificationsSelected}" GroupName="PrimaryNav" ToolTip="Notifications" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconMessages}" Content="Messages" IsChecked="{Binding IsMessagesSelected}" GroupName="PrimaryNav" ToolTip="Messages (SMS)" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconPhone}" Content="Calls" IsChecked="{Binding IsCallsSelected}" GroupName="PrimaryNav" ToolTip="Calls" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconFiles}" Content="Files" IsChecked="{Binding IsFilesSelected}" GroupName="PrimaryNav" ToolTip="Files" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconClipboard}" Content="Clipboard" IsChecked="{Binding IsClipboardSelected}" GroupName="PrimaryNav" ToolTip="Clipboard" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconTools}" Content="Tools" IsChecked="{Binding IsToolsSelected}" GroupName="PrimaryNav" ToolTip="Tools" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconWorkspace}" Content="Workspace" IsChecked="{Binding IsWorkspaceSelected}" GroupName="PrimaryNav" ToolTip="Workspace" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconSettings}" Content="Settings" IsChecked="{Binding IsSettingsSelected}" GroupName="PrimaryNav" ToolTip="Settings" />
+                    </StackPanel>
+                </ScrollViewer>
 
-        <!-- Main Content Area -->
-        <ScrollViewer x:Name="PageScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="28,22">
-            <StackPanel>
-                <!-- Global Incoming File Offer Banner (visible from any tab) -->
-                <Border Style="{StaticResource CardBorderStyle}" Visibility="{Binding HasPendingIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="Accept" Command="{Binding AcceptFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Margin="0,0,8,0" />
-                            <Button Content="Reject" Command="{Binding RejectFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,8,0" />
-                            <Button Content="Accept All" Command="{Binding AcceptIncomingBatchCommand}" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Margin="0,0,8,0" />
-                            <Button Content="Reject All" Command="{Binding RejectIncomingBatchCommand}" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" />
-                        </StackPanel>
-                        <StackPanel>
-                            <TextBlock Text="Incoming File Offer" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
-                            <TextBlock Text="{Binding PendingIncomingOffer.FileName}" FontSize="14" FontWeight="SemiBold" Margin="0,4,0,0" />
-                            <TextBlock Text="{Binding PendingIncomingOffer.ProgressText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
-                            <TextBlock Text="{Binding PendingIncomingBatchText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" />
-                        </StackPanel>
-                    </DockPanel>
-                </Border>
-                <Grid>
-                <!-- OVERVIEW -->
-                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsOverviewSelected, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Overview" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
+                <!-- Bottom: Device Selector + Connection Dot + Add Device Button -->
+                <StackPanel Grid.Row="2" Margin="6,8,6,12">
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="6,0,6,10" />
 
-                    <Border Style="{StaticResource CardBorderStyle}" Padding="24" Margin="0,0,0,16">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="Windows host" FontSize="13" FontWeight="SemiBold" Foreground="{StaticResource TextSecondaryBrush}" />
-                                <TextBlock Text="{Binding HostStatusDisplay}" FontSize="24" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0" />
-                                <TextBlock Text="{Binding LastError}" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" />
-                                <WrapPanel Margin="0,10,0,0">
-                                    <Button Content="Start host" Command="{Binding StartHostCommand}" Margin="0,0,8,4" />
-                                    <Button Content="Stop host" Command="{Binding StopHostCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,4" />
-                                    <Button Content="Pair a device" Command="{Binding StartPairingCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,0,4" />
-                                </WrapPanel>
-                            </StackPanel>
-                            <Viewbox Grid.Column="1" Width="116" Height="80" Margin="20,0,0,0" VerticalAlignment="Center">
-                                <Canvas Width="100" Height="66">
-                                    <Path Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="2" StrokeLineJoin="Round"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="M7,10 H68 Q72,10 72,14 V44 Q72,48 68,48 H7 Q3,48 3,44 V14 Q3,10 7,10 Z M31,48 V55 M44,48 V55 M23,56 H52 M78,28 H94 Q97,28 97,31 V60 Q97,63 94,63 H78 Q75,63 75,60 V31 Q75,28 78,28 Z M83,58 H89" />
-                                </Canvas>
-                            </Viewbox>
-                        </Grid>
-                    </Border>
+                    <!-- Current Device Selector -->
+                    <Grid Margin="0,0,0,6">
+                        <ToggleButton x:Name="DeviceSelectorToggle"
+                                      Cursor="Hand"
+                                      FocusVisualStyle="{StaticResource NexusFocusVisualStyle}"
+                                      ToolTip="{Binding SelectedDeviceDisplayName}">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Bd"
+                                            Background="{DynamicResource PrimarySurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="10"
+                                            Padding="6,8">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <Grid HorizontalAlignment="Center" Margin="0,0,0,4">
+                                                <Viewbox Width="18" Height="18">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="{StaticResource IconSmartphone}"
+                                                              Stroke="{DynamicResource PrimaryTextBrush}"
+                                                              StrokeThickness="1.8"
+                                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0"
+                                                         Stroke="{DynamicResource PrimarySurfaceBrush}" StrokeThickness="1.5">
+                                                    <Ellipse.Style>
+                                                        <Style TargetType="Ellipse">
+                                                            <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding SelectedDeviceIsOnline}" Value="True">
+                                                                    <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Ellipse.Style>
+                                                </Ellipse>
+                                            </Grid>
+                                            <TextBlock Text="{Binding SelectedDeviceDisplayName}"
+                                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                                       FontSize="10"
+                                                       FontWeight="SemiBold"
+                                                       MaxWidth="64"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       HorizontalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource HoverSurfaceBrush}" />
+                                        </Trigger>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
 
-                    <!-- In-App QR Pairing Panel -->
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14" Visibility="{Binding IsPairingVisible, Converter={StaticResource BoolToVis}}">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Border Background="#FFFFFF" CornerRadius="6" Padding="8" Margin="0,0,18,0">
-                                <Image Source="{Binding PairingQrImage}" Width="200" Height="200" Stretch="Uniform" />
-                            </Border>
-                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                                <TextBlock Text="Scan QR Code to Pair" FontSize="18" FontWeight="Bold" />
-                                <TextBlock Text="{Binding PairingCountdownText}" Foreground="{StaticResource WarningBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
-                                <TextBlock Text="{Binding PairingStatusText}" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,6,0,12" />
-                                <Button Content="Cancel Pairing" Command="{Binding CancelPairingCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <!-- Incoming Pairing Approval Prompt -->
-                    <Border Style="{StaticResource CardBorderStyle}" BorderBrush="{StaticResource WarningBrush}" Margin="0,0,0,14" Visibility="{Binding HasPendingApproval, Converter={StaticResource BoolToVis}}">
-                        <StackPanel>
-                            <TextBlock Text="Incoming Pairing Approval Required" FontSize="16" FontWeight="Bold" Foreground="{StaticResource WarningBrush}" />
-                            <TextBlock Text="{Binding PendingApproval.DeviceName, StringFormat='Device Name: {0}'}" Margin="0,8,0,0" />
-                            <TextBlock Text="{Binding PendingApproval.DeviceKind, StringFormat='Platform: {0}'}" Margin="0,2,0,0" />
-                            <TextBlock Text="{Binding PendingApproval.DeviceId, StringFormat='Device ID: {0}'}" FontFamily="Consolas" Margin="0,2,0,0" />
-                            <TextBlock Text="{Binding PendingApproval.PairingId, StringFormat='Pairing ID: {0}'}" FontFamily="Consolas" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,2,0,12" />
-                            <StackPanel Orientation="Horizontal">
-                                <Button Content="Approve Pairing" Command="{Binding ApprovePairingCommand}" Margin="0,0,10,0" />
-                                <Button Content="Reject" Command="{Binding RejectPairingCommand}" Style="{StaticResource DangerButtonStyle}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <TextBlock Text="Devices and discovery" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,10" />
-                    <UniformGrid Columns="3" Margin="0,0,0,14">
-                        <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,8,0">
-                            <StackPanel>
-                                <TextBlock Text="Trusted devices" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                <TextBlock Text="{Binding TrustedCount}" FontSize="26" FontWeight="Bold" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorderStyle}" Margin="4,0,4,0">
-                            <StackPanel>
-                                <TextBlock Text="Connected now" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                <TextBlock Text="{Binding AuthenticatedCount}" FontSize="26" FontWeight="Bold" Foreground="{StaticResource SuccessBrush}" Margin="0,4,0,0" />
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource CardBorderStyle}" Margin="8,0,0,0">
-                            <StackPanel>
-                                <TextBlock Text="Local discovery" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                <TextBlock Text="{Binding DiscoveryStatusText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,6,0,0" />
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-
-                    <Expander Header="Connection details" Padding="0,10" Foreground="{StaticResource TextSecondaryBrush}">
-                        <StackPanel Margin="0,10,0,0">
-                            <!-- Endpoints & Security -->
-                            <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
+                        <!-- Device Selector Popup (Revoked/removed devices hidden) -->
+                        <Popup PlacementTarget="{Binding ElementName=DeviceSelectorToggle}"
+                               Placement="Right"
+                               HorizontalOffset="8"
+                               VerticalOffset="-20"
+                               IsOpen="{Binding IsChecked, ElementName=DeviceSelectorToggle, Mode=TwoWay}"
+                               StaysOpen="False"
+                               AllowsTransparency="True">
+                            <Border Background="{DynamicResource PrimarySurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="{StaticResource RadiusCard}"
+                                    Padding="10"
+                                    MinWidth="250"
+                                    MaxWidth="310">
                                 <StackPanel>
-                                    <TextBlock Text="Local network addresses" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                    <TextBlock Text="{Binding BoundEndpointsText}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,10" />
-                                    <TextBlock Text="Connection security" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                                    <TextBlock Text="{Binding SecurityStatusText}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4,0,0" />
-                                </StackPanel>
-                            </Border>
+                                    <TextBlock Text="Paired devices" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="6,2,6,8" />
 
-                            <!-- Recent Activity Logs -->
-                            <Border Style="{StaticResource CardBorderStyle}">
-                                <StackPanel>
-                                    <TextBlock Text="Recent activity" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                                    <ListBox ItemsSource="{Binding DiagnosticLogs}" Height="160" Background="{StaticResource BgInputBrush}" Foreground="{StaticResource TextSecondaryBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" FontFamily="Consolas" FontSize="12" />
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                    </Expander>
-                </StackPanel>
+                                    <TextBlock Text="No paired devices yet."
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               FontSize="{StaticResource FontSizeSecondary}"
+                                               Margin="6,4,6,10">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ActiveDevices.Count}" Value="0">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
 
-                <!-- MY DEVICES -->
-                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsDevicesSelected, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="My Devices" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Paired &amp; Authenticated Devices" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <ListBox ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}" MinHeight="160" MaxHeight="240" Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}">
-                                <ListBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <Grid Margin="4,6">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="260" />
-                                                <ColumnDefinition Width="180" />
-                                                <ColumnDefinition Width="*" />
-                                            </Grid.ColumnDefinitions>
-                                            <StackPanel>
-                                                <TextBlock Text="{Binding DeviceName}" FontWeight="SemiBold" />
-                                                <TextBlock Text="{Binding DeviceKind}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" />
-                                            </StackPanel>
-                                            <TextBlock Grid.Column="1" Text="{Binding ConnectionStatus}" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                            <TextBlock Grid.Column="2" Text="{Binding DeviceId}" FontFamily="Consolas" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                                        </Grid>
-                                    </DataTemplate>
-                                </ListBox.ItemTemplate>
-                            </ListBox>
-                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
-                                <Button Content="Disconnect Selected Device" Command="{Binding DisconnectDeviceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,0" />
-                                <Button Content="Revoke Selected Device" Command="{Binding RevokeDeviceCommand}" CommandParameter="{Binding SelectedDevice}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,10,0" />
-                                <Button Content="Send Ping (RTT)" Command="{Binding SendPingCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" />
-                                <TextBlock Text="{Binding LastPingStatus}" VerticalAlignment="Center" Foreground="{StaticResource TextSecondaryBrush}" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Universal Clipboard -->
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Universal Clipboard (Selected Device)" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <DockPanel Margin="0,0,0,4">
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                    <Button Content="{Binding ClipboardPauseButtonText}" Command="{Binding ToggleClipboardPauseCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                    <Button Content="Copy Received Text" Command="{Binding CopyReceivedClipboardCommand}" Visibility="{Binding HasPendingReceivedClipboard, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                    <Button Content="Send Clipboard" Command="{Binding SendClipboardCommand}" Style="{StaticResource SecondaryButtonStyle}" />
-                                </StackPanel>
-                                <CheckBox Content="Universal Clipboard Sync (opt-in, off by default)" IsChecked="{Binding ClipboardSyncForSelectedDevice}" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <StackPanel Orientation="Horizontal" Margin="18,2,0,4" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
-                                <CheckBox Content="Send clipboard automatically" IsChecked="{Binding ClipboardAutoSendForSelectedDevice}" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,16,0" />
-                                <CheckBox Content="Receive clipboard automatically" IsChecked="{Binding ClipboardAutoReceiveForSelectedDevice}" Foreground="{StaticResource TextSecondaryBrush}" />
-                            </StackPanel>
-                            <CheckBox Content="Include received clips in Windows clipboard history (Win+V)" IsChecked="{Binding IncludeReceivedClipsInHistory}" Foreground="{StaticResource TextSecondaryBrush}" Margin="18,2,0,4" />
-                            <CheckBox Content="Copy received files into Windows file clipboard (CF_HDROP)" IsChecked="{Binding CopyReceivedFilesToClipboard}" Foreground="{StaticResource TextSecondaryBrush}" Margin="18,2,0,4" />
-                            <DockPanel Margin="18,2,0,4">
-                                <Button DockPanel.Dock="Right" Content="Clear History" Command="{Binding ClearClipboardHistoryCommand}" Visibility="{Binding ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Padding="8,2" FontSize="11" />
-                                <CheckBox Content="Encrypted local clipboard history (DPAPI, 50 max / 7 days, off by default)" IsChecked="{Binding ClipboardHistoryEnabled}" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <ItemsControl ItemsSource="{Binding ClipboardHistoryEntries}" Visibility="{Binding ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}" Margin="18,4,0,4">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,4">
-                                            <DockPanel>
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                    <Button Content="{Binding DetectedKind}" Command="{Binding DataContext.RunHistoryContextActionCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Padding="6,2" FontSize="11" Margin="0,0,6,0">
-                                                        <Button.Style>
-                                                            <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding DetectedKind}" Value="{x:Null}">
-                                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Button.Style>
-                                                    </Button>
-                                                    <Button Content="Copy" Command="{Binding DataContext.CopyHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Style="{StaticResource SecondaryButtonStyle}" Padding="6,2" FontSize="11" Margin="0,0,6,0" />
-                                                    <Button Content="Delete" Command="{Binding DataContext.DeleteHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding}" Style="{StaticResource SecondaryButtonStyle}" Padding="6,2" FontSize="11" />
-                                                </StackPanel>
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" MaxHeight="36" FontSize="12" />
-                                                    <TextBlock Text="{Binding Direction}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="10" />
-                                                </StackPanel>
-                                            </DockPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBlock Text="{Binding ClipboardAvailabilityText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="{Binding ClipboardStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,8" />
-                            <CheckBox Content="Mirror phone notifications to this PC (opt-in)" IsChecked="{Binding NotificationMirrorForSelectedDevice}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Bidirectional Test Messaging -->
-                    <Border Style="{StaticResource CardBorderStyle}">
-                        <StackPanel>
-                            <TextBlock Text="Encrypted Test Messaging (Selected Authenticated Device)" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" />
-                            <Grid Margin="0,0,0,8">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox Text="{Binding OutgoingChatText, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
-                                <Button Grid.Column="1" Content="Send Message" Command="{Binding SendChatCommand}" />
-                            </Grid>
-                            <TextBlock Text="{Binding LastSendStatus}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,8" />
-                            <ListBox ItemsSource="{Binding ChatMessages}" Height="180" Background="{StaticResource BgInputBrush}" Foreground="{StaticResource TextPrimaryBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" />
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- NOTIFICATIONS -->
-                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsNotificationsSelected, Converter={StaticResource BoolToVis}}">
-                    <DockPanel Margin="0,0,0,18">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Content="{Binding NotificationsPauseButtonText}" Command="{Binding ToggleNotificationsPauseCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                            <Button Content="Refresh" Command="{Binding RefreshNotificationsSnapshotCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                            <Button Content="Dismiss All" Command="{Binding DismissAllNotificationsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                            <Button Content="Clear Feed" Command="{Binding ClearNotificationFeedCommand}" Style="{StaticResource SecondaryButtonStyle}" />
-                        </StackPanel>
-                        <TextBlock Text="Notifications" FontSize="32" FontWeight="SemiBold" VerticalAlignment="Center" />
-                    </DockPanel>
-
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="{Binding NotificationStatusBannerText}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                            <TextBlock Text="Showing most recent 100 notifications from phone."
-                                       Visibility="{Binding HasNotificationTruncatedNotice, Converter={StaticResource BoolToVis}}"
-                                       Foreground="{StaticResource WarningBrush}"
-                                       FontSize="12"
-                                       Margin="0,4,0,0" />
-                            <WrapPanel Margin="0,10,0,0">
-                                <CheckBox Content="Enable notification mirroring for selected phone" IsChecked="{Binding NotificationMirrorForSelectedDevice}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,20,6" />
-                                <CheckBox Content="Show Windows desktop alerts" IsChecked="{Binding ShowDesktopNotificationAlerts}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,20,6" />
-                                <CheckBox Content="Hide message content (privacy mode)" IsChecked="{Binding HideNotificationContent}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,6" />
-                            </WrapPanel>
-                            <TextBlock Text="{Binding NotificationActionStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,4,0,0" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource CardBorderStyle}">
-                        <StackPanel>
-                            <TextBlock Text="{Binding NotificationsEmptyMessage}"
-                                       Foreground="{StaticResource TextSecondaryBrush}"
-                                       FontSize="13"
-                                       Margin="0,4,0,4">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HasNotifications}" Value="False">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-
-                            <ItemsControl ItemsSource="{Binding Notifications}" Visibility="{Binding HasNotifications, Converter={StaticResource BoolToVis}}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,8">
-                                            <DockPanel>
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="12,0,0,0">
-                                                    <Button Content="Mark as read"
-                                                            Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding Id}"
-                                                            IsEnabled="{Binding CanClickMarkRead}"
-                                                            Style="{StaticResource SecondaryButtonStyle}"
-                                                            Padding="10,4"
-                                                            Margin="0,0,6,0" />
-                                                    <Button Content="Dismiss"
-                                                            Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                            CommandParameter="{Binding Id}"
-                                                            IsEnabled="{Binding CanClickDismiss}"
-                                                            Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"
-                                                            Style="{StaticResource SecondaryButtonStyle}"
-                                                            Padding="10,4" />
-                                                </StackPanel>
-                                                <StackPanel>
-                                                    <DockPanel Margin="0,0,0,4">
-                                                        <TextBlock DockPanel.Dock="Right" Text="{Binding TimestampDisplay}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
-                                                        <StackPanel Orientation="Horizontal">
-                                                            <TextBlock Text="{Binding AppName}" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource AccentBrush}" />
-                                                            <TextBlock Text=" • " FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                            <TextBlock Text="{Binding DeviceName}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                        </StackPanel>
-                                                    </DockPanel>
-                                                    <TextBlock Text="{Binding TitleDisplay}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{Binding TextDisplay}" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
-                                                    <TextBlock Text="{Binding SubTextDisplay}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding SubTextDisplay}" Value="{x:Null}">
-                                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                    <TextBlock Text="{Binding DismissStateText}" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0">
-                                                        <TextBlock.Style>
-                                                            <Style TargetType="TextBlock">
-                                                                <Setter Property="Foreground" Value="{StaticResource TextSecondaryBrush}" />
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding DismissStateText}" Value="{x:Null}">
-                                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                                    </DataTrigger>
-                                                                    <DataTrigger Binding="{Binding IsDismissFailed}" Value="True">
-                                                                        <Setter Property="Foreground" Value="{StaticResource DangerBrush}" />
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </TextBlock.Style>
-                                                    </TextBlock>
-                                                </StackPanel>
-                                            </DockPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- FILES -->
-                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsFileTransferSelected, Converter={StaticResource BoolToVis}}" AllowDrop="True" DragOver="OnFilesDragOver" Drop="OnFilesDrop">
-                    <TextBlock Text="Files" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
-
-                    <!-- Send & Destination Card -->
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="0,0,0,12">
-                                <DockPanel>
-                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Content="Choose files…" Command="{Binding PickFileToSendCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                        <Button Content="Choose folder…" Command="{Binding PickFolderToSendCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                        <Button Content="Clear" Command="{Binding ClearSelectedFilesCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                                        <Button Content="Send files" Command="{Binding SendSelectedFileCommand}" />
-                                    </StackPanel>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Send files" FontSize="16" FontWeight="SemiBold" />
-                                        <TextBlock Text="Drop files anywhere on this page or click Choose files to queue a batch." Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,2,0,0" />
-                                    </StackPanel>
-                                </DockPanel>
-                            </Border>
-
-                            <ItemsControl ItemsSource="{Binding SelectedFilesToSend}" Margin="0,0,0,8">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,0,4">
-                                            <DockPanel>
-                                                <Button DockPanel.Dock="Right" Content="Remove" Command="{Binding DataContext.RemoveSelectedFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FullPath}" Style="{StaticResource SecondaryButtonStyle}" Padding="8,3" FontSize="11" />
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="13" />
-                                                    <TextBlock Text="{Binding SizeDisplay}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="11" />
-                                                </StackPanel>
-                                            </DockPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-
-                            <TextBlock Text="{Binding SelectedBatchSummaryText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,0,0,10" />
-
-                            <TextBlock Text="Receive Destination Folder" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" Margin="0,4,0,4" />
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox Text="{Binding ReceiveDestinationDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
-                                <Button Grid.Column="1" Content="Choose Folder..." Command="{Binding PickReceiveFolderCommand}" Style="{StaticResource SecondaryButtonStyle}" />
-                            </Grid>
-                            <CheckBox Content="Auto-accept incoming files from selected trusted device (opt-in, off by default)" IsChecked="{Binding AutoAcceptForSelectedDevice}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,10,0,0" />
-                            <TextBlock Text="{Binding FileTransferStatusText}" Foreground="{StaticResource AccentBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Active & Queued Transfers -->
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,10">
-                                <Button DockPanel.Dock="Right" Content="Cancel All" Command="{Binding CancelAllTransfersCommand}" Visibility="{Binding HasActiveOrQueuedTransfers, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" />
-                                <TextBlock Text="Transfer queue" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            </DockPanel>
-
-                            <StackPanel Visibility="{Binding HasBatchProgress, Converter={StaticResource BoolToVis}}" Margin="0,0,0,12">
-                                <TextBlock Text="{Binding BatchProgressText}" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,4" />
-                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding BatchProgressPercent, Mode=OneWay}" Height="8" />
-                            </StackPanel>
-
-                            <ItemsControl ItemsSource="{Binding FileTransfers}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,8">
-                                            <StackPanel>
+                                    <ListBox ItemsSource="{Binding ActiveDevices}"
+                                             SelectedItem="{Binding SelectedDevice}"
+                                             SelectionChanged="OnDeviceSelectorSelectionChanged"
+                                             MaxHeight="200"
+                                             BorderThickness="0"
+                                             Background="Transparent"
+                                             Padding="0">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
                                                 <DockPanel>
-                                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                        <Button Content="Accept" Command="{Binding DataContext.AcceptFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,6,0" />
-                                                        <Button Content="Reject" Command="{Binding DataContext.RejectFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,0" />
-                                                        <Button Content="Pause" Command="{Binding DataContext.PauseTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
-                                                        <Button Content="Resume" Command="{Binding DataContext.ResumeTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}" Margin="0,0,6,0" />
-                                                        <Button Content="Cancel" Command="{Binding DataContext.CancelFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
-                                                        <Button Content="Remove" Command="{Binding DataContext.RemoveQueuedTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsQueued, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
-                                                        <Button Content="Retry" Command="{Binding DataContext.RetryTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
-                                                        <Button Content="Open File" Command="{Binding DataContext.OpenReceivedFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FinalFilePath}" Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
-                                                        <Button Content="Open Folder" Command="{Binding DataContext.OpenReceivedLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FinalFilePath}" Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" />
-                                                    </StackPanel>
+                                                    <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Margin="0,0,10,0" VerticalAlignment="Center">
+                                                        <Ellipse.Style>
+                                                            <Style TargetType="Ellipse">
+                                                                <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsAuthenticatedOnline}" Value="True">
+                                                                        <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Ellipse.Style>
+                                                    </Ellipse>
                                                     <StackPanel>
-                                                        <TextBlock FontWeight="SemiBold">
-                                                            <Run Text="{Binding FileName, Mode=OneWay}" />
-                                                            <Run Text=" (" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                            <Run Text="{Binding FileTypeLabel, Mode=OneWay}" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                            <Run Text=")" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                        </TextBlock>
-                                                        <TextBlock FontSize="12" Foreground="{StaticResource TextSecondaryBrush}">
-                                                            <Run Text="{Binding DirectionLabel, Mode=OneWay}" />
-                                                            <Run Text=" (" />
-                                                            <Run Text="{Binding PeerName, Mode=OneWay}" />
-                                                            <Run Text=") • " />
-                                                            <Run Text="{Binding StateLabel, Mode=OneWay}" />
-                                                            <Run Text=" • " />
-                                                            <Run Text="{Binding QueuePositionLabel, Mode=OneWay}" />
-                                                            <Run Text=" • " />
-                                                            <Run Text="{Binding SpeedAndEtaText, Mode=OneWay}" />
-                                                        </TextBlock>
+                                                        <TextBlock Text="{Binding DeviceName}" Foreground="{DynamicResource PrimaryTextBrush}" FontSize="{StaticResource FontSizeSecondary}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding FriendlyStatus}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                                                     </StackPanel>
                                                 </DockPanel>
-                                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}" Height="6" Margin="0,8,0,4" />
-                                                <TextBlock Text="{Binding ProgressText}" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" />
-                                                <TextBlock Text="{Binding ErrorMessage}" FontSize="11" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" />
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+
+                                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="4,8" />
+
+                                    <Button Content="Pair new device"
+                                            Click="OnDeviceFlyoutActionClick"
+                                            Command="{Binding PairFromSelectorCommand}"
+                                            Style="{StaticResource TextIconButtonStyle}"
+                                            HorizontalContentAlignment="Left"
+                                            Margin="0,0,0,2" />
+                                    <Button Content="Manage devices"
+                                            Click="OnDeviceFlyoutActionClick"
+                                            Command="{Binding OpenDevicesCommand}"
+                                            Style="{StaticResource TextIconButtonStyle}"
+                                            HorizontalContentAlignment="Left" />
+                                </StackPanel>
+                            </Border>
+                        </Popup>
+                    </Grid>
+
+                    <!-- Add Device Button -->
+                    <Button Command="{Binding PairFromSelectorCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="6,7"
+                            ToolTip="Pair new device">
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                            <Viewbox Width="13" Height="13">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="{StaticResource IconPlus}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
                         </StackPanel>
-                    </Border>
-
-                    <!-- Persistent Local Transfer history -->
-                    <Border Style="{StaticResource CardBorderStyle}">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,10">
-                                <Button DockPanel.Dock="Right" Content="Clear History" Command="{Binding ClearTransferHistoryCommand}" Style="{StaticResource SecondaryButtonStyle}" />
-                                <TextBlock Text="Transfer History" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                            </DockPanel>
-                            <ItemsControl ItemsSource="{Binding TransferHistory}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate>
-                                        <Border Background="{StaticResource BgInputBrush}" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,0,6">
-                                            <DockPanel>
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Button Content="Retry" Command="{Binding DataContext.RetryTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
-                                                    <Button Content="Open File" Command="{Binding DataContext.OpenReceivedFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding SavedFilePath}" Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" />
-                                                    <Button Content="Open Folder" Command="{Binding DataContext.OpenReceivedLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding SavedFilePath}" Visibility="{Binding CanOpenLocation, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" />
-                                                </StackPanel>
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" />
-                                                    <TextBlock FontSize="12" Foreground="{StaticResource TextSecondaryBrush}">
-                                                        <Run Text="{Binding DirectionLabel, Mode=OneWay}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{Binding PeerDeviceName, Mode=OneWay}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{Binding SizeDisplay, Mode=OneWay}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{Binding StatusLabel, Mode=OneWay}" />
-                                                        <Run Text=" • " />
-                                                        <Run Text="{Binding TimestampDisplay, Mode=OneWay}" />
-                                                    </TextBlock>
-                                                    <TextBlock Text="{Binding ErrorMessage}" FontSize="11" Foreground="{StaticResource DangerBrush}" TextWrapping="Wrap" />
-                                                </StackPanel>
-                                            </DockPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-                <!-- SETTINGS -->
-                <StackPanel IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsSettingsSelected, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="Settings" FontSize="32" FontWeight="SemiBold" Margin="0,0,0,18" />
-
-                    <Border Style="{StaticResource CardBorderStyle}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="System Tray &amp; Windows Startup" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
-                            <CheckBox Content="Start Nexus with Windows (Current User)" IsChecked="{Binding StartWithWindows}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                            <CheckBox Content="Start minimized to system tray" IsChecked="{Binding StartMinimized}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                            <CheckBox Content="Automatically start LAN host on launch" IsChecked="{Binding AutoStartHostOnLaunch}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                            <CheckBox Content="Minimize to system tray" IsChecked="{Binding MinimizeToTray}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,8" />
-                            <CheckBox Content="Close window to system tray (keeps host running)" IsChecked="{Binding CloseToTray}" Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10" />
-                            <TextBlock Text="{Binding StartupStatusText}" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6" />
-                            <TextBlock Text="{Binding SettingsNotice}" Foreground="{StaticResource WarningBrush}" FontSize="12" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </Border>
-
-                    <Border Style="{StaticResource CardBorderStyle}">
-                        <StackPanel>
-                            <TextBlock Text="LAN Listener Port (Applied on Start Host)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBox Text="{Binding PortInput, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding CanEditSettings}" Width="160" HorizontalAlignment="Left" Margin="0,4,0,14" />
-
-                            <TextBlock Text="Persistent Host Device ID" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="{Binding HostDeviceId}" FontFamily="Consolas" Margin="0,4,0,14" />
-
-                            <TextBlock Text="TLS Certificate SHA-256 Pin" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="{Binding TlsFingerprint}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,14" />
-
-                            <TextBlock Text="Data Directory (DPAPI Keys &amp; SQLite)" Foreground="{StaticResource TextSecondaryBrush}" FontSize="12" />
-                            <TextBlock Text="{Binding DataDir}" FontFamily="Consolas" TextWrapping="Wrap" Margin="0,4,0,14" />
-
-                            <Button Content="Exit Nexus Completely" Command="{Binding ExitNexusCommand}" Style="{StaticResource DangerButtonStyle}" HorizontalAlignment="Left" />
-                        </StackPanel>
-                    </Border>
+                    </Button>
                 </StackPanel>
             </Grid>
-            </StackPanel>
-        </ScrollViewer>
-    </Grid>
+        </Border>
 
-    <!-- In-App Close-to-Tray Modal Overlay -->
-    <Grid Background="#99000000" Visibility="{Binding IsCloseToTrayPromptVisible, Converter={StaticResource BoolToVis}}">
-        <Border Background="{StaticResource BgCardBrush}"
-                BorderBrush="{StaticResource BorderSubtleBrush}"
-                BorderThickness="1"
-                CornerRadius="12"
-                Width="420"
-                Padding="24"
-                HorizontalAlignment="Center"
-                VerticalAlignment="Center">
-            <StackPanel>
-                <Grid Margin="0,0,0,10">
+        <!-- RIGHT: Doodle Background + Top Bar + Page Host -->
+        <Grid Grid.Column="1">
+            <!-- Reactive Vector Doodle Background -->
+            <controls:DoodleBackgroundCanvas
+                PatternEnabled="{Binding BackgroundPatternEnabled}"
+                InteractiveIllumination="{Binding InteractiveDoodleIllumination}"
+                ReducedMotion="{Binding ReducedMotion}"
+                StrokeColor="{DynamicResource DoodleStrokeColor}"
+                AccentColor="{DynamicResource DoodleAccentColor}"
+                BaseOpacity="{DynamicResource DoodleBaseOpacity}" />
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="48" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Top Bar: Current Page Title + Contextual Action + Native Window Controls -->
+                <Grid Grid.Row="0" Margin="24,0,10,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="Minimize to system tray" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
-                    <Button Grid.Column="1" Content="✕" Command="{Binding DismissCloseToTrayPromptCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="8,4" />
+
+                    <TextBlock Text="{Binding CurrentPageTitle}"
+                               FontSize="17"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryTextBrush}"
+                               VerticalAlignment="Center" />
+
+                    <StackPanel Grid.Column="1"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center"
+                                shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Button Content="Pair phone"
+                                Command="{Binding PairPhoneCommand}"
+                                Visibility="{Binding HasNoPairedDevices, Converter={StaticResource BoolToVis}}"
+                                Padding="12,5"
+                                FontSize="{StaticResource FontSizeCaption}"
+                                Margin="0,0,10,0" />
+
+                        <Button Style="{StaticResource TitleBarButtonStyle}" Tag="{StaticResource IconMinimize}" Click="OnMinimizeClick" ToolTip="Minimize" AutomationProperties.Name="Minimize" />
+                        <Button x:Name="MaximizeRestoreBtn" Style="{StaticResource TitleBarButtonStyle}" Tag="{StaticResource IconMaximize}" Click="OnMaximizeRestoreClick" ToolTip="Maximize" AutomationProperties.Name="Maximize" />
+                        <Button Style="{StaticResource TitleBarCloseButtonStyle}" Tag="{StaticResource IconClose}" Click="OnCloseClick" ToolTip="Close" AutomationProperties.Name="Close" />
+                    </StackPanel>
                 </Grid>
-                <TextBlock Text="Nexus will continue to run in the background, and your paired devices can remain connected. Use 'Exit Nexus' from the sidebar or system tray to quit completely."
-                           Foreground="{StaticResource TextSecondaryBrush}"
-                           TextWrapping="Wrap"
-                           LineHeight="20"
-                           Margin="0,0,0,14" />
-                <CheckBox Content="Don't show again"
-                          IsChecked="{Binding DontShowCloseToTrayPromptAgain}"
-                          Foreground="{StaticResource TextPrimaryBrush}"
-                          Margin="0,0,0,18" />
-                <Button Content="OK"
-                        Command="{Binding ConfirmCloseToTrayPromptCommand}"
-                        Height="38"
-                        FontSize="14" />
-            </StackPanel>
-        </Border>
-    </Grid>
+
+                <!-- Scrollable Content Host -->
+                <ScrollViewer x:Name="PageScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="24,14,24,24">
+                    <ScrollViewer.Style>
+                        <Style TargetType="ScrollViewer">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsSettingsSelected}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ScrollViewer.Style>
+                    <StackPanel HorizontalAlignment="Stretch">
+
+                        <!-- Global Incoming File Offer Banner -->
+                        <Border Style="{DynamicResource CardBorderStyle}" Visibility="{Binding HasPendingIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="Accept" Command="{Binding AcceptFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Margin="0,0,8,0" />
+                                    <Button Content="Reject" Command="{Binding RejectFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="Accept all" Command="{Binding AcceptIncomingBatchCommand}" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Margin="0,0,8,0" />
+                                    <Button Content="Reject all" Command="{Binding RejectIncomingBatchCommand}" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" />
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="Incoming file request" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                    <TextBlock Text="{Binding PendingIncomingOffer.FileName}" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" Margin="0,4,0,0" />
+                                    <TextBlock Text="{Binding PendingIncomingOffer.ProgressText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding PendingIncomingBatchText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- 8 Modular Pages (Settings hosted directly in Grid.Row="1" for full-height sidebar) -->
+                        <Grid>
+                            <views:HomeView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsHomeSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:NotificationsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsNotificationsSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:MessagesView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsMessagesSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:CallsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsCallsSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:FilesView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsFilesSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:ClipboardView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsClipboardSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:ToolsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsToolsSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:WorkspaceView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsWorkspaceSelected, Converter={StaticResource BoolToVis}}" />
+                        </Grid>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Settings Page (Full-Height Docked Category Sidebar + Independent Scroll) -->
+                <views:SettingsView Grid.Row="1" IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsSettingsSelected, Converter={StaticResource BoolToVis}}" />
+            </Grid>
+        </Grid>
+
+        <!-- In-App Close-to-Tray Modal Overlay -->
+        <Grid Grid.Column="0" Grid.ColumnSpan="2" Background="#99000000" Visibility="{Binding IsCloseToTrayPromptVisible, Converter={StaticResource BoolToVis}}">
+            <Border Background="{DynamicResource PrimarySurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="{StaticResource RadiusCardLarge}"
+                    Width="420"
+                    Padding="24"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center">
+                <StackPanel>
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="Minimize to system tray" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Command="{Binding DismissCloseToTrayPromptCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,8">
+                            <Path Width="10" Height="10" Stretch="Uniform" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconClose}" />
+                        </Button>
+                    </Grid>
+                    <TextBlock Text="Nexus will continue to run in the background, and your paired devices can remain connected. Use 'Exit Nexus' from Settings or the system tray to quit completely."
+                               Style="{StaticResource SecondaryTextStyle}"
+                               TextWrapping="Wrap"
+                               LineHeight="20"
+                               Margin="0,0,0,14" />
+                    <CheckBox Content="Don't show again"
+                              IsChecked="{Binding DontShowCloseToTrayPromptAgain}"
+                              Margin="0,0,0,18" />
+                    <Button Content="OK"
+                            Command="{Binding ConfirmCloseToTrayPromptCommand}"
+                            Height="38"
+                            FontSize="{StaticResource FontSizeBody}" />
+                </StackPanel>
+            </Border>
+        </Grid>
     </Grid>
 </Window>

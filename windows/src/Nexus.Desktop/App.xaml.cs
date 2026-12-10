@@ -13,6 +13,7 @@ public partial class App : System.Windows.Application
     private MainWindow? _mainWindow;
     private TrayIconService? _trayIconService;
     private ShutdownCoordinator? _shutdownCoordinator;
+    private ThemeManager? _themeManager;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -52,18 +53,22 @@ public partial class App : System.Windows.Application
         var dispatcher = new WpfUiDispatcher(Dispatcher);
         var settingsStore = new DesktopSettingsStore(controller.CurrentStatus.DataDir);
         var startupService = new WindowsStartupService();
+        _themeManager = new ThemeManager(this);
 
         _mainViewModel = new MainViewModel(
             controller,
             dispatcher,
             confirmRevoke: deviceName => System.Windows.MessageBox.Show(
-                $"Revoke '{deviceName}'?\n\nThis will immediately disconnect the device and block future connections until re-paired via QR.",
-                "Confirm Device Revocation",
+                $"Remove '{deviceName}'?\n\nThis will immediately disconnect the device and block future connections until re-paired via QR.",
+                "Confirm Device Removal",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) == MessageBoxResult.Yes,
             settingsStore: settingsStore,
             startupService: startupService,
-            requestExit: () => _ = PerformFullExitAsync());
+            requestExit: () => _ = PerformFullExitAsync(),
+            themeManager: _themeManager);
+
+        _themeManager.Initialize(_mainViewModel.ThemePreference);
 
         _trayIconService = new TrayIconService(
             Dispatcher,
@@ -86,7 +91,7 @@ public partial class App : System.Windows.Application
             {
                 RestoreMainWindow();
                 if (_mainViewModel is null) return;
-                _mainViewModel.SelectedSection = NavSection.Overview;
+                _mainViewModel.SelectedSection = NavSection.Home;
                 if (_mainViewModel.StartPairingCommand.CanExecute(null))
                 {
                     _mainViewModel.StartPairingCommand.Execute(null);
@@ -112,6 +117,8 @@ public partial class App : System.Windows.Application
             },
             disposeUiAndOwnership: () =>
             {
+                _themeManager?.Dispose();
+                _themeManager = null;
                 _trayIconService?.Dispose();
                 _trayIconService = null;
                 _singleInstance?.Dispose();
@@ -132,7 +139,11 @@ public partial class App : System.Windows.Application
         _mainViewModel.SetNotificationNoticeAction((title, msg) => _trayIconService?.ShowTrayBalloon(title, msg));
         MainWindow = _mainWindow;
 
-        _mainWindow.SourceInitialized += (_, _) => _trayIconService?.AttachExplorerRestartHook(_mainWindow);
+        _mainWindow.SourceInitialized += (_, _) =>
+        {
+            _trayIconService?.AttachExplorerRestartHook(_mainWindow);
+            _themeManager?.ApplyWindowChromeAttributes(_mainWindow);
+        };
         _singleInstance?.StartActivationListener(() => dispatcher.Invoke(RestoreMainWindow));
 
         _singleInstance?.StartShareListener("NexusDesktop", request => dispatcher.Invoke(() => ShowShare(request)));

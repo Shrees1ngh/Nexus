@@ -1,0 +1,272 @@
+namespace Nexus.Desktop.Services;
+
+/// <summary>
+/// Authoritative feature capability identifiers aligned with the Nexus roadmap
+/// (standalone device chat retired).
+/// </summary>
+public enum FeatureCapabilityId
+{
+    DeviceDiscovery,
+    SecurePairing,
+    AutoReconnect,
+    FileSharing,
+    NativeOsSharing,
+    SmartClipboard,
+    NotificationMirroring,
+    DeviceTelemetry,
+    MediaControls,
+    PhoneCalls,
+    SmsMessages,
+    RemoteFileExplorer,
+    PhoneGallery,
+    FolderSync,
+    WirelessInput,
+    RemotePcControls,
+    FindMyDevice,
+    ScreenMirroring,
+    RemotePhoneControl,
+    WirelessWebcam,
+    SecondScreen,
+    MultiDeviceConnections,
+    WorkspaceContinuity,
+    CrossDeviceSearch,
+    SmartAutomation,
+    DeviceHealth,
+    AiAssistant,
+    UsbConnectivity,
+    InternetRelay,
+    MobileDesktop
+}
+
+public enum CapabilityAvailability
+{
+    ReadyToUse,
+    DeviceOffline,
+    PermissionRequired,
+    PlannedNotImplemented,
+    OptionalFuture
+}
+
+public sealed record CapabilityDescriptor(
+    FeatureCapabilityId Id,
+    string Title,
+    string Category,
+    CapabilityAvailability Availability,
+    string StatusLabel,
+    string DetailText,
+    bool IsImplemented,
+    bool CanOperate);
+
+/// <summary>
+/// Central registry classifying every Nexus capability honestly against actual runtime
+/// implementation, connection state, and permission state.
+/// </summary>
+public sealed class FeatureCapabilityRegistry
+{
+    private sealed record CapabilityDefinition(
+        FeatureCapabilityId Id,
+        string Title,
+        string Category,
+        bool IsImplemented,
+        bool IsOptionalFuture,
+        bool RequiresConnectedDevice,
+        string ReadyDetail,
+        string PlannedDetail);
+
+    private static readonly IReadOnlyDictionary<FeatureCapabilityId, CapabilityDefinition> Definitions =
+        new Dictionary<FeatureCapabilityId, CapabilityDefinition>
+        {
+            [FeatureCapabilityId.DeviceDiscovery] = new(
+                FeatureCapabilityId.DeviceDiscovery, "Device discovery", "Connectivity",
+                true, false, false,
+                "Active mDNS (_nexus._tcp.local.) and BLE presence discovery.",
+                string.Empty),
+            [FeatureCapabilityId.SecurePairing] = new(
+                FeatureCapabilityId.SecurePairing, "Secure pairing", "Security",
+                true, false, false,
+                "QR pairing with TLS pinning and ECDSA P-256 identity verification.",
+                string.Empty),
+            [FeatureCapabilityId.AutoReconnect] = new(
+                FeatureCapabilityId.AutoReconnect, "Automatic reconnection", "Connectivity",
+                true, false, false,
+                "Trusted devices reconnect automatically on local network.",
+                string.Empty),
+            [FeatureCapabilityId.FileSharing] = new(
+                FeatureCapabilityId.FileSharing, "File & folder sharing", "Files",
+                true, false, true,
+                "Resumable encrypted transfers over LAN.",
+                string.Empty),
+            [FeatureCapabilityId.NativeOsSharing] = new(
+                FeatureCapabilityId.NativeOsSharing, "Native OS sharing", "Files",
+                true, false, true,
+                "Windows Explorer and Send To integration.",
+                string.Empty),
+            [FeatureCapabilityId.SmartClipboard] = new(
+                FeatureCapabilityId.SmartClipboard, "Smart Clipboard", "Clipboard",
+                true, false, true,
+                "Opt-in encrypted text and image clipboard sync.",
+                string.Empty),
+
+            // Implemented Feature 9: Notification Mirroring (notifications.v1)
+            [FeatureCapabilityId.NotificationMirroring] = new(
+                FeatureCapabilityId.NotificationMirroring, "Notification mirroring", "Notifications",
+                true, false, true,
+                "Real-time Android-to-Windows notification mirroring (notifications.v1) with Mark as read and Dismiss.",
+                string.Empty),
+            [FeatureCapabilityId.DeviceTelemetry] = new(
+                FeatureCapabilityId.DeviceTelemetry, "Device telemetry & battery", "Home",
+                false, false, true, string.Empty,
+                "Live battery, charging, and device OS telemetry is planned for a future protocol update."),
+            [FeatureCapabilityId.MediaControls] = new(
+                FeatureCapabilityId.MediaControls, "Media & audio controls", "Home",
+                false, false, true, string.Empty,
+                "Remote media session and audio routing controls are planned."),
+            [FeatureCapabilityId.PhoneCalls] = new(
+                FeatureCapabilityId.PhoneCalls, "Phone calls & contacts", "Calls",
+                false, false, true, string.Empty,
+                "Call history, contacts, and dialer integration are planned."),
+            [FeatureCapabilityId.SmsMessages] = new(
+                FeatureCapabilityId.SmsMessages, "SMS messages", "Messages",
+                false, false, true, string.Empty,
+                "Phone SMS integration is planned. Standalone device chat has been retired."),
+            [FeatureCapabilityId.RemoteFileExplorer] = new(
+                FeatureCapabilityId.RemoteFileExplorer, "Phone storage explorer", "Files",
+                false, false, true, string.Empty,
+                "Remote browsing of phone storage is planned."),
+            [FeatureCapabilityId.PhoneGallery] = new(
+                FeatureCapabilityId.PhoneGallery, "Phone gallery", "Files",
+                false, false, true, string.Empty,
+                "Remote photo and video gallery browsing is planned."),
+            [FeatureCapabilityId.FolderSync] = new(
+                FeatureCapabilityId.FolderSync, "Folder synchronization", "Files",
+                false, false, true, string.Empty,
+                "Automated two-way folder synchronization is planned."),
+            [FeatureCapabilityId.WirelessInput] = new(
+                FeatureCapabilityId.WirelessInput, "Wireless keyboard & trackpad", "Tools",
+                false, false, true, string.Empty,
+                "Low-latency wireless input is planned."),
+            [FeatureCapabilityId.RemotePcControls] = new(
+                FeatureCapabilityId.RemotePcControls, "Remote PC & presentation mode", "Tools",
+                false, false, true, string.Empty,
+                "Remote presentation and PC control tools are planned."),
+            [FeatureCapabilityId.FindMyDevice] = new(
+                FeatureCapabilityId.FindMyDevice, "Find My Device", "Tools",
+                false, false, true, string.Empty,
+                "Remote ring and device location trigger is planned."),
+            [FeatureCapabilityId.ScreenMirroring] = new(
+                FeatureCapabilityId.ScreenMirroring, "Screen mirroring & audio", "Tools",
+                false, false, true, string.Empty,
+                "Low-latency screen and audio streaming is planned."),
+            [FeatureCapabilityId.RemotePhoneControl] = new(
+                FeatureCapabilityId.RemotePhoneControl, "Remote phone control", "Tools",
+                false, false, true, string.Empty,
+                "Interactive phone control is planned."),
+            [FeatureCapabilityId.WirelessWebcam] = new(
+                FeatureCapabilityId.WirelessWebcam, "Phone as wireless webcam", "Tools",
+                false, false, true, string.Empty,
+                "Continuity camera / virtual webcam driver is planned."),
+            [FeatureCapabilityId.SecondScreen] = new(
+                FeatureCapabilityId.SecondScreen, "Phone as second screen", "Tools",
+                false, false, true, string.Empty,
+                "Extended virtual display streaming is planned."),
+            [FeatureCapabilityId.MultiDeviceConnections] = new(
+                FeatureCapabilityId.MultiDeviceConnections, "Multiple connected devices", "Connectivity",
+                false, false, false, string.Empty,
+                "Simultaneous active connections to multiple devices is planned."),
+            [FeatureCapabilityId.WorkspaceContinuity] = new(
+                FeatureCapabilityId.WorkspaceContinuity, "Cross-device continuity", "Workspace",
+                false, false, true, string.Empty,
+                "Task handoff and shared workspace items are planned."),
+            [FeatureCapabilityId.CrossDeviceSearch] = new(
+                FeatureCapabilityId.CrossDeviceSearch, "Cross-device search", "Workspace",
+                false, false, true, string.Empty,
+                "Unified search across paired devices is planned."),
+            [FeatureCapabilityId.SmartAutomation] = new(
+                FeatureCapabilityId.SmartAutomation, "Smart automation", "Workspace",
+                false, false, true, string.Empty,
+                "Trigger-based cross-device automation rules are planned."),
+            [FeatureCapabilityId.DeviceHealth] = new(
+                FeatureCapabilityId.DeviceHealth, "Device health", "Workspace",
+                false, false, true, string.Empty,
+                "Battery, storage, and connection health insights are planned."),
+
+            // Optional future capabilities
+            [FeatureCapabilityId.AiAssistant] = new(
+                FeatureCapabilityId.AiAssistant, "Nexus AI Assistant", "Optional future",
+                false, true, false, string.Empty,
+                "Optional future natural-language assistant."),
+            [FeatureCapabilityId.UsbConnectivity] = new(
+                FeatureCapabilityId.UsbConnectivity, "Direct USB connectivity", "Optional future",
+                false, true, false, string.Empty,
+                "Optional future wired USB transport."),
+            [FeatureCapabilityId.InternetRelay] = new(
+                FeatureCapabilityId.InternetRelay, "Remote connectivity over internet", "Optional future",
+                false, true, false, string.Empty,
+                "Optional future encrypted relay outside LAN."),
+            [FeatureCapabilityId.MobileDesktop] = new(
+                FeatureCapabilityId.MobileDesktop, "Mobile desktop & app streaming", "Optional future",
+                false, true, false, string.Empty,
+                "Optional future desktop mode and app streaming.")
+        };
+
+    public CapabilityDescriptor Resolve(
+        FeatureCapabilityId id,
+        bool hasSelectedDevice,
+        bool isDeviceOnline,
+        bool hasPermission = true)
+    {
+        var def = Definitions[id];
+
+        if (def.IsOptionalFuture)
+        {
+            return new CapabilityDescriptor(
+                def.Id, def.Title, def.Category,
+                CapabilityAvailability.OptionalFuture,
+                "Future option",
+                def.PlannedDetail,
+                false, false);
+        }
+
+        if (!def.IsImplemented)
+        {
+            return new CapabilityDescriptor(
+                def.Id, def.Title, def.Category,
+                CapabilityAvailability.PlannedNotImplemented,
+                "Coming soon",
+                def.PlannedDetail,
+                false, false);
+        }
+
+        if (!hasPermission)
+        {
+            return new CapabilityDescriptor(
+                def.Id, def.Title, def.Category,
+                CapabilityAvailability.PermissionRequired,
+                "Permission required",
+                $"Grant permission for {def.Title.ToLowerInvariant()} to enable this feature.",
+                true, false);
+        }
+
+        if (def.RequiresConnectedDevice && (!hasSelectedDevice || !isDeviceOnline))
+        {
+            return new CapabilityDescriptor(
+                def.Id, def.Title, def.Category,
+                CapabilityAvailability.DeviceOffline,
+                hasSelectedDevice ? "Device disconnected" : "No device connected",
+                hasSelectedDevice
+                    ? "Connect your paired device to use this feature."
+                    : "Pair and connect a device to use this feature.",
+                true, false);
+        }
+
+        return new CapabilityDescriptor(
+            def.Id, def.Title, def.Category,
+            CapabilityAvailability.ReadyToUse,
+            "Ready to use",
+            def.ReadyDetail,
+            true, true);
+    }
+
+    public IReadOnlyList<CapabilityDescriptor> ResolveAll(bool hasSelectedDevice, bool isDeviceOnline) =>
+        Definitions.Keys.Select(id => Resolve(id, hasSelectedDevice, isDeviceOnline)).ToList();
+}

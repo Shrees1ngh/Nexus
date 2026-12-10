@@ -1,0 +1,45 @@
+using System.Windows;
+using System.Windows.Controls;
+using UserControl = System.Windows.Controls.UserControl;
+
+namespace Nexus.Desktop.Views;
+
+public partial class HomeView : UserControl
+{
+    public HomeView()
+    {
+        InitializeComponent();
+    }
+
+    private void OnHomeSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var compact = e.NewSize.Width < 860;
+        if (compact)
+        {
+            Grid.SetColumn(SecondaryColumn, 0);
+            Grid.SetRow(SecondaryColumn, 1);
+            SecondaryColumn.Margin = new Thickness(0, 14, 0, 0);
+            DashboardGrid.ColumnDefinitions[1].Width = new GridLength(0);
+            DashboardGrid.ColumnDefinitions[2].Width = new GridLength(0);
+            QuickActionsGrid.Columns = e.NewSize.Width < 520 ? 2 : 4;
+        }
+        else
+        {
+            Grid.SetColumn(SecondaryColumn, 2);
+            Grid.SetRow(SecondaryColumn, 0);
+            SecondaryColumn.Margin = new Thickness(0);
+            DashboardGrid.ColumnDefinitions[1].Width = new GridLength(18);
+            DashboardGrid.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
+            QuickActionsGrid.Columns = 4;
+        }
+    }
+
+    private void OnDeviceOverflowClick(object sender, RoutedEventArgs e)
+    {
+        if (DeviceMenuButton.ContextMenu is not null)
+        {
+            DeviceMenuButton.ContextMenu.PlacementTarget = DeviceMenuButton;
+            DeviceMenuButton.ContextMenu.IsOpen = true;
+        }
+    }
+}

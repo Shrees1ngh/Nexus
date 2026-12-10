@@ -1,0 +1,33 @@
+<UserControl x:Class="Nexus.Desktop.Controls.CapabilityBanner"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border x:Name="BannerBorder"
+            CornerRadius="{StaticResource RadiusCard}"
+            BorderThickness="1"
+            Padding="16,12"
+            Margin="0,0,0,16">
+        <DockPanel>
+            <Border x:Name="StatusBadge"
+                    DockPanel.Dock="Right"
+                    CornerRadius="8"
+                    Padding="10,4"
+                    VerticalAlignment="Center"
+                    Margin="12,0,0,0">
+                <TextBlock x:Name="StatusBadgeText"
+                           FontSize="{StaticResource FontSizeMicro}"
+                           FontWeight="SemiBold" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock x:Name="TitleText"
+                           FontSize="{StaticResource FontSizeBody}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource PrimaryTextBrush}" />
+                <TextBlock x:Name="DetailText"
+                           FontSize="{StaticResource FontSizeCaption}"
+                           Foreground="{DynamicResource SecondaryTextBrush}"
+                           TextWrapping="Wrap"
+                           Margin="0,2,0,0" />
+            </StackPanel>
+        </DockPanel>
+    </Border>
+</UserControl>

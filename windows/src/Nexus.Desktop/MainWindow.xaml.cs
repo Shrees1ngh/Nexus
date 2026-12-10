@@ -15,6 +15,7 @@ public partial class MainWindow : Window
     private readonly Func<Task> _onFullExitRequested;
 
     private readonly WindowsClipboardAdapter _clipboard;
+    private Views.TroubleshootingWindow? _troubleshootingWindow;
     private WindowState _lastNonMinimizedState = WindowState.Normal;
     private bool _isExplicitExit;
 
@@ -32,6 +33,7 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         _viewModel.SetHideToTrayAction(Hide);
         _viewModel.SetTransferNoticeAction(_showTrayNotice);
+        _viewModel.TroubleshootingRequested += OnTroubleshootingRequested;
         WindowsClipboardAdapter.CleanupTempClipboardCache();
         _clipboard = new WindowsClipboardAdapter(() => _viewModel.NotifyLocalClipboardChanged());
         _viewModel.SetClipboardHandlers(_clipboard.ReadRich, _clipboard.Write, _clipboard.WriteFiles, _clipboard.SetMonitoring, v => _clipboard.IncludeReceivedInHistory = v);
@@ -57,13 +59,40 @@ public partial class MainWindow : Window
             });
     }
 
+    private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        PageScroll.Padding = e.NewSize.Width >= 1600
+            ? new Thickness(36, 18, 36, 28)
+            : (e.NewSize.Width >= 1200 ? new Thickness(28, 16, 28, 24) : new Thickness(20, 12, 20, 20));
+    }
+
+    private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeRestoreClick(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    private void OnDeviceSelectorSelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (DeviceSelectorToggle.IsChecked == true && e.AddedItems.Count > 0)
+        {
+            DeviceSelectorToggle.IsChecked = false;
+        }
+    }
+
+    private void OnDeviceFlyoutActionClick(object sender, RoutedEventArgs e)
+    {
+        DeviceSelectorToggle.IsChecked = false;
+    }
+
     private void OnPageVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (e.NewValue is not true || sender is not FrameworkElement page)
             return;
 
         PageScroll.ScrollToTop();
-        if (SystemParameters.ClientAreaAnimation)
+        if (SystemParameters.ClientAreaAnimation && !_viewModel.ReducedMotion)
         {
             page.BeginAnimation(OpacityProperty, new DoubleAnimation(0.4, 1, TimeSpan.FromMilliseconds(160))
             {
@@ -117,6 +146,9 @@ public partial class MainWindow : Window
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
+        RootGrid.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
+        MaximizeRestoreBtn.Tag = FindResource(WindowState == WindowState.Maximized ? "IconRestore" : "IconMaximize");
+        MaximizeRestoreBtn.ToolTip = WindowState == WindowState.Maximized ? "Restore" : "Maximize";
         if (WindowState == WindowState.Minimized)
         {
             if (_viewModel.MinimizeToTray && _canHideToTray())
@@ -156,7 +188,7 @@ public partial class MainWindow : Window
             IsEnabled = false;
             _isExplicitExit = true;
             await _onFullExitRequested();
-            Close();
+            _ = Dispatcher.BeginInvoke(Close);
         }
 
         base.OnClosing(e);
@@ -170,5 +202,28 @@ public partial class MainWindow : Window
         _viewModel.RefreshClipboardMonitoring();
     }
 
-    private void OnMainWindowClosed(object? sender, EventArgs e) => _clipboard.Dispose();
+    private void OnTroubleshootingRequested()
+    {
+        if (_troubleshootingWindow is not null && _troubleshootingWindow.IsLoaded)
+        {
+            if (_troubleshootingWindow.WindowState == WindowState.Minimized)
+                _troubleshootingWindow.WindowState = WindowState.Normal;
+            _troubleshootingWindow.Activate();
+            return;
+        }
+
+        _troubleshootingWindow = new Views.TroubleshootingWindow(_viewModel)
+        {
+            Owner = this
+        };
+        _troubleshootingWindow.Closed += (_, _) => _troubleshootingWindow = null;
+        _troubleshootingWindow.Show();
+    }
+
+    private void OnMainWindowClosed(object? sender, EventArgs e)
+    {
+        _viewModel.TroubleshootingRequested -= OnTroubleshootingRequested;
+        _troubleshootingWindow?.Close();
+        _clipboard.Dispose();
+    }
 }

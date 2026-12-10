@@ -1,0 +1,128 @@
+<UserControl x:Class="Nexus.Desktop.Views.ToolsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Nexus.Desktop.Controls">
+    <StackPanel>
+        <controls:CapabilityBanner Descriptor="{Binding ToolsCapability}" />
+
+        <!-- Display & Audio -->
+        <TextBlock Text="Display and audio" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />
+        <UniformGrid Columns="3" Margin="-6,0,-6,18">
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconCast}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Screen mirroring" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Launch" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Audio streaming" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconMonitor}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Second screen" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- Camera -->
+        <TextBlock Text="Camera" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />
+        <UniformGrid Columns="3" Margin="-6,0,-6,18">
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconCamera}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Phone as wireless webcam" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- Remote Interaction -->
+        <TextBlock Text="Remote interaction" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />
+        <UniformGrid Columns="3" Margin="-6,0,-6,18">
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconSmartphone}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Remote phone control" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Launch" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconKeyboard}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Wireless keyboard &amp; trackpad" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Launch" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconSliders}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Remote PC &amp; presentation" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+
+        <!-- Device Utilities -->
+        <TextBlock Text="Device utilities" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />
+        <UniformGrid Columns="3" Margin="-6,0,-6,0">
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
+                <StackPanel>
+                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconLocate}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <TextBlock Text="Find My Device" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
+                    <Button Content="Ring device" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+    </StackPanel>
+</UserControl>

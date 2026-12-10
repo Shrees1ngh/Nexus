@@ -1,0 +1,185 @@
+<UserControl x:Class="Nexus.Desktop.Views.ClipboardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:Nexus.Desktop.Controls">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+
+    <StackPanel MaxWidth="900" HorizontalAlignment="Stretch" Margin="0,4,0,24">
+        <controls:CapabilityBanner Descriptor="{Binding ClipboardCapability}" Margin="0,0,0,18" />
+
+        <!-- Header & Quick Actions Card -->
+        <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,0,0,18">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                    <Button Content="{Binding ClipboardPauseButtonText}"
+                            Command="{Binding ToggleClipboardPauseCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0" />
+                    <Button Content="Copy received text"
+                            Command="{Binding CopyReceivedClipboardCommand}"
+                            Visibility="{Binding HasPendingReceivedClipboard, Converter={StaticResource BoolToVis}}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0" />
+                    <Button Content="Send clipboard"
+                            Command="{Binding SendClipboardCommand}" />
+                </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Smart Clipboard" FontSize="21" FontWeight="SemiBold" />
+                    <TextBlock Text="{Binding HomeClipboardSummary}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding ClipboardAvailabilityText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Sync Controls Card -->
+        <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,4" Margin="0,0,0,18">
+            <StackPanel>
+                <DockPanel MinHeight="58" Margin="0,2">
+                    <CheckBox DockPanel.Dock="Right"
+                              IsChecked="{Binding ClipboardSyncForSelectedDevice}"
+                              Style="{StaticResource ToggleSwitchStyle}"
+                              VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <TextBlock Text="Sync clipboard with selected device" FontSize="14" FontWeight="Medium" />
+                        <TextBlock Text="{Binding ClipboardStatusText}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <DockPanel MinHeight="56" Margin="0,2" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
+                    <CheckBox DockPanel.Dock="Right"
+                              IsChecked="{Binding ClipboardAutoSendForSelectedDevice}"
+                              Style="{StaticResource ToggleSwitchStyle}"
+                              VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <TextBlock Text="Send clipboard automatically" FontSize="14" FontWeight="Medium" />
+                        <TextBlock Text="Share new Windows clipboard items with your phone" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <DockPanel MinHeight="56" Margin="0,2" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
+                    <CheckBox DockPanel.Dock="Right"
+                              IsChecked="{Binding ClipboardAutoReceiveForSelectedDevice}"
+                              Style="{StaticResource ToggleSwitchStyle}"
+                              VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <TextBlock Text="Receive clipboard automatically" FontSize="14" FontWeight="Medium" />
+                        <TextBlock Text="Apply incoming clips from your phone to Windows" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+
+                <DockPanel MinHeight="56" Margin="0,2">
+                    <CheckBox DockPanel.Dock="Right"
+                              IsChecked="{Binding ClipboardHistoryEnabled}"
+                              Style="{StaticResource ToggleSwitchStyle}"
+                              VerticalAlignment="Center" />
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <TextBlock Text="Save local clipboard history" FontSize="14" FontWeight="Medium" />
+                        <TextBlock Text="Keep up to 50 encrypted items for 7 days" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Clipboard History Card -->
+        <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,14">
+                    <Button DockPanel.Dock="Right"
+                            Content="Clear history"
+                            Command="{Binding ClearClipboardHistoryCommand}"
+                            Visibility="{Binding ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Padding="12,5"
+                            MinHeight="30"
+                            FontSize="{StaticResource FontSizeCaption}" />
+                    <TextBlock Text="Recent clips" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+
+                <!-- Disabled State -->
+                <TextBlock Text="Turn on local clipboard history above to keep recent clips here for quick reuse."
+                           TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ClipboardHistoryEnabled}" Value="False">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <!-- Empty State (Enabled) -->
+                <StackPanel Visibility="{Binding ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="No saved clipboard items yet. Copied or received clips will appear here.">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ClipboardHistoryEntries.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <ItemsControl ItemsSource="{Binding ClipboardHistoryEntries}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Padding="14,10"
+                                        Margin="0,0,0,8">
+                                    <DockPanel>
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                            <Button Content="{Binding DetectedKind}"
+                                                    Command="{Binding DataContext.RunHistoryContextActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"
+                                                    Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0">
+                                                <Button.Style>
+                                                    <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding DetectedKind}" Value="{x:Null}">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Button.Style>
+                                            </Button>
+                                            <Button Content="Copy"
+                                                    Command="{Binding DataContext.CopyHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
+                                            <Button Content="Delete"
+                                                    Command="{Binding DataContext.DeleteHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    CommandParameter="{Binding}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" />
+                                        </StackPanel>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Text}" TextTrimming="CharacterEllipsis" MaxHeight="40" FontSize="14" />
+                                            <TextBlock Text="{Binding Direction}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                                        </StackPanel>
+                                    </DockPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

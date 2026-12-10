@@ -160,8 +160,6 @@ try
 
         // Outgoing messaging & ping when device is offline must be rejected
         vm.SelectedDevice = vm.Devices.Single();
-        vm.OutgoingChatText = "Hello offline";
-        vm.SendChatCommand.Execute(null);
         Assert(!liveRt.SendChatMessage(clientDeviceId, "Hello offline").Queued, "Cannot send to offline device");
         Assert(!liveRt.SendPing(clientDeviceId), "Cannot ping offline device");
 
@@ -239,15 +237,8 @@ try
             Assert(vm5.AuthenticatedCount == 1 && vm5.Devices.Single().ConnectionStatus == "Authenticated (Online)",
                 "MainViewModel must project Authenticated (Online) immediately after auth.ok");
 
-            // Host -> Client chat.message
-            vm5.SelectedDevice = vm5.Devices.Single();
-            vm5.OutgoingChatText = "Hello from Desktop";
-            vm5.SendChatCommand.Execute(null);
-            var clientRecvChat = await RecvAsync();
-            Assert(clientRecvChat.Type == MessageTypes.ChatMessage && clientRecvChat.Payload!.Value.Deserialize<ChatMessagePayload>(ProtocolJson.Options)!.Text == "Hello from Desktop",
-                "Client must receive host-initiated chat.message");
-
             // Host -> Client ping -> pong RTT
+            vm5.SelectedDevice = vm5.Devices.Single();
             vm5.SendPingCommand.Execute(null);
             var clientRecvPing = await RecvAsync();
             Assert(clientRecvPing.Type == MessageTypes.Ping, "Client must receive host-initiated ping");
@@ -822,7 +813,9 @@ try
         Pass("ClipboardSyncEngine opt-in, multi-peer sequencing, rate limits, acknowledgement, conflict and fallback");
     }
 
-    // 18. Feature 9: DesktopSettings v3 legacy deserialization & NotificationSyncEngine full invariant suite
+    Pass("Live Kestrel WSS + NexusHostRuntime + MainViewModel Feature 9 end-to-end flow and revocation");
+
+    // 17. Theme infrastructure, 9-destination navigation, capability registry, and device selector
     {
         var dir18 = Path.Combine(tempRoot, "notif18");
         Directory.CreateDirectory(dir18);
@@ -1206,6 +1199,136 @@ try
         await rt19.StopAsync();
     }
     Pass("Live Kestrel WSS + NexusHostRuntime + MainViewModel Feature 9 end-to-end flow and revocation");
+
+    // 18. ThemeManager resolution, 9-destination navigation, capability registry, and device selector
+    {
+        Assert(ThemeManager.ResolveEffectiveTheme(AppThemePreference.System, isHighContrast: false, systemUsesLightTheme: true) == ResolvedTheme.Light,
+            "System theme must resolve to Light when OS uses light mode");
+        Assert(ThemeManager.ResolveEffectiveTheme(AppThemePreference.System, isHighContrast: false, systemUsesLightTheme: false) == ResolvedTheme.Dark,
+            "System theme must resolve to Dark when OS uses dark mode");
+        Assert(ThemeManager.ResolveEffectiveTheme(AppThemePreference.Dark, isHighContrast: true, systemUsesLightTheme: false) == ResolvedTheme.HighContrast,
+            "Windows High Contrast must override explicit theme preference");
+        Assert(ThemeManager.GetPaletteUri(ResolvedTheme.Light).EndsWith("Themes/LightTheme.xaml", StringComparison.Ordinal) &&
+               ThemeManager.GetPaletteUri(ResolvedTheme.Dark).EndsWith("Themes/DarkTheme.xaml", StringComparison.Ordinal) &&
+               ThemeManager.GetPaletteUri(ResolvedTheme.HighContrast).EndsWith("Themes/HighContrastTheme.xaml", StringComparison.Ordinal),
+            "ThemeManager must map resolved themes to palette dictionaries");
+
+        var themeDir = Path.Combine(tempRoot, "theme-nav-test");
+        var store17 = new DesktopSettingsStore(themeDir);
+        var (defSettings, _) = store17.Load();
+        Assert(defSettings.ThemePreference == AppThemePreference.Dark, "Default appearance preference must be Dark");
+        Assert(defSettings.BackgroundPatternEnabled && defSettings.InteractiveDoodleIllumination && !defSettings.ReducedMotion,
+            "Default appearance toggles must enable doodle pattern & illumination");
+
+        var rt17 = new NexusHostRuntime(Path.Combine(themeDir, "data"));
+        var themeMgr17 = new ThemeManager();
+        var themeEvents = new List<ResolvedTheme>();
+        themeMgr17.ThemeApplied += themeEvents.Add;
+
+        await using var vm17 = new MainViewModel(rt17, dispatcher, qrRenderer: _ => null, settingsStore: store17, themeManager: themeMgr17);
+        Assert(vm17.SelectedSection == NavSection.Home && vm17.IsHomeSelected, "Initial section must be Home");
+
+        vm17.SelectedSection = NavSection.Notifications;
+        Assert(vm17.IsNotificationsSelected && !vm17.IsHomeSelected, "Notifications destination must be selectable");
+        vm17.SelectedSection = NavSection.Messages;
+        Assert(vm17.IsMessagesSelected, "Messages destination must be selectable");
+        vm17.SelectedSection = NavSection.Calls;
+        Assert(vm17.IsCallsSelected, "Calls destination must be selectable");
+        vm17.SelectedSection = NavSection.Files;
+        Assert(vm17.IsFilesSelected, "Files destination must be selectable");
+        vm17.SelectedSection = NavSection.Clipboard;
+        Assert(vm17.IsClipboardSelected, "Clipboard destination must be selectable");
+        vm17.SelectedSection = NavSection.Tools;
+        Assert(vm17.IsToolsSelected, "Tools destination must be selectable");
+        vm17.SelectedSection = NavSection.Workspace;
+        Assert(vm17.IsWorkspaceSelected, "Workspace destination must be selectable");
+        vm17.SelectedSection = NavSection.Settings;
+        Assert(vm17.IsSettingsSelected, "Settings destination must be selectable");
+
+        vm17.ThemePreference = AppThemePreference.Light;
+        Assert(vm17.IsLightThemeSelected && !vm17.IsDarkThemeSelected, "ThemePreference setter must update selection properties");
+        Assert(themeEvents.Contains(ResolvedTheme.Light), "ThemeManager must apply Light theme at runtime");
+        Assert(rt17.CurrentStatus.LifecycleState == HostLifecycleState.Stopped, "Switching themes must not alter runtime lifecycle");
+
+        var (reloaded17, _) = store17.Load();
+        Assert(reloaded17.ThemePreference == AppThemePreference.Light, "ThemePreference must persist across settings reload");
+        Assert(vm17.SelectedDeviceDisplayName == "No device paired" && !vm17.SelectedDeviceIsOnline,
+            "Global device selector must reflect empty paired-device state accurately");
+
+        var registry = new FeatureCapabilityRegistry();
+        Assert(registry.Resolve(FeatureCapabilityId.FileSharing, true, true).Availability == CapabilityAvailability.ReadyToUse,
+            "FileSharing must be ReadyToUse when device is online");
+        Assert(registry.Resolve(FeatureCapabilityId.FileSharing, true, false).Availability == CapabilityAvailability.DeviceOffline,
+            "FileSharing must be DeviceOffline when device is offline");
+        Assert(registry.Resolve(FeatureCapabilityId.NotificationMirroring, true, true).Availability == CapabilityAvailability.ReadyToUse,
+            "NotificationMirroring must be ReadyToUse when device is online (Feature 9)");
+        Assert(registry.Resolve(FeatureCapabilityId.AiAssistant, true, true).Availability == CapabilityAvailability.OptionalFuture,
+            "AiAssistant must be OptionalFuture");
+
+        Pass("ThemeManager, 9-destination navigation, capability registry, and device selector");
+    }
+
+    // 19. HomeViewModel states, quick actions, contextual feedback, and navigation commands
+    {
+        var homeDir = Path.Combine(tempRoot, "home-vm-test");
+        var store18 = new DesktopSettingsStore(homeDir);
+        var rt18 = new NexusHostRuntime(Path.Combine(homeDir, "data"));
+        await using var vm18 = new MainViewModel(rt18, dispatcher, qrRenderer: _ => null, settingsStore: store18);
+
+        Assert(vm18.HasNoPairedDevices && !vm18.HasPairedDevices, "First-launch state must report no paired devices");
+        Assert(!vm18.HasActiveHomeTransfers && vm18.HasNoRecentHomeTransfers, "Idle Home must hide active transfers and show empty recent state");
+        Assert(vm18.DropZoneSubtitle.Contains("Pair your phone", StringComparison.OrdinalIgnoreCase), "DropZone subtitle must guide first-launch pairing");
+        Assert(vm18.HomeClipboardSummary == "Pair a phone to sync your clipboard.", "First-launch clipboard summary must guide pairing");
+        Assert(!vm18.CanToggleClipboardPauseOnHome, "Pause toggle must be hidden when no device is paired");
+
+        vm18.ShowHomeFeedback("File sent: report.pdf");
+        Assert(vm18.HasHomeFeedback && !vm18.HomeFeedbackIsError && vm18.HomeFeedbackMessage == "File sent: report.pdf", "Contextual feedback must display non-error notice");
+        vm18.ShowHomeFeedback("Transfer failed", isError: true);
+        Assert(vm18.HomeFeedbackIsError, "Error feedback must flag HomeFeedbackIsError");
+        vm18.DismissHomeFeedbackCommand.Execute(null);
+        Assert(!vm18.HasHomeFeedback, "DismissHomeFeedbackCommand must clear contextual feedback");
+
+        vm18.OpenNotificationsCommand.Execute(null);
+        Assert(vm18.IsNotificationsSelected, "OpenNotificationsCommand must navigate to Notifications");
+        vm18.OpenMessagesCommand.Execute(null);
+        Assert(vm18.IsMessagesSelected, "OpenMessagesCommand must navigate to Messages");
+        vm18.OpenCallsCommand.Execute(null);
+        Assert(vm18.IsCallsSelected, "OpenCallsCommand must navigate to Calls");
+        vm18.OpenFilesCommand.Execute(null);
+        Assert(vm18.IsFilesSelected, "OpenFilesCommand must navigate to Files");
+        vm18.OpenClipboardCommand.Execute(null);
+        Assert(vm18.IsClipboardSelected, "OpenClipboardCommand must navigate to Clipboard");
+        vm18.OpenToolsCommand.Execute(null);
+        Assert(vm18.IsToolsSelected, "OpenToolsCommand must navigate to Tools");
+        vm18.OpenWorkspaceCommand.Execute(null);
+        Assert(vm18.IsWorkspaceSelected, "OpenWorkspaceCommand must navigate to Workspace");
+        vm18.OpenDevicesCommand.Execute(null);
+        Assert(vm18.IsSettingsSelected && vm18.IsSettingsDevicesSelected, "OpenDevicesCommand must navigate to Settings > Devices");
+
+        // Verify 7 Settings categories, live Settings search, and separate troubleshooting dialog
+        Assert(Enum.GetValues<SettingsCategory>().Length == 7, "Settings must have exactly 7 primary categories");
+        Assert(!vm18.IsTroubleshootingExpanded, "Troubleshooting advanced details must be collapsed by default");
+        var troubleshootingRequests = 0;
+        vm18.TroubleshootingRequested += () => troubleshootingRequests++;
+        vm18.OpenTroubleshootingCommand.Execute(null);
+        Assert(troubleshootingRequests == 1 && !vm18.IsTroubleshootingExpanded,
+            "OpenTroubleshootingCommand must request separate dialog with advanced details collapsed");
+
+        var diagReport = vm18.BuildSanitizedDiagnosticReport();
+        Assert(diagReport.Contains("Nexus Diagnostic Report", StringComparison.Ordinal)
+               && diagReport.Contains("Connection availability:", StringComparison.Ordinal)
+               && !diagReport.Contains("PRIVATE KEY", StringComparison.OrdinalIgnoreCase),
+            "Sanitized diagnostic report must include connection summary and exclude private keys");
+
+        vm18.SettingsSearchQuery = "fingerprint";
+        Assert(vm18.HasSettingsSearchQuery && vm18.HasSettingsSearchResults, "Settings search must match troubleshooting keywords");
+        var hit = vm18.SettingsSearchResults.First();
+        vm18.SelectSettingsSearchItemCommand.Execute(hit);
+        Assert(vm18.IsSettingsAboutSelected && vm18.IsTroubleshootingExpanded && troubleshootingRequests == 2 && !vm18.HasSettingsSearchQuery,
+            "Selecting troubleshooting search result must open dialog with advanced details expanded and clear query");
+
+        Pass("HomeViewModel states, quick actions, 7-category Settings, and search");
+    }
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
