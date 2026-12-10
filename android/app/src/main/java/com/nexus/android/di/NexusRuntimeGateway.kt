@@ -70,6 +70,15 @@ interface NexusRuntimeGateway {
         get() = false
         set(_) {}
     var themeMode: ThemeMode
+    var isDoodlePatternEnabled: Boolean
+        get() = true
+        set(_) {}
+    var isDoodleInteractiveEnabled: Boolean
+        get() = true
+        set(_) {}
+    var isReducedMotionEnabled: Boolean
+        get() = false
+        set(_) {}
 
     fun listTrustedHosts(): List<PairedHostRecord>
     fun removeTrustedHost(hostDeviceId: String)

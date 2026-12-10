@@ -5,17 +5,35 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexus.android.protocol.ConnectionState
@@ -23,13 +41,28 @@ import com.nexus.android.protocol.FileTransferDirection
 import com.nexus.android.protocol.FileTransferState
 import com.nexus.android.transfers.FileTransferSnapshot
 import com.nexus.android.transfers.TransferHistoryEntry
+import com.nexus.android.ui.components.NexusCapabilityBanner
 import com.nexus.android.ui.components.NexusCard
+import com.nexus.android.ui.components.NexusConfirmDialog
+import com.nexus.android.ui.components.NexusEmptyState
+import com.nexus.android.ui.components.NexusPrimaryButton
 import com.nexus.android.ui.components.NexusProgressBar
+import com.nexus.android.ui.components.NexusSecondaryButton
+import com.nexus.android.ui.components.NexusSecondaryCard
+import com.nexus.android.ui.components.NexusSegmentedControl
+import com.nexus.android.ui.components.NexusStatusIndicator
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.state.SelectedAndroidFile
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusIcons
+import com.nexus.android.ui.theme.NexusTokens
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class FilesSection {
+    TRANSFERS,
+    PC_FILES,
+    FOLDER_SYNC
+}
+
 @Composable
 fun FilesScreen(
     state: NexusUiState,
@@ -49,22 +82,28 @@ fun FilesScreen(
     onAcceptIncomingBatch: (String) -> Unit = {},
     onRejectIncomingBatch: (String) -> Unit = {},
     onClearTransferHistory: () -> Unit = {},
-    onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {},
-    onClipboardSyncForActiveHostChanged: (Boolean) -> Unit = {},
-    onClipboardAutoSendChanged: (Boolean) -> Unit = {},
-    onClipboardAutoReceiveChanged: (Boolean) -> Unit = {},
-    onSendClipboard: () -> Unit = {},
-    onCopyReceivedClipboard: () -> Unit = {},
-    onSaveClipboardImageToGallery: () -> Unit = {},
-    onClipboardPausedChanged: (Boolean) -> Unit = {},
-    onClipboardHistoryEnabledChanged: (Boolean) -> Unit = {},
-    onCopyClipboardHistoryEntry: (com.nexus.android.clipboard.ClipboardHistoryEntry) -> Unit = {},
-    onDeleteClipboardHistoryEntry: (String) -> Unit = {},
-    onClearClipboardHistory: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var showHistory by rememberSaveable { mutableStateOf(false) }
+    val semantic = LocalNexusSemanticColors.current
+    var section by rememberSaveable { mutableStateOf(FilesSection.TRANSFERS) }
+    var showConfirmClearHistory by rememberSaveable { mutableStateOf(false) }
+
+    val isConnected = state.connectionState == ConnectionState.PairedReady
+
+    if (showConfirmClearHistory) {
+        NexusConfirmDialog(
+            title = "Clear transfer history?",
+            message = "This removes the transfer log from Nexus. Files already saved on your phone will not be deleted.",
+            confirmLabel = "Clear history",
+            isDestructive = true,
+            onConfirm = {
+                showConfirmClearHistory = false
+                onClearTransferHistory()
+            },
+            onDismiss = { showConfirmClearHistory = false }
+        )
+    }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree()
@@ -107,34 +146,289 @@ fun FilesScreen(
         }
     }
 
-    Column(modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-        Text("Files", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(vertical = 16.dp))
-        SecondaryTabRow(selectedTabIndex = if (showHistory) 1 else 0) {
-            Tab(selected = !showHistory, onClick = { showHistory = false }, text = { Text("Transfers") })
-            Tab(selected = showHistory, onClick = { showHistory = true }, text = { Text("History") })
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Files",
+                style = MaterialTheme.typography.headlineMedium,
+                color = semantic.textPrimary,
+                modifier = Modifier.semantics { heading() }
+            )
+            NexusStatusIndicator(
+                label = if (isConnected) (state.activeHostName ?: "Connected") else "PC offline",
+                color = if (isConnected) semantic.success else semantic.offline
+            )
         }
-        if (showHistory) {
-            LazyColumn(contentPadding = PaddingValues(vertical = 12.dp)) {
-                if (state.transferHistory.isEmpty()) {
+
+        NexusSegmentedControl(
+            options = listOf(
+                FilesSection.TRANSFERS to "Transfers",
+                FilesSection.PC_FILES to "PC files",
+                FilesSection.FOLDER_SYNC to "Folder sync"
+            ),
+            selected = section,
+            onSelected = { section = it }
+        )
+
+        when (section) {
+            FilesSection.PC_FILES -> {
+                NexusEmptyState(
+                    icon = NexusIcons.Laptop,
+                    title = "PC files browser",
+                    subtitle = "Browsing folders on your Windows PC from Android is planned for a future update. Use Transfers to send or receive files now."
+                )
+            }
+            FilesSection.FOLDER_SYNC -> {
+                NexusEmptyState(
+                    icon = NexusIcons.Sync,
+                    title = "Automatic folder sync",
+                    subtitle = "Scheduled two-way folder synchronization is planned for a future update. You can send an entire folder once from Transfers."
+                )
+            }
+            FilesSection.TRANSFERS -> {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Send actions card
                     item {
                         NexusCard {
-                            Text("No transfer history yet", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Files you send or receive will appear here.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "Send to ${state.activeHostName ?: "Windows PC"}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = semantic.textPrimary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                NexusPrimaryButton(
+                                    text = "Choose files",
+                                    icon = NexusIcons.Upload,
+                                    enabled = isConnected,
+                                    onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                NexusSecondaryButton(
+                                    text = "Folder",
+                                    icon = NexusIcons.FolderOpen,
+                                    enabled = isConnected,
+                                    onClick = { folderPickerLauncher.launch(null) }
+                                )
+                            }
+                            if (!isConnected) {
+                                Text(
+                                    text = "Connect to your Windows PC to send or receive files.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.textMuted
+                                )
+                            } else if (state.autoAcceptForActiveHost) {
+                                Text(
+                                    text = "Auto-accept is enabled for ${state.activeHostName ?: "this PC"}.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.textSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    // Selected files staged for batch send
+                    if (state.selectedFilesToSend.isNotEmpty()) {
+                        item {
+                            val totalSelectedBytes = state.selectedFilesToSend.sumOf { it.sizeBytes }
+                            NexusCard {
+                                Text(
+                                    text = "Ready to send (${state.selectedFilesToSend.size} • ${formatBytesForUi(totalSelectedBytes)})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = semantic.textPrimary
+                                )
+                                state.selectedFilesToSend.forEach { file ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            FileTypeIconBox(fileName = file.fileName)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = file.fileName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = semantic.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = formatBytesForUi(file.sizeBytes),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = semantic.textMuted
+                                                )
+                                            }
+                                        }
+                                        TextButton(onClick = { onRemoveSelectedFile(file.uriString) }) {
+                                            Text("Remove", color = semantic.textSecondary)
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    NexusPrimaryButton(
+                                        text = "Send batch",
+                                        enabled = isConnected,
+                                        onClick = { onSendSelectedFilesBatch() },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    NexusSecondaryButton(
+                                        text = "Clear",
+                                        onClick = onClearSelectedFiles
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Pending incoming batch prompt
+                    val pendingIncomingBatchId = state.fileTransfers
+                        .firstOrNull {
+                            it.direction == FileTransferDirection.WindowsToAndroid &&
+                                it.state == FileTransferState.Offered &&
+                                !it.batchId.isNullOrBlank()
+                        }?.batchId
+                    if (pendingIncomingBatchId != null) {
+                        item {
+                            NexusCard {
+                                Text(
+                                    text = "Incoming file batch",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = semantic.accent
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    NexusPrimaryButton(
+                                        text = "Accept all",
+                                        onClick = { onAcceptIncomingBatch(pendingIncomingBatchId) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    NexusSecondaryButton(
+                                        text = "Reject all",
+                                        onClick = { onRejectIncomingBatch(pendingIncomingBatchId) },
+                                        isDanger = true
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Aggregate batch progress
+                    val hasActiveOrQueued = state.fileTransfers.any {
+                        it.state == FileTransferState.Queued ||
+                            it.state == FileTransferState.Offered ||
+                            it.state == FileTransferState.Accepted ||
+                            it.state == FileTransferState.Transferring ||
+                            it.state == FileTransferState.Verifying
+                    }
+                    if (state.batchProgress.totalFiles > 0 && (state.batchProgress.totalFiles > 1 || hasActiveOrQueued)) {
+                        item {
+                            NexusSecondaryCard {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Batch ${state.batchProgress.completedFiles}/${state.batchProgress.totalFiles} · ${formatBytesForUi(state.batchProgress.bytesTransferred)} / ${formatBytesForUi(state.batchProgress.totalBytes)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = semantic.textSecondary
+                                    )
+                                    if (hasActiveOrQueued) {
+                                        TextButton(onClick = onCancelAllTransfers) {
+                                            Text("Cancel all", color = semantic.danger)
+                                        }
+                                    }
+                                }
+                                NexusProgressBar(progress = state.batchProgress.percent)
+                            }
+                        }
+                    }
+
+                    // Active & queued transfers
+                    if (state.fileTransfers.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Active transfers",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = semantic.textPrimary
+                            )
+                        }
+                        items(state.fileTransfers, key = { it.transferId }) { tx ->
+                            FileTransferItemCard(
+                                transfer = tx,
+                                onAccept = { onAcceptFileTransfer(tx.transferId) },
+                                onReject = { onRejectFileTransfer(tx.transferId) },
+                                onPause = { onPauseTransfer(tx.transferId) },
+                                onResume = { onResumeTransfer(tx.transferId) },
+                                onCancel = { onCancelFileTransfer(tx.transferId) },
+                                onRemove = { onRemoveQueuedTransfer(tx.transferId) },
+                                onRetry = { onRetryTransfer(tx.transferId) }
                             )
                         }
                     }
-                } else {
+
+                    // Transfer history
                     item {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = onClearTransferHistory) { Text("Clear history") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Transfer history",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = semantic.textPrimary
+                            )
+                            if (state.transferHistory.isNotEmpty()) {
+                                TextButton(onClick = { showConfirmClearHistory = true }) {
+                                    Text("Clear history", color = semantic.textSecondary)
+                                }
+                            }
                         }
                     }
-                    items(state.transferHistory, key = { it.transferId }) { entry ->
-                        Column(Modifier.padding(vertical = 10.dp)) {
-                            TransferHistoryItemRow(
+
+                    if (state.transferHistory.isEmpty()) {
+                        item {
+                            NexusSecondaryCard {
+                                Text(
+                                    text = "No transfer history yet",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = semantic.textPrimary
+                                )
+                                Text(
+                                    text = "Files you send or receive will appear here.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = semantic.textSecondary
+                                )
+                            }
+                        }
+                    } else {
+                        items(state.transferHistory, key = { it.transferId }) { entry ->
+                            TransferHistoryItemCard(
                                 entry = entry,
                                 onOpen = { uri ->
                                     runCatching {
@@ -147,379 +441,6 @@ fun FilesScreen(
                                 onRetry = { onRetryTransfer(entry.transferId) }
                             )
                         }
-                        HorizontalDivider()
-                    }
-                }
-            }
-        } else {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                NexusCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Send files",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { folderPickerLauncher.launch(null) },
-                                enabled = state.connectionState == ConnectionState.PairedReady,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Folder")
-                            }
-                            Button(
-                                onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                                enabled = state.connectionState == ConnectionState.PairedReady,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text("Choose files")
-                            }
-                        }
-                    }
-
-                    // Per-device opt-in auto-accept (disabled by default)
-                    if (state.activeHostDeviceId != null || state.selectedHostDeviceId != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Auto-accept from ${state.activeHostName ?: "trusted host"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Switch(
-                                checked = state.autoAcceptForActiveHost,
-                                onCheckedChange = onAutoAcceptForActiveHostChanged
-                            )
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Universal Clipboard with ${state.activeHostName ?: "PC"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 12.dp)
-                            )
-                            Switch(
-                                checked = state.clipboardSyncForActiveHost,
-                                onCheckedChange = onClipboardSyncForActiveHostChanged
-                            )
-                        }
-                        if (state.clipboardSyncForActiveHost) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Auto-send", style = MaterialTheme.typography.labelMedium)
-                                    Switch(
-                                        checked = state.clipboardAutoSendForActiveHost,
-                                        onCheckedChange = onClipboardAutoSendChanged
-                                    )
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Auto-receive", style = MaterialTheme.typography.labelMedium)
-                                    Switch(
-                                        checked = state.clipboardAutoReceiveForActiveHost,
-                                        onCheckedChange = onClipboardAutoReceiveChanged
-                                    )
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = onSendClipboard,
-                                enabled = state.connectionState == ConnectionState.PairedReady && !state.isClipboardPaused,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Send clip")
-                            }
-                            OutlinedButton(
-                                onClick = { onClipboardPausedChanged(!state.isClipboardPaused) },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text(if (state.isClipboardPaused) "Resume sync" else "Pause sync")
-                            }
-                        }
-                        if (state.hasPendingReceivedClipboard || state.hasActiveClipboardImage) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                if (state.hasPendingReceivedClipboard) {
-                                    Button(
-                                        onClick = onCopyReceivedClipboard,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Copy received")
-                                    }
-                                }
-                                if (state.hasActiveClipboardImage) {
-                                    OutlinedButton(
-                                        onClick = onSaveClipboardImageToGallery,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text("Save to Gallery")
-                                    }
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Encrypted clipboard history (off by default)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f).padding(end = 12.dp)
-                            )
-                            Switch(
-                                checked = state.clipboardHistoryEnabled,
-                                onCheckedChange = onClipboardHistoryEnabledChanged
-                            )
-                        }
-                        if (state.clipboardHistoryEnabled && state.clipboardHistoryEntries.isNotEmpty()) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Recent clips (${state.clipboardHistoryEntries.size}/50)", style = MaterialTheme.typography.labelMedium)
-                                    TextButton(onClick = onClearClipboardHistory) { Text("Clear") }
-                                }
-                                state.clipboardHistoryEntries.take(5).forEach { entry ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = entry.text,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
-                                        )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            if (entry.detectedKind != null && entry.detectedValue != null) {
-                                                TextButton(onClick = {
-                                                    val uri = when (entry.detectedKind) {
-                                                        "url" -> android.net.Uri.parse(entry.detectedValue)
-                                                        "email" -> android.net.Uri.parse("mailto:${entry.detectedValue}")
-                                                        "phone" -> android.net.Uri.parse("tel:${entry.detectedValue}")
-                                                        else -> null
-                                                    }
-                                                    if (uri != null) {
-                                                        runCatching {
-                                                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
-                                                        }
-                                                    }
-                                                }) { Text(entry.detectedKind.uppercase()) }
-                                            }
-                                            TextButton(onClick = { onCopyClipboardHistoryEntry(entry) }) { Text("Copy") }
-                                            TextButton(onClick = { onDeleteClipboardHistoryEntry(entry.id) }) { Text("Del") }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                                    val sbm = context.getSystemService(android.app.StatusBarManager::class.java)
-                                    sbm?.requestAddTileService(
-                                        android.content.ComponentName(
-                                            context,
-                                            com.nexus.android.clipboard.SendClipboardTileService::class.java
-                                        ),
-                                        "Send Clipboard",
-                                        android.graphics.drawable.Icon.createWithResource(
-                                            context,
-                                            com.nexus.android.R.mipmap.ic_launcher
-                                        ),
-                                        context.mainExecutor
-                                    ) { resultCode ->
-                                        val msg = when (resultCode) {
-                                            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
-                                                "Quick Settings tile added."
-                                            android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                                                "Send Clipboard tile is already in Quick Settings."
-                                            else -> "Quick Settings tile request cancelled."
-                                        }
-                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                                    }
-                                } else {
-                                    android.widget.Toast.makeText(
-                                        context,
-                                        "Swipe down Quick Settings, tap Edit, and drag 'Send Clipboard' into your tiles.",
-                                        android.widget.Toast.LENGTH_LONG
-                                    ).show()
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Add Send Clipboard tile")
-                        }
-                        state.clipboardAvailabilityText?.let { avail ->
-                            Text(
-                                text = avail,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        state.clipboardStatusText?.let { status ->
-                            Text(
-                                text = status,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    // Selected files preview before sending batch
-                    if (state.selectedFilesToSend.isNotEmpty()) {
-                        val totalSelectedBytes = state.selectedFilesToSend.sumOf { it.sizeBytes }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "Selected (${state.selectedFilesToSend.size} files • ${formatBytesForUi(totalSelectedBytes)})",
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            state.selectedFilesToSend.forEach { file ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "${file.fileName} (${formatBytesForUi(file.sizeBytes)})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(onClick = { onRemoveSelectedFile(file.uriString) }) {
-                                        Text("Remove")
-                                    }
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    onClick = { onSendSelectedFilesBatch() },
-                                    enabled = state.connectionState == ConnectionState.PairedReady
-                                ) {
-                                    Text("Send Batch")
-                                }
-                                OutlinedButton(onClick = onClearSelectedFiles) {
-                                    Text("Clear")
-                                }
-                            }
-                        }
-                    }
-
-                    // Batch incoming banner
-                    val pendingIncomingBatchId = state.fileTransfers
-                        .firstOrNull {
-                            it.direction == FileTransferDirection.WindowsToAndroid &&
-                                it.state == FileTransferState.Offered &&
-                                !it.batchId.isNullOrBlank()
-                        }?.batchId
-                    if (pendingIncomingBatchId != null) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Button(onClick = { onAcceptIncomingBatch(pendingIncomingBatchId) }) {
-                                Text("Accept All")
-                            }
-                            OutlinedButton(onClick = { onRejectIncomingBatch(pendingIncomingBatchId) }) {
-                                Text("Reject All")
-                            }
-                        }
-                    }
-
-                    // Aggregate batch progress + Cancel All
-                    val hasActiveOrQueued = state.fileTransfers.any {
-                        it.state == FileTransferState.Queued ||
-                            it.state == FileTransferState.Offered ||
-                            it.state == FileTransferState.Accepted ||
-                            it.state == FileTransferState.Transferring ||
-                            it.state == FileTransferState.Verifying
-                    }
-                    if (state.batchProgress.totalFiles > 0 && (state.batchProgress.totalFiles > 1 || hasActiveOrQueued)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Batch: ${state.batchProgress.completedFiles}/${state.batchProgress.totalFiles} • " +
-                                        "${formatBytesForUi(state.batchProgress.bytesTransferred)} / ${formatBytesForUi(state.batchProgress.totalBytes)}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (hasActiveOrQueued) {
-                                    TextButton(onClick = onCancelAllTransfers) {
-                                        Text("Cancel All")
-                                    }
-                                }
-                            }
-                            NexusProgressBar(progress = state.batchProgress.percent)
-                        }
-                    }
-
-                    if (state.fileTransfers.isEmpty() && state.selectedFilesToSend.isEmpty()) {
-                        Text(
-                            text = if (state.connectionState == ConnectionState.PairedReady) {
-                                "Choose files to send to ${state.activeHostName ?: "Windows"}, or accept incoming files here."
-                            } else {
-                                "Connect to your Windows PC to send or receive files."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else {
-                        state.fileTransfers.forEach { tx ->
-                            FileTransferItemRow(
-                                transfer = tx,
-                                onAccept = { onAcceptFileTransfer(tx.transferId) },
-                                onReject = { onRejectFileTransfer(tx.transferId) },
-                                onPause = { onPauseTransfer(tx.transferId) },
-                                onResume = { onResumeTransfer(tx.transferId) },
-                                onCancel = { onCancelFileTransfer(tx.transferId) },
-                                onRemove = { onRemoveQueuedTransfer(tx.transferId) },
-                                onRetry = { onRetryTransfer(tx.transferId) }
-                            )
-                        }
                     }
                 }
             }
@@ -528,7 +449,32 @@ fun FilesScreen(
 }
 
 @Composable
-private fun FileTransferItemRow(
+private fun FileTypeIconBox(fileName: String) {
+    val semantic = LocalNexusSemanticColors.current
+    val lower = fileName.lowercase()
+    val icon: ImageVector = when {
+        lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+            lower.endsWith(".webp") || lower.endsWith(".gif") -> NexusIcons.Image
+        else -> NexusIcons.FileGeneric
+    }
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(RoundedCornerShape(NexusTokens.ButtonCornerRadius))
+            .background(semantic.deviceSurface),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = semantic.textPrimary,
+            modifier = Modifier.size(18.dp)
+        )
+    }
+}
+
+@Composable
+private fun FileTransferItemCard(
     transfer: FileTransferSnapshot,
     onAccept: () -> Unit,
     onReject: () -> Unit,
@@ -538,9 +484,11 @@ private fun FileTransferItemRow(
     onRemove: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val semantic = LocalNexusSemanticColors.current
     val pct = if (transfer.totalBytes > 0L) {
         (transfer.bytesTransferred.toFloat() / transfer.totalBytes.toFloat()).coerceIn(0f, 1f)
     } else if (transfer.state == FileTransferState.Completed) 1f else 0f
+
     val isIncomingOffer = transfer.direction == FileTransferDirection.WindowsToAndroid &&
         transfer.state == FileTransferState.Offered
     val isQueued = transfer.state == FileTransferState.Queued
@@ -561,56 +509,74 @@ private fun FileTransferItemRow(
         transfer.state == FileTransferState.Rejected ||
         transfer.state == FileTransferState.Cancelled) && transfer.sourceUri != null
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Text(
-            text = "${transfer.relativePath ?: transfer.fileName} (${formatBytesForUi(transfer.totalBytes)})",
-            style = MaterialTheme.typography.bodyMedium
-        )
-        val queueLabel = if (transfer.totalInBatch > 1) " • #${transfer.queuePosition}/${transfer.totalInBatch}" else ""
-        val speedLabel = if (transfer.speedBytesPerSec > 0L) " • ${formatBytesForUi(transfer.speedBytesPerSec)}/s" else ""
-        val etaLabel = transfer.etaSeconds?.takeIf { it > 0 }?.let { " • ETA ${it}s" } ?: ""
-        Text(
-            text = "${if (transfer.direction == FileTransferDirection.AndroidToWindows) "Sending" else "Receiving"} • ${transfer.state.name}$queueLabel$speedLabel$etaLabel",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    val queueLabel = if (transfer.totalInBatch > 1) " · #${transfer.queuePosition}/${transfer.totalInBatch}" else ""
+    val speedLabel = if (transfer.speedBytesPerSec > 0L) " · ${formatBytesForUi(transfer.speedBytesPerSec)}/s" else ""
+    val etaLabel = transfer.etaSeconds?.takeIf { it > 0 }?.let { " · ${it}s left" } ?: ""
+    val dirLabel = if (transfer.direction == FileTransferDirection.AndroidToWindows) "Sending" else "Receiving"
+
+    NexusCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FileTypeIconBox(fileName = transfer.fileName)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = transfer.relativePath ?: transfer.fileName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = semantic.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$dirLabel · ${formatBytesForUi(transfer.totalBytes)} · ${transfer.state.name}$queueLabel$speedLabel$etaLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
         if (isActive || canResume || transfer.state == FileTransferState.Completed) {
             NexusProgressBar(progress = pct)
         }
+
         transfer.savedLocation?.let { loc ->
             Text(
                 text = "Saved: $loc",
                 style = MaterialTheme.typography.bodySmall,
-                color = LocalNexusSemanticColors.current.success
+                color = semantic.success
             )
         }
         transfer.errorMessage?.let { err ->
             Text(
                 text = err,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                color = semantic.danger
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (isIncomingOffer) {
-                Button(onClick = onAccept, modifier = Modifier.heightIn(min = 40.dp)) { Text("Accept") }
-                OutlinedButton(onClick = onReject, modifier = Modifier.heightIn(min = 40.dp)) { Text("Reject") }
-            } else {
-                if (canPause) {
-                    OutlinedButton(onClick = onPause, modifier = Modifier.heightIn(min = 40.dp)) { Text("Pause") }
-                }
-                if (canResume) {
-                    Button(onClick = onResume, modifier = Modifier.heightIn(min = 40.dp)) { Text("Resume") }
-                }
-                if (isActive) {
-                    OutlinedButton(onClick = onCancel, modifier = Modifier.heightIn(min = 40.dp)) { Text("Cancel") }
-                } else if (isQueued) {
-                    OutlinedButton(onClick = onRemove, modifier = Modifier.heightIn(min = 40.dp)) { Text("Remove") }
-                } else if (canRetry) {
-                    OutlinedButton(onClick = onRetry, modifier = Modifier.heightIn(min = 40.dp)) { Text("Retry") }
+
+        if (isIncomingOffer || canPause || canResume || isActive || isQueued || canRetry) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (isIncomingOffer) {
+                    NexusPrimaryButton(text = "Accept", onClick = onAccept, modifier = Modifier.weight(1f))
+                    NexusSecondaryButton(text = "Reject", onClick = onReject, isDanger = true)
+                } else {
+                    if (canPause) {
+                        NexusSecondaryButton(text = "Pause", onClick = onPause)
+                    }
+                    if (canResume) {
+                        NexusPrimaryButton(text = "Resume", onClick = onResume)
+                    }
+                    if (isActive) {
+                        NexusSecondaryButton(text = "Cancel", onClick = onCancel, isDanger = true)
+                    } else if (isQueued) {
+                        NexusSecondaryButton(text = "Remove", onClick = onRemove)
+                    } else if (canRetry) {
+                        NexusSecondaryButton(text = "Retry", onClick = onRetry)
+                    }
                 }
             }
         }
@@ -618,37 +584,49 @@ private fun FileTransferItemRow(
 }
 
 @Composable
-private fun TransferHistoryItemRow(
+private fun TransferHistoryItemCard(
     entry: TransferHistoryEntry,
     onOpen: (String) -> Unit,
     onRetry: () -> Unit
 ) {
+    val semantic = LocalNexusSemanticColors.current
     val directionLabel = if (entry.direction == FileTransferDirection.AndroidToWindows) "Sent" else "Received"
     val canRetry = entry.finalStatus != FileTransferState.Completed && !entry.sourceUri.isNullOrBlank()
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = entry.fileName,
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = "$directionLabel · ${entry.peerDeviceName} · ${formatBytesForUi(entry.fileSizeBytes)} · ${entry.finalStatus.name}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            entry.savedContentUri?.let { uriStr ->
-                TextButton(onClick = { onOpen(uriStr) }) { Text("Open") }
+
+    NexusSecondaryCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FileTypeIconBox(fileName = entry.fileName)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = entry.fileName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = semantic.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$directionLabel · ${entry.peerDeviceName} · ${formatBytesForUi(entry.fileSizeBytes)} · ${entry.finalStatus.name}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            if (canRetry) {
-                TextButton(onClick = onRetry) { Text("Retry") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                entry.savedContentUri?.let { uriStr ->
+                    TextButton(onClick = { onOpen(uriStr) }) {
+                        Text("Open", color = semantic.accent)
+                    }
+                }
+                if (canRetry) {
+                    TextButton(onClick = onRetry) {
+                        Text("Retry", color = semantic.accent)
+                    }
+                }
             }
         }
     }

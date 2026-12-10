@@ -5,13 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -20,9 +17,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nexus.android.ui.components.NexusCard
-import com.nexus.android.ui.components.StatusBadge
+import com.nexus.android.ui.components.NexusEmptyState
+import com.nexus.android.ui.components.NexusPrimaryButton
+import com.nexus.android.ui.components.NexusSecondaryButton
+import com.nexus.android.ui.components.NexusStatusIndicator
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusIcons
+import com.nexus.android.ui.theme.NexusTokens
 
 @Composable
 fun NearbyDiscoveryScreen(
@@ -37,7 +39,7 @@ fun NearbyDiscoveryScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -48,44 +50,34 @@ fun NearbyDiscoveryScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Nearby Devices",
+                        text = "Nearby PCs",
                         style = MaterialTheme.typography.headlineMedium,
+                        color = semantic.textPrimary,
                         modifier = Modifier.semantics { heading() }
                     )
                     Text(
-                        text = if (state.isDiscovering) "Scanning local Wi-Fi via mDNS..." else "Discovery paused while in background.",
+                        text = if (state.isDiscovering) "Scanning local Wi-Fi..." else "Discovery paused in background.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = semantic.textSecondary
                     )
                 }
-                OutlinedButton(
-                    onClick = onRefresh,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("Refresh")
-                }
+                NexusSecondaryButton(
+                    text = "Refresh",
+                    icon = NexusIcons.Refresh,
+                    onClick = onRefresh
+                )
             }
         }
 
         if (state.discoveredHosts.isEmpty()) {
             item {
-                NexusCard {
-                    Text(
-                        text = "No Nexus Hosts Found Yet",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Make sure Nexus Desktop is running in LAN mode on the same Wi-Fi network, or pair manually using a QR code.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = onOpenPairing,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Pair via QR Code")
-                    }
-                }
+                NexusEmptyState(
+                    icon = NexusIcons.Wifi,
+                    title = "No Nexus PCs found yet",
+                    subtitle = "Make sure Nexus Desktop is running on the same Wi-Fi network, or pair manually using a QR code.",
+                    actionLabel = "Pair via QR code",
+                    onAction = onOpenPairing
+                )
             }
         } else {
             items(state.discoveredHosts, key = { it.key }) { host ->
@@ -95,37 +87,36 @@ fun NearbyDiscoveryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = host.hostName,
-                                style = MaterialTheme.typography.titleMedium
+                                style = MaterialTheme.typography.titleMedium,
+                                color = semantic.textPrimary
                             )
-                            Text(
-                                text = host.endpoints.firstOrNull() ?: "No LAN endpoint",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            NexusStatusIndicator(
+                                label = when {
+                                    host.isRevoked -> "Revoked"
+                                    host.isPaired -> "Trusted"
+                                    else -> "Not paired"
+                                },
+                                color = when {
+                                    host.isRevoked -> semantic.danger
+                                    host.isPaired -> semantic.success
+                                    else -> semantic.textMuted
+                                }
                             )
                         }
-                        when {
-                            host.isRevoked -> StatusBadge(label = "Revoked", color = semantic.danger)
-                            host.isPaired -> StatusBadge(label = "Paired", color = semantic.success)
-                            else -> StatusBadge(label = "Unpaired", color = semantic.warning)
-                        }
-                    }
-
-                    if (host.isPaired && !host.isRevoked && host.hostDeviceId != null) {
-                        Button(
-                            onClick = { onConnectPaired(host.hostDeviceId) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text("Connect")
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = onOpenPairing,
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        ) {
-                            Text(if (host.isRevoked) "Re-Pair via QR" else "Pair via QR")
+                        if (host.isPaired && !host.isRevoked && host.hostDeviceId != null) {
+                            NexusPrimaryButton(
+                                text = "Connect",
+                                onClick = { onConnectPaired(host.hostDeviceId) }
+                            )
+                        } else if (!host.isRevoked) {
+                            NexusSecondaryButton(
+                                text = "Pair",
+                                icon = NexusIcons.Qr,
+                                onClick = onOpenPairing
+                            )
                         }
                     }
                 }

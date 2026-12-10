@@ -8,15 +8,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -30,9 +29,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.nexus.android.ui.QrScannerScreen
+import com.nexus.android.ui.components.NexusCapabilityBanner
 import com.nexus.android.ui.components.NexusCard
+import com.nexus.android.ui.components.NexusErrorBanner
+import com.nexus.android.ui.components.NexusPrimaryButton
+import com.nexus.android.ui.components.NexusSecondaryButton
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusIcons
+import com.nexus.android.ui.theme.NexusTokens
 
 @Composable
 fun PairingScreen(
@@ -85,37 +90,44 @@ fun PairingScreen(
             .fillMaxSize()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (state.pairingFeedback != null) {
-            NexusCard {
-                Text(
-                    text = state.pairingFeedback,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (state.pairingFeedback.startsWith("Invalid")) semantic.danger else MaterialTheme.colorScheme.primary
+            if (state.pairingFeedback.startsWith("Invalid")) {
+                NexusErrorBanner(
+                    title = "Pairing could not start",
+                    message = state.pairingFeedback
+                )
+            } else {
+                NexusCapabilityBanner(
+                    title = "Pairing",
+                    detail = state.pairingFeedback
                 )
             }
         }
 
         NexusCard {
             Text(
-                text = "Scan QR Code",
-                style = MaterialTheme.typography.titleMedium
+                text = "Scan QR code",
+                style = MaterialTheme.typography.titleMedium,
+                color = semantic.textPrimary
             )
             Text(
-                text = "Open Nexus Desktop on your Windows PC, click Pair New Device, and scan the QR code.",
+                text = "Open Nexus Desktop on your Windows PC, select Pair new device, and scan the QR code.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = semantic.textSecondary
             )
             if (permissionDenied) {
                 Text(
-                    text = "Camera permission was denied. You can grant it in system settings or paste the pairing payload manually below.",
+                    text = "Camera permission was denied. Grant it in system settings or paste the pairing payload below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = semantic.warning
                 )
             }
-            Button(
+            NexusPrimaryButton(
+                text = "Open camera scanner",
+                icon = NexusIcons.Qr,
                 onClick = {
                     val hasCam = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
                         PackageManager.PERMISSION_GRANTED
@@ -125,33 +137,40 @@ fun PairingScreen(
                         cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                     }
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-            ) {
-                Text("Open Camera Scanner")
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
         NexusCard {
             Text(
-                text = "Manual Pairing Fallback",
-                style = MaterialTheme.typography.titleMedium
+                text = "Manual pairing fallback",
+                style = MaterialTheme.typography.titleMedium,
+                color = semantic.textPrimary
             )
             Text(
-                text = "Paste a Nexus JSON pairing payload if the camera is unavailable. The input is cleared automatically after submission.",
+                text = "Paste a Nexus JSON pairing payload if the camera is unavailable. The input clears automatically after submission.",
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = semantic.textSecondary
             )
             OutlinedTextField(
                 value = manualJson,
                 onValueChange = { manualJson = it },
-                label = { Text("Pairing JSON Payload") },
+                label = { Text("Pairing JSON payload") },
+                shape = RoundedCornerShape(NexusTokens.SearchCornerRadius),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = semantic.secondarySurface,
+                    unfocusedContainerColor = semantic.secondarySurface,
+                    focusedBorderColor = semantic.accent,
+                    unfocusedBorderColor = semantic.cardBorder,
+                    focusedTextColor = semantic.textPrimary,
+                    unfocusedTextColor = semantic.textPrimary
+                ),
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 3,
                 maxLines = 5
             )
-            OutlinedButton(
+            NexusSecondaryButton(
+                text = "Pair using payload",
                 enabled = manualJson.isNotBlank(),
                 onClick = {
                     val payload = manualJson
@@ -160,12 +179,8 @@ fun PairingScreen(
                         onDone()
                     }
                 },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-            ) {
-                Text("Pair Using Payload")
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

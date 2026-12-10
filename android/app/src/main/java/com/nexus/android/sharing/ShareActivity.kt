@@ -29,7 +29,9 @@ import com.nexus.android.NexusApplication
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.service.ShareTransferService
 import com.nexus.android.ui.components.NexusCard
-import com.nexus.android.ui.components.StatusBadge
+import com.nexus.android.ui.components.NexusPrimaryButton
+import com.nexus.android.ui.components.NexusSecondaryButton
+import com.nexus.android.ui.components.NexusStatusIndicator
 import com.nexus.android.ui.screens.PairingScreen
 import com.nexus.android.ui.state.NexusMainViewModel
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
@@ -207,25 +209,25 @@ class ShareActivity : ComponentActivity() {
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Send with Nexus", style = MaterialTheme.typography.headlineSmall)
+                                Text("Send with Nexus", style = MaterialTheme.typography.headlineMedium, color = semantic.textPrimary)
                                 if (draft.sharedText != null) {
                                     Text(
                                         "Shared text · ${draft.sharedText!!.length} characters",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = semantic.textSecondary
                                     )
                                 } else if (draft.files.isNotEmpty()) {
                                     Text(
                                         "${draft.files.size} file(s) · ${android.text.format.Formatter.formatFileSize(this@ShareActivity, draft.files.sumOf { it.size })}",
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = semantic.textSecondary
                                     )
                                 }
                             }
 
                             if (draft.files.isNotEmpty()) {
                                 NexusCard {
-                                    Text("Selected files", style = MaterialTheme.typography.titleSmall)
+                                    Text("Selected files", style = MaterialTheme.typography.titleSmall, color = semantic.textPrimary)
                                     Column(
                                         Modifier
                                             .heightIn(max = 140.dp)
@@ -241,6 +243,7 @@ class ShareActivity : ComponentActivity() {
                                                 Text(
                                                     f.name,
                                                     style = MaterialTheme.typography.bodySmall,
+                                                    color = semantic.textPrimary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
@@ -249,7 +252,7 @@ class ShareActivity : ComponentActivity() {
                                                 Text(
                                                     android.text.format.Formatter.formatFileSize(this@ShareActivity, f.size),
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    color = semantic.textSecondary
                                                 )
                                             }
                                         }
@@ -258,12 +261,12 @@ class ShareActivity : ComponentActivity() {
                             }
 
                             NexusCard {
-                                Text("Destination device", style = MaterialTheme.typography.titleSmall)
+                                Text("Destination device", style = MaterialTheme.typography.titleSmall, color = semantic.textPrimary)
                                 if (peers.isEmpty()) {
                                     Text(
                                         "No paired Windows PC found. Pair a PC to send files.",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = semantic.textSecondary
                                     )
                                 } else {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -276,10 +279,10 @@ class ShareActivity : ComponentActivity() {
                                                     .fillMaxWidth()
                                                     .clickable(enabled = !draft.connecting) { choice = peer.hostDeviceId },
                                                 shape = RoundedCornerShape(12.dp),
-                                                color = if (isPeerSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else semantic.inputBackground,
+                                                color = if (isPeerSelected) semantic.selectedBackground else semantic.secondarySurface,
                                                 border = BorderStroke(
                                                     1.dp,
-                                                    if (isPeerSelected) MaterialTheme.colorScheme.primary else semantic.cardBorder
+                                                    if (isPeerSelected) semantic.accent else semantic.cardBorder
                                                 )
                                             ) {
                                                 Row(
@@ -288,10 +291,10 @@ class ShareActivity : ComponentActivity() {
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
                                                     RadioButton(isPeerSelected, { choice = peer.hostDeviceId }, enabled = !draft.connecting)
-                                                    Text(peer.hostName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                                    StatusBadge(
+                                                    Text(peer.hostName, style = MaterialTheme.typography.bodyMedium, color = semantic.textPrimary, modifier = Modifier.weight(1f))
+                                                    NexusStatusIndicator(
                                                         label = if (isPeerOnline) "Online" else "Offline",
-                                                        color = if (isPeerOnline) semantic.success else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        color = if (isPeerOnline) semantic.success else semantic.offline
                                                     )
                                                 }
                                             }
@@ -301,43 +304,48 @@ class ShareActivity : ComponentActivity() {
                             }
 
                             if (draft.notice.isNotEmpty()) {
-                                Text(draft.notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                Text(draft.notice, style = MaterialTheme.typography.bodySmall, color = semantic.accent)
                             }
                             if (selected != null && !online && !draft.connecting) {
-                                Text("The selected PC is offline.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("The selected PC is offline.", style = MaterialTheme.typography.bodySmall, color = semantic.textSecondary)
                             }
 
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                OutlinedButton(
+                                NexusSecondaryButton(
+                                    text = "Cancel",
                                     onClick = { finish() },
-                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                ) { Text("Cancel") }
+                                    modifier = Modifier.weight(1f)
+                                )
                                 when {
-                                    selected == null -> Button(
+                                    selected == null -> NexusPrimaryButton(
+                                        text = "Pair a PC",
                                         onClick = { pairing = true },
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    ) { Text("Pair a PC") }
-                                    online && draft.sharedText != null -> Button(
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    online && draft.sharedText != null -> NexusPrimaryButton(
+                                        text = "Send to Clipboard",
                                         onClick = {
                                             val (ok, msg) = draft.sendSharedText()
                                             android.widget.Toast.makeText(applicationContext, msg, android.widget.Toast.LENGTH_SHORT).show()
                                             if (ok) finish()
                                         },
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    ) { Text("Send to Clipboard") }
-                                    online -> Button(
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    online -> NexusPrimaryButton(
+                                        text = "Send",
                                         enabled = draft.files.isNotEmpty(),
                                         onClick = { if (draft.send(selected.hostDeviceId)) finish() },
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    ) { Text("Send") }
-                                    else -> Button(
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    else -> NexusPrimaryButton(
+                                        text = "Connect",
                                         enabled = !draft.connecting && (draft.files.isNotEmpty() || draft.sharedText != null),
                                         onClick = { draft.connect(selected.hostDeviceId) },
-                                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                    ) { Text("Connect") }
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
                         }

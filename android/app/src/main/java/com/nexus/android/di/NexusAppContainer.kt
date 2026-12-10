@@ -570,6 +570,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         get() = autoConnectPrefs.themeMode
         set(value) { autoConnectPrefs.themeMode = value }
 
+    override var isDoodlePatternEnabled: Boolean
+        get() = autoConnectPrefs.isDoodlePatternEnabled
+        set(value) { autoConnectPrefs.isDoodlePatternEnabled = value }
+
+    override var isDoodleInteractiveEnabled: Boolean
+        get() = autoConnectPrefs.isDoodleInteractiveEnabled
+        set(value) { autoConnectPrefs.isDoodleInteractiveEnabled = value }
+
+    override var isReducedMotionEnabled: Boolean
+        get() = autoConnectPrefs.isReducedMotionEnabled
+        set(value) { autoConnectPrefs.isReducedMotionEnabled = value }
+
     override fun listTrustedHosts(): List<PairedHostRecord> = hostStore.listHosts()
 
     override fun removeTrustedHost(hostDeviceId: String) {
