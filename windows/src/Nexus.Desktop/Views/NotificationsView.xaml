@@ -135,7 +135,6 @@
                 <Button DockPanel.Dock="Right"
                         Content="{Binding NotificationSetupActionText}"
                         Command="{Binding ExecuteNotificationSetupCommand}"
-                        Style="{StaticResource PrimaryButtonStyle}"
                         Visibility="{Binding HasNotificationSetupAction, Converter={StaticResource BoolToVis}}"
                         VerticalAlignment="Center"
                         Margin="16,0,0,0" />
