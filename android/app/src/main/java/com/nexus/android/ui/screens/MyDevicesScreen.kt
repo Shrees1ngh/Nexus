@@ -3,14 +3,12 @@ package com.nexus.android.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,10 +19,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nexus.android.ui.components.ConfirmForgetHostDialog
-import com.nexus.android.ui.components.NexusCard
+import com.nexus.android.ui.components.NexusEmptyState
+import com.nexus.android.ui.components.NexusPrimaryButton
 import com.nexus.android.ui.components.TrustedDeviceCard
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.state.TrustedHostUiItem
+import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusIcons
+import com.nexus.android.ui.theme.NexusTokens
 
 @Composable
 fun MyDevicesScreen(
@@ -37,7 +39,13 @@ fun MyDevicesScreen(
     onOpenPairing: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val semantic = LocalNexusSemanticColors.current
     var pendingForgetHost by remember { mutableStateOf<TrustedHostUiItem?>(null) }
+
+    // Hide revoked devices from normal selection.
+    val visibleHosts = remember(state.trustedHosts) {
+        state.trustedHosts.filter { it.revokedAtUtc == null }
+    }
 
     pendingForgetHost?.let { host ->
         ConfirmForgetHostDialog(
@@ -53,51 +61,45 @@ fun MyDevicesScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "My Devices",
+                    text = "My devices",
                     style = MaterialTheme.typography.headlineMedium,
+                    color = semantic.textPrimary,
                     modifier = Modifier.semantics { heading() }
                 )
                 Text(
                     text = "Windows PCs paired with this phone.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = semantic.textSecondary
                 )
             }
         }
 
-        if (state.trustedHosts.isEmpty()) {
+        if (visibleHosts.isEmpty()) {
             item {
-                NexusCard {
-                    Text(
-                        text = "No Paired Devices Yet",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "Pair with Nexus Desktop on your Windows PC by scanning its QR code on the same local Wi-Fi network.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        onClick = onOpenPairing,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Pair New Device")
-                    }
-                }
+                NexusEmptyState(
+                    icon = NexusIcons.Laptop,
+                    title = "No paired PCs yet",
+                    subtitle = "Pair with Nexus Desktop on your Windows PC by scanning its QR code on the same local Wi-Fi network.",
+                    actionLabel = "Pair new device",
+                    onAction = onOpenPairing
+                )
             }
         } else {
             item {
-                OutlinedButton(onClick = onOpenPairing, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Pair another PC")
-                }
+                NexusPrimaryButton(
+                    text = "Pair new device",
+                    icon = NexusIcons.Qr,
+                    onClick = onOpenPairing,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
-            items(state.trustedHosts, key = { it.hostDeviceId }) { host ->
+            items(visibleHosts, key = { it.hostDeviceId }) { host ->
                 TrustedDeviceCard(
                     host = host,
                     onConnect = { onConnect(host.hostDeviceId) },

@@ -6,14 +6,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,10 +21,15 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.nexus.android.ui.components.ConfirmForgetHostDialog
 import com.nexus.android.ui.components.NexusCard
-import com.nexus.android.ui.components.StatusBadge
+import com.nexus.android.ui.components.NexusEmptyState
+import com.nexus.android.ui.components.NexusPrimaryButton
+import com.nexus.android.ui.components.NexusSecondaryButton
+import com.nexus.android.ui.components.NexusStatusIndicator
 import com.nexus.android.ui.state.HostStatusCategory
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusIcons
+import com.nexus.android.ui.theme.NexusTokens
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -50,20 +51,15 @@ fun DeviceDetailsScreen(
         Column(
             modifier = modifier
                 .fillMaxSize()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16)
         ) {
-            NexusCard {
-                Text("Device No Longer Available", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "This host was removed from your trusted devices list.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Button(onClick = onNavigateBack, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Back to My Devices")
-                }
-            }
+            NexusEmptyState(
+                icon = NexusIcons.Laptop,
+                title = "Device no longer available",
+                subtitle = "This PC was removed from your trusted devices list.",
+                actionLabel = "Back to My devices",
+                onAction = onNavigateBack
+            )
         }
         return
     }
@@ -82,9 +78,9 @@ fun DeviceDetailsScreen(
 
     val (badgeLabel, badgeColor) = when (host.statusCategory) {
         HostStatusCategory.AUTHENTICATED_ACTIVE -> "Connected" to semantic.success
-        HostStatusCategory.CONNECTING -> "Connecting" to MaterialTheme.colorScheme.primary
+        HostStatusCategory.CONNECTING -> "Connecting" to semantic.accent
         HostStatusCategory.RECONNECTING -> "Reconnecting" to semantic.warning
-        HostStatusCategory.TRUSTED_OFFLINE -> "Trusted • Offline" to MaterialTheme.colorScheme.onSurfaceVariant
+        HostStatusCategory.TRUSTED_OFFLINE -> "Offline" to semantic.offline
         HostStatusCategory.REVOKED -> "Revoked" to semantic.danger
     }
 
@@ -92,20 +88,24 @@ fun DeviceDetailsScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         NexusCard {
-            Text(text = host.hostName, style = MaterialTheme.typography.headlineMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                StatusBadge(label = badgeLabel, color = badgeColor)
+            Text(text = host.hostName, style = MaterialTheme.typography.headlineMedium, color = semantic.textPrimary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NexusStatusIndicator(label = badgeLabel, color = badgeColor)
                 if (host.isPreferred) {
-                    StatusBadge(label = "Preferred Auto-Connect Host", color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = "Preferred auto-connect PC",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = semantic.accent
+                    )
                 }
             }
             if (host.statusCategory == HostStatusCategory.AUTHENTICATED_ACTIVE && state.lastRttMs != null) {
                 Text(
-                    text = "Live Latency: ${state.lastRttMs} ms",
+                    text = "Latency: ${state.lastRttMs} ms",
                     style = MaterialTheme.typography.bodyMedium,
                     color = semantic.success
                 )
@@ -113,76 +113,67 @@ fun DeviceDetailsScreen(
         }
 
         NexusCard {
-            Text("Identity & Certificate Pin", style = MaterialTheme.typography.titleMedium)
-            Text("Host Device ID", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(host.hostDeviceId, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            Text("Identity & certificate pin", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            Text("Host device ID", style = MaterialTheme.typography.bodySmall, color = semantic.textMuted)
+            Text(host.hostDeviceId, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = semantic.textSecondary)
 
-            Text("Pinned TLS SHA-256", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Pinned TLS SHA-256", style = MaterialTheme.typography.bodySmall, color = semantic.textMuted)
             Text(
                 host.tlsCertSha256.chunked(4).joinToString(" "),
                 style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace
+                fontFamily = FontFamily.Monospace,
+                color = semantic.textSecondary
             )
 
-            Text("Paired At (UTC)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(host.pairedAtUtc, style = MaterialTheme.typography.bodySmall)
+            Text("Paired at (UTC)", style = MaterialTheme.typography.bodySmall, color = semantic.textMuted)
+            Text(host.pairedAtUtc, style = MaterialTheme.typography.bodySmall, color = semantic.textSecondary)
 
             if (host.revokedAtUtc != null) {
-                Text("Revoked At (UTC)", style = MaterialTheme.typography.bodySmall, color = semantic.danger)
+                Text("Revoked at (UTC)", style = MaterialTheme.typography.bodySmall, color = semantic.danger)
                 Text(host.revokedAtUtc, style = MaterialTheme.typography.bodySmall, color = semantic.danger)
             }
         }
 
         NexusCard {
-            Text("Known Endpoints", style = MaterialTheme.typography.titleMedium)
+            Text("Known endpoints", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             val allEndpoints = (host.discoveredEndpoints + host.endpoints).distinct()
             if (allEndpoints.isEmpty()) {
-                Text("No saved endpoints.", style = MaterialTheme.typography.bodySmall)
+                Text("No saved endpoints.", style = MaterialTheme.typography.bodySmall, color = semantic.textSecondary)
             } else {
                 allEndpoints.forEach { ep ->
-                    Text(ep, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                    Text(ep, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = semantic.textSecondary)
                 }
             }
         }
 
         NexusCard {
-            Text("Actions", style = MaterialTheme.typography.titleMedium)
+            Text("Actions", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
                 if (host.statusCategory == HostStatusCategory.AUTHENTICATED_ACTIVE ||
                     host.statusCategory == HostStatusCategory.CONNECTING ||
                     host.statusCategory == HostStatusCategory.RECONNECTING
                 ) {
-                    OutlinedButton(onClick = onDisconnect, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Text("Disconnect")
-                    }
-                } else {
-                    Button(
-                        enabled = host.statusCategory != HostStatusCategory.REVOKED,
-                        onClick = { onConnect(host.hostDeviceId) },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Connect")
-                    }
+                    NexusSecondaryButton(text = "Disconnect", onClick = onDisconnect)
+                } else if (host.statusCategory == HostStatusCategory.TRUSTED_OFFLINE) {
+                    NexusPrimaryButton(text = "Connect", onClick = { onConnect(host.hostDeviceId) })
                 }
 
-                OutlinedButton(
-                    enabled = host.statusCategory != HostStatusCategory.REVOKED,
-                    onClick = { onTogglePreferred(host.hostDeviceId, !host.isPreferred) },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text(if (host.isPreferred) "Unpin Preferred" else "Set as Preferred")
+                if (host.statusCategory != HostStatusCategory.REVOKED) {
+                    NexusSecondaryButton(
+                        text = if (host.isPreferred) "Unpin preferred" else "Set as preferred",
+                        onClick = { onTogglePreferred(host.hostDeviceId, !host.isPreferred) }
+                    )
                 }
 
-                Button(
-                    onClick = { showConfirmForget = true },
-                    colors = ButtonDefaults.buttonColors(containerColor = semantic.danger),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                ) {
-                    Text("Forget Device")
-                }
+                NexusSecondaryButton(
+                    text = "Remove device",
+                    isDanger = true,
+                    onClick = { showConfirmForget = true }
+                )
             }
         }
     }

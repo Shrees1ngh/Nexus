@@ -1,0 +1,230 @@
+package com.nexus.android.ui.state
+
+import com.nexus.android.protocol.ConnectionState
+
+enum class FeatureCapabilityId {
+    DEVICE_DISCOVERY,
+    SECURE_PAIRING,
+    AUTO_RECONNECT,
+    FILE_SHARING,
+    FOLDER_SHARING,
+    NATIVE_OS_SHARING,
+    SMART_CLIPBOARD,
+    NOTIFICATION_MIRRORING,
+    PC_FILES,
+    FOLDER_SYNC,
+    REMOTE_CONTROL_PC,
+    WIRELESS_KEYBOARD,
+    TRACKPAD,
+    PRESENTATION_MODE,
+    SCREEN_SHARING,
+    SECOND_SCREEN,
+    WIRELESS_WEBCAM,
+    MEDIA_PLAYBACK,
+    PC_AUDIO_ON_PHONE,
+    PHONE_AUDIO_ON_PC,
+    PHONE_MIC_FOR_PC,
+    FIND_PC,
+    RING_PC,
+    LOCK_PC,
+    SLEEP_PC,
+    HIBERNATE_PC,
+    RESTART_PC,
+    SHUTDOWN_PC,
+    CROSS_DEVICE_CONTINUITY,
+    SHARED_WORKSPACE,
+    AUTOMATION
+}
+
+enum class CapabilityAvailability {
+    READY_TO_USE,
+    DEVICE_DISCONNECTED,
+    PERMISSION_REQUIRED,
+    DISABLED_BY_USER,
+    UNSUPPORTED_BY_PEER,
+    PLANNED_NOT_IMPLEMENTED
+}
+
+data class CapabilityDescriptor(
+    val id: FeatureCapabilityId,
+    val title: String,
+    val category: String,
+    val availability: CapabilityAvailability,
+    val statusLabel: String,
+    val detailText: String,
+    val isImplemented: Boolean,
+    val canOperate: Boolean
+)
+
+/**
+ * Single capability-driven presentation model reflecting the actual selected PC,
+ * authenticated session, user opt-in preferences, and Android permission state.
+ */
+object FeatureCapabilityRegistry {
+
+    fun evaluate(
+        id: FeatureCapabilityId,
+        state: NexusUiState,
+        hasNotificationListenerAccess: Boolean = state.notificationMirrorState.permissionGranted
+    ): CapabilityDescriptor {
+        val isConnected = state.connectionState == ConnectionState.PairedReady
+        return when (id) {
+            FeatureCapabilityId.DEVICE_DISCOVERY -> CapabilityDescriptor(
+                id = id,
+                title = "Device discovery",
+                category = "Connectivity",
+                availability = CapabilityAvailability.READY_TO_USE,
+                statusLabel = "Active",
+                detailText = "Finds Nexus Desktop on your local Wi-Fi network automatically.",
+                isImplemented = true,
+                canOperate = true
+            )
+            FeatureCapabilityId.SECURE_PAIRING -> CapabilityDescriptor(
+                id = id,
+                title = "Secure pairing",
+                category = "Connectivity",
+                availability = CapabilityAvailability.READY_TO_USE,
+                statusLabel = "Ready",
+                detailText = "Pair a Windows PC using QR code with pinned TLS and ECDSA P-256 identity.",
+                isImplemented = true,
+                canOperate = true
+            )
+            FeatureCapabilityId.AUTO_RECONNECT -> CapabilityDescriptor(
+                id = id,
+                title = "Automatic reconnection",
+                category = "Connectivity",
+                availability = if (state.autoConnectEnabled) {
+                    CapabilityAvailability.READY_TO_USE
+                } else {
+                    CapabilityAvailability.DISABLED_BY_USER
+                },
+                statusLabel = if (state.autoConnectEnabled) "Enabled" else "Off",
+                detailText = "Reconnects automatically to your preferred PC when on the same network.",
+                isImplemented = true,
+                canOperate = state.autoConnectEnabled
+            )
+            FeatureCapabilityId.FILE_SHARING,
+            FeatureCapabilityId.FOLDER_SHARING,
+            FeatureCapabilityId.NATIVE_OS_SHARING -> {
+                val title = when (id) {
+                    FeatureCapabilityId.FILE_SHARING -> "Send files"
+                    FeatureCapabilityId.FOLDER_SHARING -> "Send folder"
+                    else -> "Android Share Sheet"
+                }
+                if (isConnected) {
+                    CapabilityDescriptor(
+                        id = id,
+                        title = title,
+                        category = "Files",
+                        availability = CapabilityAvailability.READY_TO_USE,
+                        statusLabel = "Ready",
+                        detailText = "Resumable encrypted transfers over local Wi-Fi.",
+                        isImplemented = true,
+                        canOperate = true
+                    )
+                } else {
+                    CapabilityDescriptor(
+                        id = id,
+                        title = title,
+                        category = "Files",
+                        availability = CapabilityAvailability.DEVICE_DISCONNECTED,
+                        statusLabel = "PC offline",
+                        detailText = "Connect to your Windows PC to send or receive files.",
+                        isImplemented = true,
+                        canOperate = false
+                    )
+                }
+            }
+            FeatureCapabilityId.SMART_CLIPBOARD -> {
+                val avail = when {
+                    !isConnected -> CapabilityAvailability.DEVICE_DISCONNECTED
+                    !state.peerSupportsClipboard -> CapabilityAvailability.UNSUPPORTED_BY_PEER
+                    state.isClipboardPaused -> CapabilityAvailability.DISABLED_BY_USER
+                    else -> CapabilityAvailability.READY_TO_USE
+                }
+                val label = when (avail) {
+                    CapabilityAvailability.READY_TO_USE -> "Ready"
+                    CapabilityAvailability.DEVICE_DISCONNECTED -> "PC offline"
+                    CapabilityAvailability.UNSUPPORTED_BY_PEER -> "Unsupported by PC"
+                    CapabilityAvailability.DISABLED_BY_USER -> "Paused"
+                    else -> "Unavailable"
+                }
+                CapabilityDescriptor(
+                    id = id,
+                    title = "Smart Clipboard",
+                    category = "Clipboard",
+                    availability = avail,
+                    statusLabel = label,
+                    detailText = state.clipboardAvailabilityText ?: "Share text, links, and images with your PC.",
+                    isImplemented = true,
+                    canOperate = avail == CapabilityAvailability.READY_TO_USE
+                )
+            }
+            FeatureCapabilityId.NOTIFICATION_MIRRORING -> {
+                val avail = when {
+                    !hasNotificationListenerAccess -> CapabilityAvailability.PERMISSION_REQUIRED
+                    !state.notificationMirrorForActiveHost -> CapabilityAvailability.DISABLED_BY_USER
+                    !isConnected -> CapabilityAvailability.DEVICE_DISCONNECTED
+                    else -> CapabilityAvailability.READY_TO_USE
+                }
+                val label = when (avail) {
+                    CapabilityAvailability.READY_TO_USE -> "Active"
+                    CapabilityAvailability.PERMISSION_REQUIRED -> "Access required"
+                    CapabilityAvailability.DISABLED_BY_USER -> "Off"
+                    CapabilityAvailability.DEVICE_DISCONNECTED -> "PC offline"
+                    else -> "Unavailable"
+                }
+                CapabilityDescriptor(
+                    id = id,
+                    title = "Notification mirroring",
+                    category = "Notifications",
+                    availability = avail,
+                    statusLabel = label,
+                    detailText = "Mirror Android notifications to your Windows PC.",
+                    isImplemented = true,
+                    canOperate = avail == CapabilityAvailability.READY_TO_USE
+                )
+            }
+            else -> plannedDescriptor(id)
+        }
+    }
+
+    private fun plannedDescriptor(id: FeatureCapabilityId): CapabilityDescriptor {
+        val (title, category, detail) = when (id) {
+            FeatureCapabilityId.PC_FILES -> Triple("PC files", "Files", "Browse Windows folders from your phone in a future update.")
+            FeatureCapabilityId.FOLDER_SYNC -> Triple("Folder sync", "Files", "Automatic folder synchronization is planned for a future update.")
+            FeatureCapabilityId.REMOTE_CONTROL_PC -> Triple("Control PC", "Remote interaction", "Remote cursor and keyboard control is planned for a future update.")
+            FeatureCapabilityId.WIRELESS_KEYBOARD -> Triple("Wireless keyboard", "Remote interaction", "Type on your Windows PC from your phone in a future update.")
+            FeatureCapabilityId.TRACKPAD -> Triple("Trackpad", "Remote interaction", "Multi-touch trackpad control is planned for a future update.")
+            FeatureCapabilityId.PRESENTATION_MODE -> Triple("Presentation mode", "Remote interaction", "Slide navigation controls are planned for a future update.")
+            FeatureCapabilityId.SCREEN_SHARING -> Triple("Screen sharing", "Display & camera", "Low-latency PC screen viewing is planned for a future update.")
+            FeatureCapabilityId.SECOND_SCREEN -> Triple("Second screen", "Display & camera", "Use your phone or tablet as an extended display in a future update.")
+            FeatureCapabilityId.WIRELESS_WEBCAM -> Triple("Wireless webcam", "Display & camera", "Stream your phone camera as a PC webcam in a future update.")
+            FeatureCapabilityId.MEDIA_PLAYBACK -> Triple("Media playback", "Sound & media", "Control PC media playback and volume in a future update.")
+            FeatureCapabilityId.PC_AUDIO_ON_PHONE -> Triple("PC audio on phone", "Sound & media", "Listen to PC audio on your phone in a future update.")
+            FeatureCapabilityId.PHONE_AUDIO_ON_PC -> Triple("Phone audio on PC", "Sound & media", "Route phone audio to PC speakers in a future update.")
+            FeatureCapabilityId.PHONE_MIC_FOR_PC -> Triple("Phone microphone", "Sound & media", "Use your phone microphone on your PC in a future update.")
+            FeatureCapabilityId.FIND_PC -> Triple("Find PC", "System & power", "Locate your PC on the network in a future update.")
+            FeatureCapabilityId.RING_PC -> Triple("Ring PC", "System & power", "Play a chime on your PC to find it in a future update.")
+            FeatureCapabilityId.LOCK_PC -> Triple("Lock PC", "System & power", "Lock your Windows session remotely in a future update.")
+            FeatureCapabilityId.SLEEP_PC -> Triple("Sleep", "System & power", "Put your PC to sleep remotely in a future update.")
+            FeatureCapabilityId.HIBERNATE_PC -> Triple("Hibernate", "System & power", "Hibernate your PC remotely in a future update.")
+            FeatureCapabilityId.RESTART_PC -> Triple("Restart", "System & power", "Restart your PC with confirmation in a future update.")
+            FeatureCapabilityId.SHUTDOWN_PC -> Triple("Shut down", "System & power", "Shut down your PC with confirmation in a future update.")
+            FeatureCapabilityId.CROSS_DEVICE_CONTINUITY -> Triple("Cross-device continuity", "Productivity", "Continue tasks across phone and PC in a future update.")
+            FeatureCapabilityId.SHARED_WORKSPACE -> Triple("Shared workspace", "Productivity", "Shared cross-device workspace is planned for a future update.")
+            FeatureCapabilityId.AUTOMATION -> Triple("Automation", "Productivity", "Context-aware triggers between devices are planned for a future update.")
+            else -> Triple(id.name, "Tools", "Planned for a future update.")
+        }
+        return CapabilityDescriptor(
+            id = id,
+            title = title,
+            category = category,
+            availability = CapabilityAvailability.PLANNED_NOT_IMPLEMENTED,
+            statusLabel = "Planned",
+            detailText = detail,
+            isImplemented = false,
+            canOperate = false
+        )
+    }
+}

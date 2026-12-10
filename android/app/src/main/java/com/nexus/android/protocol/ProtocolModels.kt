@@ -395,6 +395,7 @@ object NotificationDismissAckStatuses {
 
 object NotificationSyncActions {
     const val REQUEST_SNAPSHOT = "request_snapshot"
+    const val REQUEST_ENABLE = "request_enable"
     const val SNAPSHOT = "snapshot"
 }
 

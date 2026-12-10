@@ -153,7 +153,7 @@ class AutoConnectPrefs(context: Context) {
     var isOnboardingDismissed: Boolean
         get() = prefs.getBoolean(KEY_ONBOARDING_DISMISSED, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_ONBOARDING_DISMISSED, value).apply()
+            prefs.edit().putBoolean(KEY_ONBOARDING_DISMISSED, value).commit()
         }
 
     var autoAcceptTrustedFiles: Boolean
@@ -329,4 +329,29 @@ class AutoConnectPrefs(context: Context) {
     fun setNotificationBlockedPackages(hostDeviceId: String, packages: Set<String>) {
         prefs.edit().putStringSet("notif_block_$hostDeviceId", packages.toSet()).apply()
     }
+
+    fun isNotificationAllowlistMode(hostDeviceId: String): Boolean {
+        val explicit = prefs.getString("notif_filter_mode_$hostDeviceId", null)
+        return when (explicit) {
+            "allowlist" -> true
+            "blocklist" -> false
+            else -> getNotificationAllowedPackages(hostDeviceId).isNotEmpty()
+        }
+    }
+
+    fun setNotificationAllowlistMode(hostDeviceId: String, allowlist: Boolean) {
+        prefs.edit().putString("notif_filter_mode_$hostDeviceId", if (allowlist) "allowlist" else "blocklist").apply()
+    }
+
+    var isDoodlePatternEnabled: Boolean
+        get() = prefs.getBoolean("ui_doodle_pattern_enabled", true)
+        set(value) { prefs.edit().putBoolean("ui_doodle_pattern_enabled", value).apply() }
+
+    var isDoodleInteractiveEnabled: Boolean
+        get() = prefs.getBoolean("ui_doodle_interactive_enabled", true)
+        set(value) { prefs.edit().putBoolean("ui_doodle_interactive_enabled", value).apply() }
+
+    var isReducedMotionEnabled: Boolean
+        get() = prefs.getBoolean("ui_reduced_motion_enabled", false)
+        set(value) { prefs.edit().putBoolean("ui_reduced_motion_enabled", value).apply() }
 }

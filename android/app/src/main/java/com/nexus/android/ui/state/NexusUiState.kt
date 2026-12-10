@@ -7,6 +7,12 @@ import com.nexus.android.transfers.BatchProgressSnapshot
 import com.nexus.android.transfers.FileTransferSnapshot
 import com.nexus.android.transfers.TransferHistoryEntry
 
+enum class StartupState {
+    INITIALIZING,
+    NEEDS_ONBOARDING,
+    READY
+}
+
 enum class HostStatusCategory {
     AUTHENTICATED_ACTIVE,
     CONNECTING,
@@ -81,6 +87,13 @@ data class NexusUiState(
     val manualDisconnectActive: Boolean = false,
     val selectedHostDeviceId: String? = null,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val doodlePatternEnabled: Boolean = true,
+    val doodleInteractiveEnabled: Boolean = true,
+    val reducedMotionEnabled: Boolean = false,
+    val isInitialStateRestored: Boolean = true,
+    val startupState: StartupState = StartupState.READY,
+    val isOnboardingDismissed: Boolean = false,
+    val peerSupportsClipboard: Boolean = false,
     val trustedHosts: List<TrustedHostUiItem> = emptyList(),
     val discoveredHosts: List<DiscoveredHostUiItem> = emptyList(),
     val diagnosticMessages: List<DiagnosticMessageItem> = emptyList(),
@@ -106,6 +119,7 @@ data class NexusUiState(
     val notificationHideContent: Boolean = false,
     val notificationAllowedPackages: Set<String> = emptySet(),
     val notificationBlockedPackages: Set<String> = emptySet(),
+    val notificationAllowlistMode: Boolean = false,
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

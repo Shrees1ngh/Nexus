@@ -1,300 +1,453 @@
 package com.nexus.android.ui.screens
 
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.ui.text.style.TextAlign
-import android.Manifest
-import android.app.Activity
-import android.content.IntentSender
-import android.content.pm.PackageManager
-import android.os.Build
+import android.content.Intent
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.FileTransferDirection
 import com.nexus.android.protocol.FileTransferState
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.ui.res.painterResource
-import com.nexus.android.R
+import com.nexus.android.ui.components.NexusActionTile
+import com.nexus.android.ui.components.NexusCapabilityBanner
 import com.nexus.android.ui.components.NexusCard
+import com.nexus.android.ui.components.NexusErrorBanner
+import com.nexus.android.ui.components.NexusIconButton
+import com.nexus.android.ui.components.NexusPrimaryButton
+import com.nexus.android.ui.components.NexusSecondaryButton
+import com.nexus.android.ui.components.NexusSecondaryCard
+import com.nexus.android.ui.components.NexusStatusIndicator
+import com.nexus.android.ui.components.WindowsPcIllustration
 import com.nexus.android.ui.state.NexusUiState
+import com.nexus.android.ui.state.SelectedAndroidFile
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusIcons
+import com.nexus.android.ui.theme.NexusTokens
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeDashboardScreen(
     state: NexusUiState,
     onConnectHost: (String) -> Unit,
-    onOpenDevices: () -> Unit,
-    onOpenFiles: () -> Unit,
     onDisconnect: () -> Unit,
-    onOpenPairing: () -> Unit,
+    onOpenDevices: () -> Unit,
     onOpenNearby: () -> Unit,
-    onEnableBackgroundConnectivity: () -> Unit = {},
-    onRequestCompanionAssociation: (String, (IntentSender) -> Unit, (String) -> Unit) -> Unit = { _, _, onUnavail -> onUnavail("Unavailable") },
-    onCompanionAssociationCompleted: (Int?, String?) -> Unit = { _, _ -> },
+    onOpenPairing: () -> Unit,
+    onOpenFiles: () -> Unit,
+    onOpenTools: () -> Unit,
+    onOpenNotificationSettings: () -> Unit = {},
+    onAddSelectedFiles: (List<SelectedAndroidFile>) -> Unit,
+    onEnqueueFolder: (String) -> Int,
+    onSendClipboard: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
-    var onboardingDismissed by rememberSaveable { mutableStateOf(false) }
-    var companionOnboardingError by rememberSaveable { mutableStateOf<String?>(null) }
+    var overflowExpanded by remember { mutableStateOf(false) }
 
-    val cdmLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val assocInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                result.data?.getParcelableExtra(
-                    android.companion.CompanionDeviceManager.EXTRA_ASSOCIATION,
-                    android.companion.AssociationInfo::class.java
-                )
-            } else null
-            val assocId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) assocInfo?.id else null
-            val mac = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) assocInfo?.deviceMacAddress?.toString() else null
-            onCompanionAssociationCompleted(assocId, mac)
-        }
-    }
-
-    val startCompanionSetup = {
-        val hostId = state.preferredHostDeviceId ?: state.activeHostDeviceId
-        if (hostId != null && state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled) {
-            companionOnboardingError = null
-            onRequestCompanionAssociation(
-                hostId,
-                { sender -> cdmLauncher.launch(IntentSenderRequest.Builder(sender).build()) },
-                { err -> companionOnboardingError = err }
-            )
-        }
-    }
-
-    val btScanLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            startCompanionSetup()
-        } else {
-            companionOnboardingError = "Bluetooth scan permission denied; LAN foreground fallback will be used."
-        }
-    }
-
-    val notificationLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (!granted) {
-            companionOnboardingError = "Notification permission is required for background connectivity."
-            return@rememberLauncherForActivityResult
-        }
-        onEnableBackgroundConnectivity()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED
-        ) {
-            if (state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled) {
-                btScanLauncher.launch(Manifest.permission.BLUETOOTH_SCAN)
+    val filePickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            val selected = uris.map { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                var name = uri.lastPathSegment ?: "file"
+                var size = 0L
+                runCatching {
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                            if (nameIdx >= 0 && !cursor.isNull(nameIdx)) name = cursor.getString(nameIdx)
+                            if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                        }
+                    }
+                }
+                SelectedAndroidFile(uriString = uri.toString(), fileName = name, sizeBytes = size)
             }
-        } else {
-            startCompanionSetup()
+            onAddSelectedFiles(selected)
+            onOpenFiles()
         }
     }
+
+    val folderPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        treeUri?.let {
+            onEnqueueFolder(it.toString())
+            onOpenFiles()
+        }
+    }
+
+    val activeTrustedHosts = remember(state.trustedHosts) {
+        state.trustedHosts.filter { it.revokedAtUtc == null }
+    }
+    val selectedPc = activeTrustedHosts.firstOrNull { it.hostDeviceId == state.activeHostDeviceId }
+        ?: activeTrustedHosts.firstOrNull { it.hostDeviceId == state.preferredHostDeviceId }
+        ?: activeTrustedHosts.firstOrNull()
+
+    val isConnected = state.connectionState == ConnectionState.PairedReady
+    val isBusy = state.connectionState in setOf(
+        ConnectionState.Connecting,
+        ConnectionState.Discovering,
+        ConnectionState.Authenticating,
+        ConnectionState.PinningVerified,
+        ConnectionState.Reconnecting
+    )
+
     val statusColor = when (state.connectionState) {
         ConnectionState.PairedReady -> semantic.success
-        ConnectionState.Reconnecting,
+        ConnectionState.Reconnecting -> semantic.warning
         ConnectionState.Discovering,
         ConnectionState.Connecting,
         ConnectionState.PinningVerified,
-        ConnectionState.Authenticating -> MaterialTheme.colorScheme.primary
+        ConnectionState.Authenticating -> semantic.accent
         ConnectionState.Revoked,
         ConnectionState.Failed -> semantic.danger
-        ConnectionState.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
+        ConnectionState.Disconnected -> semantic.offline
     }
 
-    val savedPc = state.trustedHosts.firstOrNull { it.hostDeviceId == state.preferredHostDeviceId && it.revokedAtUtc == null }
-        ?: state.trustedHosts.filter { it.revokedAtUtc == null }.singleOrNull()
-    val ready = state.connectionState == ConnectionState.PairedReady
-    val busy = state.connectionState in setOf(ConnectionState.Connecting, ConnectionState.Discovering,
-        ConnectionState.Authenticating, ConnectionState.PinningVerified, ConnectionState.Reconnecting)
-    val deviceName = state.activeHostName.takeIf { ready || busy } ?: savedPc?.hostName
-    val pending = state.fileTransfers.count {
+    val statusLabel = when (state.connectionState) {
+        ConnectionState.PairedReady -> "Connected"
+        ConnectionState.Connecting -> "Connecting"
+        ConnectionState.Discovering -> "Searching"
+        ConnectionState.PinningVerified,
+        ConnectionState.Authenticating -> "Verifying"
+        ConnectionState.Reconnecting -> "Reconnecting"
+        ConnectionState.Revoked -> "Revoked"
+        ConnectionState.Failed -> "Connection failed"
+        ConnectionState.Disconnected -> "Offline"
+    }
+
+    val pendingOffers = state.fileTransfers.count {
         it.direction == FileTransferDirection.WindowsToAndroid && it.state == FileTransferState.Offered
+    }
+    val activeTransfers = state.fileTransfers.count {
+        it.state == FileTransferState.Transferring ||
+            it.state == FileTransferState.Accepted ||
+            it.state == FileTransferState.Queued ||
+            it.state == FileTransferState.Verifying
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Header: Home title, QR pairing access, device switcher / overflow
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Home",
+                style = MaterialTheme.typography.headlineMedium,
+                color = semantic.textPrimary,
+                modifier = Modifier.semantics { heading() }
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NexusIconButton(
+                    icon = NexusIcons.Qr,
+                    contentDescription = "Pair Windows PC",
+                    onClick = onOpenPairing
+                )
+                Box {
+                    NexusIconButton(
+                        icon = NexusIcons.More,
+                        contentDescription = "Device options",
+                        onClick = { overflowExpanded = true }
+                    )
+                    DropdownMenu(
+                        expanded = overflowExpanded,
+                        onDismissRequest = { overflowExpanded = false },
+                        containerColor = semantic.cardBackground
+                    ) {
+                        if (activeTrustedHosts.size > 1) {
+                            activeTrustedHosts.forEach { host ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (host.hostDeviceId == state.activeHostDeviceId) {
+                                                "Connected: ${host.hostName}"
+                                            } else {
+                                                "Switch to ${host.hostName}"
+                                            },
+                                            color = semantic.textPrimary
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onConnectHost(host.hostDeviceId)
+                                    }
+                                )
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Manage my devices", color = semantic.textPrimary) },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenDevices()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Nearby PCs", color = semantic.textPrimary) },
+                            onClick = {
+                                overflowExpanded = false
+                                onOpenNearby()
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        if (state.storageError != null) {
+            NexusErrorBanner(
+                title = "Storage issue",
+                message = state.storageError
+            )
+        }
+
+        // Connected PC Hero Card
+        NexusCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                WindowsPcIllustration(
+                    isConnected = isConnected,
+                    width = 76.dp,
+                    height = 58.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = selectedPc?.hostName ?: state.activeHostName ?: "No PC paired",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = semantic.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        NexusStatusIndicator(
+                            label = if (selectedPc == null && !isConnected) "Not paired" else statusLabel,
+                            color = if (selectedPc == null && !isConnected) semantic.offline else statusColor
+                        )
+                        if (isConnected && state.lastRttMs != null) {
+                            Text(
+                                text = "${state.lastRttMs} ms",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = semantic.textSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (state.connectionState == ConnectionState.Failed || state.connectionState == ConnectionState.Revoked) {
+                Text(
+                    text = state.friendlyStatusSubtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.danger
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when {
+                    isConnected || isBusy -> {
+                        NexusSecondaryButton(
+                            text = "Disconnect",
+                            onClick = onDisconnect,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (activeTrustedHosts.size > 1) {
+                            NexusSecondaryButton(
+                                text = "Switch PC",
+                                onClick = onOpenDevices
+                            )
+                        }
+                    }
+                    selectedPc != null -> {
+                        NexusPrimaryButton(
+                            text = "Connect",
+                            onClick = { onConnectHost(selectedPc.hostDeviceId) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        NexusSecondaryButton(
+                            text = "My devices",
+                            onClick = onOpenDevices
+                        )
+                    }
+                    else -> {
+                        NexusPrimaryButton(
+                            text = "Pair Windows PC",
+                            icon = NexusIcons.Qr,
+                            onClick = onOpenPairing,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Contextual activity only when actionable
+        if (state.notificationMirrorState.pendingEnableRequestHostId != null &&
+            (!state.notificationMirrorState.permissionGranted || !state.notificationMirrorForActiveHost)
+        ) {
+            NexusCapabilityBanner(
+                title = "Notification setup requested",
+                detail = "${selectedPc?.hostName ?: "Your PC"} asked to mirror phone notifications.",
+                actionLabel = "Set up",
+                onAction = onOpenNotificationSettings
+            )
+        }
+        if (pendingOffers > 0 || activeTransfers > 0) {
+            NexusCapabilityBanner(
+                title = if (pendingOffers > 0) {
+                    "$pendingOffers incoming transfer request${if (pendingOffers > 1) "s" else ""}"
+                } else {
+                    "$activeTransfers active file transfer${if (activeTransfers > 1) "s" else ""}"
+                },
+                detail = "Open Files to review progress or respond.",
+                isWarning = pendingOffers > 0,
+                actionLabel = "Open",
+                onAction = onOpenFiles
+            )
+        }
+
+        // Quick Actions (working capabilities prioritized)
         Text(
-            text = "Nexus",
-            style = MaterialTheme.typography.headlineMedium,
+            text = "Quick actions",
+            style = MaterialTheme.typography.titleMedium,
+            color = semantic.textPrimary,
             modifier = Modifier.semantics { heading() }
         )
 
-        if (state.storageError != null) {
-            NexusCard {
-                Text(
-                    text = "Storage Warning",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = semantic.danger
-                )
-                Text(
-                    text = state.storageError,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
-        }
-
-        Column(
-            Modifier.fillMaxWidth().padding(vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Image(painterResource(R.drawable.workspace_devices), contentDescription = null,
-                modifier = Modifier.size(216.dp, 106.dp))
-            Text(
-                text = deviceName ?: if (state.trustedHosts.isEmpty()) "Pair your first PC" else "Your Windows PCs",
-                style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center
+            NexusActionTile(
+                title = "Send files",
+                subtitle = if (isConnected) "Pick files to send" else "PC offline",
+                icon = NexusIcons.Upload,
+                enabled = isConnected,
+                accentIcon = isConnected,
+                onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                modifier = Modifier.weight(1f)
             )
-            if (deviceName != null || busy || ready || state.connectionState == ConnectionState.Failed ||
-                state.connectionState == ConnectionState.Revoked) {
-                Text(state.friendlyStatusTitle, style = MaterialTheme.typography.bodyMedium, color = statusColor)
-            }
-            if (state.connectionState == ConnectionState.Failed || state.connectionState == ConnectionState.Revoked) {
-                Text(state.friendlyStatusSubtitle, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            } else if (state.trustedHosts.isEmpty() && !busy && !ready) {
-                Text("Scan the QR code in Nexus on your PC.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                when {
-                    ready -> Button(onClick = onOpenFiles) { Text("Open transfers") }
-                    busy -> OutlinedButton(onClick = onDisconnect) { Text("Cancel connection") }
-                    savedPc != null -> Button(onClick = { onConnectHost(savedPc.hostDeviceId) }) { Text("Connect") }
-                    state.trustedHosts.any { it.revokedAtUtc == null } ->
-                        Button(onClick = onOpenDevices) { Text("Choose a PC") }
-                    else -> Button(onClick = onOpenPairing) { Text("Pair a PC") }
-                }
-                if (ready) TextButton(onClick = onDisconnect) { Text("Disconnect") }
-            }
-        }
-        HorizontalDivider()
-        if (pending > 0) {
-            HomeLink("Incoming files", if (pending == 1) "1 file awaiting approval" else "$pending files awaiting approval",
-                R.drawable.ic_files, onOpenFiles)
-        }
-        HomeLink("Nearby devices", "Find a PC on your network", R.drawable.ic_devices, onOpenNearby)
-        if (pending == 0 && !ready) {
-            HomeLink("File transfers", "View your queue and history", R.drawable.ic_files, onOpenFiles)
+            NexusActionTile(
+                title = "Send folder",
+                subtitle = if (isConnected) "Share a folder" else "PC offline",
+                icon = NexusIcons.FolderOpen,
+                enabled = isConnected,
+                accentIcon = isConnected,
+                onClick = { folderPickerLauncher.launch(null) },
+                modifier = Modifier.weight(1f)
+            )
         }
 
-        if (state.connectionState == ConnectionState.PairedReady &&
-            !onboardingDismissed &&
-            (!state.backgroundConnectivityEnabled ||
-                (state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            NexusCard {
+            NexusActionTile(
+                title = "Send clipboard",
+                subtitle = if (isConnected && !state.isClipboardPaused) "Copy to PC now" else if (state.isClipboardPaused) "Paused" else "PC offline",
+                icon = NexusIcons.Clipboard,
+                enabled = isConnected && !state.isClipboardPaused,
+                accentIcon = isConnected && !state.isClipboardPaused,
+                onClick = onSendClipboard,
+                modifier = Modifier.weight(1f)
+            )
+            NexusActionTile(
+                title = "All tools",
+                subtitle = "Remote & system",
+                icon = NexusIcons.Tools,
+                enabled = true,
+                onClick = onOpenTools,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Compact PC Controls group (honestly reflecting planned status)
+        NexusCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "Stay connected in the background",
-                    style = MaterialTheme.typography.titleMedium
+                    text = "PC controls",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = semantic.textPrimary
                 )
                 Text(
-                    text = "Allow Nexus to stay ready for ${state.activeHostName ?: "your PC"} when minimized or locked.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Planned",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = semantic.textMuted
                 )
-                if (companionOnboardingError != null) {
-                    Text(
-                        text = companionOnboardingError!!,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = semantic.warning
-                    )
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                onEnableBackgroundConnectivity()
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                                    ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED &&
-                                    state.isCompanionSupported && !state.isCompanionAssociated && state.isBluetoothEnabled
-                                ) {
-                                    btScanLauncher.launch(Manifest.permission.BLUETOOTH_SCAN)
-                                } else {
-                                    startCompanionSetup()
-                                }
-                            }
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Enable background link")
-                    }
-                    OutlinedButton(
-                        onClick = { onboardingDismissed = true },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                    ) {
-                        Text("Later")
-                    }
+            }
+            Text(
+                text = "Media playback, volume, lock, sleep, and ring PC will appear here once supported by Nexus Desktop.",
+                style = MaterialTheme.typography.bodySmall,
+                color = semantic.textSecondary
+            )
+            NexusSecondaryCard {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Media & volume", style = MaterialTheme.typography.bodyMedium, color = semantic.textSecondary)
+                    Text("Lock · Sleep · Ring", style = MaterialTheme.typography.bodyMedium, color = semantic.textSecondary)
                 }
             }
         }
-
-    }
-}
-
-@Composable
-private fun HomeLink(title: String, subtitle: String, icon: Int, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-            Icon(painterResource(icon), contentDescription = null, modifier = Modifier.padding(10.dp).size(22.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

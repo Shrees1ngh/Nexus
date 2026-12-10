@@ -12,6 +12,7 @@ public partial class App : System.Windows.Application
     private MainViewModel? _mainViewModel;
     private MainWindow? _mainWindow;
     private TrayIconService? _trayIconService;
+    private WindowsToastNotificationService? _toastService;
     private ShutdownCoordinator? _shutdownCoordinator;
     private ThemeManager? _themeManager;
 
@@ -119,6 +120,8 @@ public partial class App : System.Windows.Application
             {
                 _themeManager?.Dispose();
                 _themeManager = null;
+                _toastService?.Dispose();
+                _toastService = null;
                 _trayIconService?.Dispose();
                 _trayIconService = null;
                 _singleInstance?.Dispose();
@@ -136,7 +139,21 @@ public partial class App : System.Windows.Application
             canHideToTray: () => _trayIconService?.IsAvailable == true,
             showTrayNotice: (title, msg) => _trayIconService?.ShowTrayBalloon(title, msg),
             onFullExitRequested: PerformFullExitAsync);
+        _toastService = new WindowsToastNotificationService(
+            Dispatcher,
+            onOpenNotifications: () =>
+            {
+                RestoreMainWindow();
+                if (_mainViewModel is not null)
+                {
+                    _mainViewModel.SelectedSection = NavSection.Notifications;
+                }
+            },
+            onDismissNotification: id => _mainViewModel?.DismissNotificationCommand.Execute(id),
+            fallbackShowNotice: (title, msg) => _trayIconService?.ShowTrayBalloon(title, msg));
+        _toastService.Initialize();
         _mainViewModel.SetNotificationNoticeAction((title, msg) => _trayIconService?.ShowTrayBalloon(title, msg));
+        _mainViewModel.SetWindowsToastService(_toastService);
         MainWindow = _mainWindow;
 
         _mainWindow.SourceInitialized += (_, _) =>

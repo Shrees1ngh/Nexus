@@ -70,6 +70,15 @@ interface NexusRuntimeGateway {
         get() = false
         set(_) {}
     var themeMode: ThemeMode
+    var isDoodlePatternEnabled: Boolean
+        get() = true
+        set(_) {}
+    var isDoodleInteractiveEnabled: Boolean
+        get() = true
+        set(_) {}
+    var isReducedMotionEnabled: Boolean
+        get() = false
+        set(_) {}
 
     fun listTrustedHosts(): List<PairedHostRecord>
     fun removeTrustedHost(hostDeviceId: String)
@@ -150,6 +159,9 @@ interface NexusRuntimeGateway {
     fun setNotificationAllowedPackages(hostId: String, packages: Set<String>) {}
     fun getNotificationBlockedPackages(hostId: String): Set<String> = emptySet()
     fun setNotificationBlockedPackages(hostId: String, packages: Set<String>) {}
+    fun isNotificationAllowlistMode(hostId: String): Boolean = false
+    fun setNotificationAllowlistMode(hostId: String, allowlist: Boolean) {}
+    fun dismissPendingNotificationEnableRequest() {}
     fun refreshNotificationMirrorPermission() {}
     fun listInstalledMirrorableApps(): List<Pair<String, String>> = emptyList()
 

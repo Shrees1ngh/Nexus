@@ -113,6 +113,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         isHideContentProvider = { autoConnectPrefs.isNotificationHideContent },
         allowedPackagesProvider = { hostId -> autoConnectPrefs.getNotificationAllowedPackages(hostId) },
         blockedPackagesProvider = { hostId -> autoConnectPrefs.getNotificationBlockedPackages(hostId) },
+        allowlistModeProvider = { hostId -> autoConnectPrefs.isNotificationAllowlistMode(hostId) },
+        onEnableRequestedFromPeer = { hostId ->
+            val hostName = hostStore.listHosts().firstOrNull { it.hostDeviceId == hostId }?.hostName ?: "Windows PC"
+            appendDiagnosticLog("[Notifications] Setup requested by $hostName.")
+        },
         onDiagnosticLog = ::appendDiagnosticLog
     ).also { mgr ->
         NexusNotificationListenerService.attachManager(mgr)
@@ -570,6 +575,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         get() = autoConnectPrefs.themeMode
         set(value) { autoConnectPrefs.themeMode = value }
 
+    override var isDoodlePatternEnabled: Boolean
+        get() = autoConnectPrefs.isDoodlePatternEnabled
+        set(value) { autoConnectPrefs.isDoodlePatternEnabled = value }
+
+    override var isDoodleInteractiveEnabled: Boolean
+        get() = autoConnectPrefs.isDoodleInteractiveEnabled
+        set(value) { autoConnectPrefs.isDoodleInteractiveEnabled = value }
+
+    override var isReducedMotionEnabled: Boolean
+        get() = autoConnectPrefs.isReducedMotionEnabled
+        set(value) { autoConnectPrefs.isReducedMotionEnabled = value }
+
     override fun listTrustedHosts(): List<PairedHostRecord> = hostStore.listHosts()
 
     override fun removeTrustedHost(hostDeviceId: String) {
@@ -941,6 +958,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun setNotificationBlockedPackages(hostId: String, packages: Set<String>) {
         autoConnectPrefs.setNotificationBlockedPackages(hostId, packages)
         notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun isNotificationAllowlistMode(hostId: String): Boolean =
+        autoConnectPrefs.isNotificationAllowlistMode(hostId)
+
+    override fun setNotificationAllowlistMode(hostId: String, allowlist: Boolean) {
+        autoConnectPrefs.setNotificationAllowlistMode(hostId, allowlist)
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun dismissPendingNotificationEnableRequest() {
+        notificationMirrorManager.dismissPendingEnableRequest()
     }
 
     override fun refreshNotificationMirrorPermission() {

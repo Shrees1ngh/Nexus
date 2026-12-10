@@ -824,4 +824,99 @@ class NotificationMirrorManagerTests {
         val mailPost = f.sentPosts().single()
         assertEquals("Mail-5", mailPost.text)
     }
+
+    @Test
+    fun requestEnableFromPeerSurfacesPendingPromptWithoutSilentlyEnabling() {
+        val f = Fixture().apply {
+            mirroringEnabled = false
+            permissionGranted = true
+            listenerBound = true
+        }
+        f.manager.onSessionChanged(f.peer)
+        f.sentEnvelopes.clear()
+
+        f.manager.handleIncomingControlMessage(
+            f.peer!!,
+            MessageTypes.NOTIFICATION_SYNC,
+            "req-enable-1",
+            null,
+            ProtocolJson.json.encodeToJsonElement(NotificationSyncPayload(action = NotificationSyncActions.REQUEST_ENABLE))
+        )
+
+        assertEquals(f.peer!!.id, f.manager.uiState.value.pendingEnableRequestHostId)
+        assertFalse(f.manager.uiState.value.mirroringEnabled)
+        val statuses = f.sentEnvelopes.filter { it.type == MessageTypes.NOTIFICATION_STATUS }
+            .map { ProtocolJson.json.decodeFromJsonElement<NotificationStatusPayload>(it.payload!!) }
+        assertTrue(statuses.any { it.status == NotificationMirrorStatuses.DISABLED })
+    }
+
+    @Test
+    fun emptyExplicitAllowlistMirrorsZeroNotificationsAndMediaOrServiceAreFiltered() {
+        var allowlistMode = true
+        val f = Fixture()
+        val mgr = NotificationMirrorManager(
+            ownPackageName = "com.nexus.android",
+            gateway = f.gateway,
+            activePeer = { f.peer },
+            sendSerializedEnvelope = { _, raw ->
+                f.sentEnvelopes.add(ProtocolJson.json.decodeFromString(raw))
+                true
+            },
+            isMirroringEnabledForHost = { true },
+            isPausedProvider = { false },
+            isHideContentProvider = { false },
+            allowedPackagesProvider = { emptySet() },
+            blockedPackagesProvider = { emptySet() },
+            allowlistModeProvider = { allowlistMode },
+            nowMs = { f.now },
+            executor = DirectExecutorService(),
+            scheduler = f.scheduler
+        )
+        mgr.onSessionChanged(f.peer)
+
+        val chatMsg = NotificationRecord("0|com.whatsapp|1", "com.whatsapp", "WhatsApp", "Alice", "Hi", null, f.now, true)
+        mgr.onNotificationPosted(chatMsg)
+        assertEquals(0, f.sentPosts().size)
+
+        // Switch to blocklist mode: media & low-value foreground service filtered, real chat delivered
+        allowlistMode = false
+        mgr.refreshEnvironmentAndSettings()
+        f.sentEnvelopes.clear()
+
+        val mediaRec = NotificationRecord("0|com.spotify|1", "com.spotify", "Spotify", "Song", "Artist", null, f.now, false, isMediaSession = true)
+        val fgRec = NotificationRecord("0|com.vpn|1", "com.vpn", "VPN", "VPN", "Connected", null, f.now, false, isOngoing = true, category = "service")
+        mgr.onNotificationPosted(mediaRec)
+        mgr.onNotificationPosted(fgRec)
+        assertEquals(0, f.sentPosts().size)
+
+        mgr.onNotificationPosted(chatMsg)
+        assertEquals(1, f.sentPosts().size)
+    }
+
+    @Test
+    fun progressUpdatesAreCoalescedWithinWindowAndMultipleIndependentMessagesArrive() {
+        val f = Fixture()
+        f.manager.onSessionChanged(f.peer)
+        f.sentEnvelopes.clear()
+
+        val msg1 = NotificationRecord("0|com.whatsapp|1", "com.whatsapp", "WhatsApp", "Alice", "Hello", null, f.now, true)
+        val msg2 = NotificationRecord("0|com.whatsapp|2", "com.whatsapp", "WhatsApp", "Bob", "Hey", null, f.now + 10L, true)
+        f.manager.onNotificationPosted(msg1)
+        f.manager.onNotificationPosted(msg2)
+        assertEquals(2, f.sentPosts().size)
+
+        f.sentEnvelopes.clear()
+        val prog1 = NotificationRecord("0|com.dl|1", "com.dl", "Downloader", "Download", "10%", null, f.now, false, isOngoing = true, isProgress = true)
+        val prog2 = prog1.copy(text = "20%")
+        val prog3 = prog1.copy(text = "50%")
+        f.manager.onNotificationPosted(prog1)
+        f.now += 300L
+        f.manager.onNotificationPosted(prog2)
+        f.now += 2000L
+        f.manager.onNotificationPosted(prog3)
+
+        assertEquals(2, f.sentPosts().size)
+        assertEquals("10%", f.sentPosts()[0].text)
+        assertEquals("50%", f.sentPosts()[1].text)
+    }
 }

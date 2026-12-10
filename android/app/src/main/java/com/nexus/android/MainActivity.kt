@@ -1,12 +1,17 @@
 package com.nexus.android
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.nexus.android.storage.ThemeMode
 import com.nexus.android.ui.navigation.NexusAppShell
 import com.nexus.android.ui.state.NexusMainViewModel
 import com.nexus.android.ui.theme.NexusTheme
@@ -48,7 +53,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         if (savedInstanceState == null) openFiles.value = intent.getBooleanExtra("openFiles", false)
 
         val container = (application as NexusApplication).container
@@ -58,8 +66,32 @@ class MainActivity : ComponentActivity() {
                 factory = NexusMainViewModel.Factory(container)
             )
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            val darkTheme = when (uiState.themeMode) {
+                ThemeMode.DARK -> true
+                ThemeMode.LIGHT -> false
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+            }
 
-            NexusTheme(themeMode = uiState.themeMode) {
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                )
+                onDispose {}
+            }
+
+            NexusTheme(
+                themeMode = uiState.themeMode,
+                reducedMotion = uiState.reducedMotionEnabled
+            ) {
                 NexusAppShell(
                     state = uiState,
                     openFilesRequested = openFiles.collectAsStateWithLifecycle().value,
@@ -75,6 +107,10 @@ class MainActivity : ComponentActivity() {
                     onStartOnBootChanged = viewModel::setStartOnBootEnabled,
                     onCompanionPresenceChanged = viewModel::setCompanionPresenceEnabled,
                     onThemeModeChanged = viewModel::setThemeMode,
+                    onDoodlePatternChanged = viewModel::setDoodlePatternEnabled,
+                    onDoodleInteractiveChanged = viewModel::setDoodleInteractiveEnabled,
+                    onReducedMotionChanged = viewModel::setReducedMotionEnabled,
+                    onDismissOnboarding = viewModel::dismissOnboarding,
                     onSubmitRawPayload = viewModel::startPairingFromRawPayload,
                     onClearPairingFeedback = viewModel::clearPairingFeedback,
                     onRefreshDiscovery = viewModel::refreshDiscovery,
@@ -118,6 +154,8 @@ class MainActivity : ComponentActivity() {
                     onNotificationHideContentChanged = viewModel::setNotificationHideContent,
                     onNotificationAllowedPackagesChanged = viewModel::setNotificationAllowedPackagesForActiveHost,
                     onNotificationBlockedPackagesChanged = viewModel::setNotificationBlockedPackagesForActiveHost,
+                    onNotificationAllowlistModeChanged = viewModel::setNotificationAllowlistModeForActiveHost,
+                    onDismissPendingNotificationEnableRequest = viewModel::dismissPendingNotificationEnableRequest,
                     onRefreshNotificationMirrorPermission = viewModel::refreshNotificationMirrorPermission,
                     onListInstalledMirrorableApps = viewModel::listInstalledMirrorableApps
                 )

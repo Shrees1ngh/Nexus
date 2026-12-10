@@ -42,6 +42,11 @@ class NexusMainViewModel(
     private val _manualDisconnectActive = MutableStateFlow(gateway.isManualDisconnectActive)
     private val _selectedHostId = MutableStateFlow<String?>(null)
     private val _themeMode = MutableStateFlow(gateway.themeMode)
+    private val _doodlePatternEnabled = MutableStateFlow(gateway.isDoodlePatternEnabled)
+    private val _doodleInteractiveEnabled = MutableStateFlow(gateway.isDoodleInteractiveEnabled)
+    private val _reducedMotionEnabled = MutableStateFlow(gateway.isReducedMotionEnabled)
+    private val _onboardingDismissed = MutableStateFlow(gateway.isOnboardingDismissed)
+    private val _initialStateRestored = MutableStateFlow(false)
     private val _pairingFeedback = MutableStateFlow<String?>(null)
     private val _diagnosticMessages = MutableStateFlow<List<DiagnosticMessageItem>>(emptyList())
     private val _selectedFilesToSend = MutableStateFlow<List<SelectedAndroidFile>>(emptyList())
@@ -102,7 +107,9 @@ class NexusMainViewModel(
         val selectedHostId: String?,
         val themeMode: ThemeMode,
         val storageError: String?,
-        val pairingFeedback: String?
+        val pairingFeedback: String?,
+        val isInitialStateRestored: Boolean,
+        val onboardingDismissed: Boolean
     )
 
     private val prefsFlow = combine<Any?, PrefsAndSelection>(
@@ -112,7 +119,9 @@ class NexusMainViewModel(
         _selectedHostId,
         _themeMode,
         _storageError,
-        _pairingFeedback
+        _pairingFeedback,
+        _initialStateRestored,
+        _onboardingDismissed
     ) { arr ->
         PrefsAndSelection(
             autoConnect = arr[0] as Boolean,
@@ -121,7 +130,9 @@ class NexusMainViewModel(
             selectedHostId = arr[3] as String?,
             themeMode = arr[4] as ThemeMode,
             storageError = arr[5] as String?,
-            pairingFeedback = arr[6] as String?
+            pairingFeedback = arr[6] as String?,
+            isInitialStateRestored = arr[7] as Boolean,
+            onboardingDismissed = arr[8] as Boolean
         )
     }
 
@@ -137,8 +148,16 @@ class NexusMainViewModel(
         gateway.batchProgress,
         gateway.transferHistory,
         _selectedFilesToSend,
-        _autoAcceptVersion
-    ) { transfers, batch, history, selected, _ ->
+        _autoAcceptVersion,
+        gateway.clipboardStatus
+    ) { arr ->
+        @Suppress("UNCHECKED_CAST")
+        val transfers = arr[0] as List<FileTransferSnapshot>
+        val batch = arr[1] as BatchProgressSnapshot
+        @Suppress("UNCHECKED_CAST")
+        val history = arr[2] as List<TransferHistoryEntry>
+        @Suppress("UNCHECKED_CAST")
+        val selected = arr[3] as List<SelectedAndroidFile>
         TransferUiBundle(transfers, batch, history, selected)
     }
 
@@ -176,7 +195,10 @@ class NexusMainViewModel(
         initialValue = NexusUiState(
             localDeviceId = gateway.localDeviceId,
             localDeviceName = gateway.localDeviceName,
-            themeMode = gateway.themeMode
+            themeMode = gateway.themeMode,
+            isInitialStateRestored = false,
+            startupState = StartupState.INITIALIZING,
+            isOnboardingDismissed = gateway.isOnboardingDismissed
         )
     )
 
@@ -238,6 +260,12 @@ class NexusMainViewModel(
 
         val (title, subtitle) = friendlyStatus(snap, prefs.manualDisconnect)
         val preferredHostName = paired.firstOrNull { it.hostDeviceId == prefs.preferredHostId }?.hostName
+        val hasActivePairedHost = paired.any { it.revokedAtUtc == null }
+        val startupState = when {
+            !prefs.isInitialStateRestored -> StartupState.INITIALIZING
+            hasActivePairedHost || prefs.onboardingDismissed || prefs.storageError != null -> StartupState.READY
+            else -> StartupState.NEEDS_ONBOARDING
+        }
 
         return NexusUiState(
             localDeviceId = gateway.localDeviceId,
@@ -268,6 +296,13 @@ class NexusMainViewModel(
             manualDisconnectActive = prefs.manualDisconnect,
             selectedHostDeviceId = prefs.selectedHostId,
             themeMode = prefs.themeMode,
+            doodlePatternEnabled = _doodlePatternEnabled.value,
+            doodleInteractiveEnabled = _doodleInteractiveEnabled.value,
+            reducedMotionEnabled = _reducedMotionEnabled.value,
+            isInitialStateRestored = prefs.isInitialStateRestored,
+            startupState = startupState,
+            isOnboardingDismissed = prefs.onboardingDismissed,
+            peerSupportsClipboard = gateway.clipboardStatus.value.peerSupportsClipboard,
             trustedHosts = trustedItems,
             discoveredHosts = discoveredItems,
             diagnosticMessages = messages,
@@ -304,6 +339,8 @@ class NexusMainViewModel(
                 ?.let { gateway.getNotificationAllowedPackages(it) } ?: emptySet(),
             notificationBlockedPackages = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
                 ?.let { gateway.getNotificationBlockedPackages(it) } ?: emptySet(),
+            notificationAllowlistMode = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
+                ?.let { gateway.isNotificationAllowlistMode(it) } ?: false,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -350,6 +387,7 @@ class NexusMainViewModel(
             }.onFailure { err ->
                 _storageError.value = "Encrypted device store could not be read: ${err.message ?: "Unknown error"}"
             }
+            _initialStateRestored.value = true
         }
     }
 
@@ -627,6 +665,16 @@ class NexusMainViewModel(
         _autoAcceptVersion.update { it + 1 }
     }
 
+    fun setNotificationAllowlistModeForActiveHost(allowlist: Boolean) {
+        val hostId = resolveTargetHostIdForSettings() ?: return
+        gateway.setNotificationAllowlistMode(hostId, allowlist)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun dismissPendingNotificationEnableRequest() {
+        gateway.dismissPendingNotificationEnableRequest()
+    }
+
     fun refreshNotificationMirrorPermission() {
         gateway.refreshNotificationMirrorPermission()
         _autoAcceptVersion.update { it + 1 }
@@ -638,6 +686,30 @@ class NexusMainViewModel(
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         gateway.themeMode = mode
+    }
+
+    fun setDoodlePatternEnabled(enabled: Boolean) {
+        _doodlePatternEnabled.value = enabled
+        gateway.isDoodlePatternEnabled = enabled
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setDoodleInteractiveEnabled(enabled: Boolean) {
+        _doodleInteractiveEnabled.value = enabled
+        gateway.isDoodleInteractiveEnabled = enabled
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setReducedMotionEnabled(enabled: Boolean) {
+        _reducedMotionEnabled.value = enabled
+        gateway.isReducedMotionEnabled = enabled
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun dismissOnboarding() {
+        _onboardingDismissed.value = true
+        gateway.isOnboardingDismissed = true
+        _autoAcceptVersion.update { it + 1 }
     }
 
     fun clearDiagnosticLogs() {

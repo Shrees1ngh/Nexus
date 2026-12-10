@@ -499,7 +499,8 @@ public static class NotificationProtocolValidator
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Notification sync payload is required.");
         }
-        if (string.Equals(sync.Action, NotificationSyncActions.RequestSnapshot, StringComparison.Ordinal))
+        if (string.Equals(sync.Action, NotificationSyncActions.RequestSnapshot, StringComparison.Ordinal) ||
+            string.Equals(sync.Action, NotificationSyncActions.RequestEnable, StringComparison.Ordinal))
         {
             return ValidationResult.Ok();
         }

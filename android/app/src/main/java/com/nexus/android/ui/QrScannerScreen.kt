@@ -42,6 +42,9 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.nexus.android.ui.components.NexusSecondaryButton
+import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusTokens
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -126,13 +129,14 @@ fun QrScannerScreen(
         )
 
         // Viewfinder reticle
+        val semantic = LocalNexusSemanticColors.current
         Box(
             modifier = Modifier
                 .align(Alignment.Center)
                 .size(230.dp)
                 .border(
-                    BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                    RoundedCornerShape(16.dp)
+                    BorderStroke(2.dp, semantic.accent),
+                    RoundedCornerShape(NexusTokens.MainCardCornerRadius)
                 )
         )
 
@@ -140,29 +144,22 @@ fun QrScannerScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.55f))
+                .background(Color(0xCC141617))
                 .navigationBarsPadding()
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                color = Color.Transparent,
-                contentColor = Color.White
-            ) {
-                Text(
-                    text = "Point the camera at the QR code shown in Nexus Desktop",
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            }
-            Button(
+            Text(
+                text = "Point the camera at the QR code shown in Nexus Desktop",
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFFAFBF5)
+            )
+            NexusSecondaryButton(
+                text = "Cancel QR scan",
                 onClick = onCancel,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-            ) {
-                Text("Cancel QR Scan")
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

@@ -392,6 +392,7 @@ public static class NotificationDismissAckStatuses
 public static class NotificationSyncActions
 {
     public const string RequestSnapshot = "request_snapshot";
+    public const string RequestEnable = "request_enable";
     public const string Snapshot = "snapshot";
 }
 

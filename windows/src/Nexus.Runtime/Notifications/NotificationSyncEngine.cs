@@ -51,7 +51,10 @@ public sealed record NotificationAlertEvent(
     string AppName,
     string? Title,
     string? Text,
-    DateTimeOffset PostedAtUtc);
+    DateTimeOffset PostedAtUtc,
+    string NotificationId = "",
+    bool CanDismiss = false,
+    bool IsUpdate = false);
 
 public sealed record NotificationFeedSnapshot(
     IReadOnlyList<MirroredNotificationItem> Items,
@@ -244,11 +247,18 @@ public sealed class NotificationSyncEngine : IDisposable
                 RemoveDeviceNotificationsLocked(deviceId);
                 CancelPendingDismissChunksForDeviceLocked(deviceId, markCardsFailed: false);
             }
-            else if (_peers.TryGetValue(deviceId, out var enabledPeer) &&
-                     CanRequestSnapshotLocked(deviceId, enabledPeer))
+            else if (_peers.TryGetValue(deviceId, out var enabledPeer) && enabledPeer.IsConnected && enabledPeer.Supported)
             {
-                requestSnapshotSessionId = enabledPeer.SessionId;
-                requestRawJson = BuildRequestSnapshotJson();
+                if (CanRequestSnapshotLocked(deviceId, enabledPeer))
+                {
+                    requestSnapshotSessionId = enabledPeer.SessionId;
+                    requestRawJson = BuildRequestSnapshotJson();
+                }
+                else if (!enabledPeer.RemoteMirroringEnabled || !enabledPeer.PermissionGranted)
+                {
+                    requestSnapshotSessionId = enabledPeer.SessionId;
+                    requestRawJson = BuildRequestEnableJson();
+                }
             }
 
             snapshot = BuildSnapshotLocked();
@@ -418,6 +428,24 @@ public sealed class NotificationSyncEngine : IDisposable
             if (!CanRequestSnapshotLocked(deviceId, peer)) return false;
             sessionId = peer.SessionId;
             rawJson = BuildRequestSnapshotJson();
+        }
+
+        return sessionId is not null &&
+               rawJson is not null &&
+               TrySendSerializedEnvelope(deviceId, sessionId, rawJson);
+    }
+
+    public bool RequestEnable(string deviceId)
+    {
+        string? sessionId = null;
+        string? rawJson = null;
+
+        lock (_gate)
+        {
+            if (_disposed || !_peers.TryGetValue(deviceId, out var peer)) return false;
+            if (!peer.IsConnected || !peer.Supported) return false;
+            sessionId = peer.SessionId;
+            rawJson = BuildRequestEnableJson();
         }
 
         return sessionId is not null &&
@@ -1554,7 +1582,10 @@ public sealed class NotificationSyncEngine : IDisposable
                 post.AppName,
                 post.Title,
                 post.Text,
-                postedAtUtc));
+                postedAtUtc,
+                id,
+                post.CanDismiss,
+                hadExisting));
         }
     }
 
@@ -1630,6 +1661,20 @@ public sealed class NotificationSyncEngine : IDisposable
             TimestampUtc: _now(),
             Payload: JsonSerializer.SerializeToElement(
                 new NotificationSyncPayload(NotificationSyncActions.RequestSnapshot),
+                ProtocolJson.Options));
+        var result = ProtocolEnvelopeSerializer.SerializeAndValidate(env);
+        return result.IsValid ? result.RawJson : null;
+    }
+
+    private string? BuildRequestEnableJson()
+    {
+        var env = new ProtocolEnvelope(
+            V: ProtocolNegotiator.CurrentProtocolVersion,
+            Type: MessageTypes.NotificationSync,
+            Id: Guid.NewGuid().ToString("N"),
+            TimestampUtc: _now(),
+            Payload: JsonSerializer.SerializeToElement(
+                new NotificationSyncPayload(NotificationSyncActions.RequestEnable),
                 ProtocolJson.Options));
         var result = ProtocolEnvelopeSerializer.SerializeAndValidate(env);
         return result.IsValid ? result.RawJson : null;
