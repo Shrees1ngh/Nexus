@@ -159,6 +159,9 @@ interface NexusRuntimeGateway {
     fun setNotificationAllowedPackages(hostId: String, packages: Set<String>) {}
     fun getNotificationBlockedPackages(hostId: String): Set<String> = emptySet()
     fun setNotificationBlockedPackages(hostId: String, packages: Set<String>) {}
+    fun isNotificationAllowlistMode(hostId: String): Boolean = false
+    fun setNotificationAllowlistMode(hostId: String, allowlist: Boolean) {}
+    fun dismissPendingNotificationEnableRequest() {}
     fun refreshNotificationMirrorPermission() {}
     fun listInstalledMirrorableApps(): List<Pair<String, String>> = emptyList()
 

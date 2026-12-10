@@ -362,6 +362,8 @@ fun PermissionsNotificationsSettingsScreen(
     onNotificationHideContentChanged: (Boolean) -> Unit,
     onNotificationAllowedPackagesChanged: (Set<String>) -> Unit,
     onNotificationBlockedPackagesChanged: (Set<String>) -> Unit,
+    onNotificationAllowlistModeChanged: (Boolean) -> Unit,
+    onDismissPendingNotificationEnableRequest: () -> Unit,
     onRefreshNotificationMirrorPermission: () -> Unit,
     onListInstalledMirrorableApps: () -> List<Pair<String, String>>,
     modifier: Modifier = Modifier
@@ -403,13 +405,13 @@ fun PermissionsNotificationsSettingsScreen(
     val accessGranted = hasListenerAccess || mirrorState.permissionGranted
 
     val statusText = when {
-        !accessGranted -> "Notification listener access not granted"
+        !accessGranted -> "Notification access is required before notifications can be shared."
         mirrorState.status == NotificationMirrorStatuses.CONNECTED ->
-            "Active (${mirrorState.managedCount} active${if (mirrorState.truncatedBeyondCap) ", top 100 mirrored" else ""})"
-        mirrorState.status == NotificationMirrorStatuses.PAUSED -> "Mirroring paused"
+            "Syncing live notifications (${mirrorState.managedCount} active${if (mirrorState.truncatedBeyondCap) ", top 100 mirrored" else ""})."
+        mirrorState.status == NotificationMirrorStatuses.PAUSED -> "Notification sharing is paused."
         mirrorState.status == NotificationMirrorStatuses.LISTENER_DISCONNECTED ->
-            "Listener reconnecting (${mirrorState.rebindAttempts}/5)"
-        else -> "Disabled for $targetHostName"
+            "Reconnecting to Android notification service (${mirrorState.rebindAttempts}/5)..."
+        else -> "Notification sharing is turned off for $targetHostName."
     }
 
     Column(
@@ -419,6 +421,18 @@ fun PermissionsNotificationsSettingsScreen(
             .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        if (mirrorState.pendingEnableRequestHostId != null && (!accessGranted || !state.notificationMirrorForActiveHost)) {
+            NexusCapabilityBanner(
+                title = "Setup requested by $targetHostName",
+                detail = if (!accessGranted) {
+                    "Grant Notification Access below and enable sharing to mirror notifications to your PC."
+                } else {
+                    "Turn on Mirror notifications to PC below to start syncing."
+                },
+                actionLabel = "Dismiss",
+                onAction = onDismissPendingNotificationEnableRequest
+            )
+        }
         // 1. Android Notification Posting Permission
         NexusCard {
             Row(
@@ -483,10 +497,10 @@ fun PermissionsNotificationsSettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 NexusSecondaryButton(
-                    text = if (accessGranted) "Access settings" else "Grant access",
+                    text = if (accessGranted) "Notification access settings" else "Grant notification access",
                     onClick = {
                         runCatching {
-                            context.startActivity(NexusNotificationListenerService.createNotificationAccessIntent())
+                            context.startActivity(NexusNotificationListenerService.createNotificationAccessIntent(context))
                         }
                     }
                 )
@@ -501,13 +515,6 @@ fun PermissionsNotificationsSettingsScreen(
                         }
                     )
                 }
-                NexusSecondaryButton(
-                    text = "Re-check",
-                    onClick = {
-                        hasListenerAccess = NexusNotificationListenerService.isPermissionGranted(context)
-                        onRefreshNotificationMirrorPermission()
-                    }
-                )
             }
         }
 
@@ -577,8 +584,8 @@ fun PermissionsNotificationsSettingsScreen(
             )
             HorizontalDivider(color = semantic.cardBorder)
             val filterLabel = when {
-                state.notificationAllowedPackages.isNotEmpty() ->
-                    "Allowlist (${state.notificationAllowedPackages.size} apps)"
+                state.notificationAllowlistMode ->
+                    "Allowlist (${state.notificationAllowedPackages.size} app${if (state.notificationAllowedPackages.size == 1) "" else "s"} allowed)"
                 state.notificationBlockedPackages.isNotEmpty() ->
                     "Blocklist (${state.notificationBlockedPackages.size} blocked)"
                 else -> "All installed apps (except Nexus)"
@@ -594,9 +601,7 @@ fun PermissionsNotificationsSettingsScreen(
 
     if (showAppFilterDialog) {
         val installedApps = remember(showAppFilterDialog) { onListInstalledMirrorableApps() }
-        var allowlistMode by remember(targetHostId, showAppFilterDialog) {
-            mutableStateOf(state.notificationAllowedPackages.isNotEmpty())
-        }
+        val allowlistMode = state.notificationAllowlistMode
         var query by rememberSaveable { mutableStateOf("") }
         val filteredApps = remember(installedApps, query) {
             val q = query.trim().lowercase()
@@ -616,18 +621,24 @@ fun PermissionsNotificationsSettingsScreen(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = !allowlistMode,
-                            onClick = {
-                                allowlistMode = false
-                                onNotificationAllowedPackagesChanged(emptySet())
-                            },
+                            onClick = { onNotificationAllowlistModeChanged(false) },
                             label = { Text("Blocklist") }
                         )
                         FilterChip(
                             selected = allowlistMode,
-                            onClick = { allowlistMode = true },
+                            onClick = { onNotificationAllowlistModeChanged(true) },
                             label = { Text("Allowlist") }
                         )
                     }
+                    Text(
+                        text = if (allowlistMode) {
+                            "Only selected apps are mirrored. Empty selection mirrors no apps."
+                        } else {
+                            "All apps are mirrored except unchecked ones."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.textSecondary
+                    )
                     NexusSearchField(
                         value = query,
                         onValueChange = { query = it },

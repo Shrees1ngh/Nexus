@@ -58,7 +58,12 @@ data class NotificationRecord(
     val styleItems: List<NexusNotificationListenerService.StyleMessageItem> = emptyList(),
     val isInboxStyle: Boolean = false,
     val isGroupConversation: Boolean = false,
-    val rawConversationTitle: String? = null
+    val rawConversationTitle: String? = null,
+    val isOngoing: Boolean = false,
+    val category: String? = null,
+    val isMediaSession: Boolean = false,
+    val isProgress: Boolean = false,
+    val isLocalOnly: Boolean = false
 )
 
 enum class CancelResult {
@@ -101,7 +106,13 @@ data class NotificationMirrorUiState(
     val filteredOutCount: Int = 0,
     val truncatedBeyondCap: Boolean = false,
     val rebindAttempts: Int = 0,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val pendingEnableRequestHostId: String? = null,
+    val receivedFromOsCount: Long = 0L,
+    val filteredOutLiveCount: Long = 0L,
+    val sentLivePostCount: Long = 0L,
+    val sendFailedCount: Long = 0L,
+    val lastFailureReason: String? = null
 )
 
 /**
@@ -118,6 +129,8 @@ class NotificationMirrorManager(
     private val isHideContentProvider: () -> Boolean,
     private val allowedPackagesProvider: (hostId: String) -> Set<String>,
     private val blockedPackagesProvider: (hostId: String) -> Set<String>,
+    private val allowlistModeProvider: (hostId: String) -> Boolean = { allowedPackagesProvider(it).isNotEmpty() },
+    private val onEnableRequestedFromPeer: ((hostId: String) -> Unit)? = null,
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val onDiagnosticLog: (String) -> Unit = {},
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r ->
@@ -129,6 +142,7 @@ class NotificationMirrorManager(
 ) {
     companion object {
         const val MAX_REBIND_ATTEMPTS = 5
+        private const val PROGRESS_COALESCE_WINDOW_MS = 1_500L
         private val REBIND_BACKOFF_MS = longArrayOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L)
         private val REASON_EMISSION_ORDER = listOf(
             NotificationRemoveReasons.APP_BLOCKED,
@@ -181,8 +195,9 @@ class NotificationMirrorManager(
         val readWatermarksByConversation = HashMap<String, ReadWatermark>()
         val wireKeyToOsKey = HashMap<String, String>()
         val osKeyToWireKey = HashMap<String, String>()
+        val lastProgressSentMs = HashMap<String, Long>()
         var lastHideContent: Boolean? = null
-        var lastFilterSignature: Pair<Set<String>, Set<String>>? = null
+        var lastFilterSignature: Triple<Set<String>, Set<String>, Boolean>? = null
     }
 
     private val _uiState = MutableStateFlow(NotificationMirrorUiState())
@@ -199,8 +214,21 @@ class NotificationMirrorManager(
     private var lastError: String? = null
     private var lastOsActiveCount: Int = 0
     private var lastFilteredOutCount: Int = 0
+    private var pendingEnableRequestHostId: String? = null
+    private var receivedFromOsCount: Long = 0L
+    private var filteredOutLiveCount: Long = 0L
+    private var sentLivePostCount: Long = 0L
+    private var sendFailedCount: Long = 0L
+    private var lastFailureReason: String? = null
     @Volatile
     private var shutdownStarted = false
+
+    fun dismissPendingEnableRequest() {
+        enqueue {
+            pendingEnableRequestHostId = null
+            publishUiStateOutsideLock()
+        }
+    }
 
     fun onSessionChanged(peer: NotificationPeer?) {
         enqueue {
@@ -290,7 +318,11 @@ class NotificationMirrorManager(
                     lastOsActiveCount = 0
                     lastFilteredOutCount = 0
                 } else {
-                    val currentFilterSig = allowedPackagesProvider(session.peer.id) to blockedPackagesProvider(session.peer.id)
+                    val currentFilterSig = Triple(
+                        allowedPackagesProvider(session.peer.id),
+                        blockedPackagesProvider(session.peer.id),
+                        allowlistModeProvider(session.peer.id)
+                    )
                     val newlyActivatedOrResumed =
                         prevStatus == null ||
                         !prevStatus.mirroringEnabled ||
@@ -299,6 +331,9 @@ class NotificationMirrorManager(
                     val contentOrFilterChanged =
                         prevStatus?.hideContent != status.hideContent ||
                         session.lastFilterSignature != currentFilterSig
+                    if (status.mirroringEnabled && status.permissionGranted) {
+                        pendingEnableRequestHostId = null
+                    }
                     if (status.listenerBound) {
                         if (contentOrFilterChanged && !newlyActivatedOrResumed) {
                             reconcileActiveNotificationsLocked(session, status)
@@ -314,16 +349,124 @@ class NotificationMirrorManager(
 
     fun onNotificationPosted(record: NotificationRecord) {
         enqueue {
+            receivedFromOsCount++
             val session = ensureSyncedSessionLocked() ?: run {
+                lastFailureReason = "disconnected"
                 emitLogOutsideLock("[Notifications] Ignored live notification while disconnected from PC.")
                 publishUiStateOutsideLock()
                 return@enqueue
             }
-            if (!session.peer.supported) return@enqueue
+            if (!session.peer.supported) {
+                lastFailureReason = "peer_unsupported"
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
             val status = computeStatusSnapshotLocked(session.peer.id)
             emitStatusIfNeededLocked(session, forceEmit = false)
-            if (status.mirroringEnabled && status.permissionGranted && status.listenerBound) {
+            if (!status.mirroringEnabled || !status.permissionGranted || !status.listenerBound) {
+                lastFailureReason = status.status
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
+
+            val allowed = allowedPackagesProvider(session.peer.id)
+            val blocked = blockedPackagesProvider(session.peer.id)
+            val allowlistMode = allowlistModeProvider(session.peer.id)
+            val wireRec = normalizeWireRecordLocked(session, record)
+            if (wireRec == null) {
+                filteredOutLiveCount++
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
+
+            val unread = applyReadWatermarkLocked(session, wireRec)
+            val eligible = unread != null && isEligible(
+                unread,
+                session.managedRecords.values + unread,
+                allowed,
+                blocked,
+                allowlistMode
+            )
+
+            if (!eligible || unread == null) {
+                filteredOutLiveCount++
+                if (session.managedRecords.containsKey(wireRec.key)) {
+                    if (sendRemoveBatches(session, listOf(wireRec.key), NotificationRemoveReasons.APP_BLOCKED)) {
+                        session.managedRecords.remove(wireRec.key)
+                        session.fingerprints.remove(wireRec.key)
+                        session.lastProgressSentMs.remove(wireRec.key)
+                    }
+                }
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
+
+            if (status.paused || status.status != NotificationMirrorStatuses.CONNECTED) {
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
+
+            val normalized = normalizePost(unread, status.hideContent)
+            val prevHash = session.fingerprints[unread.key]
+            if (prevHash == normalized.contentHash) {
+                session.managedRecords[unread.key] = unread
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
+
+            val now = nowMs()
+            val lastProgAt = session.lastProgressSentMs[unread.key]
+            if (unread.isProgress && prevHash != null && lastProgAt != null && (now - lastProgAt) < PROGRESS_COALESCE_WINDOW_MS) {
+                // Coalesce rapid intermediate progress updates without dropping final state
+                session.managedRecords[unread.key] = unread
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
+
+            if ((session.managedRecords.size >= NotificationProtocolBounds.MAX_MANAGED_NOTIFICATIONS_PER_DEVICE &&
+                !session.managedRecords.containsKey(unread.key)) ||
+                (!unread.isGroupSummary && session.managedRecords.values.any { it.isGroupSummary && it.packageName == unread.packageName })
+            ) {
                 reconcileActiveNotificationsLocked(session, status, postedRecord = record)
+                publishUiStateOutsideLock()
+                return@enqueue
+            }
+
+            val sent = sendSequencedFrame(session) { seq ->
+                ProtocolEnvelope(
+                    v = ProtocolNegotiator.CURRENT_PROTOCOL_VERSION,
+                    type = MessageTypes.NOTIFICATION_POST,
+                    id = UUID.randomUUID().toString(),
+                    timestampUtc = Instant.ofEpochMilli(now).toString(),
+                    payload = ProtocolJson.json.encodeToJsonElement(
+                        NotificationPostPayload(
+                            notificationKey = normalized.key,
+                            packageName = normalized.packageName,
+                            appName = normalized.appName,
+                            title = normalized.title,
+                            text = normalized.text,
+                            subText = normalized.subText,
+                            postedAtUtc = normalized.postedAtIso,
+                            canDismiss = normalized.canDismiss,
+                            contentHash = normalized.contentHash,
+                            sequenceNumber = seq,
+                            isSnapshot = false,
+                            syncId = null
+                        )
+                    )
+                )
+            }
+            if (sent) {
+                sentLivePostCount++
+                session.managedRecords[unread.key] = unread
+                session.fingerprints[unread.key] = normalized.contentHash
+                if (unread.isProgress) session.lastProgressSentMs[unread.key] = now
+                lastFailureReason = null
+                emitLogOutsideLock("[Notifications] Sent live post (managed=${session.managedRecords.size}, totalSent=$sentLivePostCount).")
+            } else {
+                sendFailedCount++
+                lastFailureReason = "ws_send_failed"
+                emitLogOutsideLock("[Notifications] Failed sending live notification post.")
             }
             publishUiStateOutsideLock()
         }
@@ -336,14 +479,26 @@ class NotificationMirrorManager(
                 return@enqueue
             }
             if (!session.peer.supported) return@enqueue
-            val wireKey = resolveWireKeyLocked(session, notificationKey)
-            if (wireKey != null) {
-                session.pendingRemovalReasons[wireKey] = reason
-            }
+            val wireKey = resolveWireKeyLocked(session, notificationKey) ?: return@enqueue
             val status = computeStatusSnapshotLocked(session.peer.id)
             emitStatusIfNeededLocked(session, forceEmit = false)
             if (status.mirroringEnabled && status.permissionGranted && status.listenerBound) {
-                reconcileActiveNotificationsLocked(session, status, removedWireKey = wireKey)
+                val currentFilterSig = Triple(
+                    allowedPackagesProvider(session.peer.id),
+                    blockedPackagesProvider(session.peer.id),
+                    allowlistModeProvider(session.peer.id)
+                )
+                if (session.excludedByCapKeys.isNotEmpty() || session.lastFilterSignature != currentFilterSig) {
+                    session.pendingRemovalReasons[wireKey] = reason
+                    reconcileActiveNotificationsLocked(session, status, removedWireKey = wireKey)
+                } else if (session.managedRecords.containsKey(wireKey)) {
+                    if (sendRemoveBatches(session, listOf(wireKey), reason)) {
+                        session.managedRecords.remove(wireKey)
+                        session.fingerprints.remove(wireKey)
+                        session.lastProgressSentMs.remove(wireKey)
+                        session.wireKeyToOsKey.remove(wireKey)?.let { osKey -> session.osKeyToWireKey.remove(osKey) }
+                    }
+                }
             }
             publishUiStateOutsideLock()
         }
@@ -497,12 +652,13 @@ class NotificationMirrorManager(
 
         val allowed = allowedPackagesProvider(session.peer.id)
         val blocked = blockedPackagesProvider(session.peer.id)
-        session.lastFilterSignature = allowed to blocked
+        val allowlistMode = allowlistModeProvider(session.peer.id)
+        session.lastFilterSignature = Triple(allowed, blocked, allowlistMode)
         session.lastHideContent = status.hideContent
 
         val unreadCandidates = activeByKey.values.mapNotNull { applyReadWatermarkLocked(session, it) }
         val eligibleRanked = unreadCandidates
-            .filter { isEligible(it, unreadCandidates, allowed, blocked) }
+            .filter { isEligible(it, unreadCandidates, allowed, blocked, allowlistMode) }
             .sortedWith(compareByDescending<NotificationRecord> { it.postTimeMs }.thenBy { it.key })
         lastOsActiveCount = activeByKey.size
         lastFilteredOutCount = (activeByKey.size - eligibleRanked.size).coerceAtLeast(0)
@@ -604,6 +760,13 @@ class NotificationMirrorManager(
             lastError = validation.errorMessage
             return
         }
+        if (sync.action == NotificationSyncActions.REQUEST_ENABLE) {
+            pendingEnableRequestHostId = session.peer.id
+            emitStatusIfNeededLocked(session, forceEmit = true)
+            onEnableRequestedFromPeer?.invoke(session.peer.id)
+            emitLogOutsideLock("[Notifications] Received enable request from PC; awaiting user authorization.")
+            return
+        }
         if (sync.action != NotificationSyncActions.REQUEST_SNAPSHOT) {
             return
         }
@@ -624,10 +787,11 @@ class NotificationMirrorManager(
 
         val allowed = allowedPackagesProvider(session.peer.id)
         val blocked = blockedPackagesProvider(session.peer.id)
+        val allowlistMode = allowlistModeProvider(session.peer.id)
         val wireRecords = osList.mapNotNull { normalizeWireRecordLocked(session, it) }
         val unreadCandidates = wireRecords.mapNotNull { applyReadWatermarkLocked(session, it) }
         val eligibleRanked = unreadCandidates
-            .filter { isEligible(it, unreadCandidates, allowed, blocked) }
+            .filter { isEligible(it, unreadCandidates, allowed, blocked, allowlistMode) }
             .sortedWith(compareByDescending<NotificationRecord> { it.postTimeMs }.thenBy { it.key })
         lastOsActiveCount = wireRecords.size
         lastFilteredOutCount = (wireRecords.size - eligibleRanked.size).coerceAtLeast(0)
@@ -806,7 +970,7 @@ class NotificationMirrorManager(
             }
             session.excludedByCapKeys.clear()
             session.excludedByCapKeys.addAll(capturedExcludedKeys)
-            session.lastFilterSignature = allowed to blocked
+            session.lastFilterSignature = Triple(allowed, blocked, allowlistMode)
             session.lastHideContent = status.hideContent
             emitLogOutsideLock("[Notifications] Sent atomic snapshot (${normalizedPosts.size} items, osRaw=${wireRecords.size}, filtered=$lastFilteredOutCount, chunks=$totalManifestChunks, truncated=$truncatedBeyondCap).")
         } else {
@@ -1104,10 +1268,11 @@ class NotificationMirrorManager(
         val osList = gateway.getActiveNotificationsSnapshot() ?: return
         val allowed = allowedPackagesProvider(session.peer.id)
         val blocked = blockedPackagesProvider(session.peer.id)
+        val allowlistMode = allowlistModeProvider(session.peer.id)
         val wireRecords = osList.mapNotNull { normalizeWireRecordLocked(session, it) }
         val unreadCandidates = wireRecords.mapNotNull { applyReadWatermarkLocked(session, it) }
         val eligibleRanked = unreadCandidates
-            .filter { isEligible(it, unreadCandidates, allowed, blocked) }
+            .filter { isEligible(it, unreadCandidates, allowed, blocked, allowlistMode) }
             .sortedWith(compareByDescending<NotificationRecord> { it.postTimeMs }.thenBy { it.key })
         lastOsActiveCount = wireRecords.size
         lastFilteredOutCount = (wireRecords.size - eligibleRanked.size).coerceAtLeast(0)
@@ -1121,7 +1286,7 @@ class NotificationMirrorManager(
         session.excludedByCapKeys.clear()
         eligibleRanked.drop(NotificationProtocolBounds.MAX_MANAGED_NOTIFICATIONS_PER_DEVICE)
             .mapTo(session.excludedByCapKeys) { it.key }
-        session.lastFilterSignature = allowed to blocked
+        session.lastFilterSignature = Triple(allowed, blocked, allowlistMode)
         session.lastHideContent = status.hideContent
     }
 
@@ -1268,10 +1433,15 @@ class NotificationMirrorManager(
         record: NotificationRecord,
         allRecords: Collection<NotificationRecord>,
         allowedPackages: Set<String>,
-        blockedPackages: Set<String>
+        blockedPackages: Set<String>,
+        allowlistMode: Boolean = allowedPackages.isNotEmpty()
     ): Boolean {
         if (record.packageName == ownPackageName) return false
         if (record.packageName.isBlank() || !NotificationProtocolValidator.validateNotificationKey(record.key).isValid) return false
+        if (record.isMediaSession) return false
+        if (record.isOngoing && !record.isProgress) {
+            if (record.category == "service" || record.isLocalOnly) return false
+        }
         if (record.isGroupSummary) {
             val hasSiblingChild = allRecords.any { other ->
                 other.key != record.key &&
@@ -1285,7 +1455,7 @@ class NotificationMirrorManager(
             }
         }
         if (blockedPackages.contains(record.packageName)) return false
-        if (allowedPackages.isNotEmpty() && !allowedPackages.contains(record.packageName)) return false
+        if (allowlistMode && !allowedPackages.contains(record.packageName)) return false
         return true
     }
 
@@ -1403,7 +1573,13 @@ class NotificationMirrorManager(
             filteredOutCount = lastFilteredOutCount,
             truncatedBeyondCap = (session?.excludedByCapKeys?.size ?: 0) > 0,
             rebindAttempts = rebindAttempts,
-            lastError = lastError
+            lastError = lastError,
+            pendingEnableRequestHostId = pendingEnableRequestHostId,
+            receivedFromOsCount = receivedFromOsCount,
+            filteredOutLiveCount = filteredOutLiveCount,
+            sentLivePostCount = sentLivePostCount,
+            sendFailedCount = sendFailedCount,
+            lastFailureReason = lastFailureReason
         )
     }
 

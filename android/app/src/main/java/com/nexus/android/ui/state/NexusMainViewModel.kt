@@ -339,6 +339,8 @@ class NexusMainViewModel(
                 ?.let { gateway.getNotificationAllowedPackages(it) } ?: emptySet(),
             notificationBlockedPackages = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
                 ?.let { gateway.getNotificationBlockedPackages(it) } ?: emptySet(),
+            notificationAllowlistMode = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
+                ?.let { gateway.isNotificationAllowlistMode(it) } ?: false,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -661,6 +663,16 @@ class NexusMainViewModel(
         val hostId = resolveTargetHostIdForSettings() ?: return
         gateway.setNotificationBlockedPackages(hostId, packages)
         _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setNotificationAllowlistModeForActiveHost(allowlist: Boolean) {
+        val hostId = resolveTargetHostIdForSettings() ?: return
+        gateway.setNotificationAllowlistMode(hostId, allowlist)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun dismissPendingNotificationEnableRequest() {
+        gateway.dismissPendingNotificationEnableRequest()
     }
 
     fun refreshNotificationMirrorPermission() {

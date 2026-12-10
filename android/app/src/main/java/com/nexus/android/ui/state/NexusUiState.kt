@@ -119,6 +119,7 @@ data class NexusUiState(
     val notificationHideContent: Boolean = false,
     val notificationAllowedPackages: Set<String> = emptySet(),
     val notificationBlockedPackages: Set<String> = emptySet(),
+    val notificationAllowlistMode: Boolean = false,
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

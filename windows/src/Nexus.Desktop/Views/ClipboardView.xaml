@@ -7,8 +7,6 @@
     </UserControl.Resources>
 
     <StackPanel MaxWidth="900" HorizontalAlignment="Stretch" Margin="0,4,0,24">
-        <controls:CapabilityBanner Descriptor="{Binding ClipboardCapability}" Margin="0,0,0,18" />
-
         <!-- Header & Quick Actions Card -->
         <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,0,0,18">
             <DockPanel>

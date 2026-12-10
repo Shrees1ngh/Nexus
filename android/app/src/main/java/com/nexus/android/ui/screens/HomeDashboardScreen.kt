@@ -58,6 +58,7 @@ fun HomeDashboardScreen(
     onOpenPairing: () -> Unit,
     onOpenFiles: () -> Unit,
     onOpenTools: () -> Unit,
+    onOpenNotificationSettings: () -> Unit = {},
     onAddSelectedFiles: (List<SelectedAndroidFile>) -> Unit,
     onEnqueueFolder: (String) -> Int,
     onSendClipboard: () -> Unit,
@@ -336,6 +337,16 @@ fun HomeDashboardScreen(
         }
 
         // Contextual activity only when actionable
+        if (state.notificationMirrorState.pendingEnableRequestHostId != null &&
+            (!state.notificationMirrorState.permissionGranted || !state.notificationMirrorForActiveHost)
+        ) {
+            NexusCapabilityBanner(
+                title = "Notification setup requested",
+                detail = "${selectedPc?.hostName ?: "Your PC"} asked to mirror phone notifications.",
+                actionLabel = "Set up",
+                onAction = onOpenNotificationSettings
+            )
+        }
         if (pendingOffers > 0 || activeTransfers > 0) {
             NexusCapabilityBanner(
                 title = if (pendingOffers > 0) {

@@ -444,7 +444,9 @@ object NotificationProtocolValidator {
         if (sync == null) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Notification sync payload is required.")
         }
-        if (sync.action == NotificationSyncActions.REQUEST_SNAPSHOT) {
+        if (sync.action == NotificationSyncActions.REQUEST_SNAPSHOT ||
+            sync.action == NotificationSyncActions.REQUEST_ENABLE
+        ) {
             return ValidationResult.ok()
         }
         if (sync.action != NotificationSyncActions.SNAPSHOT) {

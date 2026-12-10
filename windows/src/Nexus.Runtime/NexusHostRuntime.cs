@@ -704,6 +704,9 @@ public sealed class NexusHostRuntime : INexusHostController
     public bool RequestNotificationSnapshot(string deviceId) =>
         _notificationSyncEngine?.RequestSnapshot(deviceId) ?? false;
 
+    public bool RequestNotificationEnable(string deviceId) =>
+        _notificationSyncEngine?.RequestEnable(deviceId) ?? false;
+
     public (bool Sent, string? ErrorMessage) DismissNotification(string notificationId) =>
         _notificationSyncEngine?.DismissNotification(notificationId) ?? (false, "Host runtime is not running.");
 

@@ -330,6 +330,19 @@ class AutoConnectPrefs(context: Context) {
         prefs.edit().putStringSet("notif_block_$hostDeviceId", packages.toSet()).apply()
     }
 
+    fun isNotificationAllowlistMode(hostDeviceId: String): Boolean {
+        val explicit = prefs.getString("notif_filter_mode_$hostDeviceId", null)
+        return when (explicit) {
+            "allowlist" -> true
+            "blocklist" -> false
+            else -> getNotificationAllowedPackages(hostDeviceId).isNotEmpty()
+        }
+    }
+
+    fun setNotificationAllowlistMode(hostDeviceId: String, allowlist: Boolean) {
+        prefs.edit().putString("notif_filter_mode_$hostDeviceId", if (allowlist) "allowlist" else "blocklist").apply()
+    }
+
     var isDoodlePatternEnabled: Boolean
         get() = prefs.getBoolean("ui_doodle_pattern_enabled", true)
         set(value) { prefs.edit().putBoolean("ui_doodle_pattern_enabled", value).apply() }

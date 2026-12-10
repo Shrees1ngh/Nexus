@@ -113,6 +113,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         isHideContentProvider = { autoConnectPrefs.isNotificationHideContent },
         allowedPackagesProvider = { hostId -> autoConnectPrefs.getNotificationAllowedPackages(hostId) },
         blockedPackagesProvider = { hostId -> autoConnectPrefs.getNotificationBlockedPackages(hostId) },
+        allowlistModeProvider = { hostId -> autoConnectPrefs.isNotificationAllowlistMode(hostId) },
+        onEnableRequestedFromPeer = { hostId ->
+            val hostName = hostStore.listHosts().firstOrNull { it.hostDeviceId == hostId }?.hostName ?: "Windows PC"
+            appendDiagnosticLog("[Notifications] Setup requested by $hostName.")
+        },
         onDiagnosticLog = ::appendDiagnosticLog
     ).also { mgr ->
         NexusNotificationListenerService.attachManager(mgr)
@@ -953,6 +958,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun setNotificationBlockedPackages(hostId: String, packages: Set<String>) {
         autoConnectPrefs.setNotificationBlockedPackages(hostId, packages)
         notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun isNotificationAllowlistMode(hostId: String): Boolean =
+        autoConnectPrefs.isNotificationAllowlistMode(hostId)
+
+    override fun setNotificationAllowlistMode(hostId: String, allowlist: Boolean) {
+        autoConnectPrefs.setNotificationAllowlistMode(hostId, allowlist)
+        notificationMirrorManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun dismissPendingNotificationEnableRequest() {
+        notificationMirrorManager.dismissPendingEnableRequest()
     }
 
     override fun refreshNotificationMirrorPermission() {

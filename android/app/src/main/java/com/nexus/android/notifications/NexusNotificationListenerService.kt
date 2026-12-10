@@ -41,6 +41,9 @@ class NexusNotificationListenerService : NotificationListenerService() {
             instanceRef.set(null)
         }
         managerRef.get()?.onListenerDisconnected()
+        if (isPermissionGranted(this)) {
+            requestRebind(this)
+        }
         super.onListenerDisconnected()
     }
 
@@ -245,8 +248,16 @@ class NexusNotificationListenerService : NotificationListenerService() {
             }
         }
 
-        fun createNotificationAccessIntent(): Intent =
-            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        fun createNotificationAccessIntent(context: Context? = null): Intent {
+            if (context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val component = ComponentName(context.applicationContext, NexusNotificationListenerService::class.java)
+                return Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, component.flattenToString())
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            return Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
 
         fun createAndroidGateway(context: Context): NotificationOsGateway {
             val appCtx = context.applicationContext
@@ -351,6 +362,14 @@ class NexusNotificationListenerService : NotificationListenerService() {
                 inboxLines = extractInboxLines(extras)
             )
             val isGroupSummary = (notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+            val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
+            val isLocalOnly = (notif.flags and Notification.FLAG_LOCAL_ONLY) != 0
+            val category = notif.category
+            val isMediaSession = category == Notification.CATEGORY_TRANSPORT ||
+                extras?.containsKey(Notification.EXTRA_MEDIA_SESSION) == true
+            val progMax = extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0
+            val progIndet = extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) == true
+            val isProgress = progMax > 0 || progIndet
             val appName = appLabelResolver(pkg)
             return NotificationRecord(
                 key = key,
@@ -366,7 +385,12 @@ class NexusNotificationListenerService : NotificationListenerService() {
                 styleItems = content.styleItems,
                 isInboxStyle = content.isInboxStyle,
                 isGroupConversation = content.isGroupConversation,
-                rawConversationTitle = convTitle?.trim()?.takeIf { it.isNotBlank() }
+                rawConversationTitle = convTitle?.trim()?.takeIf { it.isNotBlank() },
+                isOngoing = isOngoing,
+                category = category,
+                isMediaSession = isMediaSession,
+                isProgress = isProgress,
+                isLocalOnly = isLocalOnly
             )
         }
 

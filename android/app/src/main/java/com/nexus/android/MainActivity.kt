@@ -154,6 +154,8 @@ class MainActivity : ComponentActivity() {
                     onNotificationHideContentChanged = viewModel::setNotificationHideContent,
                     onNotificationAllowedPackagesChanged = viewModel::setNotificationAllowedPackagesForActiveHost,
                     onNotificationBlockedPackagesChanged = viewModel::setNotificationBlockedPackagesForActiveHost,
+                    onNotificationAllowlistModeChanged = viewModel::setNotificationAllowlistModeForActiveHost,
+                    onDismissPendingNotificationEnableRequest = viewModel::dismissPendingNotificationEnableRequest,
                     onRefreshNotificationMirrorPermission = viewModel::refreshNotificationMirrorPermission,
                     onListInstalledMirrorableApps = viewModel::listInstalledMirrorableApps
                 )

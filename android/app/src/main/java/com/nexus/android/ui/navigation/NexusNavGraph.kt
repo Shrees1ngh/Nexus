@@ -196,6 +196,8 @@ fun NexusAppShell(
     onNotificationHideContentChanged: (Boolean) -> Unit = {},
     onNotificationAllowedPackagesChanged: (Set<String>) -> Unit = {},
     onNotificationBlockedPackagesChanged: (Set<String>) -> Unit = {},
+    onNotificationAllowlistModeChanged: (Boolean) -> Unit = {},
+    onDismissPendingNotificationEnableRequest: () -> Unit = {},
     onRefreshNotificationMirrorPermission: () -> Unit = {},
     onListInstalledMirrorableApps: () -> List<Pair<String, String>> = { emptyList() }
 ) {
@@ -283,6 +285,8 @@ fun NexusAppShell(
                     onNotificationHideContentChanged = onNotificationHideContentChanged,
                     onNotificationAllowedPackagesChanged = onNotificationAllowedPackagesChanged,
                     onNotificationBlockedPackagesChanged = onNotificationBlockedPackagesChanged,
+                    onNotificationAllowlistModeChanged = onNotificationAllowlistModeChanged,
+                    onDismissPendingNotificationEnableRequest = onDismissPendingNotificationEnableRequest,
                     onRefreshNotificationMirrorPermission = onRefreshNotificationMirrorPermission,
                     onListInstalledMirrorableApps = onListInstalledMirrorableApps
                 )
@@ -443,6 +447,8 @@ private fun NexusMainScaffold(
     onNotificationHideContentChanged: (Boolean) -> Unit,
     onNotificationAllowedPackagesChanged: (Set<String>) -> Unit,
     onNotificationBlockedPackagesChanged: (Set<String>) -> Unit,
+    onNotificationAllowlistModeChanged: (Boolean) -> Unit,
+    onDismissPendingNotificationEnableRequest: () -> Unit,
     onRefreshNotificationMirrorPermission: () -> Unit,
     onListInstalledMirrorableApps: () -> List<Pair<String, String>>
 ) {
@@ -590,6 +596,7 @@ private fun NexusMainScaffold(
                                 onOpenPairing = { navController.navigate(NexusRoutes.PAIRING) },
                                 onOpenFiles = { navigateTopLevel(NexusRoutes.FILES) },
                                 onOpenTools = { navigateTopLevel(NexusRoutes.TOOLS) },
+                                onOpenNotificationSettings = { navController.navigate(NexusRoutes.SETTINGS_PERMISSIONS) },
                                 onAddSelectedFiles = onAddSelectedFiles,
                                 onEnqueueFolder = onEnqueueFolder,
                                 onSendClipboard = onSendClipboard
@@ -675,6 +682,8 @@ private fun NexusMainScaffold(
                                 onNotificationHideContentChanged = onNotificationHideContentChanged,
                                 onNotificationAllowedPackagesChanged = onNotificationAllowedPackagesChanged,
                                 onNotificationBlockedPackagesChanged = onNotificationBlockedPackagesChanged,
+                                onNotificationAllowlistModeChanged = onNotificationAllowlistModeChanged,
+                                onDismissPendingNotificationEnableRequest = onDismissPendingNotificationEnableRequest,
                                 onRefreshNotificationMirrorPermission = onRefreshNotificationMirrorPermission,
                                 onListInstalledMirrorableApps = onListInstalledMirrorableApps
                             )

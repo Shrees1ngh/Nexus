@@ -140,6 +140,7 @@ public interface INexusHostController : IAsyncDisposable
     bool IsNotificationsPaused => false;
     void SetNotificationsPaused(bool paused) { }
     bool RequestNotificationSnapshot(string deviceId) => false;
+    bool RequestNotificationEnable(string deviceId) => false;
     (bool Sent, string? ErrorMessage) DismissNotification(string notificationId) => (false, "Not supported.");
     (bool Sent, string? ErrorMessage) MarkNotificationAsRead(string notificationId) => (false, "Not supported.");
     (int QueuedCount, int ChunkCount, string? ErrorMessage) DismissAllNotifications(string deviceId) => (0, 0, "Not supported.");
