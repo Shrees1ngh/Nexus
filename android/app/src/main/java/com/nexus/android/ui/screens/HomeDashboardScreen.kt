@@ -337,12 +337,18 @@ fun HomeDashboardScreen(
         }
 
         // Contextual activity only when actionable
-        if (state.notificationMirrorState.pendingEnableRequestHostId != null &&
+        val pendingPromptHostId = state.notificationMirrorState.pendingEnableRequestHostId
+        val promptHostName = pendingPromptHostId?.let { hostId ->
+            state.trustedHosts.firstOrNull { it.hostDeviceId == hostId }?.hostName
+        }
+        if (pendingPromptHostId != null &&
+            isConnected &&
+            pendingPromptHostId == state.activeHostDeviceId &&
             (!state.notificationMirrorState.permissionGranted || !state.notificationMirrorForActiveHost)
         ) {
             NexusCapabilityBanner(
                 title = "Notification setup requested",
-                detail = "${selectedPc?.hostName ?: "Your PC"} asked to mirror phone notifications.",
+                detail = "${promptHostName ?: selectedPc?.hostName ?: "Your PC"} asked to mirror phone notifications.",
                 actionLabel = "Set up",
                 onAction = onOpenNotificationSettings
             )

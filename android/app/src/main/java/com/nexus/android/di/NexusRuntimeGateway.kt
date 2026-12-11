@@ -1,6 +1,7 @@
 package com.nexus.android.di
 
 import com.nexus.android.clipboard.ClipboardSyncSnapshot
+import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.protocol.QrPairingPayload
@@ -164,6 +165,11 @@ interface NexusRuntimeGateway {
     fun dismissPendingNotificationEnableRequest() {}
     fun refreshNotificationMirrorPermission() {}
     fun listInstalledMirrorableApps(): List<Pair<String, String>> = emptyList()
+
+    val deviceTelemetryStatus: StateFlow<DeviceTelemetryUiState>
+        get() = MutableStateFlow(DeviceTelemetryUiState())
+    fun isDeviceTelemetryEnabledForHost(hostId: String): Boolean = true
+    fun setDeviceTelemetryForHost(hostId: String, enabled: Boolean) {}
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

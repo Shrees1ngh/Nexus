@@ -21,9 +21,12 @@ enum class ThemeMode(val storageValue: String) {
  * Persists user auto-connect preferences, preferred host selection, explicit
  * manual-disconnect suppression, and UI theme preference across app restarts.
  */
-class AutoConnectPrefs(context: Context) {
-    private val prefs: SharedPreferences =
+class AutoConnectPrefs internal constructor(
+    private val prefs: SharedPreferences
+) {
+    constructor(context: Context) : this(
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    )
 
     companion object {
         private const val PREFS_NAME = "nexus_auto_connect_prefs"
@@ -272,7 +275,9 @@ class AutoConnectPrefs(context: Context) {
         editor.remove("notif_mirror_$hostDeviceId")
         editor.remove("notif_allow_$hostDeviceId")
         editor.remove("notif_block_$hostDeviceId")
-        editor.apply()
+        editor.remove("notif_filter_mode_$hostDeviceId")
+        editor.remove("device_telemetry_$hostDeviceId")
+        editor.commit()
         _manualDisconnectFlow.value = false
     }
 
@@ -341,6 +346,14 @@ class AutoConnectPrefs(context: Context) {
 
     fun setNotificationAllowlistMode(hostDeviceId: String, allowlist: Boolean) {
         prefs.edit().putString("notif_filter_mode_$hostDeviceId", if (allowlist) "allowlist" else "blocklist").apply()
+    }
+
+    fun isDeviceTelemetryEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("device_telemetry_$hostDeviceId", true)
+
+    fun setDeviceTelemetryEnabledForHost(hostDeviceId: String, enabled: Boolean) {
+        // Commit synchronously so privacy opt-in/opt-out survives immediate process kills/restarts.
+        prefs.edit().putBoolean("device_telemetry_$hostDeviceId", enabled).commit()
     }
 
     var isDoodlePatternEnabled: Boolean

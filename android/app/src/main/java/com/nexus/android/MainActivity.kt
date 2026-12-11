@@ -157,7 +157,9 @@ class MainActivity : ComponentActivity() {
                     onNotificationAllowlistModeChanged = viewModel::setNotificationAllowlistModeForActiveHost,
                     onDismissPendingNotificationEnableRequest = viewModel::dismissPendingNotificationEnableRequest,
                     onRefreshNotificationMirrorPermission = viewModel::refreshNotificationMirrorPermission,
-                    onListInstalledMirrorableApps = viewModel::listInstalledMirrorableApps
+                    onListInstalledMirrorableApps = viewModel::listInstalledMirrorableApps,
+                    onDeviceTelemetryForHostChanged = viewModel::setDeviceTelemetryForHost,
+                    onDeviceTelemetryForActiveHostChanged = viewModel::setDeviceTelemetryForActiveHost
                 )
             }
         }

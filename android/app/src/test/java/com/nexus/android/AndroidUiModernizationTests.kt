@@ -98,6 +98,15 @@ class AndroidUiModernizationTests {
             FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.SMART_CLIPBOARD, pausedClipboard).availability
         )
 
+        val pausedMirror = connectedState.copy(notificationMirrorPaused = true)
+        val pausedMirrorEval = FeatureCapabilityRegistry.evaluate(
+            FeatureCapabilityId.NOTIFICATION_MIRRORING,
+            pausedMirror,
+            hasNotificationListenerAccess = true
+        )
+        assertEquals(CapabilityAvailability.DISABLED_BY_USER, pausedMirrorEval.availability)
+        assertEquals("Paused", pausedMirrorEval.statusLabel)
+
         val planned = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.LOCK_PC, connectedState)
         assertEquals(CapabilityAvailability.PLANNED_NOT_IMPLEMENTED, planned.availability)
         assertFalse(planned.isImplemented)

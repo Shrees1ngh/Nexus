@@ -11,6 +11,7 @@ using Nexus.Host.Notifications;
 using Nexus.Host.Pairing;
 using Nexus.Host.Security;
 using Nexus.Host.Storage;
+using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
 
@@ -89,6 +90,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
     public event Action<NotificationFeedSnapshot>? NotificationsUpdated;
     public event Action<NotificationAlertEvent>? NotificationAlertRequested;
+    public event Action? DeviceTelemetryChanged;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
@@ -97,6 +99,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private ClipboardSyncEngine? _clipboardSyncEngine;
     private EncryptedClipboardHistoryStore? _clipboardHistoryStore;
     private NotificationSyncEngine? _notificationSyncEngine;
+    private DeviceTelemetryEngine? _deviceTelemetryEngine;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
 
@@ -170,6 +173,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _transferQueueManager?.OnPeerDisconnected(id);
                         _clipboardSyncEngine?.OnPeerDisconnected(id);
                         _notificationSyncEngine?.OnPeerDisconnected(id);
+                        _deviceTelemetryEngine?.OnPeerDisconnected(id);
                     }
                     foreach (var id in connectedNow)
                     {
@@ -180,6 +184,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     {
                         _clipboardSyncEngine?.OnPeerConnected(session.DeviceId, session.Capabilities, session.SessionId);
                         _notificationSyncEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
+                        _deviceTelemetryEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -242,12 +247,21 @@ public sealed class NexusHostRuntime : INexusHostController
                 _notificationSyncEngine.AlertRequested += alert => RaiseSafe(NotificationAlertRequested, alert);
                 _wsHandler.NotificationMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _notificationSyncEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
+                _deviceTelemetryEngine = new DeviceTelemetryEngine(
+                    sendRawEnvelope: (devId, sessionId, rawJson) =>
+                        _wsHandler is { } handler && handler.WithCurrentTelemetrySession(devId, sessionId,
+                            () => handler.SendTelemetryEnvelopeToDevice(devId, rawJson, sessionId)),
+                    log: EmitLog);
+                _deviceTelemetryEngine.DeviceTelemetryChanged += () => RaiseSafe(DeviceTelemetryChanged);
+                _wsHandler.DeviceTelemetryMessageReceived += (devId, sessionId, msgType, payload, utf8Bytes) =>
+                    _deviceTelemetryEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, payload, utf8Bytes);
                 _wsHandler.DeviceRevoked += devId =>
                 {
                     _fileTransferEngine?.RevokePeer(devId);
                     _clipboardSyncEngine?.SetClipboardSyncEnabledForDevice(devId, false);
                     _clipboardSyncEngine?.OnPeerDisconnected(devId);
                     _notificationSyncEngine?.RevokePeer(devId);
+                    _deviceTelemetryEngine?.RevokePeer(devId);
                 };
 
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -552,6 +566,7 @@ public sealed class NexusHostRuntime : INexusHostController
         _clipboardSyncEngine = null;
         _notificationSyncEngine?.Dispose();
         _notificationSyncEngine = null;
+        _deviceTelemetryEngine = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -718,6 +733,21 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public void ClearNotificationFeed(string? deviceId = null) =>
         _notificationSyncEngine?.ClearFeed(deviceId);
+
+    public IReadOnlyDictionary<string, DeviceTelemetryState> GetDeviceTelemetrySnapshots() =>
+        _deviceTelemetryEngine?.GetSnapshots() ?? new Dictionary<string, DeviceTelemetryState>();
+
+    public DeviceTelemetryState? GetDeviceTelemetrySnapshot(string? deviceId) =>
+        _deviceTelemetryEngine?.GetSnapshot(deviceId);
+
+    public bool IsDeviceTelemetryEnabledForDevice(string deviceId) =>
+        _deviceTelemetryEngine?.IsDeviceTelemetryEnabledForDevice(deviceId) ?? true;
+
+    public void SetDeviceTelemetryEnabledForDevice(string deviceId, bool enabled) =>
+        _deviceTelemetryEngine?.SetDeviceTelemetryEnabledForDevice(deviceId, enabled);
+
+    public (bool Sent, string? Message) RequestDeviceTelemetryRefresh(string deviceId) =>
+        _deviceTelemetryEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

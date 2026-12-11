@@ -163,15 +163,16 @@ object FeatureCapabilityRegistry {
             FeatureCapabilityId.NOTIFICATION_MIRRORING -> {
                 val avail = when {
                     !hasNotificationListenerAccess -> CapabilityAvailability.PERMISSION_REQUIRED
-                    !state.notificationMirrorForActiveHost -> CapabilityAvailability.DISABLED_BY_USER
+                    !state.notificationMirrorForActiveHost || state.notificationMirrorPaused -> CapabilityAvailability.DISABLED_BY_USER
                     !isConnected -> CapabilityAvailability.DEVICE_DISCONNECTED
                     else -> CapabilityAvailability.READY_TO_USE
                 }
-                val label = when (avail) {
-                    CapabilityAvailability.READY_TO_USE -> "Active"
-                    CapabilityAvailability.PERMISSION_REQUIRED -> "Access required"
-                    CapabilityAvailability.DISABLED_BY_USER -> "Off"
-                    CapabilityAvailability.DEVICE_DISCONNECTED -> "PC offline"
+                val label = when {
+                    avail == CapabilityAvailability.READY_TO_USE -> "Active"
+                    avail == CapabilityAvailability.PERMISSION_REQUIRED -> "Access required"
+                    state.notificationMirrorPaused -> "Paused"
+                    avail == CapabilityAvailability.DISABLED_BY_USER -> "Off"
+                    avail == CapabilityAvailability.DEVICE_DISCONNECTED -> "PC offline"
                     else -> "Unavailable"
                 }
                 CapabilityDescriptor(

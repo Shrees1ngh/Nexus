@@ -1,6 +1,7 @@
 package com.nexus.android.ui.state
 
 import com.nexus.android.di.CompanionStandbyState
+import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.transfers.BatchProgressSnapshot
@@ -120,6 +121,9 @@ data class NexusUiState(
     val notificationAllowedPackages: Set<String> = emptySet(),
     val notificationBlockedPackages: Set<String> = emptySet(),
     val notificationAllowlistMode: Boolean = false,
+    val deviceTelemetryState: DeviceTelemetryUiState = DeviceTelemetryUiState(),
+    val deviceTelemetryEnabledForActiveHost: Boolean = true,
+    val deviceTelemetryEnabledByHostId: Map<String, Boolean> = emptyMap(),
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

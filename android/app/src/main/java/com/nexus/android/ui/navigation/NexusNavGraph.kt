@@ -199,7 +199,9 @@ fun NexusAppShell(
     onNotificationAllowlistModeChanged: (Boolean) -> Unit = {},
     onDismissPendingNotificationEnableRequest: () -> Unit = {},
     onRefreshNotificationMirrorPermission: () -> Unit = {},
-    onListInstalledMirrorableApps: () -> List<Pair<String, String>> = { emptyList() }
+    onListInstalledMirrorableApps: () -> List<Pair<String, String>> = { emptyList() },
+    onDeviceTelemetryForHostChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit = {}
 ) {
     val semantic = LocalNexusSemanticColors.current
     val reducedMotion = isReducedMotionActive()
@@ -288,7 +290,9 @@ fun NexusAppShell(
                     onNotificationAllowlistModeChanged = onNotificationAllowlistModeChanged,
                     onDismissPendingNotificationEnableRequest = onDismissPendingNotificationEnableRequest,
                     onRefreshNotificationMirrorPermission = onRefreshNotificationMirrorPermission,
-                    onListInstalledMirrorableApps = onListInstalledMirrorableApps
+                    onListInstalledMirrorableApps = onListInstalledMirrorableApps,
+                    onDeviceTelemetryForHostChanged = onDeviceTelemetryForHostChanged,
+                    onDeviceTelemetryForActiveHostChanged = onDeviceTelemetryForActiveHostChanged
                 )
             }
         }
@@ -450,7 +454,9 @@ private fun NexusMainScaffold(
     onNotificationAllowlistModeChanged: (Boolean) -> Unit,
     onDismissPendingNotificationEnableRequest: () -> Unit,
     onRefreshNotificationMirrorPermission: () -> Unit,
-    onListInstalledMirrorableApps: () -> List<Pair<String, String>>
+    onListInstalledMirrorableApps: () -> List<Pair<String, String>>,
+    onDeviceTelemetryForHostChanged: (String, Boolean) -> Unit,
+    onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit
 ) {
     val semantic = LocalNexusSemanticColors.current
     val reducedMotion = isReducedMotionActive()
@@ -703,7 +709,8 @@ private fun NexusMainScaffold(
                                 onClipboardHistoryEnabledChanged = onClipboardHistoryEnabledChanged,
                                 onClearClipboardHistory = onClearClipboardHistory,
                                 onClearTransferHistory = onClearTransferHistory,
-                                onNotificationHideContentChanged = onNotificationHideContentChanged
+                                onNotificationHideContentChanged = onNotificationHideContentChanged,
+                                onDeviceTelemetryForActiveHostChanged = onDeviceTelemetryForActiveHostChanged
                             )
                         }
                         composable(NexusRoutes.SETTINGS_ABOUT) {
@@ -773,6 +780,7 @@ private fun NexusMainScaffold(
                                 onConnect = onConnectHost,
                                 onDisconnect = onDisconnect,
                                 onTogglePreferred = onTogglePreferred,
+                                onDeviceTelemetryChanged = onDeviceTelemetryForHostChanged,
                                 onForgetHost = onForgetHost,
                                 onNavigateBack = { navController.popBackStack() }
                             )

@@ -381,6 +381,8 @@ RunTest("notification.sync, notification.remove, and notification.dismiss.ack in
     Assert(!zeroBatch, "TryPackBatches must reject maxCountPerBatch <= 0");
 });
 
+DeviceInfoProtocolTests.RunAll(RunTest, Assert);
+
 Console.WriteLine($"ALL {passed} NEXUS.CORE PROTOCOL TESTS PASSED.");
 
 static string FindFixturesDir()

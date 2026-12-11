@@ -316,11 +316,7 @@
                                                     </Ellipse>
                                                     <TextBlock Text="{Binding FriendlyStatus}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                                                 </StackPanel>
-                                                <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" Margin="0,3,0,0">
-                                                    <Run Text="{Binding DeviceKind, Mode=OneWay}" />
-                                                    <Run Text=" · Last connected: " />
-                                                    <Run Text="{Binding LastSeenDisplay, Mode=OneWay}" />
-                                                </TextBlock>
+                                                <TextBlock Text="{Binding DeviceCardSubtitle}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" Margin="0,3,0,0" />
                                             </StackPanel>
                                         </StackPanel>
                                     </DockPanel>
@@ -358,6 +354,14 @@
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Mirror phone notifications" FontWeight="Medium" />
                                         <TextBlock Text="Show notifications from this device on Windows" Style="{StaticResource CaptionTextStyle}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                                <DockPanel MinHeight="54" Margin="0,4">
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding DeviceTelemetryForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Show battery &amp; device status" FontWeight="Medium" />
+                                        <TextBlock Text="Display battery level, charging state, and Android version from this phone" Style="{StaticResource CaptionTextStyle}" />
                                     </StackPanel>
                                 </DockPanel>
                             </StackPanel>

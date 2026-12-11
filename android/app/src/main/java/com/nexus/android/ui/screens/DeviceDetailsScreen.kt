@@ -24,7 +24,9 @@ import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.components.NexusEmptyState
 import com.nexus.android.ui.components.NexusPrimaryButton
 import com.nexus.android.ui.components.NexusSecondaryButton
+import com.nexus.android.ui.components.NexusSettingsRow
 import com.nexus.android.ui.components.NexusStatusIndicator
+import com.nexus.android.ui.components.NexusSwitch
 import com.nexus.android.ui.state.HostStatusCategory
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
@@ -39,6 +41,7 @@ fun DeviceDetailsScreen(
     onConnect: (String) -> Unit,
     onDisconnect: () -> Unit,
     onTogglePreferred: (String, Boolean) -> Unit,
+    onDeviceTelemetryChanged: (String, Boolean) -> Unit = { _, _ -> },
     onForgetHost: (String) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -144,6 +147,26 @@ fun DeviceDetailsScreen(
                     Text(ep, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = semantic.textSecondary)
                 }
             }
+        }
+
+        val isTelemetryEnabled = state.deviceTelemetryEnabledByHostId[host.hostDeviceId] ?: true
+        NexusCard {
+            Text("Privacy & sharing", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            NexusSettingsRow(
+                title = "Share battery & device status",
+                subtitle = if (isTelemetryEnabled) {
+                    "Shares battery %, charging state, and Android OS version with ${host.hostName} over LAN."
+                } else {
+                    "Off for ${host.hostName}. No battery or device details are sent."
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = isTelemetryEnabled,
+                        enabled = host.statusCategory != HostStatusCategory.REVOKED,
+                        onCheckedChange = { enabled -> onDeviceTelemetryChanged(host.hostDeviceId, enabled) }
+                    )
+                }
+            )
         }
 
         NexusCard {

@@ -234,6 +234,7 @@ class NotificationMirrorManager(
         enqueue {
             if (peer == null) {
                 activeSession = null
+                pendingEnableRequestHostId = null
                 lastOsActiveCount = 0
                 lastFilteredOutCount = 0
                 cancelRebindTimerLocked()

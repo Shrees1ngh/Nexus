@@ -848,6 +848,9 @@ class NotificationMirrorManagerTests {
         val statuses = f.sentEnvelopes.filter { it.type == MessageTypes.NOTIFICATION_STATUS }
             .map { ProtocolJson.json.decodeFromJsonElement<NotificationStatusPayload>(it.payload!!) }
         assertTrue(statuses.any { it.status == NotificationMirrorStatuses.DISABLED })
+
+        f.manager.onSessionChanged(null)
+        assertNull(f.manager.uiState.value.pendingEnableRequestHostId)
     }
 
     @Test

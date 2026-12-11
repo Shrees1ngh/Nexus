@@ -13,6 +13,11 @@ import com.nexus.android.clipboard.ClipboardPeer
 import com.nexus.android.clipboard.ClipboardWriteResult
 import com.nexus.android.clipboard.ClipboardSyncManager
 import com.nexus.android.clipboard.ClipboardSyncSnapshot
+import com.nexus.android.deviceinfo.AndroidDeviceInfoProvider
+import com.nexus.android.deviceinfo.AndroidDeviceTelemetryObservation
+import com.nexus.android.deviceinfo.DeviceInfoReporter
+import com.nexus.android.deviceinfo.DeviceTelemetryPeer
+import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.discovery.NsdDiscoveryManager
 import com.nexus.android.notifications.NexusNotificationListenerService
@@ -92,6 +97,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onClipboardMessage = { peer, type, payload -> clipboardSyncManager.handleControlMessage(peer, type, payload) },
         onNotificationMessage = { peer, type, envelopeId, replyTo, payload ->
             notificationMirrorManager.handleIncomingControlMessage(peer, type, envelopeId, replyTo, payload)
+        },
+        onDeviceInfoMessage = { peer, type, envelopeId, payload ->
+            deviceInfoReporter.handleIncomingControlMessage(peer, type, envelopeId, payload)
         }
     )
 
@@ -125,6 +133,26 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override val notificationMirrorStatus: StateFlow<NotificationMirrorUiState>
         get() = notificationMirrorManager.uiState
+
+    private fun activeTrustedTelemetryPeer(): DeviceTelemetryPeer? = wsClient.activeTelemetryPeer()?.takeIf { peer ->
+        hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+    }
+
+    private val deviceInfoReporter: DeviceInfoReporter = DeviceInfoReporter(
+        provider = AndroidDeviceInfoProvider(context) { localDeviceName },
+        observation = AndroidDeviceTelemetryObservation(context),
+        activePeer = ::activeTrustedTelemetryPeer,
+        sendSerializedEnvelope = { peer, rawJson ->
+            wsClient.withTelemetryPeer(peer) {
+                wsClient.sendSerializedEnvelope(peer.id, peer.session, rawJson)
+            } == true
+        },
+        isTelemetryEnabledForHost = { hostId -> autoConnectPrefs.isDeviceTelemetryEnabledForHost(hostId) },
+        onDiagnosticLog = ::appendDiagnosticLog
+    )
+
+    override val deviceTelemetryStatus: StateFlow<DeviceTelemetryUiState>
+        get() = deviceInfoReporter.uiState
 
     private fun activeTrustedClipboardPeer(): ClipboardPeer? = wsClient.activeClipboardPeer()?.takeIf { peer ->
         hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
@@ -361,6 +389,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 }
                 fileTransferManager.onAuthenticatedPeerChanged(wsClient.activeTransferConnection()?.third)
                 notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
+                deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
                 clipboardCoordinator.refresh()
                 coordinator.onConnectionStateChanged(snap.state)
             }
@@ -596,11 +625,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         clipboardCoordinator.refresh { hostStore.removeHost(hostDeviceId) }
         notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
         notificationMirrorManager.refreshEnvironmentAndSettings()
+        deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
     }
 
     override fun clearPrefsForHost(hostDeviceId: String) {
         autoConnectPrefs.clearForHost(hostDeviceId)
         notificationMirrorManager.refreshEnvironmentAndSettings()
+        deviceInfoReporter.refreshSharingPreference()
     }
 
     override fun setForeground(foreground: Boolean) {
@@ -978,6 +1009,14 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun listInstalledMirrorableApps(): List<Pair<String, String>> =
         NexusNotificationListenerService.resolveMirrorableInstalledApps(context)
+
+    override fun isDeviceTelemetryEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isDeviceTelemetryEnabledForHost(hostId)
+
+    override fun setDeviceTelemetryForHost(hostId: String, enabled: Boolean) {
+        autoConnectPrefs.setDeviceTelemetryEnabledForHost(hostId, enabled)
+        deviceInfoReporter.refreshSharingPreference()
+    }
 
     override fun appendDiagnosticLog(entry: String) {
         android.util.Log.i("Nexus", entry)

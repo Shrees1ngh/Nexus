@@ -3,6 +3,7 @@ using Nexus.Host.Clipboard;
 using Nexus.Host.Notifications;
 using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
+using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 
 namespace Nexus.Runtime;
@@ -75,6 +76,7 @@ public interface INexusHostController : IAsyncDisposable
     void RecordLocalClipboardChange() { }
     event Action<NotificationFeedSnapshot>? NotificationsUpdated;
     event Action<NotificationAlertEvent>? NotificationAlertRequested;
+    event Action? DeviceTelemetryChanged;
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -145,4 +147,11 @@ public interface INexusHostController : IAsyncDisposable
     (bool Sent, string? ErrorMessage) MarkNotificationAsRead(string notificationId) => (false, "Not supported.");
     (int QueuedCount, int ChunkCount, string? ErrorMessage) DismissAllNotifications(string deviceId) => (0, 0, "Not supported.");
     void ClearNotificationFeed(string? deviceId = null) { }
+
+    IReadOnlyDictionary<string, DeviceTelemetryState> GetDeviceTelemetrySnapshots() =>
+        new Dictionary<string, DeviceTelemetryState>();
+    DeviceTelemetryState? GetDeviceTelemetrySnapshot(string? deviceId) => null;
+    bool IsDeviceTelemetryEnabledForDevice(string deviceId) => true;
+    void SetDeviceTelemetryEnabledForDevice(string deviceId, bool enabled) { }
+    (bool Sent, string? Message) RequestDeviceTelemetryRefresh(string deviceId) => (false, "Not supported.");
 }

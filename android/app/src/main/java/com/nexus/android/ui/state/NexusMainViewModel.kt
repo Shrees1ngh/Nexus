@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nexus.android.di.CoordinatorStatus
 import com.nexus.android.di.NexusRuntimeGateway
+import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.protocol.ConnectionState
@@ -171,7 +172,8 @@ class NexusMainViewModel(
         _diagnosticMessages,
         gateway.coordinatorStatus,
         transferBundleFlow,
-        gateway.notificationMirrorStatus
+        gateway.notificationMirrorStatus,
+        gateway.deviceTelemetryStatus
     ) { arr ->
         val snap = arr[0] as SessionSnapshot
         @Suppress("UNCHECKED_CAST")
@@ -187,8 +189,21 @@ class NexusMainViewModel(
         val coordStatus = arr[7] as CoordinatorStatus
         val transferBundle = arr[8] as TransferUiBundle
         val notificationState = arr[9] as NotificationMirrorUiState
+        val telemetryState = arr[10] as DeviceTelemetryUiState
 
-        buildUiState(snap, discovered, isDiscovering, paired, prefs, logs, messages, coordStatus, transferBundle, notificationState)
+        buildUiState(
+            snap,
+            discovered,
+            isDiscovering,
+            paired,
+            prefs,
+            logs,
+            messages,
+            coordStatus,
+            transferBundle,
+            notificationState,
+            telemetryState
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -212,7 +227,8 @@ class NexusMainViewModel(
         messages: List<DiagnosticMessageItem>,
         coordStatus: CoordinatorStatus,
         transferBundle: TransferUiBundle,
-        notificationState: NotificationMirrorUiState
+        notificationState: NotificationMirrorUiState,
+        telemetryState: DeviceTelemetryUiState
     ): NexusUiState {
         val discoveredByHostId = discovered
             .filter { !it.hostDeviceId.isNullOrBlank() }
@@ -341,6 +357,15 @@ class NexusMainViewModel(
                 ?.let { gateway.getNotificationBlockedPackages(it) } ?: emptySet(),
             notificationAllowlistMode = (snap.activeHostDeviceId ?: prefs.selectedHostId ?: prefs.preferredHostId)
                 ?.let { gateway.isNotificationAllowlistMode(it) } ?: false,
+            deviceTelemetryState = telemetryState,
+            deviceTelemetryEnabledForActiveHost = (snap.activeHostDeviceId
+                ?: prefs.selectedHostId
+                ?: prefs.preferredHostId
+                ?: paired.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId)
+                ?.let { gateway.isDeviceTelemetryEnabledForHost(it) } ?: true,
+            deviceTelemetryEnabledByHostId = paired.associate { host ->
+                host.hostDeviceId to gateway.isDeviceTelemetryEnabledForHost(host.hostDeviceId)
+            },
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -682,6 +707,18 @@ class NexusMainViewModel(
 
     fun listInstalledMirrorableApps(): List<Pair<String, String>> =
         gateway.listInstalledMirrorableApps()
+
+    fun setDeviceTelemetryForHost(hostDeviceId: String, enabled: Boolean) {
+        gateway.setDeviceTelemetryForHost(hostDeviceId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setDeviceTelemetryForActiveHost(enabled: Boolean) {
+        val hostId = resolveTargetHostIdForSettings()
+            ?: _pairedHosts.value.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId
+            ?: return
+        setDeviceTelemetryForHost(hostId, enabled)
+    }
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode

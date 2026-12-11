@@ -74,6 +74,12 @@ public static class MessageTypes
     public const string NotificationDismissAck = "notification.dismiss.ack";
     public const string NotificationMarkRead = "notification.mark_read";
     public const string NotificationMarkReadAck = "notification.mark_read.ack";
+
+    // Feature 10 device information and battery telemetry
+    public const string DeviceInfoSnapshot = "device.info.snapshot";
+    public const string DeviceInfoUpdate = "device.info.update";
+    public const string DeviceInfoStatus = "device.info.status";
+    public const string DeviceInfoRequest = "device.info.request";
 }
 
 public static class Capabilities
@@ -85,6 +91,7 @@ public static class Capabilities
     public const string ClipboardSyncV1 = "clipboard.sync.v1";
     public const string ClipboardMediaV1 = "clipboard.media.v1";
     public const string NotificationsV1 = "notifications.v1";
+    public const string DeviceInfoV1 = "device.info.v1";
 }
 
 /// <summary>

@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,6 +51,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nexus.android.BuildConfig
 import com.nexus.android.notifications.NexusNotificationListenerService
+import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.NotificationMirrorStatuses
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.ui.components.NexusCapabilityBanner
@@ -375,6 +377,10 @@ fun PermissionsNotificationsSettingsScreen(
     var hasListenerAccess by remember { mutableStateOf(NexusNotificationListenerService.isPermissionGranted(context)) }
     var showAppFilterDialog by rememberSaveable { mutableStateOf(false) }
 
+    LaunchedEffect(state.notificationMirrorState.permissionGranted, state.notificationMirrorState.listenerBound) {
+        hasListenerAccess = NexusNotificationListenerService.isPermissionGranted(context)
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -402,16 +408,21 @@ fun PermissionsNotificationsSettingsScreen(
     val targetHostId = state.activeHostDeviceId ?: state.selectedHostDeviceId ?: state.preferredHostDeviceId
     val targetHostName = state.activeHostName ?: state.preferredHostName ?: "selected PC"
     val hasTargetHost = targetHostId != null
-    val accessGranted = hasListenerAccess || mirrorState.permissionGranted
+    val accessGranted = hasListenerAccess
 
     val statusText = when {
         !accessGranted -> "Notification access is required before notifications can be shared."
+        !hasTargetHost -> "Pair or select a PC to configure notification sharing."
+        !state.notificationMirrorForActiveHost -> "Notification sharing is turned off for $targetHostName."
+        state.notificationMirrorPaused || mirrorState.status == NotificationMirrorStatuses.PAUSED ->
+            "Notification sharing is paused."
+        state.connectionState != ConnectionState.PairedReady ->
+            "Ready — waiting for $targetHostName to connect."
         mirrorState.status == NotificationMirrorStatuses.CONNECTED ->
             "Syncing live notifications (${mirrorState.managedCount} active${if (mirrorState.truncatedBeyondCap) ", top 100 mirrored" else ""})."
-        mirrorState.status == NotificationMirrorStatuses.PAUSED -> "Notification sharing is paused."
         mirrorState.status == NotificationMirrorStatuses.LISTENER_DISCONNECTED ->
             "Reconnecting to Android notification service (${mirrorState.rebindAttempts}/5)..."
-        else -> "Notification sharing is turned off for $targetHostName."
+        else -> "Connecting notification sync with $targetHostName..."
     }
 
     Column(
@@ -797,9 +808,16 @@ fun StoragePrivacySettingsScreen(
     onClearClipboardHistory: () -> Unit,
     onClearTransferHistory: () -> Unit,
     onNotificationHideContentChanged: (Boolean) -> Unit,
+    onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalNexusSemanticColors.current
+    val activeHosts = remember(state.trustedHosts) { state.trustedHosts.filter { it.revokedAtUtc == null } }
+    val targetHostId = state.activeHostDeviceId ?: state.selectedHostDeviceId ?: state.preferredHostDeviceId
+    val targetHostName = state.activeHostName
+        ?: activeHosts.firstOrNull { it.hostDeviceId == targetHostId }?.hostName
+        ?: state.preferredHostName
+        ?: activeHosts.firstOrNull()?.hostName
     var confirmClearClipboard by rememberSaveable { mutableStateOf(false) }
     var confirmClearTransfers by rememberSaveable { mutableStateOf(false) }
 
@@ -866,7 +884,23 @@ fun StoragePrivacySettingsScreen(
         }
 
         NexusCard {
-            Text("Transfer & notification privacy", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            Text("Transfer, telemetry & notification privacy", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            NexusSettingsRow(
+                title = "Share battery & device status",
+                subtitle = if (targetHostName != null) {
+                    "Share battery %, charging state, and Android version with $targetHostName"
+                } else {
+                    "Pair a Windows PC to configure device telemetry sharing"
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.deviceTelemetryEnabledForActiveHost,
+                        enabled = targetHostName != null,
+                        onCheckedChange = onDeviceTelemetryForActiveHostChanged
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
             NexusSettingsRow(
                 title = "Hide notification content on PC",
                 subtitle = "Show app name only when mirroring notifications",

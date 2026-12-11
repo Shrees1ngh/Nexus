@@ -32,7 +32,8 @@ public sealed record DesktopSettings(
     AppThemePreference ThemePreference = AppThemePreference.Dark,
     bool BackgroundPatternEnabled = true,
     bool InteractiveDoodleIllumination = true,
-    bool ReducedMotion = false
+    bool ReducedMotion = false,
+    IReadOnlyList<string>? DisabledDeviceTelemetryIds = null
 )
 {
     public const int CurrentSettingsVersion = 3;

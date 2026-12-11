@@ -8,6 +8,7 @@ using Nexus.Desktop.Services;
 using Nexus.Host.Clipboard;
 using Nexus.Host.Notifications;
 using Nexus.Host.Pairing;
+using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
 
@@ -16,7 +17,6 @@ namespace Nexus.Desktop.ViewModels;
 public enum NavSection
 {
     Home,
-    Notifications,
     Messages,
     Calls,
     Files,
@@ -40,10 +40,86 @@ public sealed record NotificationItemView(
     bool IsDismissPending,
     bool IsDismissFailed,
     string? DismissStateText,
-    NotificationDismissState DismissState)
+    NotificationDismissState DismissState,
+    string PackageName = "",
+    string ChannelKey = "other",
+    string ChannelDisplay = "Other alerts",
+    string ChannelBadgeGlyph = "A",
+    int ChannelSortOrder = 100,
+    bool IsOtherChannel = true)
 {
     public bool CanClickDismiss => CanDismiss && !IsDismissPending;
     public bool CanClickMarkRead => !IsDismissPending;
+    public bool HasSubText => !string.IsNullOrWhiteSpace(SubTextDisplay);
+    public string SenderBranchLabel => IsOtherChannel
+        ? (string.IsNullOrWhiteSpace(AppName) ? "App" : AppName.Trim())
+        : (string.IsNullOrWhiteSpace(TitleDisplay) ? AppName : TitleDisplay.Trim());
+}
+
+public sealed class MessageTreeNodeView : BaseViewModel
+{
+    private bool _isExpanded;
+    private bool _isSelected;
+    private readonly Action<string, bool>? _onExpandedChanged;
+
+    public MessageTreeNodeView(
+        string nodeId,
+        string label,
+        int depth,
+        bool hasParent,
+        bool isLastChild,
+        int count,
+        string? channelKey,
+        string? leafKey,
+        bool isExpanded,
+        bool isSelected,
+        Action<string, bool>? onExpandedChanged = null)
+    {
+        NodeId = nodeId;
+        Label = label;
+        Depth = depth;
+        HasParent = hasParent;
+        IsLastChild = isLastChild;
+        Count = count;
+        ChannelKey = channelKey;
+        LeafKey = leafKey;
+        _isExpanded = isExpanded;
+        _isSelected = isSelected;
+        _onExpandedChanged = onExpandedChanged;
+    }
+
+    public string NodeId { get; }
+    public string Label { get; }
+    public int Depth { get; }
+    public bool HasParent { get; }
+    public bool IsLastChild { get; }
+    public bool ShowParentContinuation => HasParent && !IsLastChild;
+    public bool IsRoot => Depth == 0;
+    public int Count { get; }
+    public string CountDisplay => Count.ToString();
+    public string? ChannelKey { get; }
+    public string? LeafKey { get; }
+    public ObservableCollection<MessageTreeNodeView> Children { get; } = [];
+    public bool HasChildren => Children.Count > 0;
+    public bool IsLeaf => Children.Count == 0;
+
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set
+        {
+            if (SetProperty(ref _isExpanded, value))
+            {
+                _onExpandedChanged?.Invoke(NodeId, value);
+            }
+        }
+    }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
 }
 
 public sealed class NotificationAppGroupView : BaseViewModel
@@ -130,9 +206,13 @@ public sealed record DeviceViewItem(
     string ConnectionStatus, // "Authenticated (Online)", "Trusted (Offline)", "Revoked"
     bool IsAuthenticatedOnline,
     bool IsRevoked,
-    string LastSeenDisplay)
+    string LastSeenDisplay,
+    string? TelemetrySummary = null)
 {
     public string FriendlyStatus => IsRevoked ? "Removed" : (IsAuthenticatedOnline ? "Connected" : "Offline");
+    public string DeviceCardSubtitle => string.IsNullOrWhiteSpace(TelemetrySummary)
+        ? $"{DeviceKind} · Last connected: {LastSeenDisplay}"
+        : $"{DeviceKind} · {TelemetrySummary} · Last connected: {LastSeenDisplay}";
 }
 
 public sealed record SelectedFileItem(
@@ -229,6 +309,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private int _authenticatedCount;
 
     private DeviceViewItem? _selectedDevice;
+    private bool _suppressNullSelectedDevice;
     private string _lastPingStatus = "No ping sent yet";
 
     private bool _isPairingVisible;
@@ -272,6 +353,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         DisconnectDeviceCommand = new AsyncRelayCommand(DisconnectSelectedDeviceAsync, () => !_isTransitioning && _selectedDevice is { IsAuthenticatedOnline: true });
         RevokeDeviceCommand = new RelayCommand<DeviceViewItem>(RevokeDevice, d => d is not null && !d.IsRevoked);
         SendPingCommand = new RelayCommand(SendPing, () => _selectedDevice is { IsAuthenticatedOnline: true });
+        RefreshDeviceTelemetryCommand = new RelayCommand(RefreshDeviceTelemetry, CanRefreshDeviceTelemetry);
         SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         CopyReceivedClipboardCommand = new RelayCommand(CopyReceivedClipboard, () => HasPendingReceivedClipboard);
         ToggleClipboardPauseCommand = new RelayCommand(() => IsClipboardSyncPaused = !IsClipboardSyncPaused);
@@ -284,7 +366,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         DismissNotificationCommand = new RelayCommand<string>(DismissNotification);
         DismissAllNotificationsCommand = new RelayCommand(DismissAllNotifications, () => _selectedDevice is not null && Notifications.Any(n => n.DeviceId == _selectedDevice.DeviceId && n.CanDismiss && !n.IsDismissPending));
         ClearNotificationFeedCommand = new RelayCommand(ClearNotificationFeed, () => Notifications.Count > 0);
-        RefreshNotificationsSnapshotCommand = new RelayCommand(RefreshNotificationsSnapshot, () => _selectedDevice is { IsAuthenticatedOnline: true } && NotificationMirrorForSelectedDevice);
+        RefreshNotificationsSnapshotCommand = new RelayCommand(RefreshNotificationsSnapshot, () => _selectedDevice is { IsAuthenticatedOnline: true } && NotificationMirrorForSelectedDevice && !IsNotificationsPaused);
+        ClearNotificationSearchCommand = new RelayCommand(() => NotificationSearchQuery = string.Empty, () => !string.IsNullOrEmpty(_notificationSearchQuery));
         CopyHistoryEntryCommand = new RelayCommand<ClipboardHistoryEntry>(CopyHistoryEntry);
         DeleteHistoryEntryCommand = new RelayCommand<ClipboardHistoryEntry>(DeleteHistoryEntry);
         ClearClipboardHistoryCommand = new RelayCommand(ClearClipboardHistory);
@@ -319,8 +402,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OpenSettingsCommand = new RelayCommand(() => SelectedSection = NavSection.Settings);
         OpenFilesCommand = new RelayCommand(() => SelectedSection = NavSection.Files);
         OpenClipboardCommand = new RelayCommand(() => SelectedSection = NavSection.Clipboard);
-        OpenNotificationsCommand = new RelayCommand(() => SelectedSection = NavSection.Notifications);
+        OpenNotificationsCommand = new RelayCommand(() => SelectedSection = NavSection.Messages);
         OpenMessagesCommand = new RelayCommand(() => SelectedSection = NavSection.Messages);
+        SelectMessageTreeNodeCommand = new RelayCommand<string>(SelectMessageTreeNode);
+        ToggleMessageTreeExpandCommand = new RelayCommand<string>(ToggleMessageTreeExpand);
         OpenCallsCommand = new RelayCommand(() => SelectedSection = NavSection.Calls);
         OpenToolsCommand = new RelayCommand(() => SelectedSection = NavSection.Tools);
         OpenWorkspaceCommand = new RelayCommand(() => SelectedSection = NavSection.Workspace);
@@ -380,11 +465,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.ApplyLocalClipboardRequested += OnApplyLocalClipboardRequested;
         _controller.NotificationsUpdated += OnNotificationsUpdated;
         _controller.NotificationAlertRequested += OnNotificationAlertRequested;
+        _controller.DeviceTelemetryChanged += OnDeviceTelemetryChanged;
 
         _countdownTimer = new System.Threading.Timer(_ => UpdateCountdownTick(), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         ApplyStatus(_controller.CurrentStatus);
         RefreshDevices();
         ApplyNotificationFeedSnapshot(_controller.GetNotificationFeed());
+        RefreshDeviceTelemetryPresentation();
         RefreshTransferQueueAndHistory();
     }
 
@@ -398,6 +485,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public ObservableCollection<TransferHistoryViewItem> RecentHomeTransfers { get; } = [];
     public ObservableCollection<NotificationItemView> Notifications { get; } = [];
     public ObservableCollection<NotificationAppGroupView> NotificationGroups { get; } = [];
+    public ObservableCollection<NotificationAppGroupView> FilteredNotificationGroups { get; } = [];
+    public ObservableCollection<MessageTreeNodeView> MessageTreeRoots { get; } = [];
+    public ObservableCollection<MessageTreeNodeView> MessageTreeNodes { get; } = [];
     public ObservableCollection<SettingsSearchItem> SettingsSearchResults { get; } = [];
 
     public AsyncRelayCommand StartHostCommand { get; }
@@ -409,6 +499,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public AsyncRelayCommand DisconnectDeviceCommand { get; }
     public RelayCommand<DeviceViewItem> RevokeDeviceCommand { get; }
     public RelayCommand SendPingCommand { get; }
+    public RelayCommand RefreshDeviceTelemetryCommand { get; }
     public RelayCommand SendClipboardCommand { get; }
     public RelayCommand CopyReceivedClipboardCommand { get; }
     public RelayCommand ToggleClipboardPauseCommand { get; }
@@ -422,6 +513,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand DismissAllNotificationsCommand { get; }
     public RelayCommand ClearNotificationFeedCommand { get; }
     public RelayCommand RefreshNotificationsSnapshotCommand { get; }
+    public RelayCommand ClearNotificationSearchCommand { get; }
+    public RelayCommand<string> SelectMessageTreeNodeCommand { get; }
+    public RelayCommand<string> ToggleMessageTreeExpandCommand { get; }
     public RelayCommand<ClipboardHistoryEntry> CopyHistoryEntryCommand { get; }
     public RelayCommand<ClipboardHistoryEntry> DeleteHistoryEntryCommand { get; }
     public RelayCommand ClearClipboardHistoryCommand { get; }
@@ -616,7 +710,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             {
                 OnPropertyChanged(nameof(CurrentPageTitle));
                 OnPropertyChanged(nameof(IsHomeSelected));
-                OnPropertyChanged(nameof(IsNotificationsSelected));
                 OnPropertyChanged(nameof(IsMessagesSelected));
                 OnPropertyChanged(nameof(IsCallsSelected));
                 OnPropertyChanged(nameof(IsFilesSelected));
@@ -631,7 +724,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public string CurrentPageTitle => _selectedSection switch
     {
         NavSection.Home => "Home",
-        NavSection.Notifications => "Notifications",
         NavSection.Messages => "Messages",
         NavSection.Calls => "Calls",
         NavSection.Files => "Files",
@@ -643,7 +735,6 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     };
 
     public bool IsHomeSelected { get => _selectedSection == NavSection.Home; set { if (value) SelectedSection = NavSection.Home; } }
-    public bool IsNotificationsSelected { get => _selectedSection == NavSection.Notifications; set { if (value) SelectedSection = NavSection.Notifications; } }
     public bool IsMessagesSelected { get => _selectedSection == NavSection.Messages; set { if (value) SelectedSection = NavSection.Messages; } }
     public bool IsCallsSelected { get => _selectedSection == NavSection.Calls; set { if (value) SelectedSection = NavSection.Calls; } }
     public bool IsFilesSelected { get => _selectedSection == NavSection.Files; set { if (value) SelectedSection = NavSection.Files; } }
@@ -761,7 +852,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         new("Minimize to system tray", "Hide taskbar icon when minimized", SettingsCategory.General, "General", "minimize tray"),
         new("Keep Nexus running when closed", "Stay connected in the background when closing the window", SettingsCategory.General, "General", "close tray background"),
         new("Paired devices", "Pair, disconnect, test, or remove trusted phones", SettingsCategory.Devices, "Devices", "phone pair disconnect remove device trust"),
-        new("Mirror phone notifications", "Receive notifications from your paired phone", SettingsCategory.Notifications, "Notifications", "alerts mirror notifications"),
+        new("Show battery & device status", "Display battery level, charging state, and Android version for the selected phone", SettingsCategory.Devices, "Devices", "battery charging telemetry health device info status"),
+        new("Mirror phone notifications", "Receive notifications from your paired phone", SettingsCategory.Notifications, "Notifications", "alerts mirror notifications messages sms whatsapp telegram"),
         new("Windows notification pop-ups", "Show desktop alerts for incoming notifications", SettingsCategory.Notifications, "Notifications", "popup toast alert tray"),
         new("Hide notification content", "Redact sensitive notification text", SettingsCategory.Notifications, "Notifications", "privacy redaction hide"),
         new("Pause notification mirroring", "Temporarily pause incoming notifications", SettingsCategory.Notifications, "Notifications", "pause mute notifications"),
@@ -915,8 +1007,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public CapabilityDescriptor WorkspaceContinuityCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.WorkspaceContinuity, HasPairedDevices, SelectedDeviceIsOnline);
     public CapabilityDescriptor CrossDeviceSearchCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.CrossDeviceSearch, HasPairedDevices, SelectedDeviceIsOnline);
     public CapabilityDescriptor AutomationCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.SmartAutomation, HasPairedDevices, SelectedDeviceIsOnline);
-    public CapabilityDescriptor DeviceHealthCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.DeviceHealth, HasPairedDevices, SelectedDeviceIsOnline);
-    public CapabilityDescriptor DeviceTelemetryCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.DeviceTelemetry, HasPairedDevices, SelectedDeviceIsOnline);
+    public CapabilityDescriptor DeviceHealthCapability => ResolveTelemetryCapability(FeatureCapabilityId.DeviceHealth);
+    public CapabilityDescriptor DeviceTelemetryCapability => ResolveTelemetryCapability(FeatureCapabilityId.DeviceTelemetry);
     public CapabilityDescriptor MediaControlsCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.MediaControls, HasPairedDevices, SelectedDeviceIsOnline);
     public CapabilityDescriptor MultiDeviceCapability => _capabilityRegistry.Resolve(FeatureCapabilityId.MultiDeviceConnections, HasPairedDevices, SelectedDeviceIsOnline);
 
@@ -979,6 +1071,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         get => _selectedDevice;
         set
         {
+            if (_suppressNullSelectedDevice && value is null) return;
             if (SetProperty(ref _selectedDevice, value))
             {
                 DisconnectDeviceCommand.RaiseCanExecuteChanged();
@@ -995,6 +1088,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(NotificationMirrorForSelectedDevice));
                 RefreshNotificationStatusPresentation();
                 DismissAllNotificationsCommand.RaiseCanExecuteChanged();
+                OnPropertyChanged(nameof(CanDismissAllNotifications));
                 RefreshNotificationsSnapshotCommand.RaiseCanExecuteChanged();
                 OnPropertyChanged(nameof(SelectedDeviceDisplayName));
                 OnPropertyChanged(nameof(SelectedDeviceStatusLabel));
@@ -1003,6 +1097,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(DropZoneSubtitle));
                 OnPropertyChanged(nameof(HomeClipboardSummary));
                 OnPropertyChanged(nameof(CanToggleClipboardPauseOnHome));
+                OnPropertyChanged(nameof(DeviceTelemetryForSelectedDevice));
+                RefreshDeviceTelemetryPresentation();
                 OnPropertyChanged(nameof(NotificationsCapability));
                 OnPropertyChanged(nameof(FilesCapability));
                 OnPropertyChanged(nameof(ClipboardCapability));
@@ -1036,6 +1132,362 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 : "Clipboard sync is unavailable for this connection.";
         }
     }
+
+    public string HeroBatteryLabel => BuildHeroBatteryLabel();
+    public string HeroChargingLabel => BuildHeroChargingLabel();
+    public string HeroDeviceContextLabel => BuildHeroDeviceContextLabel();
+    public int? HeroBatteryPercent => ResolveHeroBatteryPercent();
+    public bool HasHeroBatteryLevel => HeroBatteryPercent is not null;
+    public bool IsHeroBatteryCharging => ResolveIsHeroBatteryCharging();
+    public bool IsHeroBatteryStale => ResolveIsHeroBatteryStale();
+
+    public string HealthBatteryValueText => BuildHealthBatteryValueText();
+    public string HealthBatterySubtext => BuildHealthBatterySubtext();
+    public string HealthDeviceIdentityValueText => BuildHealthDeviceIdentityValueText();
+    public string HealthDeviceIdentitySubtext => BuildHealthDeviceIdentitySubtext();
+    public string HealthLinkQualityValueText => SelectedDeviceIsOnline ? "Connected" : (HasPairedDevices ? "Offline" : "—");
+    public string HealthLinkQualitySubtext
+    {
+        get
+        {
+            if (!HasPairedDevices) return "Unavailable";
+            if (!SelectedDeviceIsOnline) return "Disconnected";
+            if (_selectedDevice is { } dev && _lastRttMsByDevice.TryGetValue(dev.DeviceId, out var rtt))
+            {
+                return $"Encrypted WSS · Last ping {rtt} ms";
+            }
+            return "Encrypted LAN (WSS)";
+        }
+    }
+
+    public bool DeviceTelemetryForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return true;
+            return !(_desktopSettings.DisabledDeviceTelemetryIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true);
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var disabledList = (_desktopSettings.DisabledDeviceTelemetryIds ?? []).ToList();
+            if (value)
+            {
+                disabledList.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            else if (!disabledList.Contains(dev.DeviceId, StringComparer.Ordinal))
+            {
+                disabledList.Add(dev.DeviceId);
+            }
+            _desktopSettings = _desktopSettings with { DisabledDeviceTelemetryIds = disabledList };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetDeviceTelemetryEnabledForDevice(dev.DeviceId, value);
+            OnPropertyChanged();
+            RefreshDeviceTelemetryPresentation();
+        }
+    }
+
+    private readonly Dictionary<string, long> _lastRttMsByDevice = new(StringComparer.Ordinal);
+
+    private bool CanRefreshDeviceTelemetry()
+    {
+        var dev = _selectedDevice;
+        if (dev is null || !dev.IsAuthenticatedOnline || !DeviceTelemetryForSelectedDevice) return false;
+        var snap = _controller.GetDeviceTelemetrySnapshot(dev.DeviceId);
+        return snap is null || (snap.SupportedByPeer && !snap.RemoteSharingDisabled);
+    }
+
+    private void RefreshDeviceTelemetry()
+    {
+        var dev = _selectedDevice;
+        if (dev is null) return;
+        var (sent, msg) = _controller.RequestDeviceTelemetryRefresh(dev.DeviceId);
+        if (!string.IsNullOrWhiteSpace(msg))
+        {
+            ShowHomeFeedback(msg, isError: !sent);
+        }
+    }
+
+    private void OnDeviceTelemetryChanged() =>
+        _dispatcher.Invoke(() =>
+        {
+            UpdateDeviceTelemetrySummariesInPlace();
+            RefreshDeviceTelemetryPresentation();
+        });
+
+    private void UpdateDeviceTelemetrySummariesInPlace()
+    {
+        var snaps = _controller.GetDeviceTelemetrySnapshots();
+        for (var i = 0; i < Devices.Count; i++)
+        {
+            var item = Devices[i];
+            snaps.TryGetValue(item.DeviceId, out var tSnap);
+            var summary = (!item.IsRevoked && tSnap is { WindowsEnabled: true, RemoteSharingDisabled: false, LatestTelemetry: { } info })
+                ? BuildCompactTelemetrySummary(info, tSnap)
+                : null;
+            if (string.Equals(item.TelemetrySummary, summary, StringComparison.Ordinal)) continue;
+            var updated = item with { TelemetrySummary = summary };
+            var wasSelected = _selectedDevice is { } cur && string.Equals(cur.DeviceId, item.DeviceId, StringComparison.Ordinal);
+            _suppressNullSelectedDevice = true;
+            try
+            {
+                Devices[i] = updated;
+                var activeIdx = ActiveDevices.IndexOf(item);
+                if (activeIdx >= 0)
+                {
+                    ActiveDevices[activeIdx] = updated;
+                }
+            }
+            finally
+            {
+                _suppressNullSelectedDevice = false;
+            }
+            if (wasSelected)
+            {
+                SelectedDevice = updated;
+            }
+        }
+    }
+
+    private void RefreshDeviceTelemetryPresentation()
+    {
+        OnPropertyChanged(nameof(HeroBatteryLabel));
+        OnPropertyChanged(nameof(HeroChargingLabel));
+        OnPropertyChanged(nameof(HeroDeviceContextLabel));
+        OnPropertyChanged(nameof(HeroBatteryPercent));
+        OnPropertyChanged(nameof(HasHeroBatteryLevel));
+        OnPropertyChanged(nameof(IsHeroBatteryCharging));
+        OnPropertyChanged(nameof(IsHeroBatteryStale));
+        OnPropertyChanged(nameof(HealthBatteryValueText));
+        OnPropertyChanged(nameof(HealthBatterySubtext));
+        OnPropertyChanged(nameof(HealthDeviceIdentityValueText));
+        OnPropertyChanged(nameof(HealthDeviceIdentitySubtext));
+        OnPropertyChanged(nameof(HealthLinkQualityValueText));
+        OnPropertyChanged(nameof(HealthLinkQualitySubtext));
+        OnPropertyChanged(nameof(DeviceTelemetryCapability));
+        OnPropertyChanged(nameof(DeviceHealthCapability));
+        RefreshDeviceTelemetryCommand.RaiseCanExecuteChanged();
+    }
+
+    private CapabilityDescriptor ResolveTelemetryCapability(FeatureCapabilityId id)
+    {
+        var baseDesc = _capabilityRegistry.Resolve(id, HasPairedDevices, SelectedDeviceIsOnline);
+        if (!baseDesc.CanOperate || _selectedDevice is not { } dev)
+        {
+            return baseDesc;
+        }
+        var snap = _controller.GetDeviceTelemetrySnapshot(dev.DeviceId);
+        if (!DeviceTelemetryForSelectedDevice)
+        {
+            return baseDesc with
+            {
+                Availability = CapabilityAvailability.PlannedNotImplemented,
+                StatusLabel = "Turned off",
+                DetailText = $"Battery & device telemetry is turned off for {dev.DeviceName} in Windows Settings.",
+                CanOperate = false
+            };
+        }
+        if (snap is { RemoteSharingDisabled: true })
+        {
+            return baseDesc with
+            {
+                Availability = CapabilityAvailability.PermissionRequired,
+                StatusLabel = "Off on phone",
+                DetailText = $"Battery & device status sharing is turned off on {dev.DeviceName}. Enable it in Nexus Android Privacy settings.",
+                CanOperate = false
+            };
+        }
+        if (snap is { SupportedByPeer: false })
+        {
+            return baseDesc with
+            {
+                Availability = CapabilityAvailability.PlannedNotImplemented,
+                StatusLabel = "Unsupported by phone",
+                DetailText = $"Update Nexus on {dev.DeviceName} to support device.info.v1 telemetry.",
+                CanOperate = false
+            };
+        }
+        return baseDesc;
+    }
+
+    private static string BuildCompactTelemetrySummary(DeviceInfoPayload info, DeviceTelemetryState state)
+    {
+        var modelLabel = string.IsNullOrWhiteSpace(info.Model) ? info.DeviceName : info.Model!;
+        var batteryLabel = info.BatteryPercent is { } pct
+            ? $"{pct}%"
+            : (info.BatteryPresent == false ? "AC" : "—");
+        return state.IsStale && !state.IsConnected
+            ? $"{modelLabel} · Android {info.AndroidVersion} · Last known {batteryLabel}"
+            : $"{modelLabel} · Android {info.AndroidVersion} · {batteryLabel}";
+    }
+
+    private DeviceTelemetryState? SelectedTelemetrySnapshot =>
+        _selectedDevice is { } dev ? _controller.GetDeviceTelemetrySnapshot(dev.DeviceId) : null;
+
+    private int? ResolveHeroBatteryPercent()
+    {
+        if (!HasPairedDevices || _selectedDevice is null || !DeviceTelemetryForSelectedDevice) return null;
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info) return null;
+        if (info.BatteryPresent == false || info.BatteryPercent is not { } pct) return null;
+        return Math.Clamp(pct, 0, 100);
+    }
+
+    private bool ResolveIsHeroBatteryStale()
+    {
+        if (ResolveHeroBatteryPercent() is null) return false;
+        var snap = SelectedTelemetrySnapshot;
+        return snap is { IsStale: true, IsConnected: false };
+    }
+
+    private bool ResolveIsHeroBatteryCharging()
+    {
+        if (ResolveHeroBatteryPercent() is null) return false;
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is null || !snap.IsConnected || snap.IsStale || snap.RemoteSharingDisabled) return false;
+        return string.Equals(snap.LatestTelemetry?.ChargingState, DeviceChargingStates.Charging, StringComparison.Ordinal);
+    }
+
+    private string BuildHeroBatteryLabel()
+    {
+        if (!HasPairedDevices || _selectedDevice is null) return "Battery: —";
+        if (!DeviceTelemetryForSelectedDevice) return "Battery: Off";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true }) return "Battery: Off on phone";
+        if (snap?.LatestTelemetry is not { } info)
+        {
+            return SelectedDeviceIsOnline && snap is { SupportedByPeer: false }
+                ? "Battery: Unsupported"
+                : "Battery: —";
+        }
+        if (info.BatteryPresent == false) return "Battery: Not present";
+        if (info.BatteryPercent is not { } pct) return "Battery: Unavailable";
+        var saver = info.PowerSaveMode == true ? " · Saver" : string.Empty;
+        return snap.IsStale && !snap.IsConnected
+            ? $"Battery: Offline ({pct}%)"
+            : $"Battery: {pct}%{saver}";
+    }
+
+    private string BuildHeroChargingLabel()
+    {
+        if (!HasPairedDevices || _selectedDevice is null || !DeviceTelemetryForSelectedDevice) return "Charging: —";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info) return "Charging: —";
+        return FormatChargingLabel(info.ChargingState, info.PowerSource, includePrefix: true);
+    }
+
+    private string BuildHeroDeviceContextLabel()
+    {
+        if (!HasPairedDevices || _selectedDevice is null) return "Telemetry unavailable";
+        if (!DeviceTelemetryForSelectedDevice) return "Hidden on this PC";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true }) return "Sharing off on phone";
+        if (SelectedDeviceIsOnline && snap is { SupportedByPeer: false }) return "Telemetry unavailable (update Android app)";
+        if (snap?.LatestTelemetry is not { } info)
+        {
+            return SelectedDeviceIsOnline ? "Waiting for phone telemetry..." : "Offline";
+        }
+        var parts = new List<string> { $"Android {info.AndroidVersion}" };
+        var netLabel = FormatNetworkLabel(info.NetworkTransport);
+        if (!string.IsNullOrEmpty(netLabel)) parts.Add(netLabel);
+        if (snap.IsStale && !snap.IsConnected && snap.LastReceivedAtUtc is { } lastAt)
+        {
+            parts.Add($"Last known {lastAt.ToLocalTime():t}");
+        }
+        return string.Join(" · ", parts);
+    }
+
+    private string BuildHealthBatteryValueText()
+    {
+        if (!HasPairedDevices || _selectedDevice is null || !DeviceTelemetryForSelectedDevice) return "—";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info) return "—";
+        if (info.BatteryPresent == false) return "Not present";
+        return info.BatteryHealth switch
+        {
+            DeviceBatteryHealthStates.Good => "Good",
+            DeviceBatteryHealthStates.Overheat => "Overheat",
+            DeviceBatteryHealthStates.Dead => "Replace",
+            DeviceBatteryHealthStates.OverVoltage => "Over-voltage",
+            DeviceBatteryHealthStates.UnspecifiedFailure => "Fault",
+            DeviceBatteryHealthStates.Cold => "Cold",
+            _ => "Unknown"
+        };
+    }
+
+    private string BuildHealthBatterySubtext()
+    {
+        if (!HasPairedDevices || _selectedDevice is null) return "Pair a phone to view battery health";
+        if (!DeviceTelemetryForSelectedDevice) return "Turned off in Windows settings";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true }) return "Turned off on phone";
+        if (snap?.LatestTelemetry is not { } info) return "Unavailable";
+        var parts = new List<string>();
+        if (info.BatteryTemperatureCelsius is { } temp) parts.Add($"{temp:F1} °C");
+        if (info.PowerSaveMode is { } saver) parts.Add(saver ? "Power saver on" : "Power saver off");
+        parts.Add("OEM wear % unavailable on Android");
+        return string.Join(" · ", parts);
+    }
+
+    private string BuildHealthDeviceIdentityValueText()
+    {
+        if (!HasPairedDevices || _selectedDevice is null) return "—";
+        var snap = SelectedTelemetrySnapshot;
+        if (!DeviceTelemetryForSelectedDevice || snap is { RemoteSharingDisabled: true }) return _selectedDevice.DeviceName;
+        if (snap?.LatestTelemetry is not { } info) return _selectedDevice.DeviceName;
+        if (string.IsNullOrWhiteSpace(info.Manufacturer) && string.IsNullOrWhiteSpace(info.Model)) return info.DeviceName;
+        return $"{info.Manufacturer} {info.Model}".Trim();
+    }
+
+    private string BuildHealthDeviceIdentitySubtext()
+    {
+        if (!HasPairedDevices || _selectedDevice is null) return "Unavailable";
+        if (!DeviceTelemetryForSelectedDevice) return "Turned off in Windows settings";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true }) return "Turned off on phone";
+        if (snap?.LatestTelemetry is not { } info) return SelectedDeviceIsOnline ? "Waiting for snapshot..." : "Offline";
+        var parts = new List<string> { $"Android {info.AndroidVersion} (API {info.SdkInt})" };
+        if (FormatNetworkLabel(info.NetworkTransport) is { } net) parts.Add(net);
+        if (snap.LastReceivedAtUtc is { } lastAt)
+        {
+            parts.Add(snap.IsStale && !snap.IsConnected
+                ? $"Last known {lastAt.ToLocalTime():t}"
+                : $"Updated {lastAt.ToLocalTime():T}");
+        }
+        return string.Join(" · ", parts);
+    }
+
+    private static string FormatChargingLabel(string chargingState, string powerSource, bool includePrefix)
+    {
+        var sourceSuffix = powerSource switch
+        {
+            DevicePowerSources.Ac => " (AC)",
+            DevicePowerSources.Usb => " (USB)",
+            DevicePowerSources.Wireless => " (Wireless)",
+            DevicePowerSources.Dock => " (Dock)",
+            _ => string.Empty
+        };
+        return chargingState switch
+        {
+            DeviceChargingStates.Charging => $"Charging{sourceSuffix}",
+            DeviceChargingStates.Full => $"Full{sourceSuffix}",
+            DeviceChargingStates.Discharging => includePrefix ? "Discharging" : "Battery",
+            DeviceChargingStates.NotCharging => $"Plugged{sourceSuffix} · Not charging",
+            _ => includePrefix ? "Charging: Unknown" : "Unknown"
+        };
+    }
+
+    private static string? FormatNetworkLabel(string? transport) => transport switch
+    {
+        DeviceNetworkTransports.Wifi => "Wi-Fi",
+        DeviceNetworkTransports.Cellular => "Mobile data",
+        DeviceNetworkTransports.Ethernet => "Ethernet",
+        DeviceNetworkTransports.Other => "Network active",
+        DeviceNetworkTransports.None => "No network",
+        _ => null
+    };
 
     public bool CanToggleClipboardPauseOnHome =>
         HasPairedDevices && SelectedDeviceIsOnline && ClipboardSyncForSelectedDevice;
@@ -1262,13 +1714,25 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         if (item is null || item.IsRevoked) return;
         if (!_confirmRevoke(item.DeviceName)) return;
         var notifList = _desktopSettings.NotificationMirrorDeviceIds?.ToList();
+        var settingsChanged = false;
         if (notifList is not null && notifList.RemoveAll(id => string.Equals(id, item.DeviceId, StringComparison.Ordinal)) > 0)
         {
             _desktopSettings = _desktopSettings with { NotificationMirrorDeviceIds = notifList };
+            settingsChanged = true;
+        }
+        var disabledTelemetry = _desktopSettings.DisabledDeviceTelemetryIds?.ToList();
+        if (disabledTelemetry is not null && disabledTelemetry.RemoveAll(id => string.Equals(id, item.DeviceId, StringComparison.Ordinal)) > 0)
+        {
+            _desktopSettings = _desktopSettings with { DisabledDeviceTelemetryIds = disabledTelemetry };
+            settingsChanged = true;
+        }
+        if (settingsChanged)
+        {
             _settingsStore.Save(_desktopSettings);
         }
         _controller.RevokeDevice(item.DeviceId);
         RefreshDevices();
+        RefreshDeviceTelemetryPresentation();
     }
 
     private void SendPing()
@@ -1313,7 +1777,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private void OnPongReceived(string deviceId, long rttMs) =>
         _dispatcher.Invoke(() =>
         {
+            _lastRttMsByDevice[deviceId] = rttMs;
             LastPingStatus = $"Pong from {deviceId[..Math.Min(14, deviceId.Length)]}... — RTT: {rttMs} ms";
+            if (_selectedDevice is { } dev && string.Equals(dev.DeviceId, deviceId, StringComparison.Ordinal))
+            {
+                OnPropertyChanged(nameof(HealthLinkQualitySubtext));
+            }
         });
 
     private void OnLogEmitted(string message) =>
@@ -1365,6 +1834,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         var trusted = _controller.ListTrustedDevices();
         var activeSessions = _controller.GetAuthenticatedSessions();
         var onlineIds = activeSessions.Select(s => s.DeviceId).ToHashSet(StringComparer.Ordinal);
+        var telemetrySnaps = _controller.GetDeviceTelemetrySnapshots();
 
         var selectedId = _selectedDevice?.DeviceId;
         Devices.Clear();
@@ -1378,6 +1848,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 ? "Revoked"
                 : (isOnline ? "Authenticated (Online)" : "Trusted (Offline)");
 
+            telemetrySnaps.TryGetValue(d.DeviceId, out var tSnap);
+            var telemetrySummary = (!isRevoked && tSnap is { WindowsEnabled: true, RemoteSharingDisabled: false, LatestTelemetry: { } info })
+                ? BuildCompactTelemetrySummary(info, tSnap)
+                : null;
+
             var viewItem = new DeviceViewItem(
                 d.DeviceId,
                 d.DeviceName,
@@ -1385,7 +1860,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 status,
                 isOnline,
                 isRevoked,
-                d.LastSeenAtUtc.ToLocalTime().ToString("g"));
+                d.LastSeenAtUtc.ToLocalTime().ToString("g"),
+                telemetrySummary);
 
             Devices.Add(viewItem);
             if (!isRevoked)
@@ -1406,6 +1882,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(ClipboardCapability));
         SyncAutoAcceptToController();
         RefreshClipboardMonitoring();
+        RefreshDeviceTelemetryPresentation();
     }
 
     private void UpdateCountdownTick()
@@ -1479,6 +1956,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.ApplyLocalClipboardRequested -= OnApplyLocalClipboardRequested;
         _controller.NotificationsUpdated -= OnNotificationsUpdated;
         _controller.NotificationAlertRequested -= OnNotificationAlertRequested;
+        _controller.DeviceTelemetryChanged -= OnDeviceTelemetryChanged;
 
         await _controller.DisposeAsync();
     }
@@ -1560,8 +2038,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
             var notifEnabled = _desktopSettings.NotificationMirrorDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
             _controller.SetNotificationMirrorForDevice(dev.DeviceId, notifEnabled);
+
+            var telemetryDisabled = _desktopSettings.DisabledDeviceTelemetryIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+            _controller.SetDeviceTelemetryEnabledForDevice(dev.DeviceId, !telemetryDisabled);
         }
         RefreshNotificationStatusPresentation();
+        RefreshDeviceTelemetryPresentation();
     }
 
     private string _clipboardStatusText = "Clipboard sync is off for this device.";
@@ -1978,6 +2460,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private WindowsToastNotificationService? _toastService;
     private string _notificationSearchQuery = string.Empty;
     private readonly Dictionary<string, bool> _groupExpandedState = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, bool> _treeNodeExpandedState = new(StringComparer.Ordinal)
+    {
+        ["root"] = true
+    };
+    private string _selectedMessageTreeNodeId = "root";
+    private string _selectedMessageBranchTitle = "Messages";
+    private int _selectedMessageBranchCount;
     private readonly HashSet<string> _activeToastIds = new(StringComparer.Ordinal);
 
     public void SetNotificationNoticeAction(Action<string, string> showNotice)
@@ -2061,6 +2550,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             if (SetProperty(ref _notificationSearchQuery, value ?? string.Empty))
             {
+                ClearNotificationSearchCommand.RaiseCanExecuteChanged();
                 RebuildNotificationGroups();
             }
         }
@@ -2081,6 +2571,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _controller.SetNotificationsPaused(value);
             OnPropertyChanged();
             OnPropertyChanged(nameof(NotificationsPauseButtonText));
+            RefreshNotificationsSnapshotCommand.RaiseCanExecuteChanged();
             RefreshNotificationStatusPresentation();
         }
     }
@@ -2091,6 +2582,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool HasNotificationTruncatedNotice { get => _hasNotificationTruncatedNotice; private set => SetProperty(ref _hasNotificationTruncatedNotice, value); }
     public bool HasNotifications => Notifications.Count > 0;
     public bool HasNotificationGroups => NotificationGroups.Count > 0;
+    public bool HasFilteredNotificationGroups => FilteredNotificationGroups.Count > 0;
+    public bool ShowNoNotificationSearchMatches => HasNotifications && !HasNotificationGroups && !string.IsNullOrWhiteSpace(_notificationSearchQuery);
+    public string SelectedMessageTreeNodeId => _selectedMessageTreeNodeId;
+    public string SelectedMessageBranchTitle { get => _selectedMessageBranchTitle; private set => SetProperty(ref _selectedMessageBranchTitle, value); }
+    public int SelectedMessageBranchCount { get => _selectedMessageBranchCount; private set => SetProperty(ref _selectedMessageBranchCount, value); }
+    public bool ShowBranchGroupHeaders => FilteredNotificationGroups.Count > 1 || FilteredNotificationGroups.Any(g => g.IsMultiple);
+    public bool CanDismissAllNotifications => DismissAllNotificationsCommand.CanExecute(null);
+    public bool ShowInlineNotificationRecoveryBanner => HasNotifications && !IsNotificationSyncActive && HasNotificationSetupAction;
     public bool IsNotificationSyncActive
     {
         get
@@ -2242,7 +2741,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.ClearNotificationFeed(null);
         _toastService?.ClearAllNotifications();
         _activeToastIds.Clear();
-        NotificationActionStatusText = "Cleared Windows notification feed (phone notifications unchanged).";
+        NotificationActionStatusText = string.Empty;
     }
 
     private void RefreshNotificationsSnapshot()
@@ -2250,7 +2749,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         var dev = _selectedDevice;
         if (dev is null) return;
         NotificationActionStatusText = _controller.RequestNotificationSnapshot(dev.DeviceId)
-            ? $"Requested notification snapshot from {dev.DeviceName}."
+            ? string.Empty
             : "Snapshot request unavailable right now (check connection and phone permission).";
     }
 
@@ -2352,6 +2851,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 _ => null
             };
 
+            var channel = MessageChannelClassifier.Classify(item.PackageName, item.AppName);
             Notifications.Add(new NotificationItemView(
                 Id: item.Id,
                 DeviceId: item.DeviceId,
@@ -2366,7 +2866,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 IsDismissPending: isPending,
                 IsDismissFailed: isFailed,
                 DismissStateText: stateText,
-                DismissState: item.DismissState));
+                DismissState: item.DismissState,
+                PackageName: item.PackageName,
+                ChannelKey: channel.ChannelKey,
+                ChannelDisplay: channel.DisplayName,
+                ChannelBadgeGlyph: channel.BadgeGlyph,
+                ChannelSortOrder: channel.SortOrder,
+                IsOtherChannel: channel.IsOtherBucket));
         }
 
         var currentIds = new HashSet<string>(feed.Items.Select(i => i.Id), StringComparer.Ordinal);
@@ -2375,13 +2881,26 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             var removedIds = _activeToastIds.Where(id => !currentIds.Contains(id)).ToList();
             foreach (var removedId in removedIds)
             {
-                var sep = removedId.IndexOf(':');
+                var sep = removedId.IndexOf("::", StringComparison.Ordinal);
                 var devId = sep > 0 ? removedId[..sep] : string.Empty;
                 if (!string.IsNullOrEmpty(devId))
                 {
                     _toastService.RemoveNotification(devId, removedId);
                 }
                 _activeToastIds.Remove(removedId);
+            }
+        }
+
+        if (!Notifications.Any(n => n.IsDismissPending))
+        {
+            var firstFailed = Notifications.FirstOrDefault(n => n.IsDismissFailed && !string.IsNullOrWhiteSpace(n.DismissStateText));
+            if (firstFailed is not null)
+            {
+                NotificationActionStatusText = firstFailed.DismissStateText!;
+            }
+            else if (NotificationActionStatusText is "Marking notification as read on phone..." or "Dismissal sent to phone...")
+            {
+                NotificationActionStatusText = string.Empty;
             }
         }
 
@@ -2394,13 +2913,43 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(DesktopAlertsPauseButtonText));
         RefreshNotificationStatusPresentation();
         DismissAllNotificationsCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(CanDismissAllNotifications));
         ClearNotificationFeedCommand.RaiseCanExecuteChanged();
         RefreshNotificationsSnapshotCommand.RaiseCanExecuteChanged();
+    }
+
+    private void SelectMessageTreeNode(string? nodeId)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId)) return;
+        if (!MessageTreeNodes.Any(n => string.Equals(n.NodeId, nodeId, StringComparison.Ordinal))) return;
+        if (string.Equals(_selectedMessageTreeNodeId, nodeId, StringComparison.Ordinal)) return;
+        _selectedMessageTreeNodeId = nodeId;
+        OnPropertyChanged(nameof(SelectedMessageTreeNodeId));
+        ApplyTreeSelectionFilter();
+    }
+
+    private void ToggleMessageTreeExpand(string? nodeId)
+    {
+        if (string.IsNullOrWhiteSpace(nodeId)) return;
+        var current = _treeNodeExpandedState.TryGetValue(nodeId, out var exp)
+            ? exp
+            : string.Equals(nodeId, "root", StringComparison.Ordinal);
+        _treeNodeExpandedState[nodeId] = !current;
+        RebuildNotificationGroups();
+    }
+
+    private void OnTreeNodeExpandedChanged(string nodeId, bool isExpanded)
+    {
+        _treeNodeExpandedState[nodeId] = isExpanded;
     }
 
     private void RebuildNotificationGroups()
     {
         foreach (var g in NotificationGroups)
+        {
+            _groupExpandedState[g.GroupKey] = g.IsExpanded;
+        }
+        foreach (var g in FilteredNotificationGroups)
         {
             _groupExpandedState[g.GroupKey] = g.IsExpanded;
         }
@@ -2410,8 +2959,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             ? Notifications.ToList()
             : Notifications.Where(n =>
                 n.AppName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                n.ChannelDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 n.TitleDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 n.TextDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(n.SubTextDisplay) && n.SubTextDisplay.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
                 n.DeviceName.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
 
         NotificationGroups.Clear();
@@ -2431,7 +2982,198 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             NotificationGroups.Add(view);
         }
 
+        RebuildMessageTree(filtered);
+        ApplyTreeSelectionFilter(filtered);
+
         OnPropertyChanged(nameof(HasNotificationGroups));
+        OnPropertyChanged(nameof(HasFilteredNotificationGroups));
+        OnPropertyChanged(nameof(ShowNoNotificationSearchMatches));
+    }
+
+    private void RebuildMessageTree(IReadOnlyList<NotificationItemView> filtered)
+    {
+        var channelGroups = filtered
+            .GroupBy(n => n.ChannelKey, StringComparer.Ordinal)
+            .OrderBy(g => g.First().ChannelSortOrder)
+            .ThenBy(g => g.First().ChannelDisplay, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var validNodeIds = new HashSet<string>(StringComparer.Ordinal) { "root" };
+        foreach (var ch in channelGroups)
+        {
+            var channelNodeId = $"channel:{ch.Key}";
+            validNodeIds.Add(channelNodeId);
+            foreach (var leaf in ch.GroupBy(n => n.SenderBranchLabel, StringComparer.OrdinalIgnoreCase))
+            {
+                validNodeIds.Add($"leaf:{ch.Key}|{leaf.Key}");
+            }
+        }
+
+        if (!validNodeIds.Contains(_selectedMessageTreeNodeId))
+        {
+            _selectedMessageTreeNodeId = "root";
+            OnPropertyChanged(nameof(SelectedMessageTreeNodeId));
+        }
+
+        var rootExpanded = _treeNodeExpandedState.TryGetValue("root", out var re) ? re : true;
+        var rootNode = new MessageTreeNodeView(
+            nodeId: "root",
+            label: "Messages",
+            depth: 0,
+            hasParent: false,
+            isLastChild: true,
+            count: filtered.Count,
+            channelKey: null,
+            leafKey: null,
+            isExpanded: rootExpanded,
+            isSelected: string.Equals(_selectedMessageTreeNodeId, "root", StringComparison.Ordinal),
+            onExpandedChanged: OnTreeNodeExpandedChanged);
+
+        for (var ci = 0; ci < channelGroups.Count; ci++)
+        {
+            var ch = channelGroups[ci];
+            var firstCh = ch.First();
+            var channelNodeId = $"channel:{ch.Key}";
+            var isLastChannel = ci == channelGroups.Count - 1;
+            var leafGroups = ch
+                .GroupBy(n => n.SenderBranchLabel, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+            var channelExpanded = _treeNodeExpandedState.TryGetValue(channelNodeId, out var ce) && ce;
+
+            var channelNode = new MessageTreeNodeView(
+                nodeId: channelNodeId,
+                label: firstCh.ChannelDisplay,
+                depth: 1,
+                hasParent: true,
+                isLastChild: isLastChannel,
+                count: ch.Count(),
+                channelKey: ch.Key,
+                leafKey: null,
+                isExpanded: channelExpanded,
+                isSelected: string.Equals(_selectedMessageTreeNodeId, channelNodeId, StringComparison.Ordinal),
+                onExpandedChanged: OnTreeNodeExpandedChanged);
+
+            for (var li = 0; li < leafGroups.Count; li++)
+            {
+                var leaf = leafGroups[li];
+                var leafLabel = leaf.First().SenderBranchLabel;
+                var leafNodeId = $"leaf:{ch.Key}|{leaf.Key}";
+                var isLastLeaf = li == leafGroups.Count - 1;
+
+                channelNode.Children.Add(new MessageTreeNodeView(
+                    nodeId: leafNodeId,
+                    label: leafLabel,
+                    depth: 2,
+                    hasParent: true,
+                    isLastChild: isLastLeaf,
+                    count: leaf.Count(),
+                    channelKey: ch.Key,
+                    leafKey: leaf.Key,
+                    isExpanded: false,
+                    isSelected: string.Equals(_selectedMessageTreeNodeId, leafNodeId, StringComparison.Ordinal)));
+            }
+
+            rootNode.Children.Add(channelNode);
+        }
+
+        MessageTreeRoots.Clear();
+        MessageTreeRoots.Add(rootNode);
+
+        MessageTreeNodes.Clear();
+        MessageTreeNodes.Add(rootNode);
+        if (rootExpanded)
+        {
+            foreach (var chNode in rootNode.Children)
+            {
+                MessageTreeNodes.Add(chNode);
+                if (chNode.IsExpanded)
+                {
+                    foreach (var leafNode in chNode.Children)
+                    {
+                        MessageTreeNodes.Add(leafNode);
+                    }
+                }
+            }
+        }
+    }
+
+    private void ApplyTreeSelectionFilter(IReadOnlyList<NotificationItemView>? cachedFiltered = null)
+    {
+        var query = _notificationSearchQuery.Trim();
+        var searchMatches = cachedFiltered ?? (string.IsNullOrEmpty(query)
+            ? Notifications.ToList()
+            : Notifications.Where(n =>
+                n.AppName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                n.ChannelDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                n.TitleDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                n.TextDisplay.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(n.SubTextDisplay) && n.SubTextDisplay.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
+                n.DeviceName.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList());
+
+        foreach (var root in MessageTreeRoots)
+        {
+            root.IsSelected = string.Equals(root.NodeId, _selectedMessageTreeNodeId, StringComparison.Ordinal);
+            foreach (var ch in root.Children)
+            {
+                ch.IsSelected = string.Equals(ch.NodeId, _selectedMessageTreeNodeId, StringComparison.Ordinal);
+                foreach (var leaf in ch.Children)
+                {
+                    leaf.IsSelected = string.Equals(leaf.NodeId, _selectedMessageTreeNodeId, StringComparison.Ordinal);
+                }
+            }
+        }
+
+        IEnumerable<NotificationItemView> branchMatches = searchMatches;
+        var title = "Messages";
+        if (_selectedMessageTreeNodeId.StartsWith("channel:", StringComparison.Ordinal))
+        {
+            var chKey = _selectedMessageTreeNodeId["channel:".Length..];
+            branchMatches = searchMatches.Where(n => string.Equals(n.ChannelKey, chKey, StringComparison.Ordinal));
+            title = branchMatches.FirstOrDefault()?.ChannelDisplay ?? chKey;
+        }
+        else if (_selectedMessageTreeNodeId.StartsWith("leaf:", StringComparison.Ordinal))
+        {
+            var rest = _selectedMessageTreeNodeId["leaf:".Length..];
+            var sep = rest.IndexOf('|');
+            if (sep > 0)
+            {
+                var chKey = rest[..sep];
+                var leafKey = rest[(sep + 1)..];
+                branchMatches = searchMatches.Where(n =>
+                    string.Equals(n.ChannelKey, chKey, StringComparison.Ordinal) &&
+                    string.Equals(n.SenderBranchLabel, leafKey, StringComparison.OrdinalIgnoreCase));
+                var sample = branchMatches.FirstOrDefault();
+                title = sample is not null ? $"{sample.ChannelDisplay} / {sample.SenderBranchLabel}" : leafKey;
+            }
+        }
+
+        var branchList = branchMatches.ToList();
+        FilteredNotificationGroups.Clear();
+        foreach (var grp in branchList
+            .GroupBy(n => $"{n.DeviceId}|{n.ChannelKey}|{n.AppName}", StringComparer.Ordinal)
+            .OrderBy(g => g.First().ChannelSortOrder))
+        {
+            var first = grp.First();
+            var groupLabel = string.Equals(first.ChannelDisplay, first.AppName, StringComparison.OrdinalIgnoreCase)
+                ? first.ChannelDisplay
+                : (first.IsOtherChannel ? first.AppName : $"{first.ChannelDisplay} · {first.AppName}");
+            var view = new NotificationAppGroupView(
+                grp.Key,
+                first.DeviceId,
+                first.DeviceName,
+                groupLabel,
+                grp.ToList());
+            if (_groupExpandedState.TryGetValue(grp.Key, out var expanded))
+            {
+                view.IsExpanded = expanded;
+            }
+            FilteredNotificationGroups.Add(view);
+        }
+
+        SelectedMessageBranchTitle = title;
+        SelectedMessageBranchCount = branchList.Count;
+        OnPropertyChanged(nameof(HasFilteredNotificationGroups));
+        OnPropertyChanged(nameof(ShowBranchGroupHeaders));
     }
 
     private void RefreshNotificationStatusPresentation()
@@ -2442,6 +3184,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(NotificationSetupDetail));
         OnPropertyChanged(nameof(NotificationSetupActionText));
         OnPropertyChanged(nameof(HasNotificationSetupAction));
+        OnPropertyChanged(nameof(ShowInlineNotificationRecoveryBanner));
 
         var dev = _selectedDevice;
         if (dev is null)

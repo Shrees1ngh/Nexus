@@ -58,6 +58,11 @@ object MessageTypes {
     const val NOTIFICATION_DISMISS_ACK = "notification.dismiss.ack"
     const val NOTIFICATION_MARK_READ = "notification.mark_read"
     const val NOTIFICATION_MARK_READ_ACK = "notification.mark_read.ack"
+
+    const val DEVICE_INFO_SNAPSHOT = "device.info.snapshot"
+    const val DEVICE_INFO_UPDATE = "device.info.update"
+    const val DEVICE_INFO_STATUS = "device.info.status"
+    const val DEVICE_INFO_REQUEST = "device.info.request"
 }
 
 object Capabilities {
@@ -68,6 +73,7 @@ object Capabilities {
     const val CLIPBOARD_SYNC_V1 = "clipboard.sync.v1"
     const val CLIPBOARD_MEDIA_V1 = "clipboard.media.v1"
     const val NOTIFICATIONS_V1 = "notifications.v1"
+    const val DEVICE_INFO_V1 = "device.info.v1"
 }
 
 object ProtocolErrorCodes {

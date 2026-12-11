@@ -109,14 +109,15 @@ public sealed class FeatureCapabilityRegistry
 
             // Implemented Feature 9: Notification Mirroring (notifications.v1)
             [FeatureCapabilityId.NotificationMirroring] = new(
-                FeatureCapabilityId.NotificationMirroring, "Notification mirroring", "Notifications",
+                FeatureCapabilityId.NotificationMirroring, "Notification & message mirroring", "Messages",
                 true, false, true,
-                "Real-time Android-to-Windows notification mirroring (notifications.v1) with Mark as read and Dismiss.",
+                "Real-time Android-to-Windows message and alert tree (notifications.v1) with SMS, WhatsApp, Telegram, Mark as read, and Dismiss.",
                 string.Empty),
             [FeatureCapabilityId.DeviceTelemetry] = new(
                 FeatureCapabilityId.DeviceTelemetry, "Device telemetry & battery", "Home",
-                false, false, true, string.Empty,
-                "Live battery, charging, and device OS telemetry is planned for a future protocol update."),
+                true, false, true,
+                "Live battery, charging, thermal, and Android OS telemetry over encrypted LAN (device.info.v1).",
+                string.Empty),
             [FeatureCapabilityId.MediaControls] = new(
                 FeatureCapabilityId.MediaControls, "Media & audio controls", "Home",
                 false, false, true, string.Empty,
@@ -126,9 +127,9 @@ public sealed class FeatureCapabilityRegistry
                 false, false, true, string.Empty,
                 "Call history, contacts, and dialer integration are planned."),
             [FeatureCapabilityId.SmsMessages] = new(
-                FeatureCapabilityId.SmsMessages, "SMS messages", "Messages",
+                FeatureCapabilityId.SmsMessages, "Two-way SMS replies", "Messages",
                 false, false, true, string.Empty,
-                "Phone SMS integration is planned. Standalone device chat has been retired."),
+                "Two-way carrier SMS sending is planned in Feature 13. Incoming SMS and OTP notifications mirror live under Messages > SMS."),
             [FeatureCapabilityId.RemoteFileExplorer] = new(
                 FeatureCapabilityId.RemoteFileExplorer, "Phone storage explorer", "Files",
                 false, false, true, string.Empty,
@@ -187,8 +188,9 @@ public sealed class FeatureCapabilityRegistry
                 "Trigger-based cross-device automation rules are planned."),
             [FeatureCapabilityId.DeviceHealth] = new(
                 FeatureCapabilityId.DeviceHealth, "Device health", "Workspace",
-                false, false, true, string.Empty,
-                "Battery, storage, and connection health insights are planned."),
+                true, false, true,
+                "Battery health status, thermal sensor, power-saving state, and model diagnostics (storage metrics planned in Feature 14).",
+                string.Empty),
 
             // Optional future capabilities
             [FeatureCapabilityId.AiAssistant] = new(

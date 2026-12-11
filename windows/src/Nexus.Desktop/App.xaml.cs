@@ -146,7 +146,7 @@ public partial class App : System.Windows.Application
                 RestoreMainWindow();
                 if (_mainViewModel is not null)
                 {
-                    _mainViewModel.SelectedSection = NavSection.Notifications;
+                    _mainViewModel.SelectedSection = NavSection.Messages;
                 }
             },
             onDismissNotification: id => _mainViewModel?.DismissNotificationCommand.Execute(id),

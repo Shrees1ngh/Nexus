@@ -139,6 +139,7 @@
                                         <Button.ContextMenu>
                                             <ContextMenu>
                                                 <MenuItem Header="Pair new device" Command="{Binding PairPhoneCommand}" />
+                                                <MenuItem Header="Refresh battery &amp; status" Command="{Binding RefreshDeviceTelemetryCommand}" />
                                                 <MenuItem Header="Test connection" Command="{Binding SendPingCommand}" />
                                                 <MenuItem Header="Disconnect" Command="{Binding DisconnectDeviceCommand}" />
                                                 <Separator />
@@ -187,7 +188,7 @@
                                     </StackPanel>
                                 </DockPanel>
 
-                                <!-- Honest Telemetry Strip (no fabricated values) -->
+                                <!-- Live Device Telemetry Strip -->
                                 <WrapPanel Margin="0,14,0,14">
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
@@ -196,12 +197,15 @@
                                             Padding="10,7"
                                             Margin="0,0,8,6">
                                         <StackPanel Orientation="Horizontal">
-                                            <Viewbox Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="{StaticResource IconBattery}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                </Canvas>
-                                            </Viewbox>
-                                            <TextBlock Text="Battery: —" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                            <controls:CompactLiquidBatteryIndicator
+                                                BatteryPercent="{Binding HeroBatteryPercent}"
+                                                HasBatteryLevel="{Binding HasHeroBatteryLevel}"
+                                                IsCharging="{Binding IsHeroBatteryCharging}"
+                                                IsStaleOffline="{Binding IsHeroBatteryStale}"
+                                                ReducedMotion="{Binding ReducedMotion}"
+                                                Margin="0,0,6,0"
+                                                VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding HeroBatteryLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
@@ -216,7 +220,7 @@
                                                     <Path Data="{StaticResource IconBolt}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                                 </Canvas>
                                             </Viewbox>
-                                            <TextBlock Text="Charging: —" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                            <TextBlock Text="{Binding HeroChargingLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
@@ -231,7 +235,7 @@
                                                     <Path Data="{StaticResource IconWifi}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                                 </Canvas>
                                             </Viewbox>
-                                            <TextBlock Text="Telemetry unavailable" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
+                                            <TextBlock Text="{Binding HeroDeviceContextLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
                                         </StackPanel>
                                     </Border>
                                 </WrapPanel>
@@ -576,8 +580,8 @@
                         Visibility="{Binding HasNotifications, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,10">
-                            <Button DockPanel.Dock="Right" Content="Open Notifications" Command="{Binding OpenNotificationsCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" FontSize="{StaticResource FontSizeCaption}" />
-                            <TextBlock Text="Phone notifications" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
+                            <Button DockPanel.Dock="Right" Content="Open Messages" Command="{Binding OpenMessagesCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" FontSize="{StaticResource FontSizeCaption}" />
+                            <TextBlock Text="Phone messages &amp; alerts" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
                         </DockPanel>
                         <ItemsControl ItemsSource="{Binding Notifications}">
                             <ItemsControl.ItemTemplate>
@@ -589,20 +593,45 @@
                                                         Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding Id}"
                                                         IsEnabled="{Binding CanClickMarkRead}"
+                                                        ToolTip="Mark as read — hide current messages until new ones arrive"
                                                         Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                                 <Button Content="Dismiss"
                                                         Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding Id}"
                                                         IsEnabled="{Binding CanClickDismiss}"
+                                                        Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"
                                                         Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
                                             </StackPanel>
                                             <StackPanel>
-                                                <TextBlock FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" TextTrimming="CharacterEllipsis">
-                                                    <Run Text="{Binding AppName, Mode=OneWay}" Foreground="{DynamicResource PrimaryAccentBrush}" />
-                                                    <Run Text=" · " Foreground="{DynamicResource MutedTextBrush}" />
-                                                    <Run Text="{Binding TitleDisplay, Mode=OneWay}" />
+                                                <DockPanel>
+                                                    <TextBlock DockPanel.Dock="Right" Text="{Binding TimestampDisplay}" Style="{StaticResource CaptionTextStyle}" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
+                                                    <TextBlock FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" TextTrimming="CharacterEllipsis">
+                                                        <Run Text="{Binding AppName, Mode=OneWay}" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                                        <Run Text=" · " Foreground="{DynamicResource MutedTextBrush}" />
+                                                        <Run Text="{Binding TitleDisplay, Mode=OneWay}" />
+                                                    </TextBlock>
+                                                </DockPanel>
+                                                <TextBlock Text="{Binding TextDisplay}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                                <TextBlock Text="{Binding SubTextDisplay}" Style="{StaticResource CaptionTextStyle}" Foreground="{DynamicResource MutedTextBrush}" TextTrimming="CharacterEllipsis" Visibility="{Binding HasSubText, Converter={StaticResource BoolToVis}}" Margin="0,2,0,0" />
+                                                <TextBlock Text="{Binding DismissStateText}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,3,0,0">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding DismissStateText}" Value="{x:Null}">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding DismissStateText}" Value="">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding IsDismissFailed}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
                                                 </TextBlock>
-                                                <TextBlock Text="{Binding TextDisplay}" Style="{StaticResource CaptionTextStyle}" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </DockPanel>
                                     </Border>

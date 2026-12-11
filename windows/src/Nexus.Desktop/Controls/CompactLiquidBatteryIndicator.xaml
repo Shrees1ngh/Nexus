@@ -1,0 +1,103 @@
+<UserControl x:Class="Nexus.Desktop.Controls.CompactLiquidBatteryIndicator"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Width="22"
+             Height="13"
+             SnapsToDevicePixels="True"
+             UseLayoutRounding="True">
+    <!-- Minimal Graphite & Citron horizontal battery shell (~same footprint as IconBattery) -->
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="19.5" />
+            <ColumnDefinition Width="2.5" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Outer Battery Frame -->
+        <Border Grid.Column="0"
+                CornerRadius="3"
+                BorderThickness="1.3"
+                Padding="1.3"
+                Background="{DynamicResource SecondarySurfaceBrush}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="BorderBrush" Value="{DynamicResource SecondaryTextBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasBatteryLevel, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False">
+                            <Setter Property="BorderBrush" Value="{DynamicResource MutedTextBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsStaleOffline, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                            <Setter Property="BorderBrush" Value="{DynamicResource MutedTextBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+
+            <!-- Clipped Liquid Chamber (14.5 x 8.0 logical units) -->
+            <Border x:Name="LiquidChamber"
+                    CornerRadius="1.6"
+                    ClipToBounds="True"
+                    Background="Transparent">
+                <Grid x:Name="ChamberHost">
+                    <!-- Animated Sine-Wave Liquid Path -->
+                    <Path x:Name="WavePath"
+                          Width="36"
+                          Height="20"
+                          HorizontalAlignment="Left"
+                          VerticalAlignment="Top"
+                          Stretch="None"
+                          IsHitTestVisible="False">
+                        <Path.Fill>
+                            <SolidColorBrush x:Name="LiquidFillBrush" Color="#67D196" />
+                        </Path.Fill>
+                        <Path.RenderTransform>
+                            <TransformGroup>
+                                <TranslateTransform x:Name="WaveHorizontalTransform" X="0" Y="0" />
+                                <TranslateTransform x:Name="WaveVerticalTransform" X="0" Y="10" />
+                            </TransformGroup>
+                        </Path.RenderTransform>
+                    </Path>
+
+                    <!-- Tiny Charging Lightning Overlay (shown only while actively charging) -->
+                    <Viewbox x:Name="ChargingBoltIcon"
+                             Width="7"
+                             Height="8"
+                             HorizontalAlignment="Center"
+                             VerticalAlignment="Center"
+                             Visibility="Collapsed"
+                             IsHitTestVisible="False">
+                        <Canvas Width="12" Height="16">
+                            <Path Fill="#F0F1E9"
+                                  Stroke="#141617"
+                                  StrokeThickness="1.1"
+                                  StrokeLineJoin="Round"
+                                  Data="M7,1 L2,9 H6 L5,15 L10,7 H6 Z" />
+                        </Canvas>
+                    </Viewbox>
+                </Grid>
+            </Border>
+        </Border>
+
+        <!-- Positive Terminal Cap -->
+        <Border Grid.Column="1"
+                Width="1.8"
+                Height="5"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                Margin="0.7,0,0,0"
+                CornerRadius="0,1,1,0">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Background" Value="{DynamicResource SecondaryTextBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding HasBatteryLevel, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False">
+                            <Setter Property="Background" Value="{DynamicResource MutedTextBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsStaleOffline, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource MutedTextBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+        </Border>
+    </Grid>
+</UserControl>

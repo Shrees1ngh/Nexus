@@ -1126,10 +1126,30 @@ try
             NotificationProtocolValidator.FormatCanonicalUtcTimestamp(statusTs), true, chatHash, 7, false, null));
         await Task.Delay(80);
         var chatItem = vm19.Notifications.FirstOrDefault(n => n.NotificationKey == chatKey);
-        Assert(chatItem is not null && chatItem.TextDisplay == multiLineMsg && chatItem.SubTextDisplay == "3 new messages",
+        Assert(chatItem is not null && chatItem.HasSubText && chatItem.TextDisplay == multiLineMsg && chatItem.SubTextDisplay == "3 new messages",
             "Feed item must display full multiline message text and collapsed count subtext");
+        Assert(vm19.CanDismissAllNotifications, "CanDismissAllNotifications must be true when dismissible items exist");
         Assert(trayNotices19.Count == 1 && trayNotices19[0].Body.Contains("Hey • Where are you? • Call me", StringComparison.Ordinal),
             "Tray alert must format multiline message lines cleanly on a single preview line");
+
+        // Search filter, empty-search state, clear search, and pause gating on Refresh
+        vm19.NotificationSearchQuery = "no-such-match-xyz";
+        Assert(!vm19.HasNotificationGroups && vm19.ShowNoNotificationSearchMatches && vm19.ClearNotificationSearchCommand.CanExecute(null),
+            "Unmatched search query must surface ShowNoNotificationSearchMatches and enable ClearNotificationSearchCommand");
+        vm19.ClearNotificationSearchCommand.Execute(null);
+        Assert(vm19.HasNotificationGroups && !vm19.ShowNoNotificationSearchMatches && !vm19.ClearNotificationSearchCommand.CanExecute(null),
+            "ClearNotificationSearchCommand must reset query and restore NotificationGroups");
+
+        vm19.IsNotificationsPaused = true;
+        Assert(vm19.ShowInlineNotificationRecoveryBanner && !vm19.RefreshNotificationsSnapshotCommand.CanExecute(null),
+            "Pausing with existing notifications must show inline recovery banner and disable Refresh");
+        vm19.IsNotificationsPaused = false;
+        Assert(!vm19.ShowInlineNotificationRecoveryBanner && vm19.RefreshNotificationsSnapshotCommand.CanExecute(null),
+            "Resuming must hide inline recovery banner and re-enable Refresh");
+        var snapReqAfterResume = await Recv19Async();
+        Assert(snapReqAfterResume.Type == MessageTypes.NotificationSync &&
+               snapReqAfterResume.Payload!.Value.Deserialize<NotificationSyncPayload>(ProtocolJson.Options)!.Action == NotificationSyncActions.RequestSnapshot,
+            "Resuming from pause must request a fresh snapshot");
 
         await Send19Async(MessageTypes.NotificationRemove, new NotificationRemovePayload([emptyBodyKey, chatKey], NotificationRemoveReasons.Canceled, 8));
         await Task.Delay(60);
@@ -1180,7 +1200,8 @@ try
         await ws19.SendAsync(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(markAck19, ProtocolJson.Options)), WebSocketMessageType.Text, true, CancellationToken.None);
         await Send19Async(MessageTypes.NotificationRemove, new NotificationRemovePayload([postKey2], NotificationRemoveReasons.MarkedRead, 13));
         await Task.Delay(80);
-        Assert(vm19.Notifications.Count == 0, "Mark as read removal must clear old message card cleanly");
+        Assert(vm19.Notifications.Count == 0 && !vm19.CanDismissAllNotifications && string.IsNullOrEmpty(vm19.NotificationActionStatusText),
+            "Mark as read removal must clear old message card, disable Dismiss All, and clear transient progress text");
 
         var freshMsgHash = NotificationProtocolValidator.ComputeCanonicalContentHash(
             postKey2, "com.demo.mail", "DemoMail", "TopSecretTitle", "Only new message", null, statusTs.AddMinutes(1), true);
@@ -1200,7 +1221,7 @@ try
     }
     Pass("Live Kestrel WSS + NexusHostRuntime + MainViewModel Feature 9 end-to-end flow and revocation");
 
-    // 18. ThemeManager resolution, 9-destination navigation, capability registry, and device selector
+    // 18. ThemeManager resolution, 8-destination navigation, capability registry, and device selector
     {
         Assert(ThemeManager.ResolveEffectiveTheme(AppThemePreference.System, isHighContrast: false, systemUsesLightTheme: true) == ResolvedTheme.Light,
             "System theme must resolve to Light when OS uses light mode");
@@ -1228,10 +1249,9 @@ try
         await using var vm17 = new MainViewModel(rt17, dispatcher, qrRenderer: _ => null, settingsStore: store17, themeManager: themeMgr17);
         Assert(vm17.SelectedSection == NavSection.Home && vm17.IsHomeSelected, "Initial section must be Home");
 
-        vm17.SelectedSection = NavSection.Notifications;
-        Assert(vm17.IsNotificationsSelected && !vm17.IsHomeSelected, "Notifications destination must be selectable");
         vm17.SelectedSection = NavSection.Messages;
-        Assert(vm17.IsMessagesSelected, "Messages destination must be selectable");
+        Assert(vm17.IsMessagesSelected && !vm17.IsHomeSelected && vm17.CurrentPageTitle == "Messages",
+            "Unified Messages destination must be selectable");
         vm17.SelectedSection = NavSection.Calls;
         Assert(vm17.IsCallsSelected, "Calls destination must be selectable");
         vm17.SelectedSection = NavSection.Files;
@@ -1265,7 +1285,7 @@ try
         Assert(registry.Resolve(FeatureCapabilityId.AiAssistant, true, true).Availability == CapabilityAvailability.OptionalFuture,
             "AiAssistant must be OptionalFuture");
 
-        Pass("ThemeManager, 9-destination navigation, capability registry, and device selector");
+        Pass("ThemeManager, 8-destination navigation, capability registry, and device selector");
     }
 
     // 19. HomeViewModel states, quick actions, contextual feedback, and navigation commands
@@ -1289,7 +1309,7 @@ try
         Assert(!vm18.HasHomeFeedback, "DismissHomeFeedbackCommand must clear contextual feedback");
 
         vm18.OpenNotificationsCommand.Execute(null);
-        Assert(vm18.IsNotificationsSelected, "OpenNotificationsCommand must navigate to Notifications");
+        Assert(vm18.IsMessagesSelected, "OpenNotificationsCommand must navigate to unified Messages");
         vm18.OpenMessagesCommand.Execute(null);
         Assert(vm18.IsMessagesSelected, "OpenMessagesCommand must navigate to Messages");
         vm18.OpenCallsCommand.Execute(null);
@@ -1329,6 +1349,94 @@ try
 
         Pass("HomeViewModel states, quick actions, 7-category Settings, and search");
     }
+
+    await DeviceTelemetryEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
+
+    // 26. Unified Messages hub + dynamic SMS / WhatsApp / Telegram / Other channel tree
+    {
+        Assert(MessageChannelClassifier.Classify("com.samsung.android.messaging", "Messages").ChannelKey == "sms",
+            "Samsung Messages must classify into SMS branch");
+        Assert(MessageChannelClassifier.Classify("com.google.android.apps.messaging", "Messages").ChannelKey == "sms",
+            "Google Messages must classify into SMS branch");
+        Assert(MessageChannelClassifier.Classify("com.whatsapp", "WhatsApp").ChannelKey == "whatsapp",
+            "WhatsApp must classify into WhatsApp branch");
+        Assert(MessageChannelClassifier.Classify("org.telegram.messenger", "Telegram").ChannelKey == "telegram",
+            "Telegram must classify into Telegram branch");
+        Assert(MessageChannelClassifier.Classify("com.facebook.orca", "Messenger").ChannelKey == "messenger",
+            "Facebook Messenger must not be hijacked as SMS");
+        Assert(MessageChannelClassifier.Classify("com.google.android.gm", "Gmail").ChannelKey == "other",
+            "Non-messaging app must route to Other alerts branch");
+
+        var treeDir = Path.Combine(tempRoot, "messages-tree-test");
+        var treeStore = new DesktopSettingsStore(treeDir);
+        treeStore.Save(new DesktopSettings(NotificationMirrorDeviceIds: ["dev-tree-1"]));
+        var treeCtrl = new FakeMessagesTreeController("dev-tree-1", "Pixel Phone");
+        await using var vmTree = new MainViewModel(treeCtrl, dispatcher, qrRenderer: _ => null, settingsStore: treeStore);
+
+        Assert(vmTree.MessageTreeNodes.Count == 1 && vmTree.MessageTreeNodes[0].NodeId == "root" && vmTree.MessageTreeNodes[0].Count == 0,
+            "Empty feed must show only root Messages node with zero count");
+
+        // 1) OTP SMS arrives -> SMS branch added dynamically
+        var ts = DateTimeOffset.UtcNow;
+        treeCtrl.EmitPost("k-sms", "com.samsung.android.messaging", "Messages", "HDFC Bank", "Your OTP is 482910", 2, ts);
+        Assert(vmTree.MessageTreeNodes.Select(n => n.NodeId).SequenceEqual(["root", "channel:sms"]),
+            "SMS arrival must dynamically create SMS branch under Messages");
+        Assert(vmTree.FilteredNotificationGroups.Count == 1 && vmTree.FilteredNotificationGroups[0].AppName == "SMS · Messages",
+            "Root selection must surface SMS messages immediately");
+
+        // 2) WhatsApp message arrives -> WhatsApp branch appended dynamically
+        treeCtrl.EmitPost("k-wa", "com.whatsapp", "WhatsApp", "Shivangi Sister", "Hi!", 3, ts.AddSeconds(1));
+        Assert(vmTree.MessageTreeNodes.Select(n => n.NodeId).SequenceEqual(["root", "channel:sms", "channel:whatsapp"]),
+            "WhatsApp arrival must dynamically append WhatsApp branch alongside SMS");
+
+        // 3) Telegram message arrives -> Telegram branch appended dynamically
+        treeCtrl.EmitPost("k-tg", "org.telegram.messenger", "Telegram", "Dev Chat", "Build green", 4, ts.AddSeconds(2));
+        Assert(vmTree.MessageTreeNodes.Select(n => n.NodeId).SequenceEqual(["root", "channel:sms", "channel:whatsapp", "channel:telegram"]),
+            "Telegram arrival must dynamically append Telegram branch alongside SMS and WhatsApp");
+
+        // 4) Non-chat alert arrives -> Other alerts branch appears cleanly without cluttering chat channels
+        treeCtrl.EmitPost("k-gm", "com.google.android.gm", "Gmail", "Security Alert", "New sign-in", 5, ts.AddSeconds(3));
+        Assert(vmTree.MessageTreeNodes.Select(n => n.NodeId).SequenceEqual(["root", "channel:sms", "channel:whatsapp", "channel:telegram", "channel:other"]),
+            "Non-chat alert must add Other alerts branch at bottom");
+        Assert(vmTree.MessageTreeRoots.Count == 1 && vmTree.MessageTreeRoots[0].Children.Count == 4 &&
+               !vmTree.MessageTreeRoots[0].Children[0].IsLastChild && vmTree.MessageTreeRoots[0].Children[3].IsLastChild,
+            "Hierarchical TreeView roots must mark parent continuation & last-child line geometry accurately");
+
+        // Selecting SMS branch filters right pane strictly to SMS items & expands sender sub-branch (including titles with '|')
+        treeCtrl.EmitPost("k-sms-pipe", "com.sec.android.app.mms", "Messages by Google", "ICICI | OTP", "Code 991122", 6, ts.AddSeconds(4));
+        vmTree.SelectMessageTreeNodeCommand.Execute("channel:sms");
+        Assert(vmTree.SelectedMessageTreeNodeId == "channel:sms" &&
+               vmTree.SelectedMessageBranchCount == 2 &&
+               vmTree.FilteredNotificationGroups.Sum(g => g.Items.Count) == 2 &&
+               vmTree.FilteredNotificationGroups.SelectMany(g => g.Items).All(i => i.ChannelKey == "sms"),
+            "Selecting SMS branch must filter feed to SMS items only");
+
+        vmTree.ToggleMessageTreeExpandCommand.Execute("channel:sms");
+        vmTree.SelectMessageTreeNodeCommand.Execute("leaf:sms|ICICI | OTP");
+        Assert(vmTree.SelectedMessageBranchTitle == "SMS / ICICI | OTP" &&
+               vmTree.SelectedMessageBranchCount == 1 &&
+               vmTree.FilteredNotificationGroups.Sum(g => g.Items.Count) == 1 &&
+               vmTree.FilteredNotificationGroups[0].Items[0].NotificationKey == "k-sms-pipe",
+            "Sender leaf branch containing '|' must resolve and filter cleanly");
+
+        vmTree.ToggleMessageTreeExpandCommand.Execute("channel:whatsapp");
+        Assert(vmTree.MessageTreeNodes.Any(n => n.NodeId == "leaf:whatsapp|Shivangi Sister"),
+            "Expanding WhatsApp branch must expose per-sender leaf branch");
+
+        vmTree.SelectMessageTreeNodeCommand.Execute("leaf:whatsapp|Shivangi Sister");
+        Assert(vmTree.SelectedMessageBranchTitle == "WhatsApp / Shivangi Sister" &&
+               vmTree.FilteredNotificationGroups.Sum(g => g.Items.Count) == 1 &&
+               vmTree.FilteredNotificationGroups[0].Items[0].NotificationKey == "k-wa",
+            "Selecting sender leaf branch must filter strictly to that sender");
+
+        // Removing all SMS items while SMS branch selected auto-resets selection cleanly to root
+        vmTree.SelectMessageTreeNodeCommand.Execute("channel:sms");
+        treeCtrl.EmitRemove("k-sms", 7);
+        treeCtrl.EmitRemove("k-sms-pipe", 8);
+        Assert(vmTree.SelectedMessageTreeNodeId == "root" && !vmTree.MessageTreeNodes.Any(n => n.NodeId == "channel:sms"),
+            "Removing last SMS must prune SMS branch and reset selection to root Messages");
+    }
+    Pass("Unified Messages hub merges Alerts + Messages and dynamically builds SMS / WhatsApp / Telegram / App tree");
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
@@ -1418,6 +1526,7 @@ sealed class TestHandlerController : INexusHostController
     public event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
     public event Action<Nexus.Host.Notifications.NotificationFeedSnapshot>? NotificationsUpdated;
     public event Action<Nexus.Host.Notifications.NotificationAlertEvent>? NotificationAlertRequested;
+    public event Action? DeviceTelemetryChanged;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);
@@ -1471,5 +1580,89 @@ sealed class TrackingBlePublisher : IPublisherHandle
     {
         _onDispose();
         _inner.Dispose();
+    }
+}
+
+sealed class FakeMessagesTreeController : INexusHostController
+{
+    private readonly string _deviceId;
+    private readonly string _deviceName;
+    private readonly NotificationSyncEngine _notifEngine;
+    private const string SessionId = "tree-sess-1";
+
+    public FakeMessagesTreeController(string deviceId, string deviceName)
+    {
+        _deviceId = deviceId;
+        _deviceName = deviceName;
+        _notifEngine = new NotificationSyncEngine((_, _, _) => true);
+        _notifEngine.NotificationsUpdated += snap => NotificationsUpdated?.Invoke(snap);
+        CurrentStatus = new HostStatusSnapshot(HostLifecycleState.Running, "host-1", "PC", "pin", Path.GetTempPath(), 5443, ["https://127.0.0.1:5443"], false, [], null);
+        _notifEngine.SetNotificationMirrorEnabledForDevice(_deviceId, true);
+        _notifEngine.OnPeerConnected(_deviceId, [Capabilities.NotificationsV1], SessionId);
+        var ts = DateTimeOffset.UtcNow;
+        var st = new NotificationStatusPayload(NotificationMirrorStatuses.Connected, true, true, true, false, false,
+            1, NotificationProtocolValidator.FormatCanonicalUtcTimestamp(ts));
+        _notifEngine.HandleIncomingControlMessage(_deviceId, SessionId, MessageTypes.NotificationStatus, "st-1", null,
+            JsonSerializer.SerializeToElement(st, ProtocolJson.Options), 200);
+    }
+
+    public HostStatusSnapshot CurrentStatus { get; }
+#pragma warning disable CS0067
+    public event Action<HostStatusSnapshot>? StatusChanged;
+    public event Action? DevicesChanged;
+    public event Action<PendingApprovalRequest>? PairingApprovalRequested;
+    public event Action<PairingLifecycleEvent>? PairingStateChanged;
+    public event Action<string, string, string>? ChatMessageReceived;
+    public event Action<string, long>? PongReceived;
+    public event Action<string>? LogEmitted;
+    public event Action<Nexus.Host.Transfers.FileTransferSnapshot>? FileTransferUpdated;
+    public event Action? TransferQueueChanged;
+    public event Action<Nexus.Host.Clipboard.ClipboardSyncSnapshot>? ClipboardUpdated;
+    public event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
+    public event Action<NotificationFeedSnapshot>? NotificationsUpdated;
+    public event Action<NotificationAlertEvent>? NotificationAlertRequested;
+    public event Action? DeviceTelemetryChanged;
+#pragma warning restore CS0067
+
+    public void EmitPost(string key, string pkg, string appName, string title, string text, long seq, DateTimeOffset ts)
+    {
+        var hash = NotificationProtocolValidator.ComputeCanonicalContentHash(key, pkg, appName, title, text, null, ts, true);
+        var post = new NotificationPostPayload(key, pkg, appName, title, text, null,
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(ts), true, hash, seq, false, null);
+        _notifEngine.HandleIncomingControlMessage(_deviceId, SessionId, MessageTypes.NotificationPost, $"post-{seq}", null,
+            JsonSerializer.SerializeToElement(post, ProtocolJson.Options), 512);
+    }
+
+    public void EmitRemove(string key, long seq)
+    {
+        var rem = new NotificationRemovePayload([key], NotificationRemoveReasons.UserDismissed, seq);
+        _notifEngine.HandleIncomingControlMessage(_deviceId, SessionId, MessageTypes.NotificationRemove, $"rem-{seq}", null,
+            JsonSerializer.SerializeToElement(rem, ProtocolJson.Options), 256);
+    }
+
+    public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);
+    public Task StopAsync() => Task.CompletedTask;
+    public QrPairingPayload? CreatePairingSession(out string? errorMessage) { errorMessage = null; return null; }
+    public bool CancelPairing() => false;
+    public bool ApprovePairing(string pairingId) => false;
+    public bool RejectPairing(string pairingId) => false;
+    public IReadOnlyList<TrustedDeviceRecord> ListTrustedDevices() =>
+        [new TrustedDeviceRecord(_deviceId, _deviceName, "android", "spki", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null)];
+    public IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions() =>
+        [new AuthenticatedSessionInfo(SessionId, _deviceId, _deviceName, "android", DateTimeOffset.UtcNow, [Capabilities.NotificationsV1])];
+    public Task<DisconnectDeviceOutcome> DisconnectDeviceAsync(string deviceId, CancellationToken ct = default) =>
+        Task.FromResult(new DisconnectDeviceOutcome(false, false, "n/a"));
+    public bool RevokeDevice(string deviceId) => false;
+    public SendMessageOutcome SendChatMessage(string deviceId, string text) => new(false);
+    public bool SendPing(string deviceId) => false;
+    public NotificationFeedSnapshot GetNotificationFeed() => _notifEngine.CurrentSnapshot;
+    public void SetNotificationMirrorForDevice(string deviceId, bool enabled) => _notifEngine.SetNotificationMirrorEnabledForDevice(deviceId, enabled);
+    public bool IsNotificationMirrorEnabledForDevice(string deviceId) => _notifEngine.IsNotificationMirrorEnabledForDevice(deviceId);
+    public bool IsNotificationsPaused => _notifEngine.IsWindowsPaused;
+    public void SetNotificationsPaused(bool paused) => _notifEngine.SetWindowsPaused(paused);
+    public ValueTask DisposeAsync()
+    {
+        _notifEngine.Dispose();
+        return ValueTask.CompletedTask;
     }
 }

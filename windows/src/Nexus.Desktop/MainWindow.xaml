@@ -55,15 +55,14 @@
                     </Border>
                 </StackPanel>
 
-                <!-- 9 Primary Navigation Items (Scrollable on short windows) -->
+                <!-- 8 Primary Navigation Items (Scrollable on short windows) -->
                 <ScrollViewer Grid.Row="1"
                               VerticalScrollBarVisibility="Auto"
                               HorizontalScrollBarVisibility="Disabled"
                               Padding="0,2">
                     <StackPanel>
                         <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconHome}" Content="Home" IsChecked="{Binding IsHomeSelected}" GroupName="PrimaryNav" ToolTip="Home" />
-                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconBell}" Content="Alerts" IsChecked="{Binding IsNotificationsSelected}" GroupName="PrimaryNav" ToolTip="Notifications" />
-                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconMessages}" Content="Messages" IsChecked="{Binding IsMessagesSelected}" GroupName="PrimaryNav" ToolTip="Messages (SMS)" />
+                        <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconMessages}" Content="Messages" IsChecked="{Binding IsMessagesSelected}" GroupName="PrimaryNav" ToolTip="Messages &amp; notifications (SMS, WhatsApp, Telegram, apps)" />
                         <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconPhone}" Content="Calls" IsChecked="{Binding IsCallsSelected}" GroupName="PrimaryNav" ToolTip="Calls" />
                         <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconFiles}" Content="Files" IsChecked="{Binding IsFilesSelected}" GroupName="PrimaryNav" ToolTip="Files" />
                         <RadioButton Style="{StaticResource NavRailItemStyle}" Tag="{StaticResource IconClipboard}" Content="Clipboard" IsChecked="{Binding IsClipboardSelected}" GroupName="PrimaryNav" ToolTip="Clipboard" />
@@ -315,10 +314,9 @@
                             </DockPanel>
                         </Border>
 
-                        <!-- 8 Modular Pages (Settings hosted directly in Grid.Row="1" for full-height sidebar) -->
+                        <!-- 7 Modular Pages (Settings hosted directly in Grid.Row="1" for full-height sidebar) -->
                         <Grid>
                             <views:HomeView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsHomeSelected, Converter={StaticResource BoolToVis}}" />
-                            <views:NotificationsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsNotificationsSelected, Converter={StaticResource BoolToVis}}" />
                             <views:MessagesView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsMessagesSelected, Converter={StaticResource BoolToVis}}" />
                             <views:CallsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsCallsSelected, Converter={StaticResource BoolToVis}}" />
                             <views:FilesView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsFilesSelected, Converter={StaticResource BoolToVis}}" />
