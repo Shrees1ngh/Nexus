@@ -1,0 +1,11 @@
+LIBRARY "Nexus.VirtualCamera.dll"
+
+EXPORTS
+    DllCanUnloadNow          PRIVATE
+    DllGetClassObject        PRIVATE
+    DllRegisterServer        PRIVATE
+    DllUnregisterServer      PRIVATE
+    NexusVCam_GetAbiVersion
+    NexusVCam_SetDiagnosticMode
+    NexusVCam_GetDiagnosticMode
+    NexusVCam_GetCameraState

@@ -1351,6 +1351,7 @@ try
     }
 
     await DeviceTelemetryEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
+    VirtualCameraServiceTests.RunAll(Pass, Assert);
 
     // 26. Unified Messages hub + dynamic SMS / WhatsApp / Telegram / Other channel tree
     {

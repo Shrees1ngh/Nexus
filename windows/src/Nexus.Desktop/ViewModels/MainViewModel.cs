@@ -275,6 +275,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private readonly IStartupRegistrationService? _startupService;
     private readonly ThemeManager? _themeManager;
     private readonly FeatureCapabilityRegistry _capabilityRegistry = new();
+    private readonly VirtualCameraService _virtualCameraService = new();
+    private VirtualCameraSnapshot _virtualCameraSnapshot;
+    private string _virtualCameraNotice = string.Empty;
     private readonly Action? _requestExit;
     private readonly System.Threading.Timer _countdownTimer;
     private DesktopSettings _desktopSettings;
@@ -440,6 +443,26 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 DiagnosticReportNotice = "Could not access clipboard. Try again.";
             }
         });
+        _virtualCameraSnapshot = _virtualCameraService.CurrentSnapshot;
+        RefreshVirtualCameraStatusCommand = new RelayCommand(() =>
+        {
+            ApplyVirtualCameraSnapshot(_virtualCameraService.RefreshStatus(), string.Empty);
+        });
+        EnableVirtualCameraDiagnosticCommand = new RelayCommand(() =>
+        {
+            var result = _virtualCameraService.SetDiagnosticMode(true);
+            ApplyVirtualCameraSnapshot(_virtualCameraService.CurrentSnapshot, result.Message);
+        });
+        DisableVirtualCameraDiagnosticCommand = new RelayCommand(() =>
+        {
+            var result = _virtualCameraService.SetDiagnosticMode(false);
+            ApplyVirtualCameraSnapshot(_virtualCameraService.CurrentSnapshot, result.Message);
+        });
+        RepairVirtualCameraCommand = new AsyncRelayCommand(async () =>
+        {
+            var result = await _virtualCameraService.RepairRegistrationAsync();
+            _dispatcher.Invoke(() => ApplyVirtualCameraSnapshot(_virtualCameraService.CurrentSnapshot, result.Message));
+        });
         ManageDeviceCommand = new RelayCommand<DeviceViewItem>(d =>
         {
             if (d is not null) SelectedDevice = d;
@@ -562,6 +585,57 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenTroubleshootingCommand { get; }
     public RelayCommand<DeviceViewItem> TroubleshootDeviceCommand { get; }
     public RelayCommand CopyDiagnosticReportCommand { get; }
+    public RelayCommand RefreshVirtualCameraStatusCommand { get; }
+    public RelayCommand EnableVirtualCameraDiagnosticCommand { get; }
+    public RelayCommand DisableVirtualCameraDiagnosticCommand { get; }
+    public AsyncRelayCommand RepairVirtualCameraCommand { get; }
+
+    public string VirtualCameraAvailabilityText => _virtualCameraSnapshot.IsPlatformSupported
+        ? $"Supported (Windows build {_virtualCameraSnapshot.OsBuild})"
+        : $"Unavailable (Windows build {_virtualCameraSnapshot.OsBuild}; requires 22000+)";
+
+    public string VirtualCameraComponentText => _virtualCameraSnapshot.IsNativeComponentInstalled
+        ? $"Installed ({_virtualCameraSnapshot.NativeDllPath})"
+        : "Not installed (Nexus.VirtualCamera.dll missing)";
+
+    public string VirtualCameraRegistrationText => _virtualCameraSnapshot.StatusText;
+
+    public string VirtualCameraHintText => string.IsNullOrWhiteSpace(_virtualCameraSnapshot.LastError)
+        ? _virtualCameraSnapshot.ActionableHint
+        : $"{_virtualCameraSnapshot.LastError} — {_virtualCameraSnapshot.ActionableHint}";
+
+    public string VirtualCameraNotice
+    {
+        get => _virtualCameraNotice;
+        private set => SetProperty(ref _virtualCameraNotice, value);
+    }
+
+    public bool CanEnableVirtualCameraDiagnostic =>
+        _virtualCameraSnapshot.IsPlatformSupported &&
+        _virtualCameraSnapshot.IsNativeComponentInstalled &&
+        !_virtualCameraSnapshot.IsDiagnosticModeEnabled;
+
+    public bool CanDisableVirtualCameraDiagnostic =>
+        _virtualCameraSnapshot.IsPlatformSupported &&
+        _virtualCameraSnapshot.IsNativeComponentInstalled &&
+        _virtualCameraSnapshot.IsDiagnosticModeEnabled;
+
+    public bool CanRepairVirtualCamera =>
+        _virtualCameraSnapshot.IsPlatformSupported &&
+        _virtualCameraSnapshot.IsNativeComponentInstalled;
+
+    private void ApplyVirtualCameraSnapshot(VirtualCameraSnapshot snapshot, string notice)
+    {
+        _virtualCameraSnapshot = snapshot;
+        VirtualCameraNotice = notice;
+        OnPropertyChanged(nameof(VirtualCameraAvailabilityText));
+        OnPropertyChanged(nameof(VirtualCameraComponentText));
+        OnPropertyChanged(nameof(VirtualCameraRegistrationText));
+        OnPropertyChanged(nameof(VirtualCameraHintText));
+        OnPropertyChanged(nameof(CanEnableVirtualCameraDiagnostic));
+        OnPropertyChanged(nameof(CanDisableVirtualCameraDiagnostic));
+        OnPropertyChanged(nameof(CanRepairVirtualCamera));
+    }
     public RelayCommand<DeviceViewItem> ManageDeviceCommand { get; }
     public RelayCommand<string> CopyTextCommand { get; }
 
