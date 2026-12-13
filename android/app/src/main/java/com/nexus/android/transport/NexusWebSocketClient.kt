@@ -1096,6 +1096,10 @@ class NexusWebSocketClient(
                 }
                 if (peer != null) onDeviceInfoMessage(peer, env.type, env.id, env.payload)
             }
+            com.nexus.android.telemetry.HostTelemetryStore.MSG_HOST_INFO -> {
+                val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
+                if (ok) com.nexus.android.telemetry.HostTelemetryStore.updateFromPayload(env.payload)
+            }
             com.nexus.android.webcam.WebcamBinaryProtocol.MSG_SESSION_ACCEPT,
             com.nexus.android.webcam.WebcamBinaryProtocol.MSG_SESSION_REJECT,
             com.nexus.android.webcam.WebcamBinaryProtocol.MSG_SESSION_STOP,

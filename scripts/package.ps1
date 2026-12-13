@@ -2,7 +2,7 @@ param(
     [ValidateSet("Android", "Windows", "All")]
     [string]$Platform = "All",
 
-    [string]$Version = "0.6.3"
+    [string]$Version = "0.7.0"
 )
 
 $ErrorActionPreference = "Stop"

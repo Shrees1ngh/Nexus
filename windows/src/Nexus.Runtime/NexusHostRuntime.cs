@@ -108,6 +108,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private NotificationSyncEngine? _notificationSyncEngine;
     private DeviceTelemetryEngine? _deviceTelemetryEngine;
     private WebcamStreamingService? _webcamStreamingService;
+    private HostTelemetryPublisher? _hostTelemetryPublisher;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
 
@@ -117,7 +118,9 @@ public sealed class NexusHostRuntime : INexusHostController
         try
         {
             if (_disposed) return false;
-            try { _webcamStreamingService?.Dispose(); } catch { }
+            try { _hostTelemetryPublisher?.Dispose(); } catch { }
+        _hostTelemetryPublisher = null;
+        try { _webcamStreamingService?.Dispose(); } catch { }
         _webcamStreamingService = null;
 
         if (_lanHost is not null)
@@ -190,6 +193,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     foreach (var id in connectedNow)
                     {
                         _transferQueueManager?.OnPeerConnected(id);
+                        _hostTelemetryPublisher?.SendTo(id);
                     }
                     foreach (var session in sessions.OrderByDescending(s => s.ConnectedAtUtc)
                         .ThenBy(s => s.SessionId, StringComparer.Ordinal).DistinctBy(s => s.DeviceId))
@@ -313,6 +317,11 @@ public sealed class NexusHostRuntime : INexusHostController
 
                 _lanHost.StateChanged += RefreshStatusFromLanHost;
                 PublishStatus(HostLifecycleState.Starting, null);
+
+                _hostTelemetryPublisher = new HostTelemetryPublisher(
+                    () => _wsHandler?.GetAuthenticatedSessions() ?? [],
+                    (devId, msgType, payload, sessionId) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false);
 
                 await _lanHost.StartAsync(_runtimeCts.Token);
 
@@ -577,6 +586,8 @@ public sealed class NexusHostRuntime : INexusHostController
         try { _bleAdvertiser?.Dispose(); } catch { }
         _bleAdvertiser = null;
 
+        try { _hostTelemetryPublisher?.Dispose(); } catch { }
+        _hostTelemetryPublisher = null;
         try { _webcamStreamingService?.Dispose(); } catch { }
         _webcamStreamingService = null;
 

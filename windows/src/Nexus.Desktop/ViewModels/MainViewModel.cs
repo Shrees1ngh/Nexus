@@ -1779,6 +1779,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public string HeroChargingLabel => BuildHeroChargingLabel();
     public string HeroDeviceContextLabel => BuildHeroDeviceContextLabel();
     public int? HeroBatteryPercent => ResolveHeroBatteryPercent();
+    public double HeroBatteryBarValue => HeroBatteryPercent ?? 0;
+    public string HeroBatteryPercentText => HeroBatteryPercent is { } pct ? $"{pct}%" : "—";
+    public string HeroBatteryStatusShort => BuildHeroBatteryStatusShort();
+    public string HeroChargingCleanLabel => BuildHeroChargingCleanLabel();
+    public string HeroNetworkCleanLabel => BuildHeroNetworkCleanLabel();
+    public string HeroOsCleanLabel => BuildHeroOsCleanLabel();
+    public System.Windows.Media.Brush HeroBatteryRingBrush => BuildHeroBatteryRingBrush();
     public bool HasHeroBatteryLevel => HeroBatteryPercent is not null;
     public bool IsHeroBatteryCharging => ResolveIsHeroBatteryCharging();
     public bool IsHeroBatteryStale => ResolveIsHeroBatteryStale();
@@ -1899,6 +1906,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(HeroChargingLabel));
         OnPropertyChanged(nameof(HeroDeviceContextLabel));
         OnPropertyChanged(nameof(HeroBatteryPercent));
+        OnPropertyChanged(nameof(HeroBatteryBarValue));
+        OnPropertyChanged(nameof(HeroBatteryPercentText));
+        OnPropertyChanged(nameof(HeroBatteryStatusShort));
+        OnPropertyChanged(nameof(HeroChargingCleanLabel));
+        OnPropertyChanged(nameof(HeroNetworkCleanLabel));
+        OnPropertyChanged(nameof(HeroOsCleanLabel));
+        OnPropertyChanged(nameof(HeroBatteryRingBrush));
         OnPropertyChanged(nameof(HasHeroBatteryLevel));
         OnPropertyChanged(nameof(IsHeroBatteryCharging));
         OnPropertyChanged(nameof(IsHeroBatteryStale));
@@ -2018,6 +2032,70 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         var snap = SelectedTelemetrySnapshot;
         if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info) return "Charging: —";
         return FormatChargingLabel(info.ChargingState, info.PowerSource, includePrefix: true);
+    }
+
+    private string BuildHeroBatteryStatusShort()
+    {
+        if (!HasPairedDevices || _selectedDevice is null || !SelectedDeviceIsOnline) return "Offline";
+        if (!DeviceTelemetryForSelectedDevice) return "Hidden";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info) return "Connected";
+        return info.ChargingState switch
+        {
+            DeviceChargingStates.Full => "Charged",
+            DeviceChargingStates.Charging => "Charging",
+            DeviceChargingStates.Discharging => "On battery",
+            _ => "Connected"
+        };
+    }
+
+    private string BuildHeroChargingCleanLabel()
+    {
+        if (!HasPairedDevices || _selectedDevice is null || !SelectedDeviceIsOnline) return "Offline";
+        if (!DeviceTelemetryForSelectedDevice) return "Hidden";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info) return "—";
+        return info.ChargingState switch
+        {
+            DeviceChargingStates.Full => "Fully charged",
+            DeviceChargingStates.Charging => "Charging",
+            DeviceChargingStates.Discharging => "On battery",
+            _ => "—"
+        };
+    }
+
+    private string BuildHeroNetworkCleanLabel()
+    {
+        if (!HasPairedDevices || _selectedDevice is null || !SelectedDeviceIsOnline) return "Offline";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap?.LatestTelemetry is not { } info) return "LAN connected";
+        var netLabel = FormatNetworkLabel(info.NetworkTransport);
+        return string.IsNullOrEmpty(netLabel) ? "LAN connected" : netLabel;
+    }
+
+    private string BuildHeroOsCleanLabel()
+    {
+        if (!HasPairedDevices || _selectedDevice is null) return "—";
+        var snap = SelectedTelemetrySnapshot;
+        if (snap?.LatestTelemetry is not { } info || string.IsNullOrWhiteSpace(info.AndroidVersion)) return "Android";
+        return $"Android {info.AndroidVersion}";
+    }
+
+    private System.Windows.Media.Brush BuildHeroBatteryRingBrush()
+    {
+        if (!SelectedDeviceIsOnline || HeroBatteryPercent is not { } pct)
+        {
+            return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x52, 0x5B, 0x5D));
+        }
+        if (pct < 15)
+        {
+            return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE5, 0x53, 0x4B));
+        }
+        if (pct < 30)
+        {
+            return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xF5, 0xC5, 0x42));
+        }
+        return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x25, 0xD3, 0x66));
     }
 
     private string BuildHeroDeviceContextLabel()
