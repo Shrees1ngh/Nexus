@@ -506,6 +506,12 @@ internal static class DeviceTelemetryEngineTests
         public event Action<NotificationFeedSnapshot>? NotificationsUpdated;
         public event Action<NotificationAlertEvent>? NotificationAlertRequested;
         public event Action? DeviceTelemetryChanged;
+        public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
+        public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+        public event Action? WebcamPreviewCleared;
+        public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+        public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+        public event Action<string>? WebcamPhoneSessionStarted;
 #pragma warning restore CS0067
 
         public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);

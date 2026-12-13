@@ -1,0 +1,26 @@
+<Window x:Class="Nexus.Desktop.Views.WebcamFullscreenWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Nexus Webcam Preview"
+        WindowState="Maximized"
+        WindowStyle="None"
+        Background="#141617"
+        KeyDown="OnKeyDown">
+    <Grid>
+        <Image Source="{Binding WebcamPreviewBitmap}"
+               Stretch="Uniform"
+               RenderOptions.BitmapScalingMode="Linear"
+               RenderTransformOrigin="0.5,0.5">
+            <Image.RenderTransform>
+                <ScaleTransform ScaleX="{Binding WebcamPreviewMirrorScaleX}" ScaleY="1" />
+            </Image.RenderTransform>
+        </Image>
+        <Button Content="Exit fullscreen (Esc)"
+                Click="OnExitClick"
+                Style="{StaticResource SecondaryButtonStyle}"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Margin="16"
+                Padding="12,6" />
+    </Grid>
+</Window>

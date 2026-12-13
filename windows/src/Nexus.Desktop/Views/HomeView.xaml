@@ -387,12 +387,15 @@
                                 </StackPanel>
                             </Button>
 
-                            <!-- Planned: Wireless webcam -->
-                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                            <!-- Implemented: Wireless webcam -->
+                            <Button Command="{Binding OpenWebcamWorkspaceCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Margin="4" Padding="10,12" Height="82"
+                                    ToolTip="{Binding WebcamTileSubtitleText}">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconCamera}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconCamera}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
                                     <TextBlock Text="Wireless webcam" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />

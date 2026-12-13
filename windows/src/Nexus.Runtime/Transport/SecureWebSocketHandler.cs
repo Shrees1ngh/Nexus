@@ -71,6 +71,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, JsonElement?>? ClipboardMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? NotificationMessageReceived;
     public event Action<string, string, string, JsonElement?, int>? DeviceTelemetryMessageReceived;
+    public event Action<string, string, string, JsonElement?>? WebcamMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -842,6 +843,19 @@ public sealed class SecureWebSocketHandler
                 case MessageTypes.DeviceInfoUpdate:
                 case MessageTypes.DeviceInfoStatus:
                     HandleTelemetryControlMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
+                    break;
+
+                case WebcamProtocolConstants.SessionRequest:
+                case WebcamProtocolConstants.SessionStop:
+                case WebcamProtocolConstants.StartReject:
+                case WebcamProtocolConstants.RemoteCommandAck:
+                case WebcamProtocolConstants.RemoteState:
+                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+                    {
+                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                        break;
+                    }
+                    WebcamMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
                     break;
 
                 case MessageTypes.SessionDisconnectAck:

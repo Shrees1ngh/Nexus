@@ -58,9 +58,9 @@
                             <Path Data="{StaticResource IconCamera}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                         </Canvas>
                     </Viewbox>
-                    <TextBlock Text="Phone as wireless webcam" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="Wireless webcam" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                    <TextBlock Text="{Binding WebcamTileSubtitleText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Open webcam" Command="{Binding OpenWebcamWorkspaceCommand}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>

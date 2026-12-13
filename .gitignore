@@ -57,3 +57,7 @@ android/local.properties
 *.msi
 *.msix
 
+# Native virtual camera CMake build artifacts
+windows/src/Nexus.VirtualCamera/build/
+*.dll.prev
+

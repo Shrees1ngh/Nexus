@@ -163,9 +163,10 @@ public sealed class FeatureCapabilityRegistry
                 false, false, true, string.Empty,
                 "Interactive phone control is planned."),
             [FeatureCapabilityId.WirelessWebcam] = new(
-                FeatureCapabilityId.WirelessWebcam, "Phone as wireless webcam", "Tools",
-                false, false, true, string.Empty,
-                "Continuity camera / virtual webcam driver is planned."),
+                FeatureCapabilityId.WirelessWebcam, "Wireless webcam", "Tools",
+                true, false, true,
+                "Stream your Android camera securely to Windows apps via Nexus Virtual Camera.",
+                string.Empty),
             [FeatureCapabilityId.SecondScreen] = new(
                 FeatureCapabilityId.SecondScreen, "Phone as second screen", "Tools",
                 false, false, true, string.Empty,
