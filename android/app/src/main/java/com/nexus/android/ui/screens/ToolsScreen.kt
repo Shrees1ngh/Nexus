@@ -94,6 +94,7 @@ private val toolCategoryGroups = listOf(
 @Composable
 fun ToolsScreen(
     state: NexusUiState,
+    onOpenWebcam: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalNexusSemanticColors.current
@@ -153,12 +154,15 @@ fun ToolsScreen(
                         ) {
                             rowItems.forEach { entry ->
                                 val descriptor = FeatureCapabilityRegistry.evaluate(entry.capabilityId, state)
+                                val isWebcam = entry.capabilityId == FeatureCapabilityId.WIRELESS_WEBCAM
                                 NexusActionTile(
                                     title = descriptor.title,
                                     icon = entry.icon,
-                                    enabled = descriptor.canOperate,
-                                    isPlanned = !descriptor.isImplemented,
-                                    onClick = { selectedPlanned = descriptor },
+                                    enabled = if (isWebcam) true else descriptor.canOperate,
+                                    isPlanned = if (isWebcam) false else !descriptor.isImplemented,
+                                    onClick = {
+                                        if (isWebcam) onOpenWebcam() else selectedPlanned = descriptor
+                                    },
                                     modifier = Modifier.weight(1f)
                                 )
                             }

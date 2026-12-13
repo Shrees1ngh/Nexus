@@ -79,6 +79,21 @@ inline constexpr size_t kMaxFramePayloadBytes =
 
 bool IsSupportedVideoFormat(const VideoFormat& fmt) noexcept;
 
+// Scales or copies an NV12 frame into a destination NV12 buffer while preserving aspect ratio
+// (centered letterbox/pillarbox with dark graphite bars when aspect ratios differ).
+// Respects both source and destination row strides for Y and UV planes.
+bool ScaleAndCopyNv12PreserveAspect(
+    const uint8_t* src,
+    size_t srcSizeBytes,
+    uint32_t srcWidth,
+    uint32_t srcHeight,
+    uint32_t srcStrideBytes,
+    uint8_t* dst,
+    size_t dstCapacityBytes,
+    uint32_t dstWidth,
+    uint32_t dstHeight,
+    uint32_t dstStrideBytes) noexcept;
+
 struct FrameMetadata {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -171,7 +186,9 @@ private:
     uint64_t sequence_ = 0;
 };
 
-// Routes sample pulls to either diagnostic mode, external latest-frame slot, or standby fallback.
+class SharedMemoryFrameReader;
+
+// Routes sample pulls to live external frames first, then diagnostic mode, or standby fallback.
 class FrameSourceRouter {
 public:
     FrameSourceRouter();
@@ -181,6 +198,9 @@ public:
 
     // External decoded frame ingestion point (used by future Android video pipeline).
     LatestFrameSlot& ExternalSlot() noexcept { return externalSlot_; }
+
+    // Optional cross-process shared-memory reader polled before diagnostic/standby fallback.
+    void SetSharedMemoryReader(SharedMemoryFrameReader* reader) noexcept;
 
     bool ProduceNextFrame(
         const VideoFormat& requestedFormat,
@@ -196,10 +216,20 @@ private:
     mutable std::mutex mutex_;
     bool diagnosticMode_ = false;
     int64_t lastTimestampHns_ = -1;
-    int64_t externalMaxAgeHns_ = 10'000'000LL; // 1.0 second freshness threshold
+    int64_t externalMaxAgeHns_ = 10'000'000LL; // 1.0 second freshness & grace period
     StandbyFrameProvider standby_;
     SyntheticFrameProvider synthetic_;
     LatestFrameSlot externalSlot_;
+    SharedMemoryFrameReader* sharedReader_ = nullptr;
+    std::vector<uint8_t> sharedScratch_;
+    // Bounded single-frame retention during transient contention/jitter (cleared immediately on ProducerStopped).
+    std::vector<uint8_t> lastValidFrame_;
+    FrameMetadata lastValidMeta_{};
+    uint32_t lastValidGeneration_ = 0;
+    int64_t lastValidSeenHns_ = -1;
+    bool hasLastValidFrame_ = false;
+    uint64_t transientHoldCount_ = 0;
+    uint64_t standbyTransitionCount_ = 0;
 };
 
 } // namespace nexus::vcam

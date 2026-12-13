@@ -137,10 +137,15 @@
                         <TextBlock Text="Registration status" Style="{StaticResource CaptionTextStyle}" />
                         <TextBlock Text="{Binding VirtualCameraRegistrationText}" TextWrapping="Wrap" Margin="0,2,0,8" />
 
+                        <TextBlock Text="Live webcam session" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding WebcamSessionStatusText}" TextWrapping="Wrap" Margin="0,2,0,2" />
+                        <TextBlock Text="{Binding WebcamMetricsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
+
                         <TextBlock Text="{Binding VirtualCameraHintText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10" />
 
                         <WrapPanel Margin="0,0,0,6">
-                            <Button Content="Enable diagnostic feed" Command="{Binding EnableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding CanEnableVirtualCameraDiagnostic}" Margin="0,0,8,6" />
+                            <Button Content="Stop webcam session" Command="{Binding StopWebcamSessionCommand}" IsEnabled="{Binding CanStopWebcamSession}" Margin="0,0,8,6" />
+                            <Button Content="Enable diagnostic feed" Command="{Binding EnableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding CanEnableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
                             <Button Content="Disable diagnostic feed" Command="{Binding DisableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding CanDisableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
                             <Button Content="Repair registration" Command="{Binding RepairVirtualCameraCommand}" IsEnabled="{Binding CanRepairVirtualCamera}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
                             <Button Content="Refresh status" Command="{Binding RefreshVirtualCameraStatusCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />

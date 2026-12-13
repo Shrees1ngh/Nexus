@@ -16,6 +16,7 @@
 #include <wrl/client.h>
 
 #include "nexus_vcam/FrameProvider.h"
+#include "nexus_vcam/SharedMemoryFrameProtocol.h"
 
 namespace nexus::vcam {
 
@@ -79,6 +80,7 @@ private:
     Microsoft::WRL::ComPtr<IMFAttributes> sourceAttributes_;
     Microsoft::WRL::ComPtr<NexusMediaStream> stream_;
 
+    SharedMemoryFrameReader sharedReader_;
     FrameSourceRouter frameRouter_;
     bool isShutdown_ = false;
     bool isStarted_ = false;

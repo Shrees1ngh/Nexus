@@ -74,6 +74,7 @@ HRESULT NexusMediaSource::Initialize(IMFAttributes* initAttributes) {
     if (FAILED(hr)) return hr;
 
     frameRouter_.SetDiagnosticMode(diag);
+    frameRouter_.SetSharedMemoryReader(&sharedReader_);
 
     hr = NexusMediaStream::CreateInstance(this, kPrimaryVideoStreamId, &frameRouter_, &stream_);
     if (FAILED(hr)) return hr;
@@ -211,6 +212,7 @@ IFACEMETHODIMP NexusMediaSource::Start(
     // Refresh diagnostic toggle from cross-process HKLM control key.
     const bool diag = ReadCrossProcessDiagnosticMode();
     frameRouter_.SetDiagnosticMode(diag);
+    frameRouter_.SetSharedMemoryReader(&sharedReader_);
     sourceAttributes_->SetUINT32(GUID_NexusDiagnosticModeAttr, diag ? 1u : 0u);
 
     const MediaEventType eventType = isStarted_ ? MESourceSeeked : MESourceStarted;
@@ -276,6 +278,8 @@ IFACEMETHODIMP NexusMediaSource::Shutdown() {
     if (queueToShutdown) {
         queueToShutdown->Shutdown();
     }
+    frameRouter_.SetSharedMemoryReader(nullptr);
+    sharedReader_.Close();
     frameRouter_.Reset();
     return S_OK;
 }

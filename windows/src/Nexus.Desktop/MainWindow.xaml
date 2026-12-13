@@ -321,7 +321,8 @@
                             <views:CallsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsCallsSelected, Converter={StaticResource BoolToVis}}" />
                             <views:FilesView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsFilesSelected, Converter={StaticResource BoolToVis}}" />
                             <views:ClipboardView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsClipboardSelected, Converter={StaticResource BoolToVis}}" />
-                            <views:ToolsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsToolsSelected, Converter={StaticResource BoolToVis}}" />
+                            <views:ToolsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowToolsList, Converter={StaticResource BoolToVis}}" />
+                            <views:WebcamView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowWebcamWorkspace, Converter={StaticResource BoolToVis}}" />
                             <views:WorkspaceView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsWorkspaceSelected, Converter={StaticResource BoolToVis}}" />
                         </Grid>
                     </StackPanel>

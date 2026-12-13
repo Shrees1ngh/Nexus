@@ -52,9 +52,46 @@ public sealed class WindowsVirtualCameraEnvironment : IVirtualCameraEnvironment
 
     public int GetOsBuild() => Environment.OSVersion.Version.Build;
 
-    public string? FindNativeDllPath() => FindCompanionBinary(VirtualCameraService.NativeDllFileName);
+    public string? FindNativeDllPath()
+    {
+        var found = FindCompanionBinary(VirtualCameraService.NativeDllFileName);
+        if (found is not null) return found;
 
-    public string? FindControlExePath() => FindCompanionBinary(VirtualCameraService.ControlExeFileName);
+        // Also check the actual HKLM COM registration path so already-registered builds
+        // are recognized as installed rather than falsely reporting "Component missing".
+        return TryGetRegisteredInprocServerPath(localMachine: true, VirtualCameraService.MediaSourceClsid);
+    }
+
+    public string? FindControlExePath()
+    {
+        var found = FindCompanionBinary(VirtualCameraService.ControlExeFileName);
+        if (found is not null) return found;
+
+        var dllPath = FindNativeDllPath();
+        if (!string.IsNullOrWhiteSpace(dllPath))
+        {
+            var sibling = Path.Combine(Path.GetDirectoryName(dllPath)!, VirtualCameraService.ControlExeFileName);
+            if (File.Exists(sibling)) return sibling;
+        }
+        return null;
+    }
+
+    private static string? TryGetRegisteredInprocServerPath(bool localMachine, string clsid)
+    {
+        try
+        {
+            var root = localMachine ? Registry.LocalMachine : Registry.CurrentUser;
+            using var key = root.OpenSubKey($@"Software\Classes\CLSID\{clsid}\InprocServer32", writable: false);
+            var registeredPath = key?.GetValue(null) as string;
+            return !string.IsNullOrWhiteSpace(registeredPath) && File.Exists(registeredPath)
+                ? registeredPath
+                : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static string? FindCompanionBinary(string fileName)
     {
@@ -452,7 +489,7 @@ public sealed class VirtualCameraService
                 false,
                 $"Unavailable on Windows build {osBuild}",
                 _lastError,
-                $"Phone as Wireless Webcam requires Windows 11 (build {MinimumWindowsBuild} or later).");
+                $"Wireless webcam requires Windows 11 (build {MinimumWindowsBuild} or later).");
         }
 
         if (!installed)
@@ -467,9 +504,9 @@ public sealed class VirtualCameraService
                 regCurrentUser,
                 regAllUsers,
                 false,
-                "Native component not installed",
+                "Virtual camera component missing",
                 _lastError,
-                $"Build {NativeDllFileName} with scripts/build-virtual-camera.ps1 (requires MSVC C++ x64, Windows 11 SDK, and CMake).");
+                "The Nexus Virtual Camera component is not installed on this PC. Use Set up virtual camera or reinstall Nexus with the virtual camera option.");
         }
 
         if (!registered)
@@ -484,9 +521,9 @@ public sealed class VirtualCameraService
                 false,
                 false,
                 diagEnabled,
-                "Installed, not registered",
+                "Virtual camera installed, not registered",
                 _lastError,
-                "Run scripts/register-virtual-camera.ps1 -Action Register as Administrator to register in HKLM and Media Foundation.");
+                "Click Set up / Repair virtual camera to finish registering Nexus Virtual Camera.");
         }
 
         if (regCurrentUser && !regAllUsers)
@@ -533,8 +570,8 @@ public sealed class VirtualCameraService
             regCurrentUser,
             regAllUsers,
             diagEnabled,
-            diagEnabled ? "Diagnostic feed active (All users / HKLM)" : "Registered — Standby (All users / HKLM)",
+            diagEnabled ? "Virtual camera ready (diagnostic feed active)" : "Virtual camera ready",
             null,
-            "Android wireless camera streaming is not yet implemented in this foundation milestone.");
+            "Open Windows Camera or Google Meet and select Nexus Virtual Camera.");
     }
 }

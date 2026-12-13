@@ -4,10 +4,12 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Win32;
 using Nexus.Core.Networking;
+using Nexus.Core.Protocol;
 using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
+using Nexus.Runtime.Webcam;
 
 namespace Nexus.Host.Transport;
 
@@ -34,6 +36,7 @@ public sealed class SupervisedLanHost : IDisposable
     private readonly Func<string, Action<string>?, IBlePresenceAdvertiser>? _bleAdvertiserFactory;
     private readonly Action<string>? _log;
     private readonly FileTransferEngine? _fileTransferEngine;
+    private readonly WebcamStreamingService? _webcamStreamingService;
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly object _debounceLock = new();
@@ -62,7 +65,8 @@ public sealed class SupervisedLanHost : IDisposable
         Func<string[], Task<WebApplication>>? customHostStarter = null,
         Action<string>? log = null,
         Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null,
-        FileTransferEngine? fileTransferEngine = null)
+        FileTransferEngine? fileTransferEngine = null,
+        WebcamStreamingService? webcamStreamingService = null)
     {
         _port = port;
         _hostDeviceId = hostDeviceId;
@@ -77,6 +81,7 @@ public sealed class SupervisedLanHost : IDisposable
         _log = log;
         _bleAdvertiserFactory = bleAdvertiserFactory;
         _fileTransferEngine = fileTransferEngine;
+        _webcamStreamingService = webcamStreamingService;
     }
 
     public event Action? StateChanged;
@@ -343,6 +348,11 @@ public sealed class SupervisedLanHost : IDisposable
 
         var stoppingToken = ct;
         app.Map("/ws", (HttpContext context) => _wsHandler.HandleAsync(context, stoppingToken));
+        if (_webcamStreamingService is not null)
+        {
+            app.Map(WebcamProtocolConstants.WebSocketVideoPath, (HttpContext context) =>
+                _webcamStreamingService.HandleWebSocketAsync(context, stoppingToken));
+        }
         if (_fileTransferEngine is not null)
         {
             app.MapPut("/api/files/upload/{transferId}", (HttpContext context, string transferId) =>

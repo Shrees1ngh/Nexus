@@ -1352,6 +1352,7 @@ try
 
     await DeviceTelemetryEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     VirtualCameraServiceTests.RunAll(Pass, Assert);
+    WebcamPipelineTests.RunAll(Pass, Assert);
 
     // 26. Unified Messages hub + dynamic SMS / WhatsApp / Telegram / Other channel tree
     {
@@ -1528,6 +1529,12 @@ sealed class TestHandlerController : INexusHostController
     public event Action<Nexus.Host.Notifications.NotificationFeedSnapshot>? NotificationsUpdated;
     public event Action<Nexus.Host.Notifications.NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
+    public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
+    public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+    public event Action? WebcamPreviewCleared;
+    public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+    public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+    public event Action<string>? WebcamPhoneSessionStarted;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);
@@ -1623,6 +1630,12 @@ sealed class FakeMessagesTreeController : INexusHostController
     public event Action<NotificationFeedSnapshot>? NotificationsUpdated;
     public event Action<NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
+    public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
+    public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+    public event Action? WebcamPreviewCleared;
+    public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+    public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+    public event Action<string>? WebcamPhoneSessionStarted;
 #pragma warning restore CS0067
 
     public void EmitPost(string key, string pkg, string appName, string title, string text, long seq, DateTimeOffset ts)

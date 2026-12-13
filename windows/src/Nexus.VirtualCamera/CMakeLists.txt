@@ -64,6 +64,31 @@ if(WIN32 AND MSVC)
         WINDOWS_EXPORT_ALL_SYMBOLS OFF
     )
 
+    # Isolated Media Foundation H.264 decoder helper (loaded by Nexus Desktop, NOT Frame Server).
+    add_library(Nexus.H264Decoder SHARED
+        src/NexusH264Decoder.cpp
+    )
+    target_link_libraries(Nexus.H264Decoder PRIVATE
+        mfplat
+        mf
+        mfuuid
+        wmcodecdspuuid
+        ole32
+        oleaut32
+    )
+    target_compile_options(Nexus.H264Decoder PRIVATE /W4 /permissive- /utf-8 /EHsc)
+    target_compile_definitions(Nexus.H264Decoder PRIVATE
+        UNICODE
+        _UNICODE
+        WIN32_LEAN_AND_MEAN
+        NOMINMAX
+        _WIN32_WINNT=0x0A00
+        NTDDI_VERSION=0x0A00000B
+    )
+    set_target_properties(Nexus.H264Decoder PROPERTIES
+        OUTPUT_NAME "Nexus.H264Decoder"
+    )
+
     add_executable(Nexus.VirtualCamera.Control
         src/VirtualCameraControl.cpp
     )

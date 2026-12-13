@@ -78,6 +78,8 @@ public:
                     if (curLen >= expectedBytes_) {
                         if (samplesReceived_ == 0) {
                             firstFrame_.assign(ptr, ptr + expectedBytes_);
+                            firstTopLeftLuma_ = ptr[0];
+                            firstCenterLuma_ = ptr[expectedBytes_ / 3]; // ~center of Y plane
                             firstTimestamp_ = llTimestamp;
                         } else if (!framesChanged_ && std::memcmp(firstFrame_.data(), ptr, expectedBytes_) != 0) {
                             framesChanged_ = true;
@@ -126,6 +128,8 @@ public:
     int CallbackCount() const { return callbackCount_; }
     bool FramesChanged() const { return framesChanged_; }
     bool NonMonotonic() const { return nonMonotonic_; }
+    uint8_t FirstSampleLumaCenter() const { return firstCenterLuma_; }
+    uint8_t FirstSampleLumaTopLeft() const { return firstTopLeftLuma_; }
     LONGLONG FirstTimestamp() const { return firstTimestamp_; }
     LONGLONG LastTimestamp() const { return prevTimestamp_; }
     double MinIntervalMs() const { return minDeltaHns_ >= 0 ? static_cast<double>(minDeltaHns_) / 10'000.0 : 0.0; }
@@ -154,6 +158,8 @@ private:
     LONGLONG sumDeltaHns_ = 0;
     int deltaCount_ = 0;
     HRESULT lastError_ = S_OK;
+    uint8_t firstTopLeftLuma_ = 0;
+    uint8_t firstCenterLuma_ = 0;
     std::vector<uint8_t> firstFrame_;
 };
 
@@ -287,6 +293,8 @@ bool ValidateFormatAsync(
                   << fps << " fps, interval ms min/avg/max="
                   << cb->MinIntervalMs() << "/" << cb->AvgIntervalMs() << "/" << cb->MaxIntervalMs()
                   << ", ticks=" << cb->StreamTicks()
+                  << ", yTopLeft=" << static_cast<int>(cb->FirstSampleLumaTopLeft())
+                  << ", yCenter=" << static_cast<int>(cb->FirstSampleLumaCenter())
                   << (cb->FramesChanged() ? ", animated" : ", standby/static") << ").\n";
         ok = true;
     }
