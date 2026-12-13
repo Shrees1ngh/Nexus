@@ -188,59 +188,44 @@
                                     </StackPanel>
                                 </DockPanel>
 
-                                <!-- Live Device Telemetry Strip -->
-                                <WrapPanel Margin="0,14,0,14">
+                                <!-- Clean Human-Readable Device Stats -->
+                                <UniformGrid Columns="3" Margin="-3,14,-3,14">
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="10,7"
-                                            Margin="0,0,8,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <controls:CompactLiquidBatteryIndicator
-                                                BatteryPercent="{Binding HeroBatteryPercent}"
-                                                HasBatteryLevel="{Binding HasHeroBatteryLevel}"
-                                                IsCharging="{Binding IsHeroBatteryCharging}"
-                                                IsStaleOffline="{Binding IsHeroBatteryStale}"
-                                                ReducedMotion="{Binding ReducedMotion}"
-                                                Margin="0,0,6,0"
-                                                VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding HeroBatteryLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                                            CornerRadius="12"
+                                            Padding="12,9"
+                                            Margin="3,0">
+                                        <StackPanel>
+                                            <TextBlock Text="POWER" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{Binding HeroChargingCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="10,7"
-                                            Margin="0,0,8,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="{StaticResource IconBolt}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                </Canvas>
-                                            </Viewbox>
-                                            <TextBlock Text="{Binding HeroChargingLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                            CornerRadius="12"
+                                            Padding="12,9"
+                                            Margin="3,0">
+                                        <StackPanel>
+                                            <TextBlock Text="NETWORK" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{Binding HeroNetworkCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="10,7"
-                                            Margin="0,0,0,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="{StaticResource IconWifi}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                </Canvas>
-                                            </Viewbox>
-                                            <TextBlock Text="{Binding HeroDeviceContextLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
+                                            CornerRadius="12"
+                                            Padding="12,9"
+                                            Margin="3,0">
+                                        <StackPanel>
+                                            <TextBlock Text="SYSTEM" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{Binding HeroOsCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
-                                </WrapPanel>
+                                </UniformGrid>
 
-                                <!-- Primary Device Action Row -->
+                                <!-- Clean Primary Device Action Row -->
                                 <WrapPanel>
                                     <Button Content="Pair phone"
                                             Command="{Binding PairPhoneCommand}"
@@ -248,11 +233,6 @@
                                             Margin="0,0,8,4" />
                                     <Button Content="Disconnect"
                                             Command="{Binding DisconnectDeviceCommand}"
-                                            Style="{StaticResource HeroSecondaryButtonStyle}"
-                                            Visibility="{Binding SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
-                                            Margin="0,0,8,4" />
-                                    <Button Content="Test connection"
-                                            Command="{Binding SendPingCommand}"
                                             Style="{StaticResource HeroSecondaryButtonStyle}"
                                             Visibility="{Binding SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
                                             Margin="0,0,8,4" />
@@ -264,63 +244,6 @@
                                 </WrapPanel>
                             </StackPanel>
                         </Grid>
-
-                        <!-- Integrated Compact Media Player (Planned, honestly unavailable) -->
-                        <Border Background="{DynamicResource SecondarySurfaceBrush}"
-                                BorderBrush="{DynamicResource BorderSubtleBrush}"
-                                BorderThickness="1"
-                                CornerRadius="12"
-                                Padding="12"
-                                Margin="0,16,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-
-                                <!-- Album Art Placeholder -->
-                                <Border Width="42" Height="42" CornerRadius="8" Background="{DynamicResource PrimarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Margin="0,0,12,0">
-                                    <Viewbox Width="18" Height="18">
-                                        <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                        </Canvas>
-                                    </Viewbox>
-                                </Border>
-
-                                <!-- Track Info & Progress -->
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock Text="Media playback unavailable" FontSize="{StaticResource FontSizeSecondary}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
-                                    <TextBlock Text="Remote media session controls are planned" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" Margin="0,1,0,6" />
-                                    <ProgressBar Minimum="0" Maximum="100" Value="0" Height="3" IsEnabled="False" />
-                                </StackPanel>
-
-                                <!-- Transport Controls (Disabled until backend exists) -->
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Previous track (planned)" Margin="0,0,6,0">
-                                        <Viewbox Width="13" Height="13">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconPrevTrack}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                            </Canvas>
-                                        </Viewbox>
-                                    </Button>
-                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Play / Pause (planned)" Margin="0,0,6,0">
-                                        <Viewbox Width="13" Height="13">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                            </Canvas>
-                                        </Viewbox>
-                                    </Button>
-                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Next track (planned)">
-                                        <Viewbox Width="13" Height="13">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconNextTrack}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                            </Canvas>
-                                        </Viewbox>
-                                    </Button>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
                     </StackPanel>
                 </Border>
 
