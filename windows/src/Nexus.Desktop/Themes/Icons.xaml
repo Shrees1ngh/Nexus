@@ -38,8 +38,11 @@
     <!-- Media & Phone Controls -->
     <Geometry x:Key="IconPlay">M7,5 L19,12 L7,19 Z</Geometry>
     <Geometry x:Key="IconPause">M7,5 H10 V19 H7 Z M14,5 H17 V19 H14 Z</Geometry>
+    <Geometry x:Key="IconStop">M6,6 H18 V18 H6 Z</Geometry>
     <Geometry x:Key="IconPrevTrack">M19,20 L9,12 L19,4 V20 Z M5,19 V5</Geometry>
     <Geometry x:Key="IconNextTrack">M5,4 L15,12 L5,20 V4 Z M19,5 V19</Geometry>
+    <Geometry x:Key="IconRewind">M11,19 L3,12 L11,5 V19 Z M21,19 L13,12 L21,5 V19 Z</Geometry>
+    <Geometry x:Key="IconFastForward">M13,19 L21,12 L13,5 V19 Z M3,19 L11,12 L3,5 V19 Z</Geometry>
     <Geometry x:Key="IconVolume">M11,5 L6,9 H2 V15 H6 L11,19 V5 Z M15.54,8.46 A5,5 0 0,1 15.54,15.54 M19.07,4.93 A10,10 0 0,1 19.07,19.07</Geometry>
     <Geometry x:Key="IconVolumeMute">M11,5 L6,9 H2 V15 H6 L11,19 V5 Z M23,9 L17,15 M17,9 L23,15</Geometry>
     <Geometry x:Key="IconBrightness">M12,8 A4,4 0 1,0 12,16 A4,4 0 1,0 12,8 Z M12,2 V4 M12,20 V22 M4.93,4.93 L6.34,6.34 M17.66,17.66 L19.07,19.07 M2,12 H4 M20,12 H22 M6.34,17.66 L4.93,19.07 M19.07,4.93 L17.66,6.34</Geometry>

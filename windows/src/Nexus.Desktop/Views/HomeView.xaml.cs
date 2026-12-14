@@ -42,4 +42,13 @@ public partial class HomeView : UserControl
             DeviceMenuButton.ContextMenu.IsOpen = true;
         }
     }
+
+    private void OnMediaSessionPickerClick(object sender, RoutedEventArgs e)
+    {
+        if (MediaSessionPickerBtn.ContextMenu is not null)
+        {
+            MediaSessionPickerBtn.ContextMenu.PlacementTarget = MediaSessionPickerBtn;
+            MediaSessionPickerBtn.ContextMenu.IsOpen = true;
+        }
+    }
 }

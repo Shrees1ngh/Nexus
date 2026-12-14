@@ -80,6 +80,14 @@ public static class MessageTypes
     public const string DeviceInfoUpdate = "device.info.update";
     public const string DeviceInfoStatus = "device.info.status";
     public const string DeviceInfoRequest = "device.info.request";
+
+    // Feature 11 media controls
+    public const string MediaStatus = "media.status";
+    public const string MediaState = "media.state";
+    public const string MediaArtwork = "media.artwork";
+    public const string MediaCommand = "media.command";
+    public const string MediaCommandAck = "media.command.ack";
+    public const string MediaRequest = "media.request";
 }
 
 public static class Capabilities
@@ -92,6 +100,7 @@ public static class Capabilities
     public const string ClipboardMediaV1 = "clipboard.media.v1";
     public const string NotificationsV1 = "notifications.v1";
     public const string DeviceInfoV1 = "device.info.v1";
+    public const string MediaControlsV1 = "media.controls.v1";
 }
 
 /// <summary>

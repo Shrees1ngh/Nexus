@@ -5,6 +5,7 @@ using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
+using Nexus.Runtime.Media;
 
 namespace Nexus.Runtime;
 
@@ -77,6 +78,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action<NotificationFeedSnapshot>? NotificationsUpdated;
     event Action<NotificationAlertEvent>? NotificationAlertRequested;
     event Action? DeviceTelemetryChanged;
+    event Action? MediaStateChanged;
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -154,4 +156,17 @@ public interface INexusHostController : IAsyncDisposable
     bool IsDeviceTelemetryEnabledForDevice(string deviceId) => true;
     void SetDeviceTelemetryEnabledForDevice(string deviceId, bool enabled) { }
     (bool Sent, string? Message) RequestDeviceTelemetryRefresh(string deviceId) => (false, "Not supported.");
+
+    IReadOnlyDictionary<string, DeviceMediaState> GetMediaStates() =>
+        new Dictionary<string, DeviceMediaState>();
+    DeviceMediaState? GetMediaState(string? deviceId) => null;
+    bool IsMediaControlsEnabledForDevice(string deviceId) => false;
+    void SetMediaControlsEnabledForDevice(string deviceId, bool enabled) { }
+    bool IsMediaDisplayPausedLocally => false;
+    void SetMediaDisplayPausedLocally(bool paused) { }
+    bool HideMediaMetadata => false;
+    void SetHideMediaMetadata(bool hide) { }
+    bool SelectMediaSession(string deviceId, string? sessionKey) => false;
+    (bool Sent, string? ErrorMessage) SendMediaCommand(string deviceId, string sessionKey, string command, long? positionMs = null, long? deltaMs = null) => (false, "Not supported.");
+    (bool Sent, string? Message) RequestMediaRefresh(string deviceId) => (false, "Not supported.");
 }

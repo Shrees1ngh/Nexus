@@ -2,6 +2,7 @@ package com.nexus.android.ui.state
 
 import com.nexus.android.di.CompanionStandbyState
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
+import com.nexus.android.media.MediaControlsUiState
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.storage.ThemeMode
 import com.nexus.android.transfers.BatchProgressSnapshot
@@ -124,6 +125,11 @@ data class NexusUiState(
     val deviceTelemetryState: DeviceTelemetryUiState = DeviceTelemetryUiState(),
     val deviceTelemetryEnabledForActiveHost: Boolean = true,
     val deviceTelemetryEnabledByHostId: Map<String, Boolean> = emptyMap(),
+    val mediaControlsState: MediaControlsUiState = MediaControlsUiState(),
+    val mediaControlsEnabledForActiveHost: Boolean = false,
+    val mediaControlsEnabledByHostId: Map<String, Boolean> = emptyMap(),
+    val mediaSharingPaused: Boolean = false,
+    val mediaHideMetadata: Boolean = false,
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

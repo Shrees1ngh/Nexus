@@ -7,6 +7,7 @@ import com.nexus.android.di.CoordinatorStatus
 import com.nexus.android.di.NexusRuntimeGateway
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.media.MediaControlsUiState
 import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.ProtocolJson
@@ -173,7 +174,8 @@ class NexusMainViewModel(
         gateway.coordinatorStatus,
         transferBundleFlow,
         gateway.notificationMirrorStatus,
-        gateway.deviceTelemetryStatus
+        gateway.deviceTelemetryStatus,
+        gateway.mediaControlsStatus
     ) { arr ->
         val snap = arr[0] as SessionSnapshot
         @Suppress("UNCHECKED_CAST")
@@ -190,6 +192,7 @@ class NexusMainViewModel(
         val transferBundle = arr[8] as TransferUiBundle
         val notificationState = arr[9] as NotificationMirrorUiState
         val telemetryState = arr[10] as DeviceTelemetryUiState
+        val mediaState = arr[11] as MediaControlsUiState
 
         buildUiState(
             snap,
@@ -202,7 +205,8 @@ class NexusMainViewModel(
             coordStatus,
             transferBundle,
             notificationState,
-            telemetryState
+            telemetryState,
+            mediaState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -228,7 +232,8 @@ class NexusMainViewModel(
         coordStatus: CoordinatorStatus,
         transferBundle: TransferUiBundle,
         notificationState: NotificationMirrorUiState,
-        telemetryState: DeviceTelemetryUiState
+        telemetryState: DeviceTelemetryUiState,
+        mediaState: MediaControlsUiState
     ): NexusUiState {
         val discoveredByHostId = discovered
             .filter { !it.hostDeviceId.isNullOrBlank() }
@@ -366,6 +371,17 @@ class NexusMainViewModel(
             deviceTelemetryEnabledByHostId = paired.associate { host ->
                 host.hostDeviceId to gateway.isDeviceTelemetryEnabledForHost(host.hostDeviceId)
             },
+            mediaControlsState = mediaState,
+            mediaControlsEnabledForActiveHost = (snap.activeHostDeviceId
+                ?: prefs.selectedHostId
+                ?: prefs.preferredHostId
+                ?: paired.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId)
+                ?.let { gateway.isMediaControlsEnabledForHost(it) } ?: false,
+            mediaControlsEnabledByHostId = paired.associate { host ->
+                host.hostDeviceId to gateway.isMediaControlsEnabledForHost(host.hostDeviceId)
+            },
+            mediaSharingPaused = gateway.isMediaSharingPaused(),
+            mediaHideMetadata = gateway.isMediaHideMetadata(),
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -718,6 +734,28 @@ class NexusMainViewModel(
             ?: _pairedHosts.value.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId
             ?: return
         setDeviceTelemetryForHost(hostId, enabled)
+    }
+
+    fun setMediaControlsForHost(hostDeviceId: String, enabled: Boolean) {
+        gateway.setMediaControlsForHost(hostDeviceId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setMediaControlsForActiveHost(enabled: Boolean) {
+        val hostId = resolveTargetHostIdForSettings()
+            ?: _pairedHosts.value.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId
+            ?: return
+        setMediaControlsForHost(hostId, enabled)
+    }
+
+    fun setMediaSharingPaused(paused: Boolean) {
+        gateway.setMediaSharingPaused(paused)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setMediaHideMetadata(hide: Boolean) {
+        gateway.setMediaHideMetadata(hide)
+        _autoAcceptVersion.update { it + 1 }
     }
 
     fun setThemeMode(mode: ThemeMode) {

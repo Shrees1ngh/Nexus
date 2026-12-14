@@ -26,6 +26,10 @@ import java.util.concurrent.atomic.AtomicReference
  */
 class NexusNotificationListenerService : NotificationListenerService() {
 
+    fun interface MediaListenerObserver {
+        fun onListenerStateChanged(isBound: Boolean)
+    }
+
     private val labelCache = ConcurrentHashMap<String, String>()
 
     override fun onListenerConnected() {
@@ -33,6 +37,8 @@ class NexusNotificationListenerService : NotificationListenerService() {
         instanceRef.set(this)
         isBoundFlag.set(true)
         managerRef.get()?.onListenerConnected()
+        val mediaObs = synchronized(mediaObserverLock) { mediaListenerRef }
+        mediaObs?.onListenerStateChanged(true)
     }
 
     override fun onListenerDisconnected() {
@@ -41,6 +47,8 @@ class NexusNotificationListenerService : NotificationListenerService() {
             instanceRef.set(null)
         }
         managerRef.get()?.onListenerDisconnected()
+        val mediaObs = synchronized(mediaObserverLock) { mediaListenerRef }
+        mediaObs?.onListenerStateChanged(false)
         if (isPermissionGranted(this)) {
             requestRebind(this)
         }
@@ -52,6 +60,8 @@ class NexusNotificationListenerService : NotificationListenerService() {
         if (instanceRef.get() === this) {
             instanceRef.set(null)
         }
+        val mediaObs = synchronized(mediaObserverLock) { mediaListenerRef }
+        mediaObs?.onListenerStateChanged(false)
         super.onDestroy()
     }
 
@@ -211,6 +221,9 @@ class NexusNotificationListenerService : NotificationListenerService() {
     companion object {
         private val instanceRef = AtomicReference<NexusNotificationListenerService?>(null)
         private val managerRef = AtomicReference<NotificationMirrorManager?>(null)
+        private val mediaObserverLock = Any()
+        @Volatile
+        private var mediaListenerRef: MediaListenerObserver? = null
         private val isBoundFlag = AtomicBoolean(false)
 
         internal fun evaluateCancelPrecheck(
@@ -233,6 +246,15 @@ class NexusNotificationListenerService : NotificationListenerService() {
             if (manager != null && isBoundFlag.get()) {
                 manager.onListenerConnected()
             }
+        }
+
+        fun attachMediaObserver(observer: MediaListenerObserver?) {
+            val boundNow = synchronized(mediaObserverLock) {
+                if (mediaListenerRef === observer) return
+                mediaListenerRef = observer
+                isBoundFlag.get() && instanceRef.get() != null
+            }
+            observer?.onListenerStateChanged(boundNow)
         }
 
         fun isPermissionGranted(context: Context): Boolean =

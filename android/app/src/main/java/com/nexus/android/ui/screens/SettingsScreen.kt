@@ -368,6 +368,9 @@ fun PermissionsNotificationsSettingsScreen(
     onDismissPendingNotificationEnableRequest: () -> Unit,
     onRefreshNotificationMirrorPermission: () -> Unit,
     onListInstalledMirrorableApps: () -> List<Pair<String, String>>,
+    onMediaControlsForActiveHostChanged: (Boolean) -> Unit = {},
+    onMediaSharingPausedChanged: (Boolean) -> Unit = {},
+    onMediaHideMetadataChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -608,6 +611,60 @@ fun PermissionsNotificationsSettingsScreen(
                 onClick = if (hasTargetHost) ({ showAppFilterDialog = true }) else null
             )
         }
+
+        // 4. Media Controls (uses Notification access independently of notification mirroring)
+        val mediaState = state.mediaControlsState
+        val mediaSubtitle = when {
+            !hasTargetHost -> "Pair or select a Windows PC first"
+            !state.mediaControlsEnabledForActiveHost -> "Off by default. Allow $targetHostName to control playing phone media."
+            !accessGranted -> "Grant Notification access above to share phone media sessions."
+            !mediaState.listenerBound -> "Waiting for Android notification listener to bind."
+            state.mediaSharingPaused -> "Media sharing is paused (PC controls cleared until resumed)."
+            mediaState.activeSessionCount > 0 ->
+                "Active: ${mediaState.primaryAppName ?: "Media"} (${mediaState.activeSessionCount} session${if (mediaState.activeSessionCount == 1) "" else "s"})"
+            else -> "Ready for $targetHostName (no active media session)."
+        }
+        NexusCard {
+            Text(
+                text = "Media controls for $targetHostName",
+                style = MaterialTheme.typography.titleMedium,
+                color = semantic.textPrimary
+            )
+            NexusSettingsRow(
+                title = "Share media controls",
+                subtitle = mediaSubtitle,
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.mediaControlsEnabledForActiveHost,
+                        enabled = hasTargetHost,
+                        onCheckedChange = onMediaControlsForActiveHostChanged
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Pause sharing media to PC",
+                subtitle = "Stop sending active media sessions and artwork without turning off notification mirroring",
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.mediaSharingPaused,
+                        enabled = hasTargetHost && state.mediaControlsEnabledForActiveHost,
+                        onCheckedChange = onMediaSharingPausedChanged
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Hide track metadata & artwork",
+                subtitle = "Don't send song titles, artist info, or album art to PC",
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.mediaHideMetadata,
+                        onCheckedChange = onMediaHideMetadataChanged
+                    )
+                }
+            )
+        }
     }
 
     if (showAppFilterDialog) {
@@ -809,6 +866,8 @@ fun StoragePrivacySettingsScreen(
     onClearTransferHistory: () -> Unit,
     onNotificationHideContentChanged: (Boolean) -> Unit,
     onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit = {},
+    onMediaControlsForActiveHostChanged: (Boolean) -> Unit = {},
+    onMediaHideMetadataChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalNexusSemanticColors.current
@@ -908,6 +967,33 @@ fun StoragePrivacySettingsScreen(
                     NexusSwitch(
                         checked = state.notificationHideContent,
                         onCheckedChange = onNotificationHideContentChanged
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Share media controls",
+                subtitle = if (targetHostName != null) {
+                    "Off by default. Allow $targetHostName to control active phone media"
+                } else {
+                    "Pair a Windows PC to configure media controls sharing"
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.mediaControlsEnabledForActiveHost,
+                        enabled = targetHostName != null,
+                        onCheckedChange = onMediaControlsForActiveHostChanged
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Hide track metadata & artwork",
+                subtitle = "Don't send track titles, artist names, or cover art to PC",
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.mediaHideMetadata,
+                        onCheckedChange = onMediaHideMetadataChanged
                     )
                 }
             )

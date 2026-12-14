@@ -71,6 +71,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, JsonElement?>? ClipboardMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? NotificationMessageReceived;
     public event Action<string, string, string, JsonElement?, int>? DeviceTelemetryMessageReceived;
+    public event Action<string, string, string, string?, string?, JsonElement?, int>? MediaMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -253,6 +254,51 @@ public sealed class SecureWebSocketHandler
         return target is not null && target.TryEnqueue(rawJson);
     }
 
+    public bool WithCurrentMediaSession(string deviceId, string sessionId, Func<bool> operation)
+    {
+        lock (_authRevokeLock)
+        {
+            var trusted = _deviceStore.GetDevice(deviceId);
+            if (trusted is null || trusted.RevokedAtUtc is not null) return false;
+            var session = _activeSessions.Values
+                .Where(s => s.State == ConnectionState.PairedReady && s.AuthenticatedDeviceId == deviceId)
+                .OrderByDescending(s => s.AuthenticatedAtUtc)
+                .ThenBy(s => s.SessionId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            return session?.SessionId == sessionId &&
+                   !session.MediaClosing &&
+                   session.PeerCapabilities.Contains(Capabilities.MediaControlsV1, StringComparer.Ordinal) &&
+                   operation();
+        }
+    }
+
+    public bool SendMediaEnvelopeToDevice(string deviceId, string rawJson, string? sessionId = null)
+    {
+        if (string.IsNullOrEmpty(rawJson) ||
+            Encoding.UTF8.GetByteCount(rawJson) > MediaControlsProtocolBounds.MaxEnvelopeBytes)
+        {
+            return false;
+        }
+
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null)
+            {
+                return false;
+            }
+            target = _activeSessions.Values.FirstOrDefault(s =>
+                s.State == ConnectionState.PairedReady &&
+                s.AuthenticatedDeviceId == deviceId &&
+                !s.MediaClosing &&
+                s.PeerCapabilities.Contains(Capabilities.MediaControlsV1, StringComparer.Ordinal) &&
+                (sessionId == null || s.SessionId == sessionId));
+        }
+
+        return target is not null && target.TryEnqueue(rawJson);
+    }
+
     public bool SendControlMessageToDevice(string deviceId, string messageType, object payload, string? sessionId = null)
     {
         SessionClient? target;
@@ -380,6 +426,7 @@ public sealed class SecureWebSocketHandler
                 client.ClipboardClosing = true;
                 client.NotificationsClosing = true;
                 client.TelemetryClosing = true;
+                client.MediaClosing = true;
             }
         }
 
@@ -704,7 +751,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -844,6 +891,13 @@ public sealed class SecureWebSocketHandler
                     HandleTelemetryControlMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
                     break;
 
+                case MessageTypes.MediaStatus:
+                case MessageTypes.MediaState:
+                case MessageTypes.MediaArtwork:
+                case MessageTypes.MediaCommandAck:
+                    HandleMediaControlMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
+                    break;
+
                 case MessageTypes.SessionDisconnectAck:
                     if (client.State == ConnectionState.PairedReady && env.ReplyTo is not null)
                     {
@@ -958,6 +1012,44 @@ public sealed class SecureWebSocketHandler
             deviceId,
             sessionId,
             env.Type,
+            env.Payload,
+            serializedEnvelopeBytes);
+    }
+
+    private void HandleMediaControlMessage(SessionClient client, ProtocolEnvelope env, int serializedEnvelopeBytes)
+    {
+        string deviceId;
+        string sessionId;
+        lock (_authRevokeLock)
+        {
+            if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+            {
+                client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                return;
+            }
+            var currentRecord = _deviceStore.GetDevice(client.AuthenticatedDeviceId);
+            if (currentRecord is null || currentRecord.RevokedAtUtc is not null)
+            {
+                client.State = ConnectionState.Revoked;
+                client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+                client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+                return;
+            }
+            if (!client.PeerCapabilities.Contains(Capabilities.MediaControlsV1, StringComparer.Ordinal))
+            {
+                client.EnqueueError(env.Id, ProtocolErrorCodes.UnsupportedType, "Peer did not advertise media.controls.v1 capability.");
+                return;
+            }
+            deviceId = client.AuthenticatedDeviceId;
+            sessionId = client.SessionId;
+        }
+
+        MediaMessageReceived?.Invoke(
+            deviceId,
+            sessionId,
+            env.Type,
+            env.Id,
+            env.ReplyTo,
             env.Payload,
             serializedEnvelopeBytes);
     }
@@ -1443,6 +1535,7 @@ public sealed class SecureWebSocketHandler
         public bool ClipboardClosing { get; set; }
         public bool NotificationsClosing { get; set; }
         public bool TelemetryClosing { get; set; }
+        public bool MediaClosing { get; set; }
 
         private readonly ConcurrentDictionary<string, long> _pendingPings = new();
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingDisconnectAcks = new();

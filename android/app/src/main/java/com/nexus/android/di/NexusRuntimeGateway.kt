@@ -3,6 +3,7 @@ package com.nexus.android.di
 import com.nexus.android.clipboard.ClipboardSyncSnapshot
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.media.MediaControlsUiState
 import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
@@ -170,6 +171,16 @@ interface NexusRuntimeGateway {
         get() = MutableStateFlow(DeviceTelemetryUiState())
     fun isDeviceTelemetryEnabledForHost(hostId: String): Boolean = true
     fun setDeviceTelemetryForHost(hostId: String, enabled: Boolean) {}
+
+    val mediaControlsStatus: StateFlow<MediaControlsUiState>
+        get() = MutableStateFlow(MediaControlsUiState())
+    fun isMediaControlsEnabledForHost(hostId: String): Boolean = false
+    fun setMediaControlsForHost(hostId: String, enabled: Boolean) {}
+    fun isMediaSharingPaused(): Boolean = false
+    fun setMediaSharingPaused(paused: Boolean) {}
+    fun isMediaHideMetadata(): Boolean = false
+    fun setMediaHideMetadata(hide: Boolean) {}
+    fun refreshMediaControlsPermission() {}
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

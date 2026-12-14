@@ -42,6 +42,7 @@ fun DeviceDetailsScreen(
     onDisconnect: () -> Unit,
     onTogglePreferred: (String, Boolean) -> Unit,
     onDeviceTelemetryChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onMediaControlsChanged: (String, Boolean) -> Unit = { _, _ -> },
     onForgetHost: (String) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -150,6 +151,7 @@ fun DeviceDetailsScreen(
         }
 
         val isTelemetryEnabled = state.deviceTelemetryEnabledByHostId[host.hostDeviceId] ?: true
+        val isMediaEnabled = state.mediaControlsEnabledByHostId[host.hostDeviceId] ?: false
         NexusCard {
             Text("Privacy & sharing", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
@@ -164,6 +166,22 @@ fun DeviceDetailsScreen(
                         checked = isTelemetryEnabled,
                         enabled = host.statusCategory != HostStatusCategory.REVOKED,
                         onCheckedChange = { enabled -> onDeviceTelemetryChanged(host.hostDeviceId, enabled) }
+                    )
+                }
+            )
+            androidx.compose.material3.HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Share media controls",
+                subtitle = when {
+                    !isMediaEnabled -> "Off by default. Allow ${host.hostName} to view and control playing phone media."
+                    !state.mediaControlsState.permissionGranted -> "Requires Notification access in Settings -> Permissions."
+                    else -> "Enabled for ${host.hostName}. Lets Windows control playback over encrypted LAN."
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = isMediaEnabled,
+                        enabled = host.statusCategory != HostStatusCategory.REVOKED,
+                        onCheckedChange = { enabled -> onMediaControlsChanged(host.hostDeviceId, enabled) }
                     )
                 }
             )

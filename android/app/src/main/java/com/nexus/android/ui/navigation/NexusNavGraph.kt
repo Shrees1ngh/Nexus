@@ -201,7 +201,11 @@ fun NexusAppShell(
     onRefreshNotificationMirrorPermission: () -> Unit = {},
     onListInstalledMirrorableApps: () -> List<Pair<String, String>> = { emptyList() },
     onDeviceTelemetryForHostChanged: (String, Boolean) -> Unit = { _, _ -> },
-    onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit = {}
+    onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit = {},
+    onMediaControlsForHostChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onMediaControlsForActiveHostChanged: (Boolean) -> Unit = {},
+    onMediaSharingPausedChanged: (Boolean) -> Unit = {},
+    onMediaHideMetadataChanged: (Boolean) -> Unit = {}
 ) {
     val semantic = LocalNexusSemanticColors.current
     val reducedMotion = isReducedMotionActive()
@@ -292,7 +296,11 @@ fun NexusAppShell(
                     onRefreshNotificationMirrorPermission = onRefreshNotificationMirrorPermission,
                     onListInstalledMirrorableApps = onListInstalledMirrorableApps,
                     onDeviceTelemetryForHostChanged = onDeviceTelemetryForHostChanged,
-                    onDeviceTelemetryForActiveHostChanged = onDeviceTelemetryForActiveHostChanged
+                    onDeviceTelemetryForActiveHostChanged = onDeviceTelemetryForActiveHostChanged,
+                    onMediaControlsForHostChanged = onMediaControlsForHostChanged,
+                    onMediaControlsForActiveHostChanged = onMediaControlsForActiveHostChanged,
+                    onMediaSharingPausedChanged = onMediaSharingPausedChanged,
+                    onMediaHideMetadataChanged = onMediaHideMetadataChanged
                 )
             }
         }
@@ -456,7 +464,11 @@ private fun NexusMainScaffold(
     onRefreshNotificationMirrorPermission: () -> Unit,
     onListInstalledMirrorableApps: () -> List<Pair<String, String>>,
     onDeviceTelemetryForHostChanged: (String, Boolean) -> Unit,
-    onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit
+    onDeviceTelemetryForActiveHostChanged: (Boolean) -> Unit,
+    onMediaControlsForHostChanged: (String, Boolean) -> Unit,
+    onMediaControlsForActiveHostChanged: (Boolean) -> Unit,
+    onMediaSharingPausedChanged: (Boolean) -> Unit,
+    onMediaHideMetadataChanged: (Boolean) -> Unit
 ) {
     val semantic = LocalNexusSemanticColors.current
     val reducedMotion = isReducedMotionActive()
@@ -691,7 +703,10 @@ private fun NexusMainScaffold(
                                 onNotificationAllowlistModeChanged = onNotificationAllowlistModeChanged,
                                 onDismissPendingNotificationEnableRequest = onDismissPendingNotificationEnableRequest,
                                 onRefreshNotificationMirrorPermission = onRefreshNotificationMirrorPermission,
-                                onListInstalledMirrorableApps = onListInstalledMirrorableApps
+                                onListInstalledMirrorableApps = onListInstalledMirrorableApps,
+                                onMediaControlsForActiveHostChanged = onMediaControlsForActiveHostChanged,
+                                onMediaSharingPausedChanged = onMediaSharingPausedChanged,
+                                onMediaHideMetadataChanged = onMediaHideMetadataChanged
                             )
                         }
                         composable(NexusRoutes.SETTINGS_FILES_SYNC) {
@@ -710,7 +725,9 @@ private fun NexusMainScaffold(
                                 onClearClipboardHistory = onClearClipboardHistory,
                                 onClearTransferHistory = onClearTransferHistory,
                                 onNotificationHideContentChanged = onNotificationHideContentChanged,
-                                onDeviceTelemetryForActiveHostChanged = onDeviceTelemetryForActiveHostChanged
+                                onDeviceTelemetryForActiveHostChanged = onDeviceTelemetryForActiveHostChanged,
+                                onMediaControlsForActiveHostChanged = onMediaControlsForActiveHostChanged,
+                                onMediaHideMetadataChanged = onMediaHideMetadataChanged
                             )
                         }
                         composable(NexusRoutes.SETTINGS_ABOUT) {
@@ -781,6 +798,7 @@ private fun NexusMainScaffold(
                                 onDisconnect = onDisconnect,
                                 onTogglePreferred = onTogglePreferred,
                                 onDeviceTelemetryChanged = onDeviceTelemetryForHostChanged,
+                                onMediaControlsChanged = onMediaControlsForHostChanged,
                                 onForgetHost = onForgetHost,
                                 onNavigateBack = { navController.popBackStack() }
                             )

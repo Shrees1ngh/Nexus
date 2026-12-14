@@ -33,7 +33,10 @@ public sealed record DesktopSettings(
     bool BackgroundPatternEnabled = true,
     bool InteractiveDoodleIllumination = true,
     bool ReducedMotion = false,
-    IReadOnlyList<string>? DisabledDeviceTelemetryIds = null
+    IReadOnlyList<string>? DisabledDeviceTelemetryIds = null,
+    IReadOnlyList<string>? MediaControlDeviceIds = null,
+    bool IsMediaDisplayPausedLocally = false,
+    bool HideMediaMetadata = false
 )
 {
     public const int CurrentSettingsVersion = 3;

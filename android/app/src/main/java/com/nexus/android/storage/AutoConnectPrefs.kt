@@ -277,6 +277,7 @@ class AutoConnectPrefs internal constructor(
         editor.remove("notif_block_$hostDeviceId")
         editor.remove("notif_filter_mode_$hostDeviceId")
         editor.remove("device_telemetry_$hostDeviceId")
+        editor.remove("media_controls_$hostDeviceId")
         editor.commit()
         _manualDisconnectFlow.value = false
     }
@@ -355,6 +356,21 @@ class AutoConnectPrefs internal constructor(
         // Commit synchronously so privacy opt-in/opt-out survives immediate process kills/restarts.
         prefs.edit().putBoolean("device_telemetry_$hostDeviceId", enabled).commit()
     }
+
+    fun isMediaControlsEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("media_controls_$hostDeviceId", false)
+
+    fun setMediaControlsEnabledForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("media_controls_$hostDeviceId", enabled).commit()
+    }
+
+    var isMediaSharingPaused: Boolean
+        get() = prefs.getBoolean("media_controls_paused", false)
+        set(value) { prefs.edit().putBoolean("media_controls_paused", value).commit() }
+
+    var isMediaHideMetadata: Boolean
+        get() = prefs.getBoolean("media_hide_metadata", false)
+        set(value) { prefs.edit().putBoolean("media_hide_metadata", value).commit() }
 
     var isDoodlePatternEnabled: Boolean
         get() = prefs.getBoolean("ui_doodle_pattern_enabled", true)

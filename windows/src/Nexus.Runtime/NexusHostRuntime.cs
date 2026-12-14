@@ -14,6 +14,7 @@ using Nexus.Host.Storage;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
+using Nexus.Runtime.Media;
 
 namespace Nexus.Runtime;
 
@@ -91,6 +92,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<NotificationFeedSnapshot>? NotificationsUpdated;
     public event Action<NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
+    public event Action? MediaStateChanged;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
@@ -100,6 +102,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private EncryptedClipboardHistoryStore? _clipboardHistoryStore;
     private NotificationSyncEngine? _notificationSyncEngine;
     private DeviceTelemetryEngine? _deviceTelemetryEngine;
+    private MediaControlsEngine? _mediaControlsEngine;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
 
@@ -174,6 +177,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _clipboardSyncEngine?.OnPeerDisconnected(id);
                         _notificationSyncEngine?.OnPeerDisconnected(id);
                         _deviceTelemetryEngine?.OnPeerDisconnected(id);
+                        _mediaControlsEngine?.OnPeerDisconnected(id);
                     }
                     foreach (var id in connectedNow)
                     {
@@ -185,6 +189,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _clipboardSyncEngine?.OnPeerConnected(session.DeviceId, session.Capabilities, session.SessionId);
                         _notificationSyncEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _deviceTelemetryEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
+                        _mediaControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -255,6 +260,14 @@ public sealed class NexusHostRuntime : INexusHostController
                 _deviceTelemetryEngine.DeviceTelemetryChanged += () => RaiseSafe(DeviceTelemetryChanged);
                 _wsHandler.DeviceTelemetryMessageReceived += (devId, sessionId, msgType, payload, utf8Bytes) =>
                     _deviceTelemetryEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, payload, utf8Bytes);
+                _mediaControlsEngine = new MediaControlsEngine(
+                    sendRawEnvelope: (devId, sessionId, rawJson) =>
+                        _wsHandler is { } handler && handler.WithCurrentMediaSession(devId, sessionId,
+                            () => handler.SendMediaEnvelopeToDevice(devId, rawJson, sessionId)),
+                    log: EmitLog);
+                _mediaControlsEngine.MediaStateChanged += () => RaiseSafe(MediaStateChanged);
+                _wsHandler.MediaMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
+                    _mediaControlsEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
                 _wsHandler.DeviceRevoked += devId =>
                 {
                     _fileTransferEngine?.RevokePeer(devId);
@@ -262,6 +275,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     _clipboardSyncEngine?.OnPeerDisconnected(devId);
                     _notificationSyncEngine?.RevokePeer(devId);
                     _deviceTelemetryEngine?.RevokePeer(devId);
+                    _mediaControlsEngine?.RevokePeer(devId);
                 };
 
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -567,6 +581,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _notificationSyncEngine?.Dispose();
         _notificationSyncEngine = null;
         _deviceTelemetryEngine = null;
+        _mediaControlsEngine?.Dispose();
+        _mediaControlsEngine = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -748,6 +764,45 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public (bool Sent, string? Message) RequestDeviceTelemetryRefresh(string deviceId) =>
         _deviceTelemetryEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");
+
+    public IReadOnlyDictionary<string, DeviceMediaState> GetMediaStates() =>
+        _mediaControlsEngine?.GetSnapshots() ?? new Dictionary<string, DeviceMediaState>();
+
+    public DeviceMediaState? GetMediaState(string? deviceId) =>
+        _mediaControlsEngine?.GetSnapshot(deviceId);
+
+    public bool IsMediaControlsEnabledForDevice(string deviceId) =>
+        _mediaControlsEngine?.IsMediaControlsEnabledForDevice(deviceId) ?? false;
+
+    public void SetMediaControlsEnabledForDevice(string deviceId, bool enabled) =>
+        _mediaControlsEngine?.SetMediaControlsEnabledForDevice(deviceId, enabled);
+
+    public bool IsMediaDisplayPausedLocally =>
+        _mediaControlsEngine?.IsWindowsLocalDisplayPaused ?? false;
+
+    public void SetMediaDisplayPausedLocally(bool paused) =>
+        _mediaControlsEngine?.SetWindowsLocalDisplayPaused(paused);
+
+    public bool HideMediaMetadata =>
+        _mediaControlsEngine?.HideMediaMetadata ?? false;
+
+    public void SetHideMediaMetadata(bool hide) =>
+        _mediaControlsEngine?.SetHideMediaMetadata(hide);
+
+    public bool SelectMediaSession(string deviceId, string? sessionKey) =>
+        _mediaControlsEngine?.SelectLocalSession(deviceId, sessionKey) ?? false;
+
+    public (bool Sent, string? ErrorMessage) SendMediaCommand(
+        string deviceId,
+        string sessionKey,
+        string command,
+        long? positionMs = null,
+        long? deltaMs = null) =>
+        _mediaControlsEngine?.SendCommand(deviceId, sessionKey, command, positionMs, deltaMs)
+        ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? Message) RequestMediaRefresh(string deviceId) =>
+        _mediaControlsEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

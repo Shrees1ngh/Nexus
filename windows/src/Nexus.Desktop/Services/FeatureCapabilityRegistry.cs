@@ -120,8 +120,9 @@ public sealed class FeatureCapabilityRegistry
                 string.Empty),
             [FeatureCapabilityId.MediaControls] = new(
                 FeatureCapabilityId.MediaControls, "Media & audio controls", "Home",
-                false, false, true, string.Empty,
-                "Remote media session and audio routing controls are planned."),
+                true, false, true,
+                "Control active phone media playback (play, pause, skip, seek) and view artwork over encrypted LAN (media.controls.v1).",
+                string.Empty),
             [FeatureCapabilityId.PhoneCalls] = new(
                 FeatureCapabilityId.PhoneCalls, "Phone calls & contacts", "Calls",
                 false, false, true, string.Empty,

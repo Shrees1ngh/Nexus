@@ -364,6 +364,30 @@
                                         <TextBlock Text="Display battery level, charging state, and Android version from this phone" Style="{StaticResource CaptionTextStyle}" />
                                     </StackPanel>
                                 </DockPanel>
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                                <DockPanel MinHeight="54" Margin="0,4">
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MediaControlForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Control phone media" FontWeight="Medium" />
+                                        <TextBlock Text="Opt-in media playback controls and album artwork from this phone" Style="{StaticResource CaptionTextStyle}" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                                <DockPanel MinHeight="54" Margin="0,4">
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding IsMediaDisplayPausedLocally}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Pause media display on this PC" FontWeight="Medium" />
+                                        <TextBlock Text="Local UI-only setting: hide active media controls on this PC without changing phone sharing" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DockPanel>
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                                <DockPanel MinHeight="54" Margin="0,4">
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding HideMediaMetadata}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Hide &amp; discard track titles and artwork on this PC" FontWeight="Medium" />
+                                        <TextBlock Text="Clears and omits song titles, artist info, and album art while keeping transport buttons active" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DockPanel>
                             </StackPanel>
                         </Border>
                     </Expander>

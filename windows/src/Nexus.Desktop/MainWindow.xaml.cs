@@ -38,6 +38,7 @@ public partial class MainWindow : Window
         _clipboard = new WindowsClipboardAdapter(() => _viewModel.NotifyLocalClipboardChanged());
         _viewModel.SetClipboardHandlers(_clipboard.ReadRich, _clipboard.Write, _clipboard.WriteFiles, _clipboard.SetMonitoring, v => _clipboard.IncludeReceivedInHistory = v);
         SourceInitialized += OnMainWindowSourceInitialized;
+        IsVisibleChanged += (_, _) => _viewModel.SetWindowVisibleForMedia(IsVisible && WindowState != WindowState.Minimized);
         Closed += OnMainWindowClosed;
         _viewModel.SetMultiFilePickers(
             pickFiles: () =>
@@ -146,6 +147,7 @@ public partial class MainWindow : Window
     protected override void OnStateChanged(EventArgs e)
     {
         base.OnStateChanged(e);
+        _viewModel.SetWindowVisibleForMedia(IsVisible && WindowState != WindowState.Minimized);
         RootGrid.Margin = WindowState == WindowState.Maximized ? new Thickness(7) : new Thickness(0);
         MaximizeRestoreBtn.Tag = FindResource(WindowState == WindowState.Maximized ? "IconRestore" : "IconMaximize");
         MaximizeRestoreBtn.ToolTip = WindowState == WindowState.Maximized ? "Restore" : "Maximize";

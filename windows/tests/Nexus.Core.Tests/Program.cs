@@ -382,6 +382,7 @@ RunTest("notification.sync, notification.remove, and notification.dismiss.ack in
 });
 
 DeviceInfoProtocolTests.RunAll(RunTest, Assert);
+MediaControlsProtocolTests.RunAll(RunTest, Assert);
 
 Console.WriteLine($"ALL {passed} NEXUS.CORE PROTOCOL TESTS PASSED.");
 

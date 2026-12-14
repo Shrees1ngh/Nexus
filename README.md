@@ -16,13 +16,14 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - **Smart Clipboard (Standard Mode):** Opt-in bidirectional text and rich HTML sync (`clipboard.sync.v1`), automatic Windows-to-Android screenshot/image sync (`clipboard.media.v1`), `CF_HDROP` file staging, optional `Win+V` inclusion, and opt-in encrypted local clipboard history. See [Smart Clipboard Architecture](docs/SMART_CLIPBOARD.md).
 - **Notification Mirroring & Unified Messages Hub:** Real-time Android-to-Windows notification and message stream (`notifications.v1`) held strictly in RAM, presented on Windows in a single **Messages** tab with a dynamic `SMS` / `WhatsApp` / `Telegram` / app channel tree (`MessageChannelClassifier`), **Mark as read**, two-phase dismissal, privacy redaction, pause/resume, and per-app allowlist/blocklist filtering.
 - **Device Information & Battery Status:** Event-driven Android battery, charging state, optional health/temperature, power-save mode, coarse network transport, and OS/hardware identity sync (`device.info.v1`) over encrypted WSS, displayed live in Windows Home and Workspace Device Health with per-host opt-out privacy controls.
+- **Media Controls (`media.controls.v1`):** Per-host opt-in Windows-to-Android playback controls (Play/Pause, Toggle Play/Pause, Previous/Next, Stop, Seek Forward/Backward via `ACTION_SEEK_TO`), multi-session switcher, presentation-only progress interpolation, and SHA-256/header-verified album artwork kept strictly in RAM with independent pause and hide-metadata privacy controls.
 
 ## Planned Features
 
 - Two-way carrier SMS composer integration (Feature 13)
 - Call status & controls
 - Phone Storage browser, Gallery sync, and Folder sync
-- Device tools (media/volume/brightness/screen/locate) and cross-device Workspace continuity
+- Device tools (volume/brightness/screen/locate) and cross-device Workspace continuity
 
 ## Security & Privacy Architecture
 

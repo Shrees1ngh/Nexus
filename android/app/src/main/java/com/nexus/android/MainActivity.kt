@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         container.setForeground(true)
         container.setWindowFocus(hasWindowFocus())
         container.refreshNotificationMirrorPermission()
+        container.refreshMediaControlsPermission()
     }
 
     override fun onResume() {
@@ -33,6 +34,7 @@ class MainActivity : ComponentActivity() {
         container.setForeground(true)
         container.setWindowFocus(hasWindowFocus())
         container.refreshNotificationMirrorPermission()
+        container.refreshMediaControlsPermission()
     }
 
     override fun onStop() {
@@ -159,7 +161,11 @@ class MainActivity : ComponentActivity() {
                     onRefreshNotificationMirrorPermission = viewModel::refreshNotificationMirrorPermission,
                     onListInstalledMirrorableApps = viewModel::listInstalledMirrorableApps,
                     onDeviceTelemetryForHostChanged = viewModel::setDeviceTelemetryForHost,
-                    onDeviceTelemetryForActiveHostChanged = viewModel::setDeviceTelemetryForActiveHost
+                    onDeviceTelemetryForActiveHostChanged = viewModel::setDeviceTelemetryForActiveHost,
+                    onMediaControlsForHostChanged = viewModel::setMediaControlsForHost,
+                    onMediaControlsForActiveHostChanged = viewModel::setMediaControlsForActiveHost,
+                    onMediaSharingPausedChanged = viewModel::setMediaSharingPaused,
+                    onMediaHideMetadataChanged = viewModel::setMediaHideMetadata
                 )
             }
         }

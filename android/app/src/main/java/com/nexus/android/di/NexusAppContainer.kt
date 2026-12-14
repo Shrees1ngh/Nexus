@@ -20,6 +20,10 @@ import com.nexus.android.deviceinfo.DeviceTelemetryPeer
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.discovery.NsdDiscoveryManager
+import com.nexus.android.media.AndroidMediaSessionGateway
+import com.nexus.android.media.MediaControlsManager
+import com.nexus.android.media.MediaControlsUiState
+import com.nexus.android.media.MediaPeer
 import com.nexus.android.notifications.NexusNotificationListenerService
 import com.nexus.android.notifications.NotificationMirrorManager
 import com.nexus.android.notifications.NotificationMirrorUiState
@@ -100,6 +104,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         },
         onDeviceInfoMessage = { peer, type, envelopeId, payload ->
             deviceInfoReporter.handleIncomingControlMessage(peer, type, envelopeId, payload)
+        },
+        onMediaMessage = { peer, type, envelopeId, payload ->
+            mediaControlsManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
         }
     )
 
@@ -153,6 +160,29 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override val deviceTelemetryStatus: StateFlow<DeviceTelemetryUiState>
         get() = deviceInfoReporter.uiState
+
+    private fun activeTrustedMediaPeer(): MediaPeer? = wsClient.activeMediaPeer()?.takeIf { peer ->
+        hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+    }
+
+    private val mediaControlsManager: MediaControlsManager = MediaControlsManager(
+        gateway = AndroidMediaSessionGateway(context),
+        activePeer = ::activeTrustedMediaPeer,
+        sendSerializedEnvelope = { peer, rawJson ->
+            wsClient.withMediaPeer(peer) {
+                wsClient.sendSerializedEnvelope(peer.id, peer.session, rawJson)
+            } == true
+        },
+        isSharingEnabledForHost = { hostId -> autoConnectPrefs.isMediaControlsEnabledForHost(hostId) },
+        isSharingPausedProvider = { autoConnectPrefs.isMediaSharingPaused },
+        isHideMetadataProvider = { autoConnectPrefs.isMediaHideMetadata },
+        onDiagnosticLog = ::appendDiagnosticLog
+    ).also { mgr ->
+        NexusNotificationListenerService.attachMediaObserver(mgr)
+    }
+
+    override val mediaControlsStatus: StateFlow<MediaControlsUiState>
+        get() = mediaControlsManager.uiState
 
     private fun activeTrustedClipboardPeer(): ClipboardPeer? = wsClient.activeClipboardPeer()?.takeIf { peer ->
         hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
@@ -390,6 +420,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 fileTransferManager.onAuthenticatedPeerChanged(wsClient.activeTransferConnection()?.third)
                 notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
                 deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
+                mediaControlsManager.onSessionChanged(activeTrustedMediaPeer())
                 clipboardCoordinator.refresh()
                 coordinator.onConnectionStateChanged(snap.state)
             }
@@ -626,12 +657,14 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
         notificationMirrorManager.refreshEnvironmentAndSettings()
         deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
+        mediaControlsManager.onSessionChanged(activeTrustedMediaPeer())
     }
 
     override fun clearPrefsForHost(hostDeviceId: String) {
         autoConnectPrefs.clearForHost(hostDeviceId)
         notificationMirrorManager.refreshEnvironmentAndSettings()
         deviceInfoReporter.refreshSharingPreference()
+        mediaControlsManager.refreshEnvironmentAndSettings()
     }
 
     override fun setForeground(foreground: Boolean) {
@@ -639,6 +672,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         if (foreground) {
             clipboardMediaCache.prune()
             notificationMirrorManager.refreshEnvironmentAndSettings()
+            mediaControlsManager.refreshEnvironmentAndSettings()
         }
         coordinator.onUiVisibilityChanged(foreground)
     }
@@ -1016,6 +1050,32 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     override fun setDeviceTelemetryForHost(hostId: String, enabled: Boolean) {
         autoConnectPrefs.setDeviceTelemetryEnabledForHost(hostId, enabled)
         deviceInfoReporter.refreshSharingPreference()
+    }
+
+    override fun isMediaControlsEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isMediaControlsEnabledForHost(hostId)
+
+    override fun setMediaControlsForHost(hostId: String, enabled: Boolean) {
+        autoConnectPrefs.setMediaControlsEnabledForHost(hostId, enabled)
+        mediaControlsManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun isMediaSharingPaused(): Boolean = autoConnectPrefs.isMediaSharingPaused
+
+    override fun setMediaSharingPaused(paused: Boolean) {
+        autoConnectPrefs.isMediaSharingPaused = paused
+        mediaControlsManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun isMediaHideMetadata(): Boolean = autoConnectPrefs.isMediaHideMetadata
+
+    override fun setMediaHideMetadata(hide: Boolean) {
+        autoConnectPrefs.isMediaHideMetadata = hide
+        mediaControlsManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun refreshMediaControlsPermission() {
+        mediaControlsManager.refreshEnvironmentAndSettings()
     }
 
     override fun appendDiagnosticLog(entry: String) {

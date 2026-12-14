@@ -265,7 +265,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Integrated Compact Media Player (Planned, honestly unavailable) -->
+                        <!-- Integrated Compact Media Player (Feature 11: media.controls.v1) -->
                         <Border Background="{DynamicResource SecondarySurfaceBrush}"
                                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                                 BorderThickness="1"
@@ -279,42 +279,175 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Album Art Placeholder -->
-                                <Border Width="42" Height="42" CornerRadius="8" Background="{DynamicResource PrimarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Margin="0,0,12,0">
-                                    <Viewbox Width="18" Height="18">
-                                        <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                        </Canvas>
-                                    </Viewbox>
+                                <!-- Album Art Thumbnail / Fallback Glyph -->
+                                <Border Width="42" Height="42" CornerRadius="8" Background="{DynamicResource PrimarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Margin="0,0,12,0" ClipToBounds="True">
+                                    <Grid>
+                                        <Viewbox Width="18" Height="18">
+                                            <Viewbox.Style>
+                                                <Style TargetType="Viewbox">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasMediaArtwork}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Viewbox.Style>
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <Image Source="{Binding MediaArtworkImage}"
+                                               Stretch="UniformToFill"
+                                               Visibility="{Binding HasMediaArtwork, Converter={StaticResource BoolToVis}}" />
+                                    </Grid>
                                 </Border>
 
-                                <!-- Track Info & Progress -->
+                                <!-- Track Info, Session Switcher & Presentation-Only Progress -->
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock Text="Media playback unavailable" FontSize="{StaticResource FontSizeSecondary}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
-                                    <TextBlock Text="Remote media session controls are planned" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" Margin="0,1,0,6" />
-                                    <ProgressBar Minimum="0" Maximum="100" Value="0" Height="3" IsEnabled="False" />
+                                    <DockPanel>
+                                        <Button x:Name="MediaSessionPickerBtn"
+                                                DockPanel.Dock="Right"
+                                                Click="OnMediaSessionPickerClick"
+                                                Style="{StaticResource TextIconButtonStyle}"
+                                                Padding="6,1"
+                                                Margin="6,0,0,0"
+                                                FontSize="{StaticResource FontSizeMicro}"
+                                                Visibility="{Binding MediaShowSessionPicker, Converter={StaticResource BoolToVis}}"
+                                                ToolTip="Switch active phone media player">
+                                            <Button.ContextMenu>
+                                                <ContextMenu ItemsSource="{Binding ActiveMediaSessions}">
+                                                    <ContextMenu.ItemContainerStyle>
+                                                        <Style TargetType="MenuItem">
+                                                            <Setter Property="Header" Value="{Binding DisplayLabel}" />
+                                                            <Setter Property="IsCheckable" Value="True" />
+                                                            <Setter Property="IsChecked" Value="{Binding IsSelected, Mode=OneWay}" />
+                                                            <Setter Property="Command" Value="{Binding DataContext.SelectMediaSessionCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                            <Setter Property="CommandParameter" Value="{Binding SessionKey}" />
+                                                        </Style>
+                                                    </ContextMenu.ItemContainerStyle>
+                                                </ContextMenu>
+                                            </Button.ContextMenu>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding MediaAppName}" Foreground="{DynamicResource PrimaryAccentBrush}" FontWeight="SemiBold" />
+                                                <Path Width="9" Height="9" Margin="4,1,0,0" Stretch="Uniform" Data="{StaticResource IconChevronDown}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="2" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button DockPanel.Dock="Right"
+                                                Content="Enable"
+                                                Command="{Binding EnableMediaControlsCommand}"
+                                                Style="{StaticResource TextIconButtonStyle}"
+                                                Padding="6,1"
+                                                Margin="6,0,0,0"
+                                                FontSize="{StaticResource FontSizeMicro}"
+                                                Foreground="{DynamicResource PrimaryAccentBrush}"
+                                                Visibility="{Binding CanOfferQuickEnableMedia, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="{Binding MediaTitleText}"
+                                                   FontSize="{StaticResource FontSizeSecondary}"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+
+                                    <DockPanel Margin="0,1,0,5">
+                                        <TextBlock DockPanel.Dock="Right"
+                                                   Text="{Binding MediaPositionText}"
+                                                   FontSize="{StaticResource FontSizeMicro}"
+                                                   Foreground="{DynamicResource MutedTextBrush}"
+                                                   Margin="8,0,0,0"
+                                                   Visibility="{Binding HasMediaPositionText, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="{Binding MediaSubtitleText}"
+                                                   FontSize="{StaticResource FontSizeMicro}"
+                                                   Foreground="{DynamicResource MutedTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                    </DockPanel>
+
+                                    <ProgressBar Minimum="0"
+                                                 Maximum="100"
+                                                 Value="{Binding MediaProgressPercent, Mode=OneWay}"
+                                                 IsEnabled="{Binding MediaHasActiveSession}"
+                                                 Height="3" />
+
+                                    <TextBlock Text="{Binding MediaFeedbackText}"
+                                               FontSize="{StaticResource FontSizeMicro}"
+                                               Foreground="{DynamicResource WarningBrush}"
+                                               TextTrimming="CharacterEllipsis"
+                                               Margin="0,3,0,0"
+                                               Visibility="{Binding HasMediaFeedback, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
 
-                                <!-- Transport Controls (Disabled until backend exists) -->
+                                <!-- Transport Controls -->
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Previous track (planned)" Margin="0,0,6,0">
-                                        <Viewbox Width="13" Height="13">
+                                    <Button Style="{StaticResource CompactIconButtonStyle}"
+                                            Command="{Binding MediaSeekBackwardCommand}"
+                                            Visibility="{Binding CanMediaSeek, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="Rewind 10s"
+                                            Margin="0,0,4,0">
+                                        <Viewbox Width="12" Height="12">
                                             <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconPrevTrack}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                <Path Data="{StaticResource IconRewind}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                             </Canvas>
                                         </Viewbox>
                                     </Button>
-                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Play / Pause (planned)" Margin="0,0,6,0">
+                                    <Button Style="{StaticResource CompactIconButtonStyle}"
+                                            Command="{Binding MediaPreviousCommand}"
+                                            ToolTip="Previous track"
+                                            Margin="0,0,6,0">
                                         <Viewbox Width="13" Height="13">
                                             <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                <Path Data="{StaticResource IconPrevTrack}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                             </Canvas>
                                         </Viewbox>
                                     </Button>
-                                    <Button Style="{StaticResource CompactIconButtonStyle}" IsEnabled="False" ToolTip="Next track (planned)">
+                                    <Button Style="{StaticResource CompactIconButtonStyle}"
+                                            Command="{Binding MediaPlayPauseCommand}"
+                                            ToolTip="Play / Pause"
+                                            Margin="0,0,6,0">
                                         <Viewbox Width="13" Height="13">
                                             <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconNextTrack}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                <Path Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                                    <Path.Style>
+                                                        <Style TargetType="Path">
+                                                            <Setter Property="Data" Value="{StaticResource IconPlay}" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsMediaPlaying}" Value="True">
+                                                                    <Setter Property="Data" Value="{StaticResource IconPause}" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Path.Style>
+                                                </Path>
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Style="{StaticResource CompactIconButtonStyle}"
+                                            Command="{Binding MediaNextCommand}"
+                                            ToolTip="Next track">
+                                        <Viewbox Width="13" Height="13">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconNextTrack}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Style="{StaticResource CompactIconButtonStyle}"
+                                            Command="{Binding MediaSeekForwardCommand}"
+                                            Visibility="{Binding CanMediaSeek, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="Forward 10s"
+                                            Margin="4,0,0,0">
+                                        <Viewbox Width="12" Height="12">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconFastForward}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Style="{StaticResource CompactIconButtonStyle}"
+                                            Command="{Binding MediaStopCommand}"
+                                            Visibility="{Binding CanMediaStop, Converter={StaticResource BoolToVis}}"
+                                            ToolTip="Stop playback"
+                                            Margin="4,0,0,0">
+                                        <Viewbox Width="12" Height="12">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconStop}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                             </Canvas>
                                         </Viewbox>
                                     </Button>

@@ -5,6 +5,7 @@ import com.nexus.android.clipboard.ClipboardPeer
 import com.nexus.android.clipboard.ClipboardProtocol
 import com.nexus.android.deviceinfo.DeviceTelemetryPeer
 import com.nexus.android.discovery.DiscoveredHostRegistry
+import com.nexus.android.media.MediaPeer
 import com.nexus.android.notifications.NotificationPeer
 import com.nexus.android.protocol.AuthChallengePayload
 import com.nexus.android.protocol.AuthOkPayload
@@ -91,7 +92,8 @@ class NexusWebSocketClient(
     private val onFileTransferMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
     private val onClipboardMessage: (ClipboardPeer, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _ -> },
     private val onNotificationMessage: (NotificationPeer, String, String, String?, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _, _ -> },
-    private val onDeviceInfoMessage: (DeviceTelemetryPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> }
+    private val onDeviceInfoMessage: (DeviceTelemetryPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
+    private val onMediaMessage: (MediaPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -217,6 +219,18 @@ class NexusWebSocketClient(
 
     fun <T> withTelemetryPeer(peer: DeviceTelemetryPeer, operation: () -> T): T? = synchronized(stateLock) {
         if (activeTelemetryPeer() != peer) return null
+        operation()
+    }
+
+    fun activeMediaPeer(): MediaPeer? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady || activeWebSocket == null) return null
+        val host = targetPairedHost ?: return null
+        val supported = Capabilities.MEDIA_CONTROLS_V1 in activePeerCapabilities
+        MediaPeer(host.hostDeviceId, sessionGeneration.get(), supported)
+    }
+
+    fun <T> withMediaPeer(peer: MediaPeer, operation: () -> T): T? = synchronized(stateLock) {
+        if (activeMediaPeer() != peer) return null
         operation()
     }
 
@@ -963,7 +977,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1)
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -1068,6 +1082,13 @@ class NexusWebSocketClient(
                     if (activeWebSocket === ws && gen == sessionGeneration.get()) activeTelemetryPeer() else null
                 }
                 if (peer != null) onDeviceInfoMessage(peer, env.type, env.id, env.payload)
+            }
+            MessageTypes.MEDIA_COMMAND,
+            MessageTypes.MEDIA_REQUEST -> {
+                val peer = synchronized(stateLock) {
+                    if (activeWebSocket === ws && gen == sessionGeneration.get()) activeMediaPeer() else null
+                }
+                if (peer != null) onMediaMessage(peer, env.type, env.id, env.payload)
             }
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)

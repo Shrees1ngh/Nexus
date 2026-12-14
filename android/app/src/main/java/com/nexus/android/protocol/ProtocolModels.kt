@@ -63,6 +63,13 @@ object MessageTypes {
     const val DEVICE_INFO_UPDATE = "device.info.update"
     const val DEVICE_INFO_STATUS = "device.info.status"
     const val DEVICE_INFO_REQUEST = "device.info.request"
+
+    const val MEDIA_STATUS = "media.status"
+    const val MEDIA_STATE = "media.state"
+    const val MEDIA_ARTWORK = "media.artwork"
+    const val MEDIA_COMMAND = "media.command"
+    const val MEDIA_COMMAND_ACK = "media.command.ack"
+    const val MEDIA_REQUEST = "media.request"
 }
 
 object Capabilities {
@@ -74,6 +81,7 @@ object Capabilities {
     const val CLIPBOARD_MEDIA_V1 = "clipboard.media.v1"
     const val NOTIFICATIONS_V1 = "notifications.v1"
     const val DEVICE_INFO_V1 = "device.info.v1"
+    const val MEDIA_CONTROLS_V1 = "media.controls.v1"
 }
 
 object ProtocolErrorCodes {
