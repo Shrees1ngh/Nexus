@@ -1,0 +1,144 @@
+<Window x:Class="Nexus.Desktop.Views.WebcamWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Wireless webcam — Nexus"
+        Width="660"
+        Height="640"
+        MinWidth="540"
+        MinHeight="480"
+        WindowStartupLocation="CenterOwner"
+        FontFamily="{StaticResource AppFontFamily}"
+        UseLayoutRounding="True"
+        Icon="pack://application:,,,/Nexus.Desktop;component/Assets/nexus.ico"
+        Background="{DynamicResource AppBackgroundBrush}"
+        Foreground="{DynamicResource PrimaryTextBrush}">
+
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20">
+        <StackPanel>
+            <!-- Header & live status pill -->
+            <DockPanel Margin="0,0,0,6">
+                <Border DockPanel.Dock="Right"
+                        CornerRadius="12"
+                        Padding="12,4"
+                        Background="{DynamicResource SecondarySurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="{Binding WebcamTileStateLabel}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{DynamicResource PrimaryAccentBrush}" />
+                </Border>
+                <TextBlock Text="Wireless webcam" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBlock Text="Stream your trusted Android phone camera into Windows Camera, Google Meet, and other compatible apps via Nexus Virtual Camera."
+                       Style="{StaticResource SecondaryTextStyle}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,18" />
+
+            <!-- Error banner (visible only when an actual error is present) -->
+            <Border Visibility="{Binding HasWebcamError, Converter={StaticResource BoolToVis}}"
+                    CornerRadius="12"
+                    Padding="14,12"
+                    Margin="0,0,0,16"
+                    BorderBrush="{DynamicResource DangerBrush}"
+                    BorderThickness="1"
+                    Background="{DynamicResource ErrorSurfaceBrush}">
+                <TextBlock Text="{Binding WebcamActiveErrorText}"
+                           Foreground="{DynamicResource DangerBrush}"
+                           TextWrapping="Wrap"
+                           FontSize="13" />
+            </Border>
+
+            <!-- Session & Device Details -->
+            <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Text="Session" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+                    <DockPanel MinHeight="38">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamConnectedPhoneText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Connected phone" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+                    <DockPanel MinHeight="38">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamAndroidStreamingText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Android stream" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+                    <DockPanel MinHeight="38">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamInputFormatText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Input resolution" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+                    <DockPanel MinHeight="38">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamActiveCameraText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Active camera" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
+
+                    <DockPanel MinHeight="38">
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding VirtualCameraRegistrationText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="Virtual camera output" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Live Streaming Metrics -->
+            <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Text="Live metrics" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,12" />
+                    <UniformGrid Columns="4">
+                        <StackPanel Margin="0,0,8,0">
+                            <TextBlock Text="Received FPS" Style="{StaticResource CaptionTextStyle}" />
+                            <TextBlock Text="{Binding WebcamReceivedFpsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,8,0">
+                            <TextBlock Text="Decoded FPS" Style="{StaticResource CaptionTextStyle}" />
+                            <TextBlock Text="{Binding WebcamDecodedFpsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,8,0">
+                            <TextBlock Text="Bitrate" Style="{StaticResource CaptionTextStyle}" />
+                            <TextBlock Text="{Binding WebcamBitrateText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="Frame age" Style="{StaticResource CaptionTextStyle}" />
+                            <TextBlock Text="{Binding WebcamFrameAgeText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </UniformGrid>
+                    <TextBlock Text="{Binding WebcamMetricsText}"
+                               FontFamily="{StaticResource MonoFontFamily}"
+                               FontSize="12"
+                               Foreground="{DynamicResource SecondaryTextBrush}"
+                               TextWrapping="Wrap"
+                               Margin="0,12,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Actions -->
+            <WrapPanel Margin="0,0,0,16">
+                <Button Content="Stop session" Command="{Binding StopWebcamSessionCommand}" IsEnabled="{Binding CanStopWebcamSession}" Margin="0,0,8,8" />
+                <Button Content="Refresh status" Command="{Binding RefreshVirtualCameraStatusCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
+                <Button Content="Open Windows Camera" Command="{Binding OpenWindowsCameraCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
+                <Button Content="Troubleshooting" Command="{Binding OpenWebcamTroubleshootingCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
+            </WrapPanel>
+
+            <!-- Privacy & Usage Note -->
+            <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="16">
+                <StackPanel>
+                    <TextBlock Text="How to use" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    <TextBlock Text="• Start the webcam explicitly from the Nexus Android app (Tools → Wireless webcam). Nexus never auto-starts the camera on reconnect, reboot, or app launch."
+                               Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                    <TextBlock Text="• Streaming can continue when the phone screen is locked while Android's foreground notification remains active. Tap Stop Camera there or Stop session here to end immediately."
+                               Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Window>

@@ -1048,11 +1048,19 @@ try
             PinnedCertificateValidator.Validate(c, e, rt19.CurrentStatus.TlsCertSha256);
         await ws19.ConnectAsync(new Uri($"wss://127.0.0.1:{port19}/ws"), CancellationToken.None);
 
-        async Task<ProtocolEnvelope> Recv19Async()
+        async Task<ProtocolEnvelope> Recv19Async(bool skipHostTelemetry = true)
         {
-            var buf = new byte[16384];
-            var r = await ws19.ReceiveAsync(buf, CancellationToken.None);
-            return JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(buf, 0, r.Count), ProtocolJson.Options)!;
+            while (true)
+            {
+                var buf = new byte[16384];
+                var r = await ws19.ReceiveAsync(buf, CancellationToken.None);
+                var env = JsonSerializer.Deserialize<ProtocolEnvelope>(Encoding.UTF8.GetString(buf, 0, r.Count), ProtocolJson.Options)!;
+                if (skipHostTelemetry && string.Equals(env.Type, HostTelemetryPublisher.MessageType, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                return env;
+            }
         }
         async Task Send19Async(string type, object payload, string? id = null)
         {
@@ -1074,7 +1082,7 @@ try
             ch19.SessionId!, ch19.NonceBase64, ch19.ServerDeviceId, cliId19, rt19.CurrentStatus.TlsCertSha256,
             ch19.ExpiresAtUtc.ToString("O"), authTs19.ToString("O")));
         await Send19Async(MessageTypes.AuthResponse, new AuthResponsePayload(cliId19, sig19, authTs19));
-        Assert((await Recv19Async()).Type == MessageTypes.AuthOk, "Expected auth.ok over WSS");
+        Assert((await Recv19Async(skipHostTelemetry: false)).Type == MessageTypes.AuthOk, "Expected auth.ok over WSS");
 
         var statusTs = DateTimeOffset.UtcNow;
         await Send19Async(MessageTypes.NotificationStatus, new NotificationStatusPayload(
@@ -1352,6 +1360,8 @@ try
 
     await DeviceTelemetryEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     await MediaControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
+    VirtualCameraServiceTests.RunAll(Pass, Assert);
+    WebcamPipelineTests.RunAll(Pass, Assert);
 
     // 26. Unified Messages hub + dynamic SMS / WhatsApp / Telegram / Other channel tree
     {
@@ -1529,6 +1539,12 @@ sealed class TestHandlerController : INexusHostController
     public event Action<Nexus.Host.Notifications.NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
     public event Action? MediaStateChanged;
+    public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
+    public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+    public event Action? WebcamPreviewCleared;
+    public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+    public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+    public event Action<string>? WebcamPhoneSessionStarted;
 #pragma warning restore CS0067
 
     public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);
@@ -1625,6 +1641,12 @@ sealed class FakeMessagesTreeController : INexusHostController
     public event Action<NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
     public event Action? MediaStateChanged;
+    public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
+    public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+    public event Action? WebcamPreviewCleared;
+    public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+    public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+    public event Action<string>? WebcamPhoneSessionStarted;
 #pragma warning restore CS0067
 
     public void EmitPost(string key, string pkg, string appName, string title, string text, long seq, DateTimeOffset ts)

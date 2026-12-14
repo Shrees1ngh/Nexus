@@ -17,6 +17,7 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - **Notification Mirroring & Unified Messages Hub:** Real-time Android-to-Windows notification and message stream (`notifications.v1`) held strictly in RAM, presented on Windows in a single **Messages** tab with a dynamic `SMS` / `WhatsApp` / `Telegram` / app channel tree (`MessageChannelClassifier`), **Mark as read**, two-phase dismissal, privacy redaction, pause/resume, and per-app allowlist/blocklist filtering.
 - **Device Information & Battery Status:** Event-driven Android battery, charging state, optional health/temperature, power-save mode, coarse network transport, and OS/hardware identity sync (`device.info.v1`) over encrypted WSS, displayed live in Windows Home and Workspace Device Health with per-host opt-out privacy controls.
 - **Media Controls (`media.controls.v1`):** Per-host opt-in Windows-to-Android playback controls (Play/Pause, Toggle Play/Pause, Previous/Next, Stop, Seek Forward/Backward via `ACTION_SEEK_TO`), multi-session switcher, presentation-only progress interpolation, and SHA-256/header-verified album artwork kept strictly in RAM with independent pause and hide-metadata privacy controls.
+- **Wireless webcam:** Use an Android phone as a wireless Windows webcam via the system-wide **Nexus Virtual Camera** (Windows 11 x64). Includes Camera2 capture, hardware H.264 encoding, pinned `wss://` video transport, Media Foundation H.264 decoding, live desktop preview, `480p`/`720p`/`1080p` quality presets, front/rear switching, remote zoom & flashlight, freeze-frame Pause/Resume, automatic camera-only Picture-in-Picture, explicit lock-screen approval (`Accept` requires device unlock), and user-controlled locked-screen streaming (off by default). See [Wireless webcam](docs/features/wireless-webcam.md).
 
 ## Planned Features
 
@@ -32,11 +33,19 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - **Minimal Exposure:** Notification feeds remain in RAM only, exported diagnostic reports strip private keys and sensitive clipboard/notification contents, and Android clipboard access uses standard public APIs without root, Shizuku, or Accessibility workarounds.
 - See [Protocol Specification](docs/PROTOCOL.md), [Threat Model](docs/THREAT_MODEL.md), and [Security Review](docs/SECURITY-REVIEW.md).
 
+## Wireless webcam Usage
+
+1. Connect your Android phone and Windows PC on the same trusted Wi-Fi network through Nexus.
+2. Open **Wireless webcam** from **Home** or **Tools** on Windows (or **Tools → Wireless webcam** on Android).
+3. Start the webcam from either device; if the phone is locked, approve the request and unlock the phone.
+4. Select **Nexus Virtual Camera** inside Windows Camera, Google Meet, Zoom, Teams, Discord, or OBS Studio.
+5. Tap **Stop** when finished to release the camera immediately and restore the standby screen.
+
 ## Installation
 
 ### Windows (`Nexus.Desktop`)
 
-- **Installer (`v0.6.3`):** Run `dist/windows/Nexus-Windows-v0.6.3-x64-Setup.exe` (self-contained `win-x64` build).
+- **Installer (`v0.7.0`):** Run `dist/windows/Nexus-Windows-v0.7.0-x64-Setup.exe` (self-contained `win-x64` build).
 - **From Source:** If Nexus is already running, choose **Exit Nexus** from the system tray or **Settings → General**, then run:
 
 ```powershell
@@ -50,7 +59,7 @@ Open `android/` in Android Studio, select the **app** configuration and your pho
 ```powershell
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 & $adb devices -l
-& $adb -d install -r .\dist\android\Nexus-Android-v0.6.3-debug.apk
+& $adb -d install -r .\dist\android\Nexus-Android-v0.7.0-debug.apk
 & $adb -d shell am start -n com.nexus.android/.MainActivity
 ```
 
@@ -114,6 +123,7 @@ Nexus/
 
 - [Architecture](docs/ARCHITECTURE.md)
 - [Protocol Specification](docs/PROTOCOL.md)
+- [Wireless webcam](docs/features/wireless-webcam.md)
 - [Smart Clipboard](docs/SMART_CLIPBOARD.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Development Log](docs/DEVELOPMENT_LOG.md)

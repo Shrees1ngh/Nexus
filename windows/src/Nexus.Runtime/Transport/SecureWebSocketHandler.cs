@@ -65,6 +65,7 @@ public sealed class SecureWebSocketHandler
     }
 
     public event Action? SessionsChanged;
+    public event Action<string, string>? SessionAuthenticated;
     public event Action<string, string, string>? ChatMessageReceived;
     public event Action<string, long>? PongReceived;
     public event Action<string, string, JsonElement?>? FileTransferMessageReceived;
@@ -72,6 +73,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, string?, string?, JsonElement?, int>? NotificationMessageReceived;
     public event Action<string, string, string, JsonElement?, int>? DeviceTelemetryMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? MediaMessageReceived;
+    public event Action<string, string, string, JsonElement?>? WebcamMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -898,6 +900,19 @@ public sealed class SecureWebSocketHandler
                     HandleMediaControlMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
                     break;
 
+                case WebcamProtocolConstants.SessionRequest:
+                case WebcamProtocolConstants.SessionStop:
+                case WebcamProtocolConstants.StartReject:
+                case WebcamProtocolConstants.RemoteCommandAck:
+                case WebcamProtocolConstants.RemoteState:
+                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+                    {
+                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                        break;
+                    }
+                    WebcamMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
+                    break;
+
                 case MessageTypes.SessionDisconnectAck:
                     if (client.State == ConnectionState.PairedReady && env.ReplyTo is not null)
                     {
@@ -1236,6 +1251,7 @@ public sealed class SecureWebSocketHandler
         _authIpFailures.TryRemove(ipKey, out _);
         RaiseEventSafely(SessionsChanged);
         client.EnqueueReply(MessageTypes.AuthOk, env.Id, new AuthOkPayload(initialDevice.DeviceId, _hostDeviceId));
+        try { SessionAuthenticated?.Invoke(initialDevice.DeviceId, client.SessionId); } catch { }
     }
 
     private async Task HandlePairRequestAsync(

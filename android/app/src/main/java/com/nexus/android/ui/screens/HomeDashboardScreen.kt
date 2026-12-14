@@ -4,31 +4,45 @@ import android.content.Intent
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nexus.android.telemetry.HostTelemetryStore
 import com.nexus.android.protocol.ConnectionState
 import com.nexus.android.protocol.FileTransferDirection
 import com.nexus.android.protocol.FileTransferState
@@ -245,18 +259,113 @@ fun HomeDashboardScreen(
             )
         }
 
-        // Connected PC Hero Card
+        // Connected PC Hero Card (mirrors Windows phone hero aesthetic with live laptop battery ring)
+        val hostInfo by HostTelemetryStore.state.collectAsStateWithLifecycle()
+        LaunchedEffect(isConnected) {
+            if (!isConnected) HostTelemetryStore.clear()
+        }
+        val laptopPct = if (isConnected) hostInfo?.batteryPercent else null
+        val ringColor = when {
+            !isConnected || laptopPct == null -> Color(0xFF525B5D)
+            laptopPct < 15 -> Color(0xFFE5534B)
+            laptopPct < 30 -> Color(0xFFF5C542)
+            else -> Color(0xFF25D366)
+        }
+        val powerShort = when {
+            !isConnected -> "Offline"
+            hostInfo?.chargingState == "full" -> "Charged"
+            hostInfo?.chargingState == "charging" -> "Charging"
+            hostInfo?.chargingState == "discharging" -> "On battery"
+            else -> "Connected"
+        }
+        val powerClean = when {
+            !isConnected -> "Offline"
+            hostInfo?.chargingState == "full" -> "Fully charged"
+            hostInfo?.chargingState == "charging" -> "Charging"
+            hostInfo?.chargingState == "discharging" -> "On battery"
+            else -> "—"
+        }
+        val networkClean = when {
+            !isConnected -> "Offline"
+            hostInfo?.networkTransport == "ethernet" -> "Ethernet"
+            else -> "Wi-Fi"
+        }
+        val osClean = if (isConnected) hostInfo?.osVersion ?: "Windows" else "—"
+
         NexusCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                WindowsPcIllustration(
-                    isConnected = isConnected,
-                    width = 76.dp,
-                    height = 58.dp
-                )
+                // Unified Laptop silhouette with live battery ring as its glowing screen
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.width(118.dp)
+                ) {
+                    // Laptop lid / bezel (flush with base deck)
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 11.dp, topEnd = 11.dp, bottomStart = 2.dp, bottomEnd = 2.dp),
+                        color = Color(0xFF141819),
+                        border = BorderStroke(1.8.dp, if (isConnected) Color(0xFF4F595B) else semantic.cardBorder),
+                        modifier = Modifier
+                            .width(104.dp)
+                            .height(68.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                                        colors = listOf(Color(0xFF1D2421), Color(0xFF111415))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            // Centered battery ring integrated directly into laptop wallpaper
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .background(ringColor.copy(alpha = 0.14f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFF15191A),
+                                    border = BorderStroke(2.5.dp, ringColor),
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = laptopPct?.let { "$it%" } ?: "—",
+                                            color = Color(0xFFF0F1E9),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Flush tapered metallic base deck (0 dp gap)
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 1.dp, topEnd = 1.dp, bottomStart = 5.dp, bottomEnd = 5.dp),
+                        color = if (isConnected) Color(0xFF4F595B) else Color(0xFF343B3C),
+                        modifier = Modifier
+                            .width(118.dp)
+                            .height(5.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.TopCenter) {
+                            Box(
+                                modifier = Modifier
+                                    .width(24.dp)
+                                    .height(2.dp)
+                                    .background(Color(0xFF1C2021), RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
+                            )
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -284,6 +393,17 @@ fun HomeDashboardScreen(
                             )
                         }
                     }
+                }
+            }
+
+            if (isConnected || selectedPc != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HostStatTile("POWER", powerClean, semantic.secondarySurface, semantic.cardBorder, semantic.textSecondary, semantic.textPrimary, Modifier.weight(1f))
+                    HostStatTile("NETWORK", networkClean, semantic.secondarySurface, semantic.cardBorder, semantic.textSecondary, semantic.textPrimary, Modifier.weight(1f))
+                    HostStatTile("SYSTEM", osClean, semantic.secondarySurface, semantic.cardBorder, semantic.textSecondary, semantic.textPrimary, Modifier.weight(1f))
                 }
             }
 
@@ -454,6 +574,45 @@ fun HomeDashboardScreen(
                     Text("Lock · Sleep · Ring", style = MaterialTheme.typography.bodyMedium, color = semantic.textSecondary)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun HostStatTile(
+    label: String,
+    value: String,
+    backgroundColor: Color,
+    borderColor: Color,
+    labelColor: Color,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = backgroundColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = labelColor,
+                maxLines = 1
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = valueColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

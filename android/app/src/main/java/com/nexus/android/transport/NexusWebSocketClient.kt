@@ -93,7 +93,8 @@ class NexusWebSocketClient(
     private val onClipboardMessage: (ClipboardPeer, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _ -> },
     private val onNotificationMessage: (NotificationPeer, String, String, String?, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _, _ -> },
     private val onDeviceInfoMessage: (DeviceTelemetryPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
-    private val onMediaMessage: (MediaPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> }
+    private val onMediaMessage: (MediaPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
+    private val onWebcamMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -232,6 +233,32 @@ class NexusWebSocketClient(
     fun <T> withMediaPeer(peer: MediaPeer, operation: () -> T): T? = synchronized(stateLock) {
         if (activeMediaPeer() != peer) return null
         operation()
+    }
+
+    fun activePinnedOkHttpClient(): OkHttpClient? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady) null else activeClient
+    }
+
+    fun activeEndpointUrl(): String? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady) null else activeEndpoint
+    }
+
+    fun activeHostName(): String? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady) null else targetPairedHost?.hostName
+    }
+
+    fun sendWebcamControlMessage(type: String, payload: kotlinx.serialization.json.JsonElement): Boolean {
+        val ws = synchronized(stateLock) {
+            if (_state.value != ConnectionState.PairedReady) null else activeWebSocket
+        } ?: return false
+        val env = ProtocolEnvelope(
+            v = 1,
+            type = type,
+            id = UUID.randomUUID().toString(),
+            timestampUtc = Instant.now().toString(),
+            payload = payload
+        )
+        return ws.send(ProtocolJson.json.encodeToString(env))
     }
 
     fun sendSerializedEnvelope(expectedPeer: String? = null, expectedSession: Long? = null, rawJson: String): Boolean {
@@ -1089,6 +1116,22 @@ class NexusWebSocketClient(
                     if (activeWebSocket === ws && gen == sessionGeneration.get()) activeMediaPeer() else null
                 }
                 if (peer != null) onMediaMessage(peer, env.type, env.id, env.payload)
+            }
+            com.nexus.android.telemetry.HostTelemetryStore.MSG_HOST_INFO -> {
+                val ok = synchronized(stateLock) {
+                    _state.value == ConnectionState.PairedReady && activeWebSocket === ws && gen == sessionGeneration.get()
+                }
+                if (ok) com.nexus.android.telemetry.HostTelemetryStore.updateFromPayload(env.payload)
+            }
+            com.nexus.android.webcam.WebcamBinaryProtocol.MSG_SESSION_ACCEPT,
+            com.nexus.android.webcam.WebcamBinaryProtocol.MSG_SESSION_REJECT,
+            com.nexus.android.webcam.WebcamBinaryProtocol.MSG_SESSION_STOP,
+            com.nexus.android.webcam.WebcamBinaryProtocol.MSG_KEYFRAME_REQUEST,
+            com.nexus.android.webcam.WebcamBinaryProtocol.MSG_SESSION_ERROR,
+            com.nexus.android.webcam.WebcamBinaryProtocol.MSG_START_REQUEST,
+            com.nexus.android.webcam.WebcamBinaryProtocol.MSG_REMOTE_COMMAND -> {
+                val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
+                if (ok) onWebcamMessage(env.type, env.payload)
             }
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)

@@ -188,59 +188,44 @@
                                     </StackPanel>
                                 </DockPanel>
 
-                                <!-- Live Device Telemetry Strip -->
-                                <WrapPanel Margin="0,14,0,14">
+                                <!-- Clean Human-Readable Device Stats -->
+                                <UniformGrid Columns="3" Margin="-3,14,-3,14">
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="10,7"
-                                            Margin="0,0,8,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <controls:CompactLiquidBatteryIndicator
-                                                BatteryPercent="{Binding HeroBatteryPercent}"
-                                                HasBatteryLevel="{Binding HasHeroBatteryLevel}"
-                                                IsCharging="{Binding IsHeroBatteryCharging}"
-                                                IsStaleOffline="{Binding IsHeroBatteryStale}"
-                                                ReducedMotion="{Binding ReducedMotion}"
-                                                Margin="0,0,6,0"
-                                                VerticalAlignment="Center" />
-                                            <TextBlock Text="{Binding HeroBatteryLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                                            CornerRadius="12"
+                                            Padding="12,9"
+                                            Margin="3,0">
+                                        <StackPanel>
+                                            <TextBlock Text="POWER" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{Binding HeroChargingCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="10,7"
-                                            Margin="0,0,8,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="{StaticResource IconBolt}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                </Canvas>
-                                            </Viewbox>
-                                            <TextBlock Text="{Binding HeroChargingLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                            CornerRadius="12"
+                                            Padding="12,9"
+                                            Margin="3,0">
+                                        <StackPanel>
+                                            <TextBlock Text="NETWORK" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{Binding HeroNetworkCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                             BorderThickness="1"
-                                            CornerRadius="10"
-                                            Padding="10,7"
-                                            Margin="0,0,0,6">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
-                                                <Canvas Width="24" Height="24">
-                                                    <Path Data="{StaticResource IconWifi}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                </Canvas>
-                                            </Viewbox>
-                                            <TextBlock Text="{Binding HeroDeviceContextLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
+                                            CornerRadius="12"
+                                            Padding="12,9"
+                                            Margin="3,0">
+                                        <StackPanel>
+                                            <TextBlock Text="SYSTEM" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
+                                            <TextBlock Text="{Binding HeroOsCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
-                                </WrapPanel>
+                                </UniformGrid>
 
-                                <!-- Primary Device Action Row -->
+                                <!-- Clean Primary Device Action Row -->
                                 <WrapPanel>
                                     <Button Content="Pair phone"
                                             Command="{Binding PairPhoneCommand}"
@@ -248,11 +233,6 @@
                                             Margin="0,0,8,4" />
                                     <Button Content="Disconnect"
                                             Command="{Binding DisconnectDeviceCommand}"
-                                            Style="{StaticResource HeroSecondaryButtonStyle}"
-                                            Visibility="{Binding SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
-                                            Margin="0,0,8,4" />
-                                    <Button Content="Test connection"
-                                            Command="{Binding SendPingCommand}"
                                             Style="{StaticResource HeroSecondaryButtonStyle}"
                                             Visibility="{Binding SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
                                             Margin="0,0,8,4" />
@@ -520,12 +500,15 @@
                                 </StackPanel>
                             </Button>
 
-                            <!-- Planned: Wireless webcam -->
-                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                            <!-- Implemented: Wireless webcam -->
+                            <Button Command="{Binding OpenWebcamWorkspaceCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Margin="4" Padding="10,12" Height="82"
+                                    ToolTip="{Binding WebcamTileSubtitleText}">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconCamera}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconCamera}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
                                     <TextBlock Text="Wireless webcam" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />

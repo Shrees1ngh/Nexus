@@ -123,6 +123,35 @@
 
                         <TextBlock Text="Diagnostic logs" Style="{StaticResource CaptionTextStyle}" Margin="0,0,0,6" />
                         <ListBox ItemsSource="{Binding DiagnosticLogs}" Height="180" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" />
+
+                        <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,16,0,14" />
+
+                        <TextBlock Text="Virtual Camera (foundation)" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
+
+                        <TextBlock Text="Availability" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding VirtualCameraAvailabilityText}" TextWrapping="Wrap" Margin="0,2,0,8" />
+
+                        <TextBlock Text="Native component" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding VirtualCameraComponentText}" FontFamily="{StaticResource MonoFontFamily}" TextWrapping="Wrap" Margin="0,2,0,8" />
+
+                        <TextBlock Text="Registration status" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding VirtualCameraRegistrationText}" TextWrapping="Wrap" Margin="0,2,0,8" />
+
+                        <TextBlock Text="Live webcam session" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding WebcamSessionStatusText}" TextWrapping="Wrap" Margin="0,2,0,2" />
+                        <TextBlock Text="{Binding WebcamMetricsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+                        <TextBlock Text="{Binding VirtualCameraHintText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10" />
+
+                        <WrapPanel Margin="0,0,0,6">
+                            <Button Content="Stop webcam session" Command="{Binding StopWebcamSessionCommand}" IsEnabled="{Binding CanStopWebcamSession}" Margin="0,0,8,6" />
+                            <Button Content="Enable diagnostic feed" Command="{Binding EnableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding CanEnableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                            <Button Content="Disable diagnostic feed" Command="{Binding DisableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding CanDisableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                            <Button Content="Repair registration" Command="{Binding RepairVirtualCameraCommand}" IsEnabled="{Binding CanRepairVirtualCamera}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                            <Button Content="Refresh status" Command="{Binding RefreshVirtualCameraStatusCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                        </WrapPanel>
+
+                        <TextBlock Text="{Binding VirtualCameraNotice}" Foreground="{DynamicResource PrimaryAccentBrush}" FontSize="12" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
             </Expander>

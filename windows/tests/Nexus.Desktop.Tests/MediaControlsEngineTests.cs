@@ -18,6 +18,7 @@ using Nexus.Host.Telemetry;
 using Nexus.Host.Transport;
 using Nexus.Runtime;
 using Nexus.Runtime.Media;
+using Nexus.Runtime.Webcam;
 
 internal static class MediaControlsEngineTests
 {
@@ -787,6 +788,12 @@ internal static class MediaControlsEngineTests
         public event Action<NotificationAlertEvent>? NotificationAlertRequested;
         public event Action? DeviceTelemetryChanged;
         public event Action? MediaStateChanged;
+        public event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
+        public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+        public event Action? WebcamPreviewCleared;
+        public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+        public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+        public event Action<string>? WebcamPhoneSessionStarted;
 #pragma warning restore CS0067
 
         public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);

@@ -6,6 +6,7 @@ using Nexus.Host.Storage;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Runtime.Media;
+using Nexus.Runtime.Webcam;
 
 namespace Nexus.Runtime;
 
@@ -79,6 +80,12 @@ public interface INexusHostController : IAsyncDisposable
     event Action<NotificationAlertEvent>? NotificationAlertRequested;
     event Action? DeviceTelemetryChanged;
     event Action? MediaStateChanged;
+    event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
+    event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+    event Action? WebcamPreviewCleared;
+    event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+    event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+    event Action<string>? WebcamPhoneSessionStarted;
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -169,4 +176,14 @@ public interface INexusHostController : IAsyncDisposable
     bool SelectMediaSession(string deviceId, string? sessionKey) => false;
     (bool Sent, string? ErrorMessage) SendMediaCommand(string deviceId, string sessionKey, string command, long? positionMs = null, long? deltaMs = null) => (false, "Not supported.");
     (bool Sent, string? Message) RequestMediaRefresh(string deviceId) => (false, "Not supported.");
+
+    WebcamStatusSnapshot GetWebcamStatus() => new(
+        WebcamSessionState.Standby, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
+    WebcamRemoteState GetWebcamRemoteState() => new();
+    void StopWebcamSession(string reason = "Stopped on Windows.") { }
+    void SetWebcamPreviewEnabled(bool enabled) { }
+    bool SendWebcamStartRequest(string deviceId, string preset = "balanced", string facing = "back") => false;
+    bool SendWebcamRemoteCommand(string command, string? value = null) => false;
+    void SetWebcamOrientationOptions(bool autoOrientation, int manualRotationOffset, bool outputMirror) { }
+    void SetWebcamFillFrameMode(bool fillFrame) { }
 }

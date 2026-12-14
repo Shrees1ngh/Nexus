@@ -3,7 +3,7 @@
 ; Preserves %LocalAppData%\Nexus (DPAPI identity/cert, SQLite pairings, settings) on upgrade & uninstall.
 
 #define MyAppName "Project Nexus"
-#define MyAppVersion "0.6.3"
+#define MyAppVersion "0.7.0"
 #define MyAppPublisher "Project Nexus"
 #define MyAppExeName "Nexus.Desktop.exe"
 #ifndef PublishDir
@@ -133,6 +133,22 @@ begin
   RunElevatedNetshScript(Script);
 end;
 
+procedure UnregisterVirtualCameraIfPresent();
+var
+  ControlExe: string;
+  DllPath: string;
+  ResultCode: Integer;
+begin
+  ControlExe := ExpandConstant('{app}\Nexus.VirtualCamera.Control.exe');
+  if FileExists(ControlExe) then
+    Exec(ControlExe, 'remove', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+
+  DllPath := ExpandConstant('{app}\Nexus.VirtualCamera.dll');
+  if FileExists(DllPath) then
+    Exec(ExpandConstant('{sys}\regsvr32.exe'), '/u /s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\CLSID\{11873CA2-6D74-49EB-9AFB-51400DB2E86F}');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
@@ -145,6 +161,8 @@ end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+    UnregisterVirtualCameraIfPresent();
   if CurUninstallStep = usPostUninstall then
     CleanupNexusFirewallRules();
 end;

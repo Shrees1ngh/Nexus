@@ -15,6 +15,7 @@ using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
 using Nexus.Runtime.Media;
+using Nexus.Runtime.Webcam;
 
 namespace Nexus.Runtime;
 
@@ -93,6 +94,12 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
     public event Action? MediaStateChanged;
+    public event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
+    public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+    public event Action? WebcamPreviewCleared;
+    public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+    public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+    public event Action<string>? WebcamPhoneSessionStarted;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
@@ -103,6 +110,8 @@ public sealed class NexusHostRuntime : INexusHostController
     private NotificationSyncEngine? _notificationSyncEngine;
     private DeviceTelemetryEngine? _deviceTelemetryEngine;
     private MediaControlsEngine? _mediaControlsEngine;
+    private WebcamStreamingService? _webcamStreamingService;
+    private HostTelemetryPublisher? _hostTelemetryPublisher;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
 
@@ -112,7 +121,12 @@ public sealed class NexusHostRuntime : INexusHostController
         try
         {
             if (_disposed) return false;
-            if (_lanHost is not null)
+            try { _hostTelemetryPublisher?.Dispose(); } catch { }
+        _hostTelemetryPublisher = null;
+        try { _webcamStreamingService?.Dispose(); } catch { }
+        _webcamStreamingService = null;
+
+        if (_lanHost is not null)
             {
                 return CurrentStatus.LifecycleState is HostLifecycleState.Running or HostLifecycleState.PausedNoLan;
             }
@@ -178,6 +192,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _notificationSyncEngine?.OnPeerDisconnected(id);
                         _deviceTelemetryEngine?.OnPeerDisconnected(id);
                         _mediaControlsEngine?.OnPeerDisconnected(id);
+                        _webcamStreamingService?.OnPeerDisconnected(id);
                     }
                     foreach (var id in connectedNow)
                     {
@@ -194,6 +209,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     RaiseSafe(DevicesChanged);
                 };
                 _wsHandler.ChatMessageReceived += (devId, sender, text) => RaiseSafe(ChatMessageReceived, devId, sender, text);
+                _wsHandler.SessionAuthenticated += (devId, sessId) => _hostTelemetryPublisher?.SendTo(devId, sessId);
                 _wsHandler.PongReceived += (devId, rtt) => RaiseSafe(PongReceived, devId, rtt);
 
                 _transferCheckpointStore = new TransferCheckpointStore(_dataDir);
@@ -276,7 +292,25 @@ public sealed class NexusHostRuntime : INexusHostController
                     _notificationSyncEngine?.RevokePeer(devId);
                     _deviceTelemetryEngine?.RevokePeer(devId);
                     _mediaControlsEngine?.RevokePeer(devId);
+                    _webcamStreamingService?.OnDeviceRevoked(devId);
                 };
+
+                _webcamStreamingService = new WebcamStreamingService(
+                    sendControlMessage: (devId, msgType, payload, sessionId) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
+                    isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
+                    log: EmitLog);
+                _webcamStreamingService.StatusChanged += snap => RaiseSafe(WebcamStatusChanged, snap);
+                _webcamStreamingService.PreviewFrameReady += (buf, w, h, gen) =>
+                {
+                    try { WebcamPreviewFrameReady?.Invoke(buf, w, h, gen); } catch { }
+                };
+                _webcamStreamingService.PreviewCleared += () => RaiseSafe(WebcamPreviewCleared);
+                _webcamStreamingService.RemoteStateChanged += rs => RaiseSafe(WebcamRemoteStateChanged, rs);
+                _webcamStreamingService.CommandAckReceived += ack => RaiseSafe(WebcamCommandAckReceived, ack);
+                _webcamStreamingService.PhoneSessionStarted += devName => RaiseSafe(WebcamPhoneSessionStarted, devName);
+                _wsHandler.WebcamMessageReceived += (devId, sessionId, msgType, payload) =>
+                    _webcamStreamingService?.HandleControlMessage(devId, sessionId, msgType, payload);
 
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 _lanHost = new SupervisedLanHost(
@@ -292,10 +326,16 @@ public sealed class NexusHostRuntime : INexusHostController
                     _customHostStarter,
                     EmitLog,
                     _bleAdvertiserFactory,
-                    _fileTransferEngine);
+                    _fileTransferEngine,
+                    _webcamStreamingService);
 
                 _lanHost.StateChanged += RefreshStatusFromLanHost;
                 PublishStatus(HostLifecycleState.Starting, null);
+
+                _hostTelemetryPublisher = new HostTelemetryPublisher(
+                    () => _wsHandler?.GetAuthenticatedSessions() ?? [],
+                    (devId, msgType, payload, sessionId) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false);
 
                 await _lanHost.StartAsync(_runtimeCts.Token);
 
@@ -559,6 +599,11 @@ public sealed class NexusHostRuntime : INexusHostController
         try { SystemEvents.PowerModeChanged -= OnPowerModeChanged; } catch { }
         try { _bleAdvertiser?.Dispose(); } catch { }
         _bleAdvertiser = null;
+
+        try { _hostTelemetryPublisher?.Dispose(); } catch { }
+        _hostTelemetryPublisher = null;
+        try { _webcamStreamingService?.Dispose(); } catch { }
+        _webcamStreamingService = null;
 
         if (_lanHost is not null)
         {
@@ -868,6 +913,43 @@ public sealed class NexusHostRuntime : INexusHostController
     {
         if (handler is null) return;
         try { handler(a1, a2, a3); } catch { }
+    }
+
+    public WebcamStatusSnapshot GetWebcamStatus() =>
+        _webcamStreamingService?.CurrentSnapshot ?? new WebcamStatusSnapshot(
+            WebcamSessionState.Standby, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
+
+    public WebcamRemoteState GetWebcamRemoteState() =>
+        _webcamStreamingService?.CurrentRemoteState ?? new WebcamRemoteState();
+
+    public void StopWebcamSession(string reason = "Stopped on Windows.") =>
+        _webcamStreamingService?.StopSession(reason);
+
+    public void SetWebcamPreviewEnabled(bool enabled) =>
+        _webcamStreamingService?.SetPreviewEnabled(enabled);
+
+    public bool SendWebcamStartRequest(string deviceId, string preset = "balanced", string facing = "back") =>
+        _webcamStreamingService?.SendStartRequest(deviceId, preset, facing) ?? false;
+
+    public bool SendWebcamRemoteCommand(string command, string? value = null) =>
+        _webcamStreamingService?.SendRemoteCommand(command, value) ?? false;
+
+    public void SetWebcamOrientationOptions(bool autoOrientation, int manualRotationOffset, bool outputMirror)
+    {
+        if (_webcamStreamingService is not null)
+        {
+            _webcamStreamingService.AutoOrientation = autoOrientation;
+            _webcamStreamingService.ManualRotationOffset = manualRotationOffset;
+            _webcamStreamingService.OutputMirrorEnabled = outputMirror;
+        }
+    }
+
+    public void SetWebcamFillFrameMode(bool fillFrame)
+    {
+        if (_webcamStreamingService is not null)
+        {
+            _webcamStreamingService.FillFrameMode = fillFrame;
+        }
     }
 
     public async ValueTask DisposeAsync()

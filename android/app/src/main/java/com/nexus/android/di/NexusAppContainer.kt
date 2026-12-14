@@ -107,8 +107,23 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         },
         onMediaMessage = { peer, type, envelopeId, payload ->
             mediaControlsManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
+        },
+        onWebcamMessage = { type, payload ->
+            webcamController.handleControlMessage(type, payload)
         }
     )
+
+    private val webcamController: com.nexus.android.webcam.WebcamSessionController by lazy {
+        com.nexus.android.webcam.WebcamSessionController.getInstance(context).also { ctrl ->
+            ctrl.attachTransportBridge(object : com.nexus.android.webcam.WebcamTransportBridge {
+                override fun activeHostName(): String? = wsClient.activeHostName()
+                override fun activeEndpointUrl(): String? = wsClient.activeEndpointUrl()
+                override fun activePinnedClient(): okhttp3.OkHttpClient? = wsClient.activePinnedOkHttpClient()
+                override fun sendControlMessage(type: String, payload: kotlinx.serialization.json.JsonElement): Boolean =
+                    wsClient.sendWebcamControlMessage(type, payload)
+            })
+        }
+    }
 
     private fun activeTrustedNotificationPeer(): NotificationPeer? = wsClient.activeNotificationPeer()?.takeIf { peer ->
         hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
@@ -421,6 +436,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
                 deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
                 mediaControlsManager.onSessionChanged(activeTrustedMediaPeer())
+                webcamController.onHostConnectionChanged(
+                    if (snap.state == ConnectionState.PairedReady) wsClient.activeHostName() else null
+                )
                 clipboardCoordinator.refresh()
                 coordinator.onConnectionStateChanged(snap.state)
             }

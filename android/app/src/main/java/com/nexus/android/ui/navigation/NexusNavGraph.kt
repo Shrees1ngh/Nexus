@@ -89,6 +89,7 @@ import com.nexus.android.ui.screens.SettingsCategory
 import com.nexus.android.ui.screens.SettingsScreen
 import com.nexus.android.ui.screens.StoragePrivacySettingsScreen
 import com.nexus.android.ui.screens.ToolsScreen
+import com.nexus.android.ui.screens.WebcamScreen
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.state.SelectedAndroidFile
 import com.nexus.android.ui.state.StartupState
@@ -110,6 +111,7 @@ object NexusRoutes {
     const val NEARBY = "nearby"
     const val PAIRING = "pairing"
     const val DIAGNOSTICS = "diagnostics"
+    const val WEBCAM = "tools/webcam"
     const val DEVICE_DETAILS_PATTERN = "device_details/{hostId}"
     const val SETTINGS_APPEARANCE = "settings/appearance"
     const val SETTINGS_GENERAL = "settings/general"
@@ -179,6 +181,10 @@ fun NexusAppShell(
     onClearTransferHistory: () -> Unit = {},
     openFilesRequested: Boolean = false,
     onFilesOpened: () -> Unit = {},
+    openWebcamRequested: Boolean = false,
+    onWebcamOpened: () -> Unit = {},
+    onEnterWebcamPip: () -> Unit = {},
+    isInPip: Boolean = false,
     onAutoAcceptForActiveHostChanged: (Boolean) -> Unit = {},
     onClipboardSyncForActiveHostChanged: (Boolean) -> Unit = {},
     onClipboardAutoSendChanged: (Boolean) -> Unit = {},
@@ -274,6 +280,10 @@ fun NexusAppShell(
                     onClearTransferHistory = onClearTransferHistory,
                     openFilesRequested = openFilesRequested,
                     onFilesOpened = onFilesOpened,
+                    openWebcamRequested = openWebcamRequested,
+                    onWebcamOpened = onWebcamOpened,
+                    onEnterWebcamPip = onEnterWebcamPip,
+                    isInPip = isInPip,
                     onAutoAcceptForActiveHostChanged = onAutoAcceptForActiveHostChanged,
                     onClipboardSyncForActiveHostChanged = onClipboardSyncForActiveHostChanged,
                     onClipboardAutoSendChanged = onClipboardAutoSendChanged,
@@ -442,6 +452,10 @@ private fun NexusMainScaffold(
     onClearTransferHistory: () -> Unit,
     openFilesRequested: Boolean,
     onFilesOpened: () -> Unit,
+    openWebcamRequested: Boolean,
+    onWebcamOpened: () -> Unit,
+    onEnterWebcamPip: () -> Unit,
+    isInPip: Boolean,
     onAutoAcceptForActiveHostChanged: (Boolean) -> Unit,
     onClipboardSyncForActiveHostChanged: (Boolean) -> Unit,
     onClipboardAutoSendChanged: (Boolean) -> Unit,
@@ -493,6 +507,13 @@ private fun NexusMainScaffold(
         }
     }
 
+    LaunchedEffect(openWebcamRequested) {
+        if (openWebcamRequested) {
+            navController.navigate(NexusRoutes.WEBCAM) { launchSingleTop = true }
+            onWebcamOpened()
+        }
+    }
+
     val topTitle = when {
         currentRoute == NexusRoutes.DEVICES -> "My devices"
         currentRoute == NexusRoutes.NEARBY -> "Nearby PCs"
@@ -513,7 +534,11 @@ private fun NexusMainScaffold(
 
         Scaffold(
             containerColor = Color.Transparent,
-            contentWindowInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout),
+            contentWindowInsets = if (isInPip) {
+                WindowInsets(0, 0, 0, 0)
+            } else {
+                WindowInsets.statusBars.union(WindowInsets.displayCutout)
+            },
             topBar = {
                 if (!isTopLevel && topTitle != null) {
                     TopAppBar(
@@ -655,7 +680,17 @@ private fun NexusMainScaffold(
                             )
                         }
                         composable(NexusRoutes.TOOLS) {
-                            ToolsScreen(state = state)
+                            ToolsScreen(
+                                state = state,
+                                onOpenWebcam = { navController.navigate(NexusRoutes.WEBCAM) }
+                            )
+                        }
+                        composable(NexusRoutes.WEBCAM) {
+                            WebcamScreen(
+                                onBack = { navController.popBackStack() },
+                                onEnterPip = onEnterWebcamPip,
+                                isInPip = isInPip
+                            )
                         }
                         composable(NexusRoutes.SETTINGS) {
                             SettingsScreen(
