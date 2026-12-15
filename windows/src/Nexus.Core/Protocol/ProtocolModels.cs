@@ -88,6 +88,13 @@ public static class MessageTypes
     public const string MediaCommand = "media.command";
     public const string MediaCommandAck = "media.command.ack";
     public const string MediaRequest = "media.request";
+
+    // Device controls (Phone controls)
+    public const string DeviceControlsStatus = "device.controls.status";
+    public const string DeviceControlsState = "device.controls.state";
+    public const string DeviceControlsCommand = "device.controls.command";
+    public const string DeviceControlsCommandAck = "device.controls.command.ack";
+    public const string DeviceControlsRequest = "device.controls.request";
 }
 
 public static class Capabilities
@@ -101,6 +108,7 @@ public static class Capabilities
     public const string NotificationsV1 = "notifications.v1";
     public const string DeviceInfoV1 = "device.info.v1";
     public const string MediaControlsV1 = "media.controls.v1";
+    public const string DeviceControlsV1 = "device.controls.v1";
 }
 
 /// <summary>

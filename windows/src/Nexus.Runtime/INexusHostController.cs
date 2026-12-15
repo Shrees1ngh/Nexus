@@ -5,6 +5,7 @@ using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
+using Nexus.Runtime.Controls;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.Webcam;
 
@@ -80,6 +81,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action<NotificationAlertEvent>? NotificationAlertRequested;
     event Action? DeviceTelemetryChanged;
     event Action? MediaStateChanged;
+    event Action? DeviceControlsChanged;
     event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
     event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
     event Action? WebcamPreviewCleared;
@@ -176,6 +178,15 @@ public interface INexusHostController : IAsyncDisposable
     bool SelectMediaSession(string deviceId, string? sessionKey) => false;
     (bool Sent, string? ErrorMessage) SendMediaCommand(string deviceId, string sessionKey, string command, long? positionMs = null, long? deltaMs = null) => (false, "Not supported.");
     (bool Sent, string? Message) RequestMediaRefresh(string deviceId) => (false, "Not supported.");
+
+    IReadOnlyDictionary<string, DeviceControlsSnapshot> GetDeviceControlSnapshots() =>
+        new Dictionary<string, DeviceControlsSnapshot>();
+    DeviceControlsSnapshot? GetDeviceControlSnapshot(string? deviceId) => null;
+    bool IsDeviceControlsEnabledForDevice(string deviceId) => false;
+    void SetDeviceControlsEnabledForDevice(string deviceId, bool enabled) { }
+    (bool Sent, string? ErrorMessage) SendDeviceControlCommand(
+        string deviceId, string target, string action, int? intValue = null, bool? boolValue = null, string? modeValue = null) => (false, "Not supported.");
+    (bool Sent, string? Message) RequestDeviceControlsRefresh(string deviceId) => (false, "Not supported.");
 
     WebcamStatusSnapshot GetWebcamStatus() => new(
         WebcamSessionState.Standby, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);

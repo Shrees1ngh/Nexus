@@ -160,9 +160,10 @@ public sealed class FeatureCapabilityRegistry
                 false, false, true, string.Empty,
                 "Low-latency screen and audio streaming is planned."),
             [FeatureCapabilityId.RemotePhoneControl] = new(
-                FeatureCapabilityId.RemotePhoneControl, "Remote phone control", "Tools",
-                false, false, true, string.Empty,
-                "Interactive phone control is planned."),
+                FeatureCapabilityId.RemotePhoneControl, "Phone controls", "Tools",
+                true, false, true,
+                "Adjust phone media volume, brightness, Do Not Disturb, flashlight, ring mode, and inspect active audio output using Android public APIs.",
+                string.Empty),
             [FeatureCapabilityId.WirelessWebcam] = new(
                 FeatureCapabilityId.WirelessWebcam, "Wireless webcam", "Tools",
                 true, false, true,

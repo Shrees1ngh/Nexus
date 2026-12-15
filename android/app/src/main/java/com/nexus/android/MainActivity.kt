@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         container.setWindowFocus(hasWindowFocus())
         container.refreshNotificationMirrorPermission()
         container.refreshMediaControlsPermission()
+        container.refreshDeviceControlsPermission()
     }
 
     override fun onResume() {
@@ -37,6 +38,7 @@ class MainActivity : ComponentActivity() {
         container.setWindowFocus(hasWindowFocus())
         container.refreshNotificationMirrorPermission()
         container.refreshMediaControlsPermission()
+        container.refreshDeviceControlsPermission()
         updateAutoPipParams()
     }
 
@@ -319,7 +321,10 @@ class MainActivity : ComponentActivity() {
                     onMediaControlsForHostChanged = viewModel::setMediaControlsForHost,
                     onMediaControlsForActiveHostChanged = viewModel::setMediaControlsForActiveHost,
                     onMediaSharingPausedChanged = viewModel::setMediaSharingPaused,
-                    onMediaHideMetadataChanged = viewModel::setMediaHideMetadata
+                    onMediaHideMetadataChanged = viewModel::setMediaHideMetadata,
+                    onDeviceControlsForHostChanged = viewModel::setDeviceControlsForHost,
+                    onDeviceControlsForActiveHostChanged = viewModel::setDeviceControlsForActiveHost,
+                    onRefreshDeviceControlsPermission = viewModel::refreshDeviceControlsPermission
                 )
             }
         }

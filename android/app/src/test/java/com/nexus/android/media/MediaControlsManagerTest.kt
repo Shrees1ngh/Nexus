@@ -459,4 +459,45 @@ class MediaControlsManagerTest {
         val okStatus = ProtocolJson.json.decodeFromJsonElement(MediaStatusPayload.serializer(), sent.last { it.type == MessageTypes.MEDIA_STATUS }.payload!!)
         assertEquals(MediaSharingStatuses.ENABLED, okStatus.sharingStatus)
     }
+
+    @Test
+    fun refreshEnvironmentAndSettingsForceResyncReemitsStateWhenUnchanged() {
+        val gw = FakeMediaOsGateway().apply {
+            listenerBound = true
+            sessions = listOf(
+                OsMediaSessionSnapshot("tok-R", "com.app.r", "AppR", MediaPlaybackStates.PLAYING, "Track R", "Artist", null, 500, 5000, 1.0, "2026-12-15T08:00:00.000Z", listOf(MediaCommands.PAUSE), null)
+            )
+        }
+        val exec = Executors.newSingleThreadScheduledExecutor()
+        val sent = CopyOnWriteArrayList<ProtocolEnvelope>()
+        val peer = MediaPeer("pc-1", 1L, supported = true)
+        val mgr = MediaControlsManager(
+            gateway = gw,
+            activePeer = { peer },
+            sendSerializedEnvelope = { _, raw ->
+                sent.add(ProtocolJson.json.decodeFromString(ProtocolEnvelope.serializer(), raw))
+                true
+            },
+            isSharingEnabledForHost = { true },
+            isSharingPausedProvider = { false },
+            isHideMetadataProvider = { false },
+            scheduler = exec
+        )
+        cleanups.add { mgr.shutdown(); exec.shutdownNow() }
+
+        mgr.onSessionChanged(peer)
+        exec.submit {}.get(3, TimeUnit.SECONDS)
+        val initialStates = sent.count { it.type == MessageTypes.MEDIA_STATE }
+        assertEquals(1, initialStates)
+
+        // Normal refresh with unchanged session suppresses duplicate transmission
+        mgr.refreshEnvironmentAndSettings(forceSessionResync = false)
+        exec.submit {}.get(3, TimeUnit.SECONDS)
+        assertEquals(1, sent.count { it.type == MessageTypes.MEDIA_STATE })
+
+        // Foreground/resume forceSessionResync re-emits active session state even when unchanged
+        mgr.refreshEnvironmentAndSettings(forceSessionResync = true)
+        exec.submit {}.get(3, TimeUnit.SECONDS)
+        assertEquals(2, sent.count { it.type == MessageTypes.MEDIA_STATE })
+    }
 }

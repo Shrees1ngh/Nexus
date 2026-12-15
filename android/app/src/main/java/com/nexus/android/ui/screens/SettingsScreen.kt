@@ -371,6 +371,8 @@ fun PermissionsNotificationsSettingsScreen(
     onMediaControlsForActiveHostChanged: (Boolean) -> Unit = {},
     onMediaSharingPausedChanged: (Boolean) -> Unit = {},
     onMediaHideMetadataChanged: (Boolean) -> Unit = {},
+    onDeviceControlsForActiveHostChanged: (Boolean) -> Unit = {},
+    onRefreshDeviceControlsPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -389,6 +391,7 @@ fun PermissionsNotificationsSettingsScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasListenerAccess = NexusNotificationListenerService.isPermissionGranted(context)
                 onRefreshNotificationMirrorPermission()
+                onRefreshDeviceControlsPermission()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -661,6 +664,66 @@ fun PermissionsNotificationsSettingsScreen(
                     NexusSwitch(
                         checked = state.mediaHideMetadata,
                         onCheckedChange = onMediaHideMetadataChanged
+                    )
+                }
+            )
+        }
+
+        NexusCard {
+            val controlsState = state.deviceControlsState
+            Text("5. Phone Controls for $targetHostName", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            NexusSettingsRow(
+                title = "Share phone controls",
+                subtitle = when {
+                    !hasTargetHost -> "Pair or select a PC to configure remote phone controls."
+                    !state.deviceControlsEnabledForActiveHost -> "Off by default. Allow $targetHostName to adjust volume, brightness, DND, torch, and ring mode."
+                    else -> "Enabled for $targetHostName. Volume & torch work immediately; brightness & DND require the grants below."
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.deviceControlsEnabledForActiveHost,
+                        enabled = hasTargetHost,
+                        onCheckedChange = onDeviceControlsForActiveHostChanged
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Modify system settings (Brightness)",
+                subtitle = if (controlsState.writeSettingsGranted) {
+                    "Granted — PC can adjust screen brightness."
+                } else {
+                    "Required on Android to let PC change screen brightness."
+                },
+                trailingContent = {
+                    NexusSecondaryButton(
+                        text = if (controlsState.writeSettingsGranted) "Manage" else "Grant",
+                        onClick = {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                                Uri.parse("package:${context.packageName}")
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(intent) }
+                        }
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Do Not Disturb access (DND & Silent)",
+                subtitle = if (controlsState.dndAccessGranted) {
+                    "Granted — PC can toggle Do Not Disturb and Silent ring mode."
+                } else {
+                    "Required on Android to toggle DND or switch ring mode to Silent."
+                },
+                trailingContent = {
+                    NexusSecondaryButton(
+                        text = if (controlsState.dndAccessGranted) "Manage" else "Grant",
+                        onClick = {
+                            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(intent) }
+                        }
                     )
                 }
             )

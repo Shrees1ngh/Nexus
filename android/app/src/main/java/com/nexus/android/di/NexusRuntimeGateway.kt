@@ -1,6 +1,7 @@
 package com.nexus.android.di
 
 import com.nexus.android.clipboard.ClipboardSyncSnapshot
+import com.nexus.android.controls.DeviceControlsUiState
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.media.MediaControlsUiState
@@ -181,6 +182,12 @@ interface NexusRuntimeGateway {
     fun isMediaHideMetadata(): Boolean = false
     fun setMediaHideMetadata(hide: Boolean) {}
     fun refreshMediaControlsPermission() {}
+
+    val deviceControlsStatus: StateFlow<DeviceControlsUiState>
+        get() = MutableStateFlow(DeviceControlsUiState())
+    fun isDeviceControlsEnabledForHost(hostId: String): Boolean = false
+    fun setDeviceControlsForHost(hostId: String, enabled: Boolean) {}
+    fun refreshDeviceControlsPermission() {}
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

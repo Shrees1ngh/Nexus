@@ -14,6 +14,7 @@ using Nexus.Host.Storage;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
+using Nexus.Runtime.Controls;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.Webcam;
 
@@ -94,6 +95,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
     public event Action? MediaStateChanged;
+    public event Action? DeviceControlsChanged;
     public event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
     public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
     public event Action? WebcamPreviewCleared;
@@ -110,6 +112,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private NotificationSyncEngine? _notificationSyncEngine;
     private DeviceTelemetryEngine? _deviceTelemetryEngine;
     private MediaControlsEngine? _mediaControlsEngine;
+    private DeviceControlsEngine? _deviceControlsEngine;
     private WebcamStreamingService? _webcamStreamingService;
     private HostTelemetryPublisher? _hostTelemetryPublisher;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
@@ -192,6 +195,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _notificationSyncEngine?.OnPeerDisconnected(id);
                         _deviceTelemetryEngine?.OnPeerDisconnected(id);
                         _mediaControlsEngine?.OnPeerDisconnected(id);
+                        _deviceControlsEngine?.OnPeerDisconnected(id);
                         _webcamStreamingService?.OnPeerDisconnected(id);
                     }
                     foreach (var id in connectedNow)
@@ -205,6 +209,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _notificationSyncEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _deviceTelemetryEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _mediaControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
+                        _deviceControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -284,6 +289,14 @@ public sealed class NexusHostRuntime : INexusHostController
                 _mediaControlsEngine.MediaStateChanged += () => RaiseSafe(MediaStateChanged);
                 _wsHandler.MediaMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _mediaControlsEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
+                _deviceControlsEngine = new DeviceControlsEngine(
+                    sendRawEnvelope: (devId, sessionId, rawJson) =>
+                        _wsHandler is { } handler && handler.WithCurrentDeviceControlsSession(devId, sessionId,
+                            () => handler.SendDeviceControlsEnvelopeToDevice(devId, rawJson, sessionId)),
+                    log: EmitLog);
+                _deviceControlsEngine.DeviceControlsChanged += () => RaiseSafe(DeviceControlsChanged);
+                _wsHandler.DeviceControlsMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
+                    _deviceControlsEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
                 _wsHandler.DeviceRevoked += devId =>
                 {
                     _fileTransferEngine?.RevokePeer(devId);
@@ -292,6 +305,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     _notificationSyncEngine?.RevokePeer(devId);
                     _deviceTelemetryEngine?.RevokePeer(devId);
                     _mediaControlsEngine?.RevokePeer(devId);
+                    _deviceControlsEngine?.RevokePeer(devId);
                     _webcamStreamingService?.OnDeviceRevoked(devId);
                 };
 
@@ -628,6 +642,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _deviceTelemetryEngine = null;
         _mediaControlsEngine?.Dispose();
         _mediaControlsEngine = null;
+        _deviceControlsEngine?.Dispose();
+        _deviceControlsEngine = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -848,6 +864,31 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public (bool Sent, string? Message) RequestMediaRefresh(string deviceId) =>
         _mediaControlsEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");
+
+    public IReadOnlyDictionary<string, DeviceControlsSnapshot> GetDeviceControlSnapshots() =>
+        _deviceControlsEngine?.GetSnapshots() ?? new Dictionary<string, DeviceControlsSnapshot>();
+
+    public DeviceControlsSnapshot? GetDeviceControlSnapshot(string? deviceId) =>
+        _deviceControlsEngine?.GetSnapshot(deviceId);
+
+    public bool IsDeviceControlsEnabledForDevice(string deviceId) =>
+        _deviceControlsEngine?.IsDeviceControlsEnabledForDevice(deviceId) ?? false;
+
+    public void SetDeviceControlsEnabledForDevice(string deviceId, bool enabled) =>
+        _deviceControlsEngine?.SetDeviceControlsEnabledForDevice(deviceId, enabled);
+
+    public (bool Sent, string? ErrorMessage) SendDeviceControlCommand(
+        string deviceId,
+        string target,
+        string action,
+        int? intValue = null,
+        bool? boolValue = null,
+        string? modeValue = null) =>
+        _deviceControlsEngine?.SendCommand(deviceId, target, action, intValue, boolValue, modeValue)
+        ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? Message) RequestDeviceControlsRefresh(string deviceId) =>
+        _deviceControlsEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

@@ -165,7 +165,7 @@ class MediaControlsManager(
         }
     }
 
-    fun refreshEnvironmentAndSettings() {
+    fun refreshEnvironmentAndSettings(forceSessionResync: Boolean = false) {
         if (shutdownStarted) return
         enqueue {
             if (shutdownStarted) return@enqueue
@@ -173,7 +173,12 @@ class MediaControlsManager(
                 publishUiStateLocked(null)
                 return@enqueue
             }
-            reconcileObservationAndPushLocked(session, reason = null, forceStatus = false)
+            reconcileObservationAndPushLocked(
+                session = session,
+                reason = null,
+                forceStatus = false,
+                forceSessionResync = forceSessionResync
+            )
         }
     }
 
@@ -292,7 +297,8 @@ class MediaControlsManager(
     private fun reconcileObservationAndPushLocked(
         session: SessionRuntime,
         reason: String?,
-        forceStatus: Boolean
+        forceStatus: Boolean,
+        forceSessionResync: Boolean = false
     ) {
         if (!session.peer.supported) {
             cancelCoalesceLocked()
@@ -358,7 +364,7 @@ class MediaControlsManager(
             false
         }
 
-        if (isObservingOs && (startedNow || statusChanged || metadataRedactionFlipped || session.lastStatePayload == null)) {
+        if (isObservingOs && (startedNow || statusChanged || metadataRedactionFlipped || forceSessionResync || session.lastStatePayload == null)) {
             if (snapshot.metadataRedacted) {
                 session.lastSentArtworkHashByKey.clear()
                 session.artworkCacheByHash.clear()

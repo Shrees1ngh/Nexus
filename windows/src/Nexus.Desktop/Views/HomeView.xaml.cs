@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using Nexus.Desktop.ViewModels;
 using UserControl = System.Windows.Controls.UserControl;
 
 namespace Nexus.Desktop.Views;
@@ -50,5 +52,25 @@ public partial class HomeView : UserControl
             MediaSessionPickerBtn.ContextMenu.PlacementTarget = MediaSessionPickerBtn;
             MediaSessionPickerBtn.ContextMenu.IsOpen = true;
         }
+    }
+
+    private void OnVolumeSliderDragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetVolumeDragging(true);
+    }
+
+    private void OnVolumeSliderDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetVolumeDragging(false);
+    }
+
+    private void OnBrightnessSliderDragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetBrightnessDragging(true);
+    }
+
+    private void OnBrightnessSliderDragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetBrightnessDragging(false);
     }
 }

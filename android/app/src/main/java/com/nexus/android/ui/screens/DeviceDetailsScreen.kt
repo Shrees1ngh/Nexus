@@ -43,6 +43,7 @@ fun DeviceDetailsScreen(
     onTogglePreferred: (String, Boolean) -> Unit,
     onDeviceTelemetryChanged: (String, Boolean) -> Unit = { _, _ -> },
     onMediaControlsChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onDeviceControlsChanged: (String, Boolean) -> Unit = { _, _ -> },
     onForgetHost: (String) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -152,6 +153,7 @@ fun DeviceDetailsScreen(
 
         val isTelemetryEnabled = state.deviceTelemetryEnabledByHostId[host.hostDeviceId] ?: true
         val isMediaEnabled = state.mediaControlsEnabledByHostId[host.hostDeviceId] ?: false
+        val isControlsEnabled = state.deviceControlsEnabledByHostId[host.hostDeviceId] ?: false
         NexusCard {
             Text("Privacy & sharing", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
@@ -182,6 +184,22 @@ fun DeviceDetailsScreen(
                         checked = isMediaEnabled,
                         enabled = host.statusCategory != HostStatusCategory.REVOKED,
                         onCheckedChange = { enabled -> onMediaControlsChanged(host.hostDeviceId, enabled) }
+                    )
+                }
+            )
+            androidx.compose.material3.HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Share phone controls",
+                subtitle = if (isControlsEnabled) {
+                    "Enabled for ${host.hostName}. Lets Windows adjust permitted volume, brightness, DND, torch, and ring mode."
+                } else {
+                    "Off by default. Allow ${host.hostName} to view and adjust phone controls."
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = isControlsEnabled,
+                        enabled = host.statusCategory != HostStatusCategory.REVOKED,
+                        onCheckedChange = { enabled -> onDeviceControlsChanged(host.hostDeviceId, enabled) }
                     )
                 }
             )

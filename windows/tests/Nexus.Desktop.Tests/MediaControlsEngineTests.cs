@@ -788,6 +788,7 @@ internal static class MediaControlsEngineTests
         public event Action<NotificationAlertEvent>? NotificationAlertRequested;
         public event Action? DeviceTelemetryChanged;
         public event Action? MediaStateChanged;
+        public event Action? DeviceControlsChanged;
         public event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
         public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
         public event Action? WebcamPreviewCleared;

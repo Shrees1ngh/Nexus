@@ -13,6 +13,10 @@ import com.nexus.android.clipboard.ClipboardPeer
 import com.nexus.android.clipboard.ClipboardWriteResult
 import com.nexus.android.clipboard.ClipboardSyncManager
 import com.nexus.android.clipboard.ClipboardSyncSnapshot
+import com.nexus.android.controls.AndroidDeviceControlsGateway
+import com.nexus.android.controls.DeviceControlsManager
+import com.nexus.android.controls.DeviceControlsPeer
+import com.nexus.android.controls.DeviceControlsUiState
 import com.nexus.android.deviceinfo.AndroidDeviceInfoProvider
 import com.nexus.android.deviceinfo.AndroidDeviceTelemetryObservation
 import com.nexus.android.deviceinfo.DeviceInfoReporter
@@ -108,6 +112,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onMediaMessage = { peer, type, envelopeId, payload ->
             mediaControlsManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
         },
+        onDeviceControlsMessage = { peer, type, envelopeId, payload ->
+            deviceControlsManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
+        },
         onWebcamMessage = { type, payload ->
             webcamController.handleControlMessage(type, payload)
         }
@@ -198,6 +205,25 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override val mediaControlsStatus: StateFlow<MediaControlsUiState>
         get() = mediaControlsManager.uiState
+
+    private fun activeTrustedDeviceControlsPeer(): DeviceControlsPeer? = wsClient.activeDeviceControlsPeer()?.takeIf { peer ->
+        hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+    }
+
+    private val deviceControlsManager: DeviceControlsManager = DeviceControlsManager(
+        gateway = AndroidDeviceControlsGateway(context),
+        activePeer = ::activeTrustedDeviceControlsPeer,
+        sendSerializedEnvelope = { peer, rawJson ->
+            wsClient.withDeviceControlsPeer(peer) {
+                wsClient.sendSerializedEnvelope(peer.id, peer.session, rawJson)
+            } == true
+        },
+        isSharingEnabledForHost = { hostId -> autoConnectPrefs.isDeviceControlsEnabledForHost(hostId) },
+        onDiagnosticLog = ::appendDiagnosticLog
+    )
+
+    override val deviceControlsStatus: StateFlow<DeviceControlsUiState>
+        get() = deviceControlsManager.uiState
 
     private fun activeTrustedClipboardPeer(): ClipboardPeer? = wsClient.activeClipboardPeer()?.takeIf { peer ->
         hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
@@ -436,6 +462,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 notificationMirrorManager.onSessionChanged(activeTrustedNotificationPeer())
                 deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
                 mediaControlsManager.onSessionChanged(activeTrustedMediaPeer())
+                deviceControlsManager.onSessionChanged(activeTrustedDeviceControlsPeer())
                 webcamController.onHostConnectionChanged(
                     if (snap.state == ConnectionState.PairedReady) wsClient.activeHostName() else null
                 )
@@ -676,6 +703,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         notificationMirrorManager.refreshEnvironmentAndSettings()
         deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
         mediaControlsManager.onSessionChanged(activeTrustedMediaPeer())
+        deviceControlsManager.onSessionChanged(activeTrustedDeviceControlsPeer())
     }
 
     override fun clearPrefsForHost(hostDeviceId: String) {
@@ -683,6 +711,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         notificationMirrorManager.refreshEnvironmentAndSettings()
         deviceInfoReporter.refreshSharingPreference()
         mediaControlsManager.refreshEnvironmentAndSettings()
+        deviceControlsManager.refreshEnvironmentAndSettings()
     }
 
     override fun setForeground(foreground: Boolean) {
@@ -690,7 +719,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         if (foreground) {
             clipboardMediaCache.prune()
             notificationMirrorManager.refreshEnvironmentAndSettings()
-            mediaControlsManager.refreshEnvironmentAndSettings()
+            mediaControlsManager.refreshEnvironmentAndSettings(forceSessionResync = true)
+            deviceControlsManager.refreshEnvironmentAndSettings(forceStateResync = true)
         }
         coordinator.onUiVisibilityChanged(foreground)
     }
@@ -1093,7 +1123,19 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     }
 
     override fun refreshMediaControlsPermission() {
-        mediaControlsManager.refreshEnvironmentAndSettings()
+        mediaControlsManager.refreshEnvironmentAndSettings(forceSessionResync = true)
+    }
+
+    override fun isDeviceControlsEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isDeviceControlsEnabledForHost(hostId)
+
+    override fun setDeviceControlsForHost(hostId: String, enabled: Boolean) {
+        autoConnectPrefs.setDeviceControlsEnabledForHost(hostId, enabled)
+        deviceControlsManager.refreshEnvironmentAndSettings()
+    }
+
+    override fun refreshDeviceControlsPermission() {
+        deviceControlsManager.refreshEnvironmentAndSettings(forceStateResync = true)
     }
 
     override fun appendDiagnosticLog(entry: String) {

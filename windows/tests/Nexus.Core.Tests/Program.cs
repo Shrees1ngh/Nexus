@@ -383,6 +383,7 @@ RunTest("notification.sync, notification.remove, and notification.dismiss.ack in
 
 DeviceInfoProtocolTests.RunAll(RunTest, Assert);
 MediaControlsProtocolTests.RunAll(RunTest, Assert);
+DeviceControlsProtocolTests.RunAll(RunTest, Assert);
 WebcamProtocolTests.RunAll(msg => RunTest(msg, () => { }), Assert);
 
 Console.WriteLine($"ALL {passed} NEXUS.CORE PROTOCOL TESTS PASSED.");

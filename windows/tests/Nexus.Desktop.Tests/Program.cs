@@ -1360,6 +1360,7 @@ try
 
     await DeviceTelemetryEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     await MediaControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
+    await DeviceControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     VirtualCameraServiceTests.RunAll(Pass, Assert);
     WebcamPipelineTests.RunAll(Pass, Assert);
 
@@ -1539,6 +1540,7 @@ sealed class TestHandlerController : INexusHostController
     public event Action<Nexus.Host.Notifications.NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
     public event Action? MediaStateChanged;
+    public event Action? DeviceControlsChanged;
     public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
     public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
     public event Action? WebcamPreviewCleared;
@@ -1641,6 +1643,7 @@ sealed class FakeMessagesTreeController : INexusHostController
     public event Action<NotificationAlertEvent>? NotificationAlertRequested;
     public event Action? DeviceTelemetryChanged;
     public event Action? MediaStateChanged;
+    public event Action? DeviceControlsChanged;
     public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
     public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
     public event Action? WebcamPreviewCleared;

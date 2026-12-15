@@ -11,6 +11,7 @@ using Nexus.Host.Pairing;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
+using Nexus.Runtime.Controls;
 using Nexus.Runtime.Media;
 
 namespace Nexus.Desktop.ViewModels;
@@ -393,6 +394,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         SelectMediaSessionCommand = new RelayCommand<string>(SelectMediaSession);
         EnableMediaControlsCommand = new RelayCommand(EnableMediaControlsQuick, () => CanOfferQuickEnableMedia);
         RefreshMediaCommand = new RelayCommand(RefreshMediaState, () => _selectedDevice is { IsAuthenticatedOnline: true } && MediaControlForSelectedDevice && !IsMediaDisplayPausedLocally);
+        EnablePhoneControlsCommand = new RelayCommand(EnableDeviceControlsQuick, () => CanOfferQuickEnableDeviceControls);
+        RefreshPhoneControlsCommand = new RelayCommand(RefreshPhoneControlsState, () => CanRefreshPhoneControls);
+        TogglePhoneAudioRouteCommand = new RelayCommand(() => DispatchDeviceControlCommand(DeviceControlTargets.AudioRoute, DeviceControlActions.Toggle), () => CanTogglePhoneAudioRoute);
+        TogglePhoneDndCommand = new RelayCommand(() => DispatchDeviceControlCommand(DeviceControlTargets.Dnd, DeviceControlActions.Toggle), () => CanOperatePhoneControls);
+        TogglePhoneTorchCommand = new RelayCommand(() => DispatchDeviceControlCommand(DeviceControlTargets.Torch, DeviceControlActions.Toggle), () => CanTogglePhoneTorch);
+        CyclePhoneRingModeCommand = new RelayCommand(() => DispatchDeviceControlCommand(DeviceControlTargets.RingMode, DeviceControlActions.CycleRing), () => CanOperatePhoneControls);
         SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         CopyReceivedClipboardCommand = new RelayCommand(CopyReceivedClipboard, () => HasPendingReceivedClipboard);
         ToggleClipboardPauseCommand = new RelayCommand(() => IsClipboardSyncPaused = !IsClipboardSyncPaused);
@@ -646,6 +653,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.NotificationAlertRequested += OnNotificationAlertRequested;
         _controller.DeviceTelemetryChanged += OnDeviceTelemetryChanged;
         _controller.MediaStateChanged += OnMediaStateChanged;
+        _controller.DeviceControlsChanged += OnDeviceControlsChanged;
 
         if (System.Windows.Application.Current?.Dispatcher is { } appDispatcher)
         {
@@ -662,6 +670,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         ApplyNotificationFeedSnapshot(_controller.GetNotificationFeed());
         RefreshDeviceTelemetryPresentation();
         RefreshMediaPresentation();
+        RefreshDeviceControlsPresentation();
         RefreshTransferQueueAndHistory();
     }
 
@@ -700,6 +709,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<string> SelectMediaSessionCommand { get; }
     public RelayCommand EnableMediaControlsCommand { get; }
     public RelayCommand RefreshMediaCommand { get; }
+    public RelayCommand EnablePhoneControlsCommand { get; }
+    public RelayCommand RefreshPhoneControlsCommand { get; }
+    public RelayCommand TogglePhoneAudioRouteCommand { get; }
+    public RelayCommand TogglePhoneDndCommand { get; }
+    public RelayCommand TogglePhoneTorchCommand { get; }
+    public RelayCommand CyclePhoneRingModeCommand { get; }
     public RelayCommand SendClipboardCommand { get; }
     public RelayCommand CopyReceivedClipboardCommand { get; }
     public RelayCommand ToggleClipboardPauseCommand { get; }
@@ -1534,6 +1549,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         new("Paired devices", "Pair, disconnect, test, or remove trusted phones", SettingsCategory.Devices, "Devices", "phone pair disconnect remove device trust"),
         new("Show battery & device status", "Display battery level, charging state, and Android version for the selected phone", SettingsCategory.Devices, "Devices", "battery charging telemetry health device info status"),
         new("Control phone media", "Enable opt-in remote playback controls and artwork from the selected phone", SettingsCategory.Devices, "Devices", "media playback music spotify youtube play pause next previous artwork"),
+        new("Phone controls", "Enable opt-in remote volume, brightness, Do Not Disturb, torch, and ring mode controls", SettingsCategory.Devices, "Devices", "phone controls volume brightness dnd do not disturb torch flashlight ring vibrate silent audio routing"),
         new("Pause media display on this PC", "Temporarily pause live media display locally on Windows without changing phone sharing", SettingsCategory.Devices, "Devices", "pause media display local pc"),
         new("Hide & discard track titles and artwork on this PC", "Clear and suppress song titles, artist names, and album artwork locally", SettingsCategory.Devices, "Devices", "hide media metadata artwork privacy redaction"),
         new("Mirror phone notifications", "Receive notifications from your paired phone", SettingsCategory.Notifications, "Notifications", "alerts mirror notifications messages sms whatsapp telegram"),
@@ -1785,6 +1801,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 RefreshDeviceTelemetryPresentation();
                 OnPropertyChanged(nameof(MediaControlForSelectedDevice));
                 RefreshMediaPresentation();
+                OnPropertyChanged(nameof(DeviceControlsForSelectedDevice));
+                RefreshDeviceControlsPresentation();
                 OnPropertyChanged(nameof(NotificationsCapability));
                 OnPropertyChanged(nameof(FilesCapability));
                 OnPropertyChanged(nameof(ClipboardCapability));
@@ -1912,6 +1930,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private void OnMediaStateChanged() =>
         _dispatcher.Invoke(RefreshMediaPresentation);
+
+    private void OnDeviceControlsChanged() =>
+        _dispatcher.Invoke(RefreshDeviceControlsPresentation);
 
     private void UpdateDeviceTelemetrySummariesInPlace()
     {
@@ -2278,6 +2299,442 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         SelectedDeviceIsOnline &&
         !MediaControlForSelectedDevice &&
         (SelectedMediaSnapshot is null || SelectedMediaSnapshot.SupportedByPeer);
+    public bool CanRefreshMediaButton =>
+        _selectedDevice is { IsAuthenticatedOnline: true } &&
+        MediaControlForSelectedDevice &&
+        !IsMediaDisplayPausedLocally &&
+        SelectedMediaSnapshot is { SupportedByPeer: true };
+
+    private double _homeMediaVolumePercent;
+    private double _homeBrightnessPercent;
+    private bool _isVolumeDragging;
+    private bool _isBrightnessDragging;
+    private DateTimeOffset _suppressVolumeEchoUntilUtc = DateTimeOffset.MinValue;
+    private DateTimeOffset _suppressBrightnessEchoUntilUtc = DateTimeOffset.MinValue;
+    private int? _pendingVolumeTargetPercent;
+    private int? _pendingBrightnessTargetPercent;
+    private System.Threading.Timer? _volumeDebounceTimer;
+    private System.Threading.Timer? _brightnessDebounceTimer;
+
+    public bool DeviceControlsForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return false;
+            return _desktopSettings.DeviceControlsDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var list = (_desktopSettings.DeviceControlsDeviceIds ?? []).ToList();
+            if (value)
+            {
+                if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
+            }
+            else
+            {
+                list.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            _desktopSettings = _desktopSettings with { DeviceControlsDeviceIds = list };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetDeviceControlsEnabledForDevice(dev.DeviceId, value);
+            OnPropertyChanged();
+            RefreshDeviceControlsPresentation();
+        }
+    }
+
+    private DeviceControlsSnapshot? SelectedDeviceControlsSnapshot =>
+        _selectedDevice is { } dev ? _controller.GetDeviceControlSnapshot(dev.DeviceId) : null;
+
+    private DeviceControlsStatePayload? ActivePhoneControlsState
+    {
+        get
+        {
+            if (!HasPairedDevices || _selectedDevice is not { IsAuthenticatedOnline: true }) return null;
+            if (!DeviceControlsForSelectedDevice) return null;
+            var snap = SelectedDeviceControlsSnapshot;
+            if (snap is null || !snap.IsConnected || !snap.SupportedByPeer) return null;
+            if (snap.RemoteStatus is { } rs &&
+                !string.Equals(rs.Status, DeviceControlsSharingStatuses.Enabled, StringComparison.Ordinal))
+            {
+                return null;
+            }
+            return snap.LatestState;
+        }
+    }
+
+    public bool CanOfferQuickEnableDeviceControls =>
+        HasPairedDevices &&
+        SelectedDeviceIsOnline &&
+        !DeviceControlsForSelectedDevice &&
+        (SelectedDeviceControlsSnapshot is null || SelectedDeviceControlsSnapshot.SupportedByPeer);
+
+    public bool CanRefreshPhoneControls =>
+        _selectedDevice is { IsAuthenticatedOnline: true } &&
+        DeviceControlsForSelectedDevice &&
+        SelectedDeviceControlsSnapshot is { SupportedByPeer: true };
+
+    public bool CanOperatePhoneControls => ActivePhoneControlsState is not null;
+    public bool CanAdjustPhoneVolume => ActivePhoneControlsState is not null;
+    public bool CanAdjustPhoneBrightness => ActivePhoneControlsState is { BrightnessWritable: true };
+    public bool CanTogglePhoneAudioRoute => ActivePhoneControlsState is { InCallRoutingSupported: true };
+    public bool CanTogglePhoneTorch => ActivePhoneControlsState is { TorchSupported: true, TorchAvailable: true };
+
+    public string PhoneControlsBadgeText
+    {
+        get
+        {
+            if (!HasPairedDevices || _selectedDevice is null) return "Not paired";
+            if (!SelectedDeviceIsOnline) return "Offline";
+            if (!DeviceControlsForSelectedDevice) return "Off";
+            var snap = SelectedDeviceControlsSnapshot;
+            if (snap is { SupportedByPeer: false }) return "Unsupported";
+            if (snap?.RemoteStatus is { } rs &&
+                !string.Equals(rs.Status, DeviceControlsSharingStatuses.Enabled, StringComparison.Ordinal))
+            {
+                return "Off on phone";
+            }
+            return ActivePhoneControlsState is not null ? "Live" : "Syncing";
+        }
+    }
+
+    public double HomeMediaVolumePercent
+    {
+        get => _homeMediaVolumePercent;
+        set
+        {
+            var clamped = Math.Clamp(Math.Round(value), 0, 100);
+            if (Math.Abs(_homeMediaVolumePercent - clamped) < 0.01) return;
+            _homeMediaVolumePercent = clamped;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HomeMediaVolumeLabel));
+            if (CanAdjustPhoneVolume)
+            {
+                ScheduleVolumeDispatch((int)clamped);
+            }
+        }
+    }
+
+    public double HomeBrightnessPercent
+    {
+        get => _homeBrightnessPercent;
+        set
+        {
+            var clamped = Math.Clamp(Math.Round(value), 0, 100);
+            if (Math.Abs(_homeBrightnessPercent - clamped) < 0.01) return;
+            _homeBrightnessPercent = clamped;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HomeBrightnessLabel));
+            if (CanAdjustPhoneBrightness)
+            {
+                ScheduleBrightnessDispatch((int)clamped);
+            }
+        }
+    }
+
+    public string HomeMediaVolumeLabel
+    {
+        get
+        {
+            var st = ActivePhoneControlsState;
+            if (st is null) return "—";
+            return st.MediaMuted || (int)_homeMediaVolumePercent == 0
+                ? "Muted"
+                : $"{(int)_homeMediaVolumePercent}%";
+        }
+    }
+
+    public string HomeBrightnessLabel
+    {
+        get
+        {
+            var st = ActivePhoneControlsState;
+            if (st is null) return "—";
+            if (!st.BrightnessWritable) return "Permission req.";
+            var pctText = $"{(int)_homeBrightnessPercent}%";
+            return st.BrightnessAuto == true ? $"{pctText} · Auto" : pctText;
+        }
+    }
+
+    public string HomeAudioRouteLabel
+    {
+        get
+        {
+            var st = ActivePhoneControlsState;
+            if (st is null) return DeviceControlsForSelectedDevice ? "Unavailable" : "Turned off";
+            var label = st.AudioRoute switch
+            {
+                DeviceAudioRoutes.Speaker => "Phone speaker",
+                DeviceAudioRoutes.Bluetooth => "Bluetooth audio",
+                DeviceAudioRoutes.WiredHeadset => "Wired headset",
+                DeviceAudioRoutes.UsbAudio => "USB audio",
+                DeviceAudioRoutes.Earpiece => "Earpiece",
+                _ => "Unknown"
+            };
+            return st.InCallRoutingSupported ? $"{label} · Call" : label;
+        }
+    }
+
+    public string HomeAudioRouteTooltip
+    {
+        get
+        {
+            var st = ActivePhoneControlsState;
+            if (st is null) return "Enable Phone controls to view active Android audio output.";
+            return st.InCallRoutingSupported
+                ? "Active call detected: click to toggle speakerphone vs headset/earpiece."
+                : "Shows current Android audio output route. Android restricts non-call output switching to the OS media switcher.";
+        }
+    }
+
+    public bool HomeDndEnabled => ActivePhoneControlsState?.DndEnabled == true;
+    public string HomeDndLabel
+    {
+        get
+        {
+            var st = ActivePhoneControlsState;
+            if (st is null) return DeviceControlsForSelectedDevice ? "Unavailable" : "Turned off";
+            if (!st.DndAccessGranted) return "Permission req.";
+            return st.DndEnabled ? "On" : "Off";
+        }
+    }
+
+    public bool HomeTorchEnabled => ActivePhoneControlsState?.TorchEnabled == true;
+    public string HomeTorchLabel
+    {
+        get
+        {
+            var st = ActivePhoneControlsState;
+            if (st is null) return DeviceControlsForSelectedDevice ? "Unavailable" : "Turned off";
+            if (!st.TorchSupported) return "Unsupported";
+            if (!st.TorchAvailable) return "Camera in use";
+            return st.TorchEnabled ? "On" : "Off";
+        }
+    }
+
+    public string HomeRingModeLabel
+    {
+        get
+        {
+            var st = ActivePhoneControlsState;
+            if (st is null) return DeviceControlsForSelectedDevice ? "Unavailable" : "Turned off";
+            return st.RingMode switch
+            {
+                DeviceRingModes.Normal => "Sound",
+                DeviceRingModes.Vibrate => "Vibrate",
+                DeviceRingModes.Silent => "Silent",
+                _ => "Unknown"
+            };
+        }
+    }
+
+    public string PhoneControlsFooterText
+    {
+        get
+        {
+            var fb = SelectedDeviceControlsSnapshot?.LastCommandFeedback;
+            if (fb is { IsError: true } &&
+                !string.IsNullOrWhiteSpace(fb.Message) &&
+                DateTimeOffset.UtcNow - fb.OccurredAtUtc <= TimeSpan.FromSeconds(6))
+            {
+                return fb.Message;
+            }
+            if (!HasPairedDevices || _selectedDevice is null)
+            {
+                return "Pair your phone to adjust volume, brightness, Do Not Disturb, torch, and ring mode.";
+            }
+            if (!SelectedDeviceIsOnline)
+            {
+                return $"Connect {_selectedDevice.DeviceName} over LAN to unlock live phone controls.";
+            }
+            if (!DeviceControlsForSelectedDevice)
+            {
+                return $"Click Enable to control {_selectedDevice.DeviceName}'s volume, brightness, DND, torch, and ring mode.";
+            }
+            var snap = SelectedDeviceControlsSnapshot;
+            if (snap is { SupportedByPeer: false })
+            {
+                return $"Update Nexus on {_selectedDevice.DeviceName} to support device.controls.v1.";
+            }
+            if (snap?.RemoteStatus is { } rs &&
+                !string.Equals(rs.Status, DeviceControlsSharingStatuses.Enabled, StringComparison.Ordinal))
+            {
+                return $"Enable Share phone controls in Nexus on {_selectedDevice.DeviceName}.";
+            }
+            if (snap?.LatestState is { } st && (!st.BrightnessWritable || !st.DndAccessGranted))
+            {
+                return "Some controls need Modify system settings or Do Not Disturb access in Nexus on your phone.";
+            }
+            return "Live Android public APIs active (non-call audio route is read-only per Android OS).";
+        }
+    }
+
+    public void SetVolumeDragging(bool dragging)
+    {
+        _isVolumeDragging = dragging;
+        if (!dragging && _pendingVolumeTargetPercent is { } target)
+        {
+            _pendingVolumeTargetPercent = null;
+            _volumeDebounceTimer?.Dispose();
+            _volumeDebounceTimer = null;
+            DispatchDeviceControlCommand(DeviceControlTargets.MediaVolume, DeviceControlActions.SetPercent, intValue: target);
+        }
+    }
+
+    public void SetBrightnessDragging(bool dragging)
+    {
+        _isBrightnessDragging = dragging;
+        if (!dragging && _pendingBrightnessTargetPercent is { } target)
+        {
+            _pendingBrightnessTargetPercent = null;
+            _brightnessDebounceTimer?.Dispose();
+            _brightnessDebounceTimer = null;
+            DispatchDeviceControlCommand(DeviceControlTargets.Brightness, DeviceControlActions.SetPercent, intValue: target);
+        }
+    }
+
+    private void ScheduleVolumeDispatch(int targetPercent)
+    {
+        _pendingVolumeTargetPercent = targetPercent;
+        _suppressVolumeEchoUntilUtc = DateTimeOffset.UtcNow.AddMilliseconds(600);
+        _volumeDebounceTimer?.Dispose();
+        _volumeDebounceTimer = new System.Threading.Timer(_ =>
+        {
+            if (_disposed) return;
+            _dispatcher.Invoke(() =>
+            {
+                if (_disposed || _isVolumeDragging) return;
+                if (_pendingVolumeTargetPercent is { } pending)
+                {
+                    _pendingVolumeTargetPercent = null;
+                    DispatchDeviceControlCommand(DeviceControlTargets.MediaVolume, DeviceControlActions.SetPercent, intValue: pending);
+                }
+            });
+        }, null, 120, System.Threading.Timeout.Infinite);
+    }
+
+    private void ScheduleBrightnessDispatch(int targetPercent)
+    {
+        _pendingBrightnessTargetPercent = targetPercent;
+        _suppressBrightnessEchoUntilUtc = DateTimeOffset.UtcNow.AddMilliseconds(600);
+        _brightnessDebounceTimer?.Dispose();
+        _brightnessDebounceTimer = new System.Threading.Timer(_ =>
+        {
+            if (_disposed) return;
+            _dispatcher.Invoke(() =>
+            {
+                if (_disposed || _isBrightnessDragging) return;
+                if (_pendingBrightnessTargetPercent is { } pending)
+                {
+                    _pendingBrightnessTargetPercent = null;
+                    DispatchDeviceControlCommand(DeviceControlTargets.Brightness, DeviceControlActions.SetPercent, intValue: pending);
+                }
+            });
+        }, null, 120, System.Threading.Timeout.Infinite);
+    }
+
+    private void EnableDeviceControlsQuick()
+    {
+        if (!DeviceControlsForSelectedDevice)
+        {
+            DeviceControlsForSelectedDevice = true;
+        }
+    }
+
+    private void RefreshPhoneControlsState()
+    {
+        var dev = _selectedDevice;
+        if (dev is null) return;
+        var (sent, msg) = _controller.RequestDeviceControlsRefresh(dev.DeviceId);
+        if (!sent && !string.IsNullOrWhiteSpace(msg))
+        {
+            ShowHomeFeedback(msg, isError: true);
+        }
+    }
+
+    private void DispatchDeviceControlCommand(
+        string target,
+        string action,
+        int? intValue = null,
+        bool? boolValue = null,
+        string? modeValue = null)
+    {
+        var dev = _selectedDevice;
+        if (dev is null) return;
+        var (sent, err) = _controller.SendDeviceControlCommand(dev.DeviceId, target, action, intValue, boolValue, modeValue);
+        if (!sent && !string.IsNullOrWhiteSpace(err))
+        {
+            ShowHomeFeedback(err, isError: true);
+        }
+    }
+
+    private void RefreshDeviceControlsPresentation()
+    {
+        var st = ActivePhoneControlsState;
+        var now = DateTimeOffset.UtcNow;
+        if (st is null)
+        {
+            if (!_isVolumeDragging)
+            {
+                _homeMediaVolumePercent = 0;
+                OnPropertyChanged(nameof(HomeMediaVolumePercent));
+            }
+            if (!_isBrightnessDragging)
+            {
+                _homeBrightnessPercent = 0;
+                OnPropertyChanged(nameof(HomeBrightnessPercent));
+            }
+        }
+        else
+        {
+            if (!_isVolumeDragging && now >= _suppressVolumeEchoUntilUtc && st.MediaVolumeMax > 0)
+            {
+                var pct = Math.Clamp(Math.Round((st.MediaVolume * 100.0) / st.MediaVolumeMax), 0, 100);
+                if (Math.Abs(_homeMediaVolumePercent - pct) >= 0.5)
+                {
+                    _homeMediaVolumePercent = pct;
+                    OnPropertyChanged(nameof(HomeMediaVolumePercent));
+                }
+            }
+            if (!_isBrightnessDragging && now >= _suppressBrightnessEchoUntilUtc && st.BrightnessPercent is { } bp)
+            {
+                var clamped = Math.Clamp((double)bp, 0, 100);
+                if (Math.Abs(_homeBrightnessPercent - clamped) >= 0.5)
+                {
+                    _homeBrightnessPercent = clamped;
+                    OnPropertyChanged(nameof(HomeBrightnessPercent));
+                }
+            }
+        }
+
+        OnPropertyChanged(nameof(CanOfferQuickEnableDeviceControls));
+        OnPropertyChanged(nameof(CanRefreshPhoneControls));
+        OnPropertyChanged(nameof(CanOperatePhoneControls));
+        OnPropertyChanged(nameof(CanAdjustPhoneVolume));
+        OnPropertyChanged(nameof(CanAdjustPhoneBrightness));
+        OnPropertyChanged(nameof(CanTogglePhoneAudioRoute));
+        OnPropertyChanged(nameof(CanTogglePhoneTorch));
+        OnPropertyChanged(nameof(PhoneControlsBadgeText));
+        OnPropertyChanged(nameof(HomeMediaVolumeLabel));
+        OnPropertyChanged(nameof(HomeBrightnessLabel));
+        OnPropertyChanged(nameof(HomeAudioRouteLabel));
+        OnPropertyChanged(nameof(HomeAudioRouteTooltip));
+        OnPropertyChanged(nameof(HomeDndEnabled));
+        OnPropertyChanged(nameof(HomeDndLabel));
+        OnPropertyChanged(nameof(HomeTorchEnabled));
+        OnPropertyChanged(nameof(HomeTorchLabel));
+        OnPropertyChanged(nameof(HomeRingModeLabel));
+        OnPropertyChanged(nameof(PhoneControlsFooterText));
+
+        EnablePhoneControlsCommand.RaiseCanExecuteChanged();
+        RefreshPhoneControlsCommand.RaiseCanExecuteChanged();
+        TogglePhoneAudioRouteCommand.RaiseCanExecuteChanged();
+        TogglePhoneDndCommand.RaiseCanExecuteChanged();
+        TogglePhoneTorchCommand.RaiseCanExecuteChanged();
+        CyclePhoneRingModeCommand.RaiseCanExecuteChanged();
+    }
 
     public string MediaAppName => ResolveVisibleActiveMediaSession()?.AppName ?? string.Empty;
     public string MediaTitleText => BuildMediaTitleText();
@@ -2421,6 +2878,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(MediaHasActiveSession));
         OnPropertyChanged(nameof(MediaShowSessionPicker));
         OnPropertyChanged(nameof(CanOfferQuickEnableMedia));
+        OnPropertyChanged(nameof(CanRefreshMediaButton));
         OnPropertyChanged(nameof(MediaAppName));
         OnPropertyChanged(nameof(MediaTitleText));
         OnPropertyChanged(nameof(MediaSubtitleText));
@@ -3092,6 +3550,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _desktopSettings = _desktopSettings with { MediaControlDeviceIds = mediaList };
             settingsChanged = true;
         }
+        var controlsList = _desktopSettings.DeviceControlsDeviceIds?.ToList();
+        if (controlsList is not null && controlsList.RemoveAll(id => string.Equals(id, item.DeviceId, StringComparison.Ordinal)) > 0)
+        {
+            _desktopSettings = _desktopSettings with { DeviceControlsDeviceIds = controlsList };
+            settingsChanged = true;
+        }
         if (settingsChanged)
         {
             _settingsStore.Save(_desktopSettings);
@@ -3100,6 +3564,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDevices();
         RefreshDeviceTelemetryPresentation();
         RefreshMediaPresentation();
+        RefreshDeviceControlsPresentation();
     }
 
     private void SendPing()
@@ -3310,6 +3775,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         if (_disposed) return;
         _disposed = true;
         _mediaProgressTimer?.Stop();
+        _volumeDebounceTimer?.Dispose();
+        _volumeDebounceTimer = null;
+        _brightnessDebounceTimer?.Dispose();
+        _brightnessDebounceTimer = null;
         _decodedArtworkCache.Clear();
         await _countdownTimer.DisposeAsync();
 
@@ -3327,6 +3796,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.NotificationAlertRequested -= OnNotificationAlertRequested;
         _controller.DeviceTelemetryChanged -= OnDeviceTelemetryChanged;
         _controller.MediaStateChanged -= OnMediaStateChanged;
+        _controller.DeviceControlsChanged -= OnDeviceControlsChanged;
 
         await _controller.DisposeAsync();
     }
@@ -3414,12 +3884,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
             var mediaEnabled = _desktopSettings.MediaControlDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
             _controller.SetMediaControlsEnabledForDevice(dev.DeviceId, mediaEnabled);
+
+            var controlsEnabled = _desktopSettings.DeviceControlsDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+            _controller.SetDeviceControlsEnabledForDevice(dev.DeviceId, controlsEnabled);
         }
         _controller.SetMediaDisplayPausedLocally(_desktopSettings.IsMediaDisplayPausedLocally);
         _controller.SetHideMediaMetadata(_desktopSettings.HideMediaMetadata);
         RefreshNotificationStatusPresentation();
         RefreshDeviceTelemetryPresentation();
         RefreshMediaPresentation();
+        RefreshDeviceControlsPresentation();
     }
 
     private string _clipboardStatusText = "Clipboard sync is off for this device.";

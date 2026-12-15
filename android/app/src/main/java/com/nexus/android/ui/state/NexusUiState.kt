@@ -1,5 +1,6 @@
 package com.nexus.android.ui.state
 
+import com.nexus.android.controls.DeviceControlsUiState
 import com.nexus.android.di.CompanionStandbyState
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.media.MediaControlsUiState
@@ -130,6 +131,9 @@ data class NexusUiState(
     val mediaControlsEnabledByHostId: Map<String, Boolean> = emptyMap(),
     val mediaSharingPaused: Boolean = false,
     val mediaHideMetadata: Boolean = false,
+    val deviceControlsState: DeviceControlsUiState = DeviceControlsUiState(),
+    val deviceControlsEnabledForActiveHost: Boolean = false,
+    val deviceControlsEnabledByHostId: Map<String, Boolean> = emptyMap(),
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

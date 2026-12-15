@@ -278,6 +278,7 @@ class AutoConnectPrefs internal constructor(
         editor.remove("notif_filter_mode_$hostDeviceId")
         editor.remove("device_telemetry_$hostDeviceId")
         editor.remove("media_controls_$hostDeviceId")
+        editor.remove("device_controls_$hostDeviceId")
         editor.commit()
         _manualDisconnectFlow.value = false
     }
@@ -371,6 +372,13 @@ class AutoConnectPrefs internal constructor(
     var isMediaHideMetadata: Boolean
         get() = prefs.getBoolean("media_hide_metadata", false)
         set(value) { prefs.edit().putBoolean("media_hide_metadata", value).commit() }
+
+    fun isDeviceControlsEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("device_controls_$hostDeviceId", false)
+
+    fun setDeviceControlsEnabledForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("device_controls_$hostDeviceId", enabled).commit()
+    }
 
     var isDoodlePatternEnabled: Boolean
         get() = prefs.getBoolean("ui_doodle_pattern_enabled", true)

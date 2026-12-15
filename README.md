@@ -16,7 +16,8 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - **Smart Clipboard (Standard Mode):** Opt-in bidirectional text and rich HTML sync (`clipboard.sync.v1`), automatic Windows-to-Android screenshot/image sync (`clipboard.media.v1`), `CF_HDROP` file staging, optional `Win+V` inclusion, and opt-in encrypted local clipboard history. See [Smart Clipboard Architecture](docs/SMART_CLIPBOARD.md).
 - **Notification Mirroring & Unified Messages Hub:** Real-time Android-to-Windows notification and message stream (`notifications.v1`) held strictly in RAM, presented on Windows in a single **Messages** tab with a dynamic `SMS` / `WhatsApp` / `Telegram` / app channel tree (`MessageChannelClassifier`), **Mark as read**, two-phase dismissal, privacy redaction, pause/resume, and per-app allowlist/blocklist filtering.
 - **Device Information & Battery Status:** Event-driven Android battery, charging state, optional health/temperature, power-save mode, coarse network transport, and OS/hardware identity sync (`device.info.v1`) over encrypted WSS, displayed live in Windows Home and Workspace Device Health with per-host opt-out privacy controls.
-- **Media Controls (`media.controls.v1`):** Per-host opt-in Windows-to-Android playback controls (Play/Pause, Toggle Play/Pause, Previous/Next, Stop, Seek Forward/Backward via `ACTION_SEEK_TO`), multi-session switcher, presentation-only progress interpolation, and SHA-256/header-verified album artwork kept strictly in RAM with independent pause and hide-metadata privacy controls.
+- **Media Controls (`media.controls.v1`):** Per-host opt-in Windows-to-Android playback controls (Play/Pause, Toggle Play/Pause, Previous/Next, Stop, Seek Forward/Backward via `ACTION_SEEK_TO`), multi-session switcher, manual **Refresh**, presentation-only progress interpolation, and SHA-256/header-verified album artwork kept strictly in RAM with independent pause and hide-metadata privacy controls.
+- **Phone Controls (`device.controls.v1`):** Per-host opt-in Windows-to-Android control over Android media volume slider, screen brightness slider (`Settings.System.canWrite`), Do Not Disturb toggle (`isNotificationPolicyAccessGranted`), rear camera flashlight/torch (`CameraManager` with camera-in-use `Busy` detection), ring mode cycling (`Normal`/`Vibrate`/`Silent` with DND policy checks), and live audio output routing readout (with active-call speakerphone toggle where Android OS permits).
 - **Wireless webcam:** Use an Android phone as a wireless Windows webcam via the system-wide **Nexus Virtual Camera** (Windows 11 x64). Includes Camera2 capture, hardware H.264 encoding, pinned `wss://` video transport, Media Foundation H.264 decoding, live desktop preview, `480p`/`720p`/`1080p` quality presets, front/rear switching, remote zoom & flashlight, freeze-frame Pause/Resume, automatic camera-only Picture-in-Picture, explicit lock-screen approval (`Accept` requires device unlock), and user-controlled locked-screen streaming (off by default). See [Wireless webcam](docs/features/wireless-webcam.md).
 
 ## Planned Features
@@ -24,7 +25,7 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - Two-way carrier SMS composer integration (Feature 13)
 - Call status & controls
 - Phone Storage browser, Gallery sync, and Folder sync
-- Device tools (volume/brightness/screen/locate) and cross-device Workspace continuity
+- Screen locate / Find My Phone and cross-device Workspace continuity
 
 ## Security & Privacy Architecture
 

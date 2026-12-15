@@ -70,6 +70,12 @@ object MessageTypes {
     const val MEDIA_COMMAND = "media.command"
     const val MEDIA_COMMAND_ACK = "media.command.ack"
     const val MEDIA_REQUEST = "media.request"
+
+    const val DEVICE_CONTROLS_STATUS = "device.controls.status"
+    const val DEVICE_CONTROLS_STATE = "device.controls.state"
+    const val DEVICE_CONTROLS_COMMAND = "device.controls.command"
+    const val DEVICE_CONTROLS_COMMAND_ACK = "device.controls.command.ack"
+    const val DEVICE_CONTROLS_REQUEST = "device.controls.request"
 }
 
 object Capabilities {
@@ -82,6 +88,7 @@ object Capabilities {
     const val NOTIFICATIONS_V1 = "notifications.v1"
     const val DEVICE_INFO_V1 = "device.info.v1"
     const val MEDIA_CONTROLS_V1 = "media.controls.v1"
+    const val DEVICE_CONTROLS_V1 = "device.controls.v1"
 }
 
 object ProtocolErrorCodes {

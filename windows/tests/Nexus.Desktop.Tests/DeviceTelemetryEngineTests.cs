@@ -507,6 +507,7 @@ internal static class DeviceTelemetryEngineTests
         public event Action<NotificationAlertEvent>? NotificationAlertRequested;
         public event Action? DeviceTelemetryChanged;
         public event Action? MediaStateChanged;
+        public event Action? DeviceControlsChanged;
         public event Action<Nexus.Runtime.Webcam.WebcamStatusSnapshot>? WebcamStatusChanged;
         public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
         public event Action? WebcamPreviewCleared;

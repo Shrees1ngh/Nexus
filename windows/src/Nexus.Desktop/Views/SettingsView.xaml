@@ -388,6 +388,14 @@
                                         <TextBlock Text="Clears and omits song titles, artist info, and album art while keeping transport buttons active" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
                                     </StackPanel>
                                 </DockPanel>
+                                <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
+                                <DockPanel MinHeight="54" Margin="0,4">
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding DeviceControlsForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <TextBlock Text="Phone controls" FontWeight="Medium" />
+                                        <TextBlock Text="Opt-in remote sliders and toggles for phone volume, brightness, Do Not Disturb, flashlight, and ring mode" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DockPanel>
                             </StackPanel>
                         </Border>
                     </Expander>
