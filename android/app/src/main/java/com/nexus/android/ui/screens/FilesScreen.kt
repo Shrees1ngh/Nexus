@@ -45,6 +45,7 @@ import com.nexus.android.ui.components.NexusCapabilityBanner
 import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.components.NexusConfirmDialog
 import com.nexus.android.ui.components.NexusEmptyState
+import com.nexus.android.ui.components.FoldSendButton
 import com.nexus.android.ui.components.NexusPrimaryButton
 import com.nexus.android.ui.components.NexusProgressBar
 import com.nexus.android.ui.components.NexusSecondaryButton
@@ -287,10 +288,13 @@ fun FilesScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    NexusPrimaryButton(
-                                        text = "Send batch",
+                                    FoldSendButton(
+                                        label = "Send batch",
                                         enabled = isConnected,
-                                        onClick = { onSendSelectedFilesBatch() },
+                                        onSend = {
+                                            if (!isConnected) throw IllegalStateException("Not connected")
+                                        },
+                                        onSuccess = { onSendSelectedFilesBatch() },
                                         modifier = Modifier.weight(1f)
                                     )
                                     NexusSecondaryButton(

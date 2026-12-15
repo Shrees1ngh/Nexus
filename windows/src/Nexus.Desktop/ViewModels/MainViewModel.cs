@@ -400,6 +400,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         TogglePhoneDndCommand = new RelayCommand(() => DispatchDeviceControlCommand(DeviceControlTargets.Dnd, DeviceControlActions.Toggle), () => CanOperatePhoneControls);
         TogglePhoneTorchCommand = new RelayCommand(() => DispatchDeviceControlCommand(DeviceControlTargets.Torch, DeviceControlActions.Toggle), () => CanTogglePhoneTorch);
         CyclePhoneRingModeCommand = new RelayCommand(() => DispatchDeviceControlCommand(DeviceControlTargets.RingMode, DeviceControlActions.CycleRing), () => CanOperatePhoneControls);
+        SetPhoneRingModeCommand = new RelayCommand<string>(mode =>
+        {
+            if (!string.IsNullOrWhiteSpace(mode))
+                DispatchDeviceControlCommand(DeviceControlTargets.RingMode, DeviceControlActions.SetMode, modeValue: mode);
+        }, mode => CanOperatePhoneControls);
+        TogglePhoneAsSpeakerCommand = new RelayCommand(() => ToggleAudioBridgeMode(AudioBridgeProtocolConstants.ModePcToPhone), () => CanToggleAudioBridge);
+        TogglePhoneSoundOnPcCommand = new RelayCommand(() => ToggleAudioBridgeMode(AudioBridgeProtocolConstants.ModePhoneToPc), () => CanToggleAudioBridge);
         SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         CopyReceivedClipboardCommand = new RelayCommand(CopyReceivedClipboard, () => HasPendingReceivedClipboard);
         ToggleClipboardPauseCommand = new RelayCommand(() => IsClipboardSyncPaused = !IsClipboardSyncPaused);
@@ -654,6 +661,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DeviceTelemetryChanged += OnDeviceTelemetryChanged;
         _controller.MediaStateChanged += OnMediaStateChanged;
         _controller.DeviceControlsChanged += OnDeviceControlsChanged;
+        _controller.AudioBridgeStatusChanged += OnAudioBridgeStatusChanged;
 
         if (System.Windows.Application.Current?.Dispatcher is { } appDispatcher)
         {
@@ -715,6 +723,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand TogglePhoneDndCommand { get; }
     public RelayCommand TogglePhoneTorchCommand { get; }
     public RelayCommand CyclePhoneRingModeCommand { get; }
+    public RelayCommand<string> SetPhoneRingModeCommand { get; }
+    public RelayCommand TogglePhoneAsSpeakerCommand { get; }
+    public RelayCommand TogglePhoneSoundOnPcCommand { get; }
     public RelayCommand SendClipboardCommand { get; }
     public RelayCommand CopyReceivedClipboardCommand { get; }
     public RelayCommand ToggleClipboardPauseCommand { get; }
@@ -1934,6 +1945,51 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private void OnDeviceControlsChanged() =>
         _dispatcher.Invoke(RefreshDeviceControlsPresentation);
 
+    private Nexus.Runtime.Audio.AudioBridgeStatusSnapshot _audioBridgeStatus = new(false, null, null, false, null);
+
+    public bool AudioAsSpeakerActive =>
+        _audioBridgeStatus.IsActive &&
+        string.Equals(_audioBridgeStatus.Mode, AudioBridgeProtocolConstants.ModePcToPhone, StringComparison.Ordinal);
+
+    public bool AudioPhoneSoundActive =>
+        _audioBridgeStatus.IsActive &&
+        string.Equals(_audioBridgeStatus.Mode, AudioBridgeProtocolConstants.ModePhoneToPc, StringComparison.Ordinal);
+
+    public bool CanToggleAudioBridge => _selectedDevice is { IsAuthenticatedOnline: true };
+
+    public string? AudioBridgeErrorText => _audioBridgeStatus.LastError;
+
+    private void OnAudioBridgeStatusChanged(Nexus.Runtime.Audio.AudioBridgeStatusSnapshot snapshot)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            _audioBridgeStatus = snapshot;
+            OnPropertyChanged(nameof(AudioAsSpeakerActive));
+            OnPropertyChanged(nameof(AudioPhoneSoundActive));
+            OnPropertyChanged(nameof(AudioBridgeErrorText));
+            OnPropertyChanged(nameof(CanToggleAudioBridge));
+            TogglePhoneAsSpeakerCommand.RaiseCanExecuteChanged();
+            TogglePhoneSoundOnPcCommand.RaiseCanExecuteChanged();
+        });
+    }
+
+    private void ToggleAudioBridgeMode(string mode)
+    {
+        if (_audioBridgeStatus.IsActive &&
+            string.Equals(_audioBridgeStatus.Mode, mode, StringComparison.Ordinal))
+        {
+            _controller.StopAudioBridgeSession();
+            return;
+        }
+
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        if (!_controller.StartAudioBridgeSession(dev.DeviceId, mode, out var err) && !string.IsNullOrWhiteSpace(err))
+        {
+            _audioBridgeStatus = _audioBridgeStatus with { LastError = err };
+            OnPropertyChanged(nameof(AudioBridgeErrorText));
+        }
+    }
+
     private void UpdateDeviceTelemetrySummariesInPlace()
     {
         var snaps = _controller.GetDeviceTelemetrySnapshots();
@@ -2514,6 +2570,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
+    public bool IsPhoneRingNormal =>
+        string.Equals(ActivePhoneControlsState?.RingMode, DeviceRingModes.Normal, StringComparison.Ordinal);
+    public bool IsPhoneRingVibrate =>
+        string.Equals(ActivePhoneControlsState?.RingMode, DeviceRingModes.Vibrate, StringComparison.Ordinal);
+    public bool IsPhoneRingSilent =>
+        string.Equals(ActivePhoneControlsState?.RingMode, DeviceRingModes.Silent, StringComparison.Ordinal);
+
     public string HomeRingModeLabel
     {
         get
@@ -2726,6 +2789,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(HomeTorchEnabled));
         OnPropertyChanged(nameof(HomeTorchLabel));
         OnPropertyChanged(nameof(HomeRingModeLabel));
+        OnPropertyChanged(nameof(IsPhoneRingNormal));
+        OnPropertyChanged(nameof(IsPhoneRingVibrate));
+        OnPropertyChanged(nameof(IsPhoneRingSilent));
         OnPropertyChanged(nameof(PhoneControlsFooterText));
 
         EnablePhoneControlsCommand.RaiseCanExecuteChanged();
@@ -2734,6 +2800,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         TogglePhoneDndCommand.RaiseCanExecuteChanged();
         TogglePhoneTorchCommand.RaiseCanExecuteChanged();
         CyclePhoneRingModeCommand.RaiseCanExecuteChanged();
+        SetPhoneRingModeCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(CanToggleAudioBridge));
+        TogglePhoneAsSpeakerCommand.RaiseCanExecuteChanged();
+        TogglePhoneSoundOnPcCommand.RaiseCanExecuteChanged();
     }
 
     public string MediaAppName => ResolveVisibleActiveMediaSession()?.AppName ?? string.Empty;
@@ -3797,6 +3867,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DeviceTelemetryChanged -= OnDeviceTelemetryChanged;
         _controller.MediaStateChanged -= OnMediaStateChanged;
         _controller.DeviceControlsChanged -= OnDeviceControlsChanged;
+        _controller.AudioBridgeStatusChanged -= OnAudioBridgeStatusChanged;
 
         await _controller.DisposeAsync();
     }

@@ -117,6 +117,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         },
         onWebcamMessage = { type, payload ->
             webcamController.handleControlMessage(type, payload)
+        },
+        onAudioMessage = { type, payload ->
+            com.nexus.android.audio.AudioBridgeController.handleControlMessage(context, wsClient, type, payload)
         }
     )
 

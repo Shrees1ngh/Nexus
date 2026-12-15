@@ -14,6 +14,7 @@ using Nexus.Host.Storage;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
+using Nexus.Runtime.Audio;
 using Nexus.Runtime.Controls;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.Webcam;
@@ -102,6 +103,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
     public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
     public event Action<string>? WebcamPhoneSessionStarted;
+    public event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
@@ -114,6 +116,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private MediaControlsEngine? _mediaControlsEngine;
     private DeviceControlsEngine? _deviceControlsEngine;
     private WebcamStreamingService? _webcamStreamingService;
+    private AudioBridgeService? _audioBridgeService;
     private HostTelemetryPublisher? _hostTelemetryPublisher;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
@@ -128,6 +131,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _hostTelemetryPublisher = null;
         try { _webcamStreamingService?.Dispose(); } catch { }
         _webcamStreamingService = null;
+        try { _audioBridgeService?.Dispose(); } catch { }
+        _audioBridgeService = null;
 
         if (_lanHost is not null)
             {
@@ -197,6 +202,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _mediaControlsEngine?.OnPeerDisconnected(id);
                         _deviceControlsEngine?.OnPeerDisconnected(id);
                         _webcamStreamingService?.OnPeerDisconnected(id);
+                        _audioBridgeService?.OnPeerDisconnected(id);
                     }
                     foreach (var id in connectedNow)
                     {
@@ -307,6 +313,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     _mediaControlsEngine?.RevokePeer(devId);
                     _deviceControlsEngine?.RevokePeer(devId);
                     _webcamStreamingService?.OnDeviceRevoked(devId);
+                    _audioBridgeService?.OnPeerDisconnected(devId);
                 };
 
                 _webcamStreamingService = new WebcamStreamingService(
@@ -326,6 +333,18 @@ public sealed class NexusHostRuntime : INexusHostController
                 _wsHandler.WebcamMessageReceived += (devId, sessionId, msgType, payload) =>
                     _webcamStreamingService?.HandleControlMessage(devId, sessionId, msgType, payload);
 
+                _audioBridgeService = new AudioBridgeService(
+                    sendControlMessage: (devId, msgType, payload, sessionId) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
+                    isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
+                    log: EmitLog);
+                _audioBridgeService.StatusChanged += snap => RaiseSafe(AudioBridgeStatusChanged, snap);
+                _wsHandler.AudioBridgeMessageReceived += (devId, msgType, payload) =>
+                {
+                    if (payload.HasValue)
+                        _audioBridgeService?.HandleControlMessage(devId, msgType, payload.Value);
+                };
+
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 _lanHost = new SupervisedLanHost(
                     port,
@@ -341,7 +360,8 @@ public sealed class NexusHostRuntime : INexusHostController
                     EmitLog,
                     _bleAdvertiserFactory,
                     _fileTransferEngine,
-                    _webcamStreamingService);
+                    _webcamStreamingService,
+                    _audioBridgeService);
 
                 _lanHost.StateChanged += RefreshStatusFromLanHost;
                 PublishStatus(HostLifecycleState.Starting, null);
@@ -618,6 +638,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _hostTelemetryPublisher = null;
         try { _webcamStreamingService?.Dispose(); } catch { }
         _webcamStreamingService = null;
+        try { _audioBridgeService?.Dispose(); } catch { }
+        _audioBridgeService = null;
 
         if (_lanHost is not null)
         {
@@ -992,6 +1014,23 @@ public sealed class NexusHostRuntime : INexusHostController
             _webcamStreamingService.FillFrameMode = fillFrame;
         }
     }
+
+    public AudioBridgeStatusSnapshot GetAudioBridgeStatus() =>
+        _audioBridgeService?.GetStatusSnapshot() ?? new AudioBridgeStatusSnapshot(false, null, null, false, null);
+
+    public bool StartAudioBridgeSession(string deviceId, string mode, out string? error)
+    {
+        error = null;
+        if (_audioBridgeService is null)
+        {
+            error = "Audio service is not running.";
+            return false;
+        }
+        return _audioBridgeService.StartSession(deviceId, mode, out error);
+    }
+
+    public void StopAudioBridgeSession(string reason = "Stopped on Windows.") =>
+        _audioBridgeService?.StopSession(sendStopToPeer: true, reason: reason);
 
     public async ValueTask DisposeAsync()
     {

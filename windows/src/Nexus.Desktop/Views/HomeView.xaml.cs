@@ -73,4 +73,24 @@ public partial class HomeView : UserControl
     {
         if (DataContext is MainViewModel vm) vm.SetBrightnessDragging(false);
     }
+
+    private void OnVolumeGaugeDragStarted(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetVolumeDragging(true);
+    }
+
+    private void OnVolumeGaugeDragCompleted(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetVolumeDragging(false);
+    }
+
+    private void OnBrightnessGaugeDragStarted(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetBrightnessDragging(true);
+    }
+
+    private void OnBrightnessGaugeDragCompleted(object? sender, EventArgs e)
+    {
+        if (DataContext is MainViewModel vm) vm.SetBrightnessDragging(false);
+    }
 }

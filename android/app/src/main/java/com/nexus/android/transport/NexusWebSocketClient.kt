@@ -96,7 +96,8 @@ class NexusWebSocketClient(
     private val onDeviceInfoMessage: (DeviceTelemetryPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onMediaMessage: (MediaPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onDeviceControlsMessage: (DeviceControlsPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
-    private val onWebcamMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
+    private val onWebcamMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
+    private val onAudioMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -542,6 +543,7 @@ class NexusWebSocketClient(
             }
         }
         closeSocketAsync(socketToClose, clientToShutdown, "Network lost")
+        com.nexus.android.audio.AudioBridgeController.onTransportDisconnected()
     }
 
     fun disconnect(userInitiated: Boolean = true) {
@@ -1153,6 +1155,11 @@ class NexusWebSocketClient(
             com.nexus.android.webcam.WebcamBinaryProtocol.MSG_REMOTE_COMMAND -> {
                 val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
                 if (ok) onWebcamMessage(env.type, env.payload)
+            }
+            com.nexus.android.audio.AudioBridgeProtocol.MSG_SESSION_REQUEST,
+            com.nexus.android.audio.AudioBridgeProtocol.MSG_SESSION_STOP -> {
+                val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
+                if (ok) onAudioMessage(env.type, env.payload)
             }
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)

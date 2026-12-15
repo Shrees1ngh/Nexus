@@ -75,6 +75,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, string?, string?, JsonElement?, int>? MediaMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? DeviceControlsMessageReceived;
     public event Action<string, string, string, JsonElement?>? WebcamMessageReceived;
+    public event Action<string, string, JsonElement?>? AudioBridgeMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -964,6 +965,17 @@ public sealed class SecureWebSocketHandler
                         break;
                     }
                     WebcamMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
+                    break;
+
+                case AudioBridgeProtocolConstants.MsgSessionAccept:
+                case AudioBridgeProtocolConstants.MsgSessionStop:
+                case AudioBridgeProtocolConstants.MsgState:
+                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+                    {
+                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                        break;
+                    }
+                    AudioBridgeMessageReceived?.Invoke(client.AuthenticatedDeviceId, env.Type, env.Payload);
                     break;
 
                 case MessageTypes.SessionDisconnectAck:

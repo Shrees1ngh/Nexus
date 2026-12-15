@@ -245,53 +245,88 @@
                             </StackPanel>
                         </Grid>
 
-                        <!-- Integrated Compact Media Player (Feature 11: media.controls.v1) -->
+                        <!-- Integrated Now-Playing Media Card -->
                         <Border Background="{DynamicResource SecondarySurfaceBrush}"
                                 BorderBrush="{DynamicResource BorderSubtleBrush}"
                                 BorderThickness="1"
-                                CornerRadius="12"
-                                Padding="12"
+                                CornerRadius="16"
+                                Padding="16"
                                 Margin="0,16,0,0">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="Auto" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <!-- Row 1: Album Art + Track Info + Session/Refresh -->
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
 
-                                <!-- Album Art Thumbnail / Fallback Glyph -->
-                                <Border Width="42" Height="42" CornerRadius="8" Background="{DynamicResource PrimarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" Margin="0,0,12,0" ClipToBounds="True">
-                                    <Grid>
-                                        <Viewbox Width="18" Height="18">
-                                            <Viewbox.Style>
-                                                <Style TargetType="Viewbox">
-                                                    <Setter Property="Visibility" Value="Visible" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding HasMediaArtwork}" Value="True">
-                                                            <Setter Property="Visibility" Value="Collapsed" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Viewbox.Style>
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                            </Canvas>
-                                        </Viewbox>
-                                        <Image Source="{Binding MediaArtworkImage}"
-                                               Stretch="UniformToFill"
-                                               Visibility="{Binding HasMediaArtwork, Converter={StaticResource BoolToVis}}" />
-                                    </Grid>
-                                </Border>
+                                    <!-- 52x52 Rounded Album Art -->
+                                    <Border Width="52" Height="52"
+                                            CornerRadius="12"
+                                            Background="{DynamicResource PrimarySurfaceBrush}"
+                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                            BorderThickness="1"
+                                            Margin="0,0,14,0">
+                                        <Grid>
+                                            <Grid.OpacityMask>
+                                                <VisualBrush>
+                                                    <VisualBrush.Visual>
+                                                        <Border Background="Black" CornerRadius="12" Width="50" Height="50" />
+                                                    </VisualBrush.Visual>
+                                                </VisualBrush>
+                                            </Grid.OpacityMask>
+                                            <Viewbox Width="20" Height="20">
+                                                <Viewbox.Style>
+                                                    <Style TargetType="Viewbox">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasMediaArtwork}" Value="True">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Viewbox.Style>
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                </Canvas>
+                                            </Viewbox>
+                                            <Image Source="{Binding MediaArtworkImage}"
+                                                   Stretch="UniformToFill"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   RenderOptions.BitmapScalingMode="HighQuality"
+                                                   Visibility="{Binding HasMediaArtwork, Converter={StaticResource BoolToVis}}" />
+                                        </Grid>
+                                    </Border>
 
-                                <!-- Track Info, Session Switcher & Presentation-Only Progress -->
-                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <DockPanel>
+                                    <!-- Spacious Track Title & Artist -->
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <TextBlock Text="{Binding MediaTitleText}"
+                                                   FontSize="14"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding MediaSubtitleText}"
+                                                   FontSize="12"
+                                                   Foreground="{DynamicResource SecondaryTextBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,3,0,0" />
+                                        <TextBlock Text="{Binding MediaFeedbackText}"
+                                                   FontSize="{StaticResource FontSizeMicro}"
+                                                   Foreground="{DynamicResource WarningBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   Margin="0,3,0,0"
+                                                   Visibility="{Binding HasMediaFeedback, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
+
+                                    <!-- Top-right Source Switcher / Refresh / Quick Enable -->
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
                                         <Button x:Name="MediaSessionPickerBtn"
-                                                DockPanel.Dock="Right"
                                                 Click="OnMediaSessionPickerClick"
                                                 Style="{StaticResource TextIconButtonStyle}"
-                                                Padding="6,1"
-                                                Margin="6,0,0,0"
+                                                Padding="8,4"
+                                                Margin="0,0,4,0"
                                                 FontSize="{StaticResource FontSizeMicro}"
                                                 Visibility="{Binding MediaShowSessionPicker, Converter={StaticResource BoolToVis}}"
                                                 ToolTip="Switch active phone media player">
@@ -313,64 +348,51 @@
                                                 <Path Width="9" Height="9" Margin="4,1,0,0" Stretch="Uniform" Data="{StaticResource IconChevronDown}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="2" />
                                             </StackPanel>
                                         </Button>
-                                        <Button DockPanel.Dock="Right"
-                                                Command="{Binding RefreshMediaCommand}"
+                                        <Button Command="{Binding EnableMediaControlsCommand}"
+                                                Content="Enable"
                                                 Style="{StaticResource TextIconButtonStyle}"
-                                                Padding="4,2"
-                                                Margin="4,0,0,0"
+                                                Padding="8,4"
+                                                Margin="0,0,4,0"
+                                                FontSize="{StaticResource FontSizeMicro}"
+                                                Foreground="{DynamicResource PrimaryAccentBrush}"
+                                                Visibility="{Binding CanOfferQuickEnableMedia, Converter={StaticResource BoolToVis}}" />
+                                        <Button Command="{Binding RefreshMediaCommand}"
+                                                Style="{StaticResource CompactIconButtonStyle}"
+                                                Width="28" Height="28"
                                                 ToolTip="Refresh phone media state"
                                                 Visibility="{Binding CanRefreshMediaButton, Converter={StaticResource BoolToVis}}">
-                                            <Viewbox Width="11" Height="11">
+                                            <Viewbox Width="12" Height="12">
                                                 <Canvas Width="24" Height="24">
                                                     <Path Data="{StaticResource IconRefresh}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                                 </Canvas>
                                             </Viewbox>
                                         </Button>
-                                        <Button DockPanel.Dock="Right"
-                                                Content="Enable"
-                                                Command="{Binding EnableMediaControlsCommand}"
-                                                Style="{StaticResource TextIconButtonStyle}"
-                                                Padding="6,1"
-                                                Margin="6,0,0,0"
-                                                FontSize="{StaticResource FontSizeMicro}"
-                                                Foreground="{DynamicResource PrimaryAccentBrush}"
-                                                Visibility="{Binding CanOfferQuickEnableMedia, Converter={StaticResource BoolToVis}}" />
-                                        <TextBlock Text="{Binding MediaTitleText}"
-                                                   FontSize="{StaticResource FontSizeSecondary}"
-                                                   FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource PrimaryTextBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
+                                    </StackPanel>
+                                </Grid>
 
-                                    <DockPanel Margin="0,1,0,5">
-                                        <TextBlock DockPanel.Dock="Right"
-                                                   Text="{Binding MediaPositionText}"
-                                                   FontSize="{StaticResource FontSizeMicro}"
+                                <!-- Row 2: Progress Track + Clean Circular Transport Controls -->
+                                <Grid Margin="0,12,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
+                                        <controls:SquigglyProgressBar Value="{Binding MediaProgressPercent, Mode=OneWay}"
+                                                                      IsPlaying="{Binding IsMediaPlaying, Mode=OneWay}"
+                                                                      IsEnabled="{Binding MediaHasActiveSession}"
+                                                                      WaveBrush="{DynamicResource PrimaryAccentBrush}"
+                                                                      TrackBrush="{DynamicResource BorderSubtleBrush}"
+                                                                      ThumbBrush="{DynamicResource PrimaryTextBrush}"
+                                                                      Height="14" />
+                                        <TextBlock Text="{Binding MediaPositionText}"
+                                                   FontSize="11"
                                                    Foreground="{DynamicResource MutedTextBrush}"
-                                                   Margin="8,0,0,0"
+                                                   Margin="0,5,0,0"
                                                    Visibility="{Binding HasMediaPositionText, Converter={StaticResource BoolToVis}}" />
-                                        <TextBlock Text="{Binding MediaSubtitleText}"
-                                                   FontSize="{StaticResource FontSizeMicro}"
-                                                   Foreground="{DynamicResource MutedTextBrush}"
-                                                   TextTrimming="CharacterEllipsis" />
-                                    </DockPanel>
+                                    </StackPanel>
 
-                                    <ProgressBar Minimum="0"
-                                                 Maximum="100"
-                                                 Value="{Binding MediaProgressPercent, Mode=OneWay}"
-                                                 IsEnabled="{Binding MediaHasActiveSession}"
-                                                 Height="3" />
-
-                                    <TextBlock Text="{Binding MediaFeedbackText}"
-                                               FontSize="{StaticResource FontSizeMicro}"
-                                               Foreground="{DynamicResource WarningBrush}"
-                                               TextTrimming="CharacterEllipsis"
-                                               Margin="0,3,0,0"
-                                               Visibility="{Binding HasMediaFeedback, Converter={StaticResource BoolToVis}}" />
-                                </StackPanel>
-
-                                <!-- Transport Controls -->
-                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Style="{StaticResource CompactIconButtonStyle}"
                                             Command="{Binding MediaSeekBackwardCommand}"
                                             Visibility="{Binding CanMediaSeek, Converter={StaticResource BoolToVis}}"
@@ -392,26 +414,45 @@
                                             </Canvas>
                                         </Viewbox>
                                     </Button>
-                                    <Button Style="{StaticResource CompactIconButtonStyle}"
-                                            Command="{Binding MediaPlayPauseCommand}"
+                                    <!-- Prominent Circular Citron Play / Pause button -->
+                                    <Button Command="{Binding MediaPlayPauseCommand}"
                                             ToolTip="Play / Pause"
+                                            FocusVisualStyle="{x:Null}"
+                                            Width="38" Height="38"
+                                            Cursor="Hand"
                                             Margin="0,0,6,0">
-                                        <Viewbox Width="13" Height="13">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
-                                                    <Path.Style>
-                                                        <Style TargetType="Path">
-                                                            <Setter Property="Data" Value="{StaticResource IconPlay}" />
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding IsMediaPlaying}" Value="True">
-                                                                    <Setter Property="Data" Value="{StaticResource IconPause}" />
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </Path.Style>
-                                                </Path>
-                                            </Canvas>
-                                        </Viewbox>
+                                        <Button.Template>
+                                            <ControlTemplate TargetType="Button">
+                                                <Border x:Name="PlayBd"
+                                                        Background="{DynamicResource PrimaryAccentBrush}"
+                                                        CornerRadius="19">
+                                                    <Viewbox Width="15" Height="15" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                        <Canvas Width="24" Height="24">
+                                                            <Path Stroke="#141617" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                                                <Path.Style>
+                                                                    <Style TargetType="Path">
+                                                                        <Setter Property="Data" Value="{StaticResource IconPlay}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsMediaPlaying}" Value="True">
+                                                                                <Setter Property="Data" Value="{StaticResource IconPause}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Path.Style>
+                                                            </Path>
+                                                        </Canvas>
+                                                    </Viewbox>
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="PlayBd" Property="Opacity" Value="0.88" />
+                                                    </Trigger>
+                                                    <Trigger Property="IsEnabled" Value="False">
+                                                        <Setter TargetName="PlayBd" Property="Opacity" Value="0.35" />
+                                                    </Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </Button.Template>
                                     </Button>
                                     <Button Style="{StaticResource CompactIconButtonStyle}"
                                             Command="{Binding MediaNextCommand}"
@@ -446,7 +487,8 @@
                                     </Button>
                                 </StackPanel>
                             </Grid>
-                        </Border>
+                        </StackPanel>
+                    </Border>
                     </StackPanel>
                 </Border>
 
@@ -601,147 +643,379 @@
                             <TextBlock Text="Phone controls" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
                         </DockPanel>
 
-                        <!-- Audio & Media Volume -->
-                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,10">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,6">
-                                    <TextBlock DockPanel.Dock="Right" Text="{Binding HomeMediaVolumeLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
-                                    <StackPanel Orientation="Horizontal">
-                                        <Viewbox Width="14" Height="14" Margin="0,0,8,0">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                            </Canvas>
-                                        </Viewbox>
-                                        <TextBlock Text="Media volume" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource SecondaryTextBrush}" />
-                                    </StackPanel>
-                                </DockPanel>
-                                <Slider Style="{StaticResource NexusSliderStyle}"
-                                        Minimum="0"
-                                        Maximum="100"
-                                        SmallChange="5"
-                                        LargeChange="10"
-                                        IsMoveToPointEnabled="True"
-                                        Value="{Binding HomeMediaVolumePercent, Mode=TwoWay}"
-                                        IsEnabled="{Binding CanAdjustPhoneVolume}"
-                                        Thumb.DragStarted="OnVolumeSliderDragStarted"
-                                        Thumb.DragCompleted="OnVolumeSliderDragCompleted" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Display Brightness -->
-                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="12" Margin="0,0,0,10">
-                            <StackPanel>
-                                <DockPanel Margin="0,0,0,6">
-                                    <TextBlock DockPanel.Dock="Right" Text="{Binding HomeBrightnessLabel}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" />
-                                    <StackPanel Orientation="Horizontal">
-                                        <Viewbox Width="14" Height="14" Margin="0,0,8,0">
-                                            <Canvas Width="24" Height="24">
-                                                <Path Data="{StaticResource IconBrightness}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                            </Canvas>
-                                        </Viewbox>
-                                        <TextBlock Text="Display brightness" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource SecondaryTextBrush}" />
-                                    </StackPanel>
-                                </DockPanel>
-                                <Slider Style="{StaticResource NexusSliderStyle}"
-                                        Minimum="0"
-                                        Maximum="100"
-                                        SmallChange="5"
-                                        LargeChange="10"
-                                        IsMoveToPointEnabled="True"
-                                        Value="{Binding HomeBrightnessPercent, Mode=TwoWay}"
-                                        IsEnabled="{Binding CanAdjustPhoneBrightness}"
-                                        Thumb.DragStarted="OnBrightnessSliderDragStarted"
-                                        Thumb.DragCompleted="OnBrightnessSliderDragCompleted" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Audio Route, Do Not Disturb, Torch & Ring Mode -->
-                        <UniformGrid Columns="2" Margin="-4,0,-4,8">
-                            <Button Command="{Binding TogglePhoneAudioRouteCommand}"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    Margin="4" Padding="10,12"
-                                    HorizontalContentAlignment="Left"
-                                    ToolTip="{Binding HomeAudioRouteTooltip}">
-                                <StackPanel>
-                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
-                                        <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                        </Canvas>
-                                    </Viewbox>
-                                    <TextBlock Text="Audio routing" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" />
-                                    <TextBlock Text="{Binding HomeAudioRouteLabel}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
-                            </Button>
-
+                        <!-- Quick Toggle Tiles (Active state glows in Citron) -->
+                        <UniformGrid Columns="3" Margin="-4,0,-4,12">
+                            <!-- DND Tile -->
                             <Button Command="{Binding TogglePhoneDndCommand}"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    Margin="4" Padding="10,12"
-                                    HorizontalContentAlignment="Left"
-                                    ToolTip="Toggle Do Not Disturb on phone (requires Do Not Disturb access)">
-                                <StackPanel>
-                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
-                                        <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconMoon}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
-                                                <Path.Style>
-                                                    <Style TargetType="Path">
-                                                        <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HomeDndEnabled}" Value="True">
-                                                                <Setter Property="Stroke" Value="{DynamicResource PrimaryAccentBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Path.Style>
-                                            </Path>
-                                        </Canvas>
-                                    </Viewbox>
-                                    <TextBlock Text="Do Not Disturb" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" />
-                                    <TextBlock Text="{Binding HomeDndLabel}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                    FocusVisualStyle="{x:Null}"
+                                    Margin="4,0"
+                                    Height="68"
+                                    Cursor="Hand"
+                                    ToolTip="Toggle Do Not Disturb on phone">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="DndBd"
+                                                Background="{DynamicResource SecondarySurfaceBrush}"
+                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="14"
+                                                Padding="8">
+                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Viewbox Width="18" Height="18" Margin="0,0,0,5">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path x:Name="DndIcon" Data="{StaticResource IconMoon}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock x:Name="DndTxt" Text="DND" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding HomeDndEnabled}" Value="True">
+                                                <Setter TargetName="DndBd" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                <Setter TargetName="DndBd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                <Setter TargetName="DndIcon" Property="Stroke" Value="#141617" />
+                                                <Setter TargetName="DndTxt" Property="Foreground" Value="#141617" />
+                                            </DataTrigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="DndBd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="DndBd" Property="Opacity" Value="0.4" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
                             </Button>
 
+                            <!-- Torch Tile -->
                             <Button Command="{Binding TogglePhoneTorchCommand}"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    Margin="4" Padding="10,12"
-                                    HorizontalContentAlignment="Left"
-                                    ToolTip="Toggle rear flashlight on phone">
-                                <StackPanel>
-                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
-                                        <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconFlashlight}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
-                                                <Path.Style>
-                                                    <Style TargetType="Path">
-                                                        <Setter Property="Stroke" Value="{DynamicResource SecondaryTextBrush}" />
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HomeTorchEnabled}" Value="True">
-                                                                <Setter Property="Stroke" Value="{DynamicResource PrimaryAccentBrush}" />
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Path.Style>
-                                            </Path>
-                                        </Canvas>
-                                    </Viewbox>
-                                    <TextBlock Text="Torch" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" />
-                                    <TextBlock Text="{Binding HomeTorchLabel}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
-                                </StackPanel>
+                                    FocusVisualStyle="{x:Null}"
+                                    Margin="4,0"
+                                    Height="68"
+                                    Cursor="Hand"
+                                    ToolTip="Toggle flashlight on phone">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="TorchBd"
+                                                Background="{DynamicResource SecondarySurfaceBrush}"
+                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="14"
+                                                Padding="8">
+                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Viewbox Width="18" Height="18" Margin="0,0,0,5">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path x:Name="TorchIcon" Data="{StaticResource IconFlashlight}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock x:Name="TorchTxt" Text="Torch" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding HomeTorchEnabled}" Value="True">
+                                                <Setter TargetName="TorchBd" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                <Setter TargetName="TorchBd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                <Setter TargetName="TorchIcon" Property="Stroke" Value="#141617" />
+                                                <Setter TargetName="TorchTxt" Property="Foreground" Value="#141617" />
+                                            </DataTrigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="TorchBd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="TorchBd" Property="Opacity" Value="0.4" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
                             </Button>
 
-                            <Button Command="{Binding CyclePhoneRingModeCommand}"
-                                    Style="{StaticResource SecondaryButtonStyle}"
-                                    Margin="4" Padding="10,12"
-                                    HorizontalContentAlignment="Left"
-                                    ToolTip="Cycle Sound, Vibrate, or Silent mode">
-                                <StackPanel>
-                                    <Viewbox Width="16" Height="16" HorizontalAlignment="Left" Margin="0,0,0,6">
+                            <!-- Audio Output Status / In-Call Switch -->
+                            <Button Command="{Binding TogglePhoneAudioRouteCommand}"
+                                    FocusVisualStyle="{x:Null}"
+                                    Margin="4,0"
+                                    Height="68"
+                                    Cursor="Hand"
+                                    ToolTip="{Binding HomeAudioRouteTooltip}">
+                                <Button.Template>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border x:Name="AudioBd"
+                                                Background="{DynamicResource SecondarySurfaceBrush}"
+                                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="14"
+                                                Padding="6">
+                                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                <Viewbox Width="18" Height="18" Margin="0,0,0,4">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="{Binding HomeAudioRouteLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="AudioBd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                            </Trigger>
+                                            <Trigger Property="IsEnabled" Value="False">
+                                                <Setter TargetName="AudioBd" Property="Opacity" Value="0.6" />
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </Button.Template>
+                            </Button>
+                        </UniformGrid>
+
+                        <!-- Interactive 3-Segment Ring | Vibrate | Silent Pill -->
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                CornerRadius="18"
+                                Padding="4"
+                                Margin="0,0,0,12">
+                            <UniformGrid Columns="3">
+                                <RadioButton Content="Ring"
+                                             GroupName="PhoneRingSegment"
+                                             IsChecked="{Binding IsPhoneRingNormal, Mode=OneWay}"
+                                             Command="{Binding SetPhoneRingModeCommand}"
+                                             CommandParameter="normal"
+                                             IsEnabled="{Binding CanOperatePhoneControls}"
+                                             FocusVisualStyle="{x:Null}"
+                                             Cursor="Hand">
+                                    <RadioButton.Style>
+                                        <Style TargetType="RadioButton">
+                                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                            <Setter Property="FontSize" Value="12" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="RadioButton">
+                                                        <Border x:Name="SegBd" Background="Transparent" CornerRadius="14" Padding="0,8">
+                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="SegBd" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                                <Setter Property="Foreground" Value="#141617" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </RadioButton.Style>
+                                </RadioButton>
+
+                                <RadioButton Content="Vibrate"
+                                             GroupName="PhoneRingSegment"
+                                             IsChecked="{Binding IsPhoneRingVibrate, Mode=OneWay}"
+                                             Command="{Binding SetPhoneRingModeCommand}"
+                                             CommandParameter="vibrate"
+                                             IsEnabled="{Binding CanOperatePhoneControls}"
+                                             FocusVisualStyle="{x:Null}"
+                                             Cursor="Hand">
+                                    <RadioButton.Style>
+                                        <Style TargetType="RadioButton">
+                                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                            <Setter Property="FontSize" Value="12" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="RadioButton">
+                                                        <Border x:Name="SegBd" Background="Transparent" CornerRadius="14" Padding="0,8">
+                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="SegBd" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                                <Setter Property="Foreground" Value="#141617" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </RadioButton.Style>
+                                </RadioButton>
+
+                                <RadioButton Content="Silent"
+                                             GroupName="PhoneRingSegment"
+                                             IsChecked="{Binding IsPhoneRingSilent, Mode=OneWay}"
+                                             Command="{Binding SetPhoneRingModeCommand}"
+                                             CommandParameter="silent"
+                                             IsEnabled="{Binding CanOperatePhoneControls}"
+                                             FocusVisualStyle="{x:Null}"
+                                             Cursor="Hand">
+                                    <RadioButton.Style>
+                                        <Style TargetType="RadioButton">
+                                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                            <Setter Property="FontSize" Value="12" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                            <Setter Property="Template">
+                                                <Setter.Value>
+                                                    <ControlTemplate TargetType="RadioButton">
+                                                        <Border x:Name="SegBd" Background="Transparent" CornerRadius="14" Padding="0,8">
+                                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <ControlTemplate.Triggers>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter TargetName="SegBd" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                                <Setter Property="Foreground" Value="#141617" />
+                                                            </Trigger>
+                                                        </ControlTemplate.Triggers>
+                                                    </ControlTemplate>
+                                                </Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </RadioButton.Style>
+                                </RadioButton>
+                            </UniformGrid>
+                        </Border>
+
+                        <!-- Audio Bridge Toggles: Phone as speaker / Phone sound on PC -->
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="14" Padding="14,10" Margin="0,0,0,8">
+                            <DockPanel>
+                                <ToggleButton DockPanel.Dock="Right"
+                                              IsChecked="{Binding AudioAsSpeakerActive, Mode=OneWay}"
+                                              Command="{Binding TogglePhoneAsSpeakerCommand}"
+                                              IsEnabled="{Binding CanToggleAudioBridge}"
+                                              VerticalAlignment="Center"
+                                              Cursor="Hand"
+                                              FocusVisualStyle="{x:Null}">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Track" Width="44" Height="24" CornerRadius="12" Background="#1D2123" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+                                                <Ellipse x:Name="Thumb" Width="16" Height="16" Fill="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Left" Margin="3,0,0,0" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Track" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                    <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                    <Setter TargetName="Thumb" Property="Fill" Value="#141617" />
+                                                    <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                                                    <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0" />
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Opacity" Value="0.45" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="16" Height="16" Margin="0,0,10,0">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconBell}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock Text="Ring mode" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" />
-                                    <TextBlock Text="{Binding HomeRingModeLabel}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel>
+                                        <TextBlock Text="Phone as speaker" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                        <TextBlock Text="Stream PC audio to phone" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </StackPanel>
                                 </StackPanel>
-                            </Button>
+                            </DockPanel>
+                        </Border>
+
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="14" Padding="14,10" Margin="0,0,0,10">
+                            <DockPanel>
+                                <ToggleButton DockPanel.Dock="Right"
+                                              IsChecked="{Binding AudioPhoneSoundActive, Mode=OneWay}"
+                                              Command="{Binding TogglePhoneSoundOnPcCommand}"
+                                              IsEnabled="{Binding CanToggleAudioBridge}"
+                                              VerticalAlignment="Center"
+                                              Cursor="Hand"
+                                              FocusVisualStyle="{x:Null}">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Track" Width="44" Height="24" CornerRadius="12" Background="#1D2123" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+                                                <Ellipse x:Name="Thumb" Width="16" Height="16" Fill="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Left" Margin="3,0,0,0" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Track" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                    <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                    <Setter TargetName="Thumb" Property="Fill" Value="#141617" />
+                                                    <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                                                    <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0" />
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Opacity" Value="0.45" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="16" Height="16" Margin="0,0,10,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M9 18V5l12-2v13 M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0z M21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <StackPanel>
+                                        <TextBlock Text="Phone sound on PC" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                        <TextBlock Text="Play phone media audio on PC" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
+                        <!-- Media Volume & Display Brightness Liquid SloshGauges -->
+                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="16" Padding="12,10" Margin="0,0,5,0">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+                                        <Viewbox Width="14" Height="14" Margin="0,0,6,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Volume" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    </StackPanel>
+                                    <controls:SloshGauge Width="116"
+                                                         Height="168"
+                                                         CornerRadius="22"
+                                                         LiquidColor="#566D89"
+                                                         GlassColor="#1D1F22"
+                                                         BorderColor="#3A4344"
+                                                         Ticks="5"
+                                                         Viscosity="0.35"
+                                                         Tilt="0.30"
+                                                         Splash="0.20"
+                                                         Unit="%"
+                                                         Value="{Binding HomeMediaVolumePercent, Mode=TwoWay}"
+                                                         IsEnabled="{Binding CanAdjustPhoneVolume}"
+                                                         DragStarted="OnVolumeGaugeDragStarted"
+                                                         DragCompleted="OnVolumeGaugeDragCompleted" />
+                                </StackPanel>
+                            </Border>
+
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="16" Padding="12,10" Margin="5,0,0,0">
+                                <StackPanel HorizontalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,8">
+                                        <Viewbox Width="14" Height="14" Margin="0,0,6,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconBrightness}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Brightness" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    </StackPanel>
+                                    <controls:SloshGauge Width="116"
+                                                         Height="168"
+                                                         CornerRadius="22"
+                                                         LiquidColor="#D5DA95"
+                                                         GlassColor="#1D1F22"
+                                                         BorderColor="#3A4344"
+                                                         Ticks="5"
+                                                         Viscosity="0.35"
+                                                         Tilt="0.30"
+                                                         Splash="0.20"
+                                                         Unit="%"
+                                                         Value="{Binding HomeBrightnessPercent, Mode=TwoWay}"
+                                                         IsEnabled="{Binding CanAdjustPhoneBrightness}"
+                                                         DragStarted="OnBrightnessGaugeDragStarted"
+                                                         DragCompleted="OnBrightnessGaugeDragCompleted" />
+                                </StackPanel>
+                            </Border>
                         </UniformGrid>
 
                         <TextBlock Text="{Binding PhoneControlsFooterText}"

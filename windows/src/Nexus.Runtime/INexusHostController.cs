@@ -5,6 +5,7 @@ using Nexus.Host.Pairing;
 using Nexus.Host.Storage;
 using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
+using Nexus.Runtime.Audio;
 using Nexus.Runtime.Controls;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.Webcam;
@@ -88,6 +89,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
     event Action<WebcamCommandAck>? WebcamCommandAckReceived;
     event Action<string>? WebcamPhoneSessionStarted;
+    event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged { add { } remove { } }
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -197,4 +199,12 @@ public interface INexusHostController : IAsyncDisposable
     bool SendWebcamRemoteCommand(string command, string? value = null) => false;
     void SetWebcamOrientationOptions(bool autoOrientation, int manualRotationOffset, bool outputMirror) { }
     void SetWebcamFillFrameMode(bool fillFrame) { }
+
+    AudioBridgeStatusSnapshot GetAudioBridgeStatus() => new(false, null, null, false, null);
+    bool StartAudioBridgeSession(string deviceId, string mode, out string? error)
+    {
+        error = "Not supported.";
+        return false;
+    }
+    void StopAudioBridgeSession(string reason = "Stopped on Windows.") { }
 }

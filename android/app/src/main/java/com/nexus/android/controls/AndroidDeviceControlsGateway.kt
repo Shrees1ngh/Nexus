@@ -102,6 +102,8 @@ class AndroidDeviceControlsGateway(
 
     @Volatile
     private var torchEnabled: Boolean = false
+    @Volatile
+    private var explicitDndWhileSilent: Boolean = false
 
     private var broadcastReceiver: BroadcastReceiver? = null
     private var settingsObserver: ContentObserver? = null
@@ -207,19 +209,22 @@ class AndroidDeviceControlsGateway(
         val dndAccess = isDndAccessGranted()
         val filter = nm?.let { runCatching { it.currentInterruptionFilter }.getOrNull() }
             ?: NotificationManager.INTERRUPTION_FILTER_ALL
-        val dndEnabled = filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
-            filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
-
-        val camId = torchCameraId ?: discoverTorchCameraId().also {
-            torchCameraId = it
-            if (it == null) torchAvailable = false
-        }
-
         val ringMode = when (audio?.let { runCatching { it.ringerMode }.getOrNull() }) {
             AudioManager.RINGER_MODE_NORMAL -> DeviceRingModes.NORMAL
             AudioManager.RINGER_MODE_VIBRATE -> DeviceRingModes.VIBRATE
             AudioManager.RINGER_MODE_SILENT -> DeviceRingModes.SILENT
             else -> DeviceRingModes.UNKNOWN
+        }
+        val dndEnabled = if (ringMode == DeviceRingModes.SILENT && !explicitDndWhileSilent) {
+            false
+        } else {
+            filter != NotificationManager.INTERRUPTION_FILTER_ALL &&
+                filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+        }
+
+        val camId = torchCameraId ?: discoverTorchCameraId().also {
+            torchCameraId = it
+            if (it == null) torchAvailable = false
         }
 
         return OsDeviceControlsSnapshot(
@@ -374,11 +379,18 @@ class AndroidDeviceControlsGateway(
             DeviceControlActions.SET_BOOL -> boolValue == true
             DeviceControlActions.TOGGLE -> {
                 val filter = nm.currentInterruptionFilter
-                filter == NotificationManager.INTERRUPTION_FILTER_ALL || filter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+                val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                val isSilent = audio?.ringerMode == AudioManager.RINGER_MODE_SILENT
+                if (isSilent) {
+                    !explicitDndWhileSilent
+                } else {
+                    filter == NotificationManager.INTERRUPTION_FILTER_ALL || filter == NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+                }
             }
             else -> return DeviceControlExecutionResult(DeviceControlAckStatuses.INVALID_PARAMETER)
         }
         return runCatching {
+            explicitDndWhileSilent = targetOn
             nm.setInterruptionFilter(
                 if (targetOn) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
             )
@@ -454,6 +466,9 @@ class AndroidDeviceControlsGateway(
         }
 
         return try {
+            if (targetInt != AudioManager.RINGER_MODE_SILENT) {
+                explicitDndWhileSilent = false
+            }
             audio.ringerMode = targetInt
             DeviceControlExecutionResult(DeviceControlAckStatuses.EXECUTED)
         } catch (_: SecurityException) {

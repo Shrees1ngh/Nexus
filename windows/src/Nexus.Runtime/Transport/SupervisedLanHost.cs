@@ -9,6 +9,7 @@ using Nexus.Host.Discovery;
 using Nexus.Host.Pairing;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
+using Nexus.Runtime.Audio;
 using Nexus.Runtime.Webcam;
 
 namespace Nexus.Host.Transport;
@@ -37,6 +38,7 @@ public sealed class SupervisedLanHost : IDisposable
     private readonly Action<string>? _log;
     private readonly FileTransferEngine? _fileTransferEngine;
     private readonly WebcamStreamingService? _webcamStreamingService;
+    private readonly AudioBridgeService? _audioBridgeService;
 
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly object _debounceLock = new();
@@ -66,7 +68,8 @@ public sealed class SupervisedLanHost : IDisposable
         Action<string>? log = null,
         Func<string, Action<string>?, IBlePresenceAdvertiser>? bleAdvertiserFactory = null,
         FileTransferEngine? fileTransferEngine = null,
-        WebcamStreamingService? webcamStreamingService = null)
+        WebcamStreamingService? webcamStreamingService = null,
+        AudioBridgeService? audioBridgeService = null)
     {
         _port = port;
         _hostDeviceId = hostDeviceId;
@@ -82,6 +85,7 @@ public sealed class SupervisedLanHost : IDisposable
         _bleAdvertiserFactory = bleAdvertiserFactory;
         _fileTransferEngine = fileTransferEngine;
         _webcamStreamingService = webcamStreamingService;
+        _audioBridgeService = audioBridgeService;
     }
 
     public event Action? StateChanged;
@@ -352,6 +356,11 @@ public sealed class SupervisedLanHost : IDisposable
         {
             app.Map(WebcamProtocolConstants.WebSocketVideoPath, (HttpContext context) =>
                 _webcamStreamingService.HandleWebSocketAsync(context, stoppingToken));
+        }
+        if (_audioBridgeService is not null)
+        {
+            app.Map(AudioBridgeProtocolConstants.WebSocketAudioPath, (HttpContext context) =>
+                _audioBridgeService.HandleWebSocketAsync(context, stoppingToken));
         }
         if (_fileTransferEngine is not null)
         {
