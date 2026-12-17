@@ -1,5 +1,7 @@
 package com.nexus.android.screen
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
@@ -7,20 +9,28 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Process
 import android.view.Display
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.nexus.android.MainActivity
 import com.nexus.android.R
+import com.nexus.android.audio.AudioBridgeProtocol
 import com.nexus.android.protocol.ScreenMirrorBinaryProtocol
 import com.nexus.android.protocol.ScreenMirrorProtocolConstants
 import com.nexus.android.webcam.H264SurfaceEncoder
@@ -33,6 +43,7 @@ import okio.ByteString.Companion.toByteString
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -48,6 +59,7 @@ class ScreenMirrorService : Service() {
         const val EXTRA_MAX_LONG_EDGE = "maxLongEdge"
         const val EXTRA_TARGET_FPS = "targetFps"
         const val EXTRA_BITRATE_BPS = "bitrateBps"
+        const val EXTRA_INCLUDE_AUDIO = "includeAudio"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
 
@@ -56,12 +68,15 @@ class ScreenMirrorService : Service() {
     }
 
     private val running = AtomicBoolean(false)
+    private val socketOpened = AtomicBoolean(false)
     private var activeSessionId: String? = null
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     private var virtualDisplay: VirtualDisplay? = null
     private var encoder: H264SurfaceEncoder? = null
     private var encoderThread: HandlerThread? = null
+    private var audioRecord: AudioRecord? = null
+    private var audioCaptureThread: Thread? = null
     @Volatile
     private var webSocket: WebSocket? = null
     @Volatile
@@ -87,6 +102,7 @@ class ScreenMirrorService : Service() {
                 val maxLong = intent.getIntExtra(EXTRA_MAX_LONG_EDGE, 1280)
                 val fps = intent.getIntExtra(EXTRA_TARGET_FPS, 30)
                 val bitrate = intent.getIntExtra(EXTRA_BITRATE_BPS, 4_000_000)
+                val includeAudio = intent.getBooleanExtra(EXTRA_INCLUDE_AUDIO, true)
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 @Suppress("DEPRECATION")
                 val resultData: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
@@ -106,7 +122,7 @@ class ScreenMirrorService : Service() {
                     startForeground(NOTIFICATION_ID, notif)
                 }
 
-                startMirrorPipeline(sid, tok, url, gen, maxLong, fps, bitrate, resultCode, resultData)
+                startMirrorPipeline(sid, tok, url, gen, maxLong, fps, bitrate, includeAudio, resultCode, resultData)
             }
         }
         return START_NOT_STICKY
@@ -120,6 +136,7 @@ class ScreenMirrorService : Service() {
         maxLongEdge: Int,
         fps: Int,
         bitrateBps: Int,
+        includeAudio: Boolean,
         resultCode: Int,
         resultData: Intent
     ) {
@@ -232,6 +249,75 @@ class ScreenMirrorService : Service() {
 
         ScreenMirrorController.onConsentApproved(sessionId, token, targetW, targetH, fps, streamGen, applicationContext)
         connectSocketAndPump(sessionId, token, wsUrl, targetW, targetH, fps, streamGen)
+
+        if (includeAudio &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching { startAudioPlaybackCapture(projection) }
+                .onFailure { ScreenMirrorController.setAudioStreaming(false) }
+        } else {
+            ScreenMirrorController.setAudioStreaming(false)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startAudioPlaybackCapture(projection: MediaProjection) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
+            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .excludeUid(Process.myUid())
+            .build()
+
+        val format = AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(AudioBridgeProtocol.SAMPLE_RATE)
+            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+            .build()
+
+        val minBuf = AudioRecord.getMinBufferSize(
+            AudioBridgeProtocol.SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(AudioBridgeProtocol.PCM_BYTES_PER_FRAME * 4)
+
+        val record = AudioRecord.Builder()
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(minBuf)
+            .setAudioPlaybackCaptureConfig(captureConfig)
+            .build()
+
+        audioRecord = record
+        record.startRecording()
+        ScreenMirrorController.setAudioStreaming(true)
+
+        val seq = AtomicInteger(0)
+        audioCaptureThread = Thread({
+            val buf = ByteArray(AudioBridgeProtocol.PCM_BYTES_PER_FRAME)
+            while (running.get()) {
+                var offset = 0
+                while (offset < buf.size && running.get()) {
+                    val read = record.read(buf, offset, buf.size - offset, AudioRecord.READ_BLOCKING)
+                    if (read <= 0) break
+                    offset += read
+                }
+                if (offset == buf.size && socketOpened.get()) {
+                    val ws = webSocket ?: continue
+                    if (ws.queueSize() > 262_144L) continue
+                    val packet = AudioBridgeProtocol.encodePacket(
+                        direction = AudioBridgeProtocol.DIRECTION_PHONE_TO_PC,
+                        sequence = seq.incrementAndGet(),
+                        pcmPayload = buf
+                    )
+                    runCatching { ws.send(packet.toByteString()) }
+                }
+            }
+        }, "NexusMirrorAudioCapture").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     private fun connectSocketAndPump(
@@ -251,11 +337,11 @@ class ScreenMirrorService : Service() {
         }
 
         val maxAttempts = 5
-        val opened = AtomicBoolean(false)
+        socketOpened.set(false)
 
         fun openAttempt(attempt: Int) {
             if (!running.get() || activeSessionId != sessionId) return
-            opened.set(false)
+            socketOpened.set(false)
             val req = Request.Builder()
                 .url(wsUrl)
                 .addHeader(ScreenMirrorProtocolConstants.HEADER_SESSION, sessionId)
@@ -267,7 +353,7 @@ class ScreenMirrorService : Service() {
                     // Clear pre-handshake delta backlog and send fresh SPS/PPS + IDR keyframe in order.
                     sendQueue.clear()
                     latestCodecConfigPacket?.let { sendQueue.offer(it) }
-                    opened.set(true)
+                    socketOpened.set(true)
                     encoder?.requestSyncFrame()
                     ScreenMirrorController.sendState(sessionId, "streaming", width, height, fps, streamGen)
                 }
@@ -282,7 +368,7 @@ class ScreenMirrorService : Service() {
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     if (!running.get() || activeSessionId != sessionId) return
                     // Retry brief 401/handshake race while Windows finishes reading SCREEN_MIRROR_SESSION_ACCEPT.
-                    if (!opened.get() && attempt < maxAttempts) {
+                    if (!socketOpened.get() && attempt < maxAttempts) {
                         val mainHandler = Handler(mainLooper)
                         mainHandler.postDelayed({ openAttempt(attempt + 1) }, 160L)
                         return
@@ -308,7 +394,7 @@ class ScreenMirrorService : Service() {
 
         senderThread = Thread({
             while (running.get()) {
-                if (!opened.get()) {
+                if (!socketOpened.get()) {
                     runCatching { Thread.sleep(25) }
                     continue
                 }
@@ -346,11 +432,19 @@ class ScreenMirrorService : Service() {
 
     private fun stopMirror(notifyPeer: Boolean, reason: String?) {
         running.set(false)
+        socketOpened.set(false)
+        ScreenMirrorController.setAudioStreaming(false)
         ScreenMirrorController.attachKeyframeHandler(null)
         latestCodecConfigPacket = null
 
         val sid = activeSessionId
         activeSessionId = null
+
+        runCatching { audioRecord?.stop() }
+        runCatching { audioRecord?.release() }
+        audioRecord = null
+        runCatching { audioCaptureThread?.interrupt() }
+        audioCaptureThread = null
 
         runCatching { webSocket?.close(1000, reason ?: "Stopped") }
         webSocket = null

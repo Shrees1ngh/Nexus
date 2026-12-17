@@ -62,6 +62,15 @@ class ScreenMirrorControllerTest {
         assertFalse(ScreenMirrorController.uiState.value.isMirroring)
         val rej = ProtocolJson.json.decodeFromJsonElement<ScreenMirrorSessionRejectPayload>(sent.last().second)
         assertEquals("cancelled", rej.reason)
+
+        ScreenMirrorController.setIncludeAudio(false)
+        assertFalse(ScreenMirrorController.uiState.value.includeAudio)
+        ScreenMirrorController.setAudioStreaming(true)
+        ScreenMirrorController.sendState("s-1", "idle", reason = "Stopped")
+        assertFalse(ScreenMirrorController.uiState.value.isAudioStreaming)
+        ScreenMirrorController.setIncludeAudio(true)
+        assertTrue(ScreenMirrorController.uiState.value.includeAudio)
+
         ScreenMirrorController.attachKeyframeHandler(null)
     }
 }

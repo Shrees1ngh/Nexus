@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.AspNetCore.Http;
 using Nexus.Core.Protocol;
+using Nexus.Runtime.Audio;
 using Nexus.Runtime.Webcam;
 
 namespace Nexus.Runtime.ScreenMirror;
@@ -28,7 +29,9 @@ public sealed record ScreenMirrorStatusSnapshot(
     int Height,
     double DecodedFps,
     double BitrateKbps,
-    string? StatusMessage);
+    string? StatusMessage,
+    bool IsAudioStreaming = false,
+    bool IsAudioMuted = false);
 
 [SupportedOSPlatform("windows")]
 public sealed class ScreenMirrorService : IDisposable
@@ -56,6 +59,8 @@ public sealed class ScreenMirrorService : IDisposable
 
     private double _decodedFps;
     private double _bitrateKbps;
+    private bool _audioStreaming;
+    private bool _audioMuted;
     private long _windowStartTicks;
     private long _windowDecoded;
     private long _windowBytes;
@@ -90,7 +95,9 @@ public sealed class ScreenMirrorService : IDisposable
                     _height,
                     Volatile.Read(ref _decodedFps),
                     Volatile.Read(ref _bitrateKbps),
-                    _statusMessage);
+                    _statusMessage,
+                    Volatile.Read(ref _audioStreaming),
+                    Volatile.Read(ref _audioMuted));
             }
         }
     }
@@ -158,6 +165,13 @@ public sealed class ScreenMirrorService : IDisposable
         {
             _sendControlMessage(devId, MessageTypes.ScreenMirrorSessionStop, new ScreenMirrorSessionStopPayload(sid, reason), null);
         }
+        RaiseStatusChanged();
+    }
+
+    public void SetAudioMuted(bool muted)
+    {
+        if (Volatile.Read(ref _audioMuted) == muted) return;
+        Volatile.Write(ref _audioMuted, muted);
         RaiseStatusChanged();
     }
 
@@ -351,6 +365,8 @@ public sealed class ScreenMirrorService : IDisposable
         });
         _decodeChannel = channel;
         _decodeTask = Task.Run(() => DecodeLoopAsync(channel.Reader, deviceId, expectedSession, socketCts.Token), socketCts.Token);
+        WasapiAudioBridge.PcmPlayer? audioPlayer = null;
+        Volatile.Write(ref _audioStreaming, false);
 
         try
         {
@@ -378,7 +394,22 @@ public sealed class ScreenMirrorService : IDisposable
                 if (res.MessageType != WebSocketMessageType.Binary || ms.Length == 0) continue;
 
                 var buf = ms.GetBuffer().AsSpan(0, (int)ms.Length);
-                if (ScreenMirrorBinaryProtocol.TryDecode(buf, out var packet, out _) && packet is not null)
+                if (AudioBridgeCodec.TryParsePacket(buf, out var audioHdr, out var pcm) &&
+                    audioHdr.Direction == AudioBridgeProtocolConstants.DirectionPhoneToPc)
+                {
+                    Interlocked.Add(ref _windowBytes, audioHdr.PayloadBytes);
+                    if (!Volatile.Read(ref _audioStreaming))
+                    {
+                        Volatile.Write(ref _audioStreaming, true);
+                        RaiseStatusChanged();
+                    }
+                    audioPlayer ??= new WasapiAudioBridge.PcmPlayer(_log);
+                    if (!Volatile.Read(ref _audioMuted))
+                    {
+                        audioPlayer.Enqueue(pcm);
+                    }
+                }
+                else if (ScreenMirrorBinaryProtocol.TryDecode(buf, out var packet, out _) && packet is not null)
                 {
                     Interlocked.Add(ref _windowBytes, packet.Payload.Length);
                     channel.Writer.TryWrite(packet);
@@ -392,6 +423,8 @@ public sealed class ScreenMirrorService : IDisposable
         }
         finally
         {
+            Volatile.Write(ref _audioStreaming, false);
+            try { audioPlayer?.Dispose(); } catch { }
             channel.Writer.TryComplete();
             if (_decodeTask is not null)
             {

@@ -119,6 +119,13 @@ static class QuickActionsEngineTests
             assert(screenSvc.CurrentSnapshot.State == ScreenMirrorState.Streaming && screenSvc.CurrentSnapshot.Width == 1080,
                 "SessionAccept must transition ScreenMirrorService cleanly");
 
+            screenSvc.SetAudioMuted(true);
+            assert(screenSvc.CurrentSnapshot.IsAudioMuted,
+                "SetAudioMuted(true) must reflect IsAudioMuted in ScreenMirrorStatusSnapshot");
+            screenSvc.SetAudioMuted(false);
+            assert(!screenSvc.CurrentSnapshot.IsAudioMuted,
+                "SetAudioMuted(false) must unmute ScreenMirrorStatusSnapshot");
+
             screenSvc.OnDeviceRevoked("dev-sm-1");
             assert(screenSvc.CurrentSnapshot.State == ScreenMirrorState.Standby,
                 "Device revocation must return ScreenMirrorService to Standby");

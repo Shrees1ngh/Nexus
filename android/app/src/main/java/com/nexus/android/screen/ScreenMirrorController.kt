@@ -35,7 +35,9 @@ data class ScreenMirrorUiState(
     val width: Int = 0,
     val height: Int = 0,
     val fps: Int = 0,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val includeAudio: Boolean = true,
+    val isAudioStreaming: Boolean = false
 )
 
 interface ScreenMirrorTransportBridge {
@@ -75,13 +77,22 @@ object ScreenMirrorController {
         keyframeHandler = handler
     }
 
+    fun setIncludeAudio(enabled: Boolean) {
+        _uiState.update { it.copy(includeAudio = enabled) }
+    }
+
+    internal fun setAudioStreaming(streaming: Boolean) {
+        _uiState.update { it.copy(isAudioStreaming = streaming) }
+    }
+
     fun activePinnedClient(): OkHttpClient? = transportBridge?.activePinnedClient()
 
     fun requestStartFromAndroid(
         context: Context,
         maxLongEdge: Int = 1280,
         targetFps: Int = 30,
-        bitrateBps: Int = 4_000_000
+        bitrateBps: Int = 4_000_000,
+        includeAudio: Boolean = _uiState.value.includeAudio
     ): Boolean {
         val bridge = transportBridge ?: return false
         val hostUrl = bridge.activeEndpointUrl() ?: return false
@@ -99,6 +110,8 @@ object ScreenMirrorController {
         _uiState.update {
             it.copy(
                 isRequestingConsent = true,
+                includeAudio = includeAudio,
+                isAudioStreaming = false,
                 statusMessage = if (isAppForeground) {
                     "Approve screen capture on this phone..."
                 } else {
@@ -118,6 +131,7 @@ object ScreenMirrorController {
             putExtra(ScreenMirrorService.EXTRA_MAX_LONG_EDGE, maxLongEdge)
             putExtra(ScreenMirrorService.EXTRA_TARGET_FPS, targetFps)
             putExtra(ScreenMirrorService.EXTRA_BITRATE_BPS, bitrateBps)
+            putExtra(ScreenMirrorService.EXTRA_INCLUDE_AUDIO, includeAudio)
         }
 
         if (!isAppForeground) {
@@ -187,6 +201,7 @@ object ScreenMirrorController {
             it.copy(
                 isMirroring = false,
                 isRequestingConsent = false,
+                isAudioStreaming = false,
                 statusMessage = message ?: "Screen mirroring declined.",
                 lastError = message
             )
@@ -204,6 +219,7 @@ object ScreenMirrorController {
             it.copy(
                 isMirroring = active,
                 isRequestingConsent = false,
+                isAudioStreaming = if (active) it.isAudioStreaming else false,
                 width = if (width > 0) width else it.width,
                 height = if (height > 0) height else it.height,
                 fps = if (fps > 0) fps else it.fps,
@@ -242,7 +258,10 @@ object ScreenMirrorController {
                 ProtocolJson.json.encodeToJsonElement(payload)
             )
         }
-        _uiState.value = ScreenMirrorUiState(statusMessage = reason)
+        _uiState.value = ScreenMirrorUiState(
+            statusMessage = reason,
+            includeAudio = _uiState.value.includeAudio
+        )
     }
 
     fun handleControlMessage(context: Context, type: String, payload: JsonElement?) {
@@ -272,7 +291,10 @@ object ScreenMirrorController {
                             action = ScreenMirrorService.ACTION_STOP
                         })
                     }
-                    _uiState.value = ScreenMirrorUiState(statusMessage = stop?.reason ?: "Stopped by PC")
+                    _uiState.value = ScreenMirrorUiState(
+                        statusMessage = stop?.reason ?: "Stopped by PC",
+                        includeAudio = _uiState.value.includeAudio
+                    )
                 }
             }
 

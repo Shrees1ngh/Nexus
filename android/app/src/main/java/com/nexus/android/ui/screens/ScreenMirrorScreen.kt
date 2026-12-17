@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -189,8 +190,14 @@ fun ScreenMirrorScreen(
                     }
 
                     if (state.isMirroring && state.width > 0 && state.height > 0) {
+                        val tags = buildList {
+                            add("${state.width}×${state.height}")
+                            add("${state.fps} fps")
+                            add("H.264")
+                            if (state.isAudioStreaming) add("Audio on")
+                        }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("${state.width}×${state.height}", "${state.fps} fps", "H.264").forEach { tag ->
+                            tags.forEach { tag ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
                                     shape = RoundedCornerShape(8.dp)
@@ -223,6 +230,37 @@ fun ScreenMirrorScreen(
                 }
             }
 
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Phone sound",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Play phone media and game audio on your PC speakers",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.includeAudio,
+                        onCheckedChange = { ScreenMirrorController.setIncludeAudio(it) },
+                        enabled = !state.isMirroring && !state.isRequestingConsent
+                    )
+                }
+            }
+
             // Single Prominent Action Button
             Row(modifier = Modifier.fillMaxWidth()) {
                 if (state.isMirroring || state.isRequestingConsent) {
@@ -241,7 +279,8 @@ fun ScreenMirrorScreen(
                                 context = context,
                                 maxLongEdge = preset.maxLongEdge,
                                 targetFps = preset.fps,
-                                bitrateBps = preset.bitrateBps
+                                bitrateBps = preset.bitrateBps,
+                                includeAudio = state.includeAudio
                             )
                         },
                         enabled = isConnectedToPc,

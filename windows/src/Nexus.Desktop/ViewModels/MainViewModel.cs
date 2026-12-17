@@ -303,6 +303,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private WebcamRemoteState _webcamRemoteState = new();
     private ToolsWorkspaceKind _activeToolsWorkspace = ToolsWorkspaceKind.None;
     private ScreenMirrorStatusSnapshot _screenMirrorStatus = new(ScreenMirrorState.Standby, null, null, 0, 0, 0, 0, "Ready");
+    private bool _isScreenMirrorAudioMuted;
     private WriteableBitmap? _screenMirrorPreviewBitmap;
     private int _screenMirrorPreviewPending;
     private byte[]? _screenMirrorPreviewCopy;
@@ -574,6 +575,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _controller.RequestStartScreenMirror(dev.DeviceId);
         });
         StopScreenMirrorCommand = new RelayCommand(() => _controller.StopScreenMirrorSession("Stopped from Nexus Desktop."));
+        ToggleScreenMirrorMuteCommand = new RelayCommand(() =>
+        {
+            var nextMuted = !_isScreenMirrorAudioMuted;
+            _isScreenMirrorAudioMuted = nextMuted;
+            _screenMirrorStatus = _screenMirrorStatus with { IsAudioMuted = nextMuted };
+            _controller.SetScreenMirrorAudioMuted(nextMuted);
+            OnPropertyChanged(nameof(IsScreenMirrorAudioMuted));
+            OnPropertyChanged(nameof(ScreenMirrorAudioButtonText));
+            OnPropertyChanged(nameof(ScreenMirrorAudioStatusText));
+        });
         OpenScreenMirrorFullscreenCommand = new RelayCommand(() =>
         {
             if (HasScreenMirrorFrame)
@@ -929,6 +940,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenScreenMirrorWorkspaceCommand { get; }
     public RelayCommand StartScreenMirrorCommand { get; }
     public RelayCommand StopScreenMirrorCommand { get; }
+    public RelayCommand ToggleScreenMirrorMuteCommand { get; }
     public RelayCommand OpenScreenMirrorFullscreenCommand { get; }
     public RelayCommand OpenPcDisplayWorkspaceCommand { get; }
     public RelayCommand StartPcDisplayCastCommand { get; }
@@ -965,6 +977,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _screenMirrorStatus.State is ScreenMirrorState.Streaming or ScreenMirrorState.WaitingForApproval;
 
     public bool CanStartScreenMirror => !IsScreenMirrorActive;
+
+    public bool IsScreenMirrorAudioStreaming => _screenMirrorStatus.IsAudioStreaming;
+    public bool IsScreenMirrorAudioMuted => _isScreenMirrorAudioMuted;
+    public string ScreenMirrorAudioButtonText => IsScreenMirrorAudioMuted ? "Muted" : "Sound on";
+    public string ScreenMirrorAudioStatusText => IsScreenMirrorAudioMuted
+        ? "Muted"
+        : (_screenMirrorStatus.IsAudioStreaming ? "Phone audio active" : "Audio ready");
 
     public string ScreenMirrorStatusPillText => _screenMirrorStatus.State switch
     {
@@ -1028,6 +1047,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private void ApplyScreenMirrorStatus(ScreenMirrorStatusSnapshot snap)
     {
         _screenMirrorStatus = snap;
+        _isScreenMirrorAudioMuted = snap.IsAudioMuted;
         OnPropertyChanged(nameof(ScreenMirrorStatusText));
         OnPropertyChanged(nameof(IsScreenMirrorStreaming));
         OnPropertyChanged(nameof(IsScreenMirrorActive));
@@ -1036,6 +1056,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(ScreenMirrorResolutionText));
         OnPropertyChanged(nameof(ScreenMirrorFpsText));
         OnPropertyChanged(nameof(ScreenMirrorBitrateText));
+        OnPropertyChanged(nameof(IsScreenMirrorAudioStreaming));
+        OnPropertyChanged(nameof(IsScreenMirrorAudioMuted));
+        OnPropertyChanged(nameof(ScreenMirrorAudioButtonText));
+        OnPropertyChanged(nameof(ScreenMirrorAudioStatusText));
     }
 
     private void OnScreenMirrorPreviewCleared() =>

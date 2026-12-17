@@ -1021,6 +1021,9 @@ public sealed class NexusHostRuntime : INexusHostController
     public void StopScreenMirrorSession(string reason = "Stopped on Windows.") =>
         _screenMirrorService?.StopSession(reason);
 
+    public void SetScreenMirrorAudioMuted(bool muted) =>
+        _screenMirrorService?.SetAudioMuted(muted);
+
     public PcDisplayStatusSnapshot GetPcDisplayStatus() =>
         _pcDisplayCastService?.CurrentSnapshot
         ?? new PcDisplayStatusSnapshot(false, null, null, 0, 0, 0, false, [], "Host runtime is not running.");
