@@ -17,10 +17,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -44,10 +47,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,7 +93,8 @@ fun PcDisplayViewerScreen(
     modifier: Modifier = Modifier
 ) {
     var touchClickEnabled by remember { mutableStateOf(false) }
-    var isFullscreen by remember { mutableStateOf(false) }
+    var isFullscreen by rememberSaveable { mutableStateOf(false) }
+    var hasEnteredFullscreen by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
     var panY by remember { mutableFloatStateOf(0f) }
@@ -96,31 +102,39 @@ fun PcDisplayViewerScreen(
 
     val context = LocalContext.current
     val view = LocalView.current
+    val initialOrientation = remember(context) {
+        context.findActivity()?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
 
     BackHandler(enabled = isFullscreen) {
         isFullscreen = false
     }
 
-    DisposableEffect(isFullscreen) {
-        val activity = context.findActivity()
-        val window = activity?.window
-        val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        val controllerCompat = if (window != null) WindowCompat.getInsetsController(window, view) else null
-
-        if (isFullscreen && activity != null) {
+    LaunchedEffect(isFullscreen) {
+        val activity = context.findActivity() ?: return@LaunchedEffect
+        val controllerCompat = WindowCompat.getInsetsController(activity.window, view)
+        if (isFullscreen) {
+            hasEnteredFullscreen = true
             activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            controllerCompat?.apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                hide(WindowInsetsCompat.Type.systemBars())
+            controllerCompat.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controllerCompat.hide(WindowInsetsCompat.Type.systemBars())
+        } else if (hasEnteredFullscreen) {
+            controllerCompat.show(WindowInsetsCompat.Type.systemBars())
+            activity.requestedOrientation = if (initialOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                initialOrientation
             }
         }
+    }
 
+    DisposableEffect(Unit) {
         onDispose {
-            if (isFullscreen) {
-                controllerCompat?.show(WindowInsetsCompat.Type.systemBars())
-                if (activity != null) {
-                    activity.requestedOrientation = prevOrientation
-                }
+            val activity = context.findActivity()
+            if (activity != null) {
+                WindowCompat.getInsetsController(activity.window, view).show(WindowInsetsCompat.Type.systemBars())
+                activity.requestedOrientation = initialOrientation
             }
         }
     }
@@ -222,6 +236,13 @@ fun PcDisplayViewerScreen(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
+                        .then(
+                            if (isFullscreen) {
+                                Modifier.statusBarsPadding().displayCutoutPadding()
+                            } else {
+                                Modifier
+                            }
+                        )
                         .padding(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -240,30 +261,20 @@ fun PcDisplayViewerScreen(
                             )
                         }
                     }
-                    if (!isFullscreen) {
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(20.dp),
-                            modifier = Modifier.clickable { isFullscreen = true }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = NexusIcons.OpenExternal,
-                                    contentDescription = "Fullscreen",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "Full",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.68f),
+                        shape = CircleShape,
+                        modifier = Modifier.clickable {
+                            resetZoom()
+                            isFullscreen = !isFullscreen
                         }
+                    ) {
+                        Icon(
+                            imageVector = if (isFullscreen) NexusIcons.Collapse else NexusIcons.Expand,
+                            contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
+                            tint = Color.White,
+                            modifier = Modifier.padding(8.dp).size(18.dp)
+                        )
                     }
                 }
             } else {
@@ -294,11 +305,13 @@ fun PcDisplayViewerScreen(
 
             // Floating landscape pill bar
             Surface(
-                color = Color.Black.copy(alpha = 0.72f),
+                color = Color.Black.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(24.dp),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp)
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(bottom = 12.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -326,8 +339,17 @@ fun PcDisplayViewerScreen(
                             Text("Stop")
                         }
                     }
-                    FilledTonalButton(onClick = { isFullscreen = false }) {
-                        Text("Exit")
+                    FilledTonalButton(
+                        onClick = {
+                            resetZoom()
+                            isFullscreen = false
+                        }
+                    ) {
+                        Icon(
+                            imageVector = NexusIcons.Collapse,
+                            contentDescription = "Exit fullscreen",
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -472,9 +494,12 @@ fun PcDisplayViewerScreen(
                 }
 
                 if (state.isStreaming) {
-                    FilledTonalButton(onClick = { isFullscreen = true }) {
+                    FilledTonalButton(onClick = {
+                        resetZoom()
+                        isFullscreen = true
+                    }) {
                         Icon(
-                            imageVector = NexusIcons.OpenExternal,
+                            imageVector = NexusIcons.Expand,
                             contentDescription = "Fullscreen",
                             modifier = Modifier.size(18.dp)
                         )

@@ -99,4 +99,10 @@ object NexusIcons {
     val Palette by lazy { outlineIcon("Palette", "M12,3 A9,9 0 1,0 12,21 A2,2 0 0,0 14,19 V18 A2,2 0 0,1 16,16 H18 A3,3 0 0,0 21,13 A9,9 0 0,0 12,3 Z") }
     val Storage by lazy { outlineIcon("Storage", "M4,6 C4,4.34 7.58,3 12,3 C16.42,3 20,4.34 20,6 V18 C20,19.66 16.42,21 12,21 C7.58,21 4,19.66 4,18 Z M4,12 C4,13.66 7.58,15 12,15 C16.42,15 20,13.66 20,12 M4,6 C4,7.66 7.58,9 12,9 C16.42,9 20,7.66 20,6") }
     val Spark by lazy { outlineIcon("Spark", "M12,3 L14.2,9.8 L21,12 L14.2,14.2 L12,21 L9.8,14.2 L3,12 L9.8,9.8 Z") }
+    val Expand by lazy {
+        outlineIcon("Expand", "M9,4 H4 V9 M4,4 L10,10 M15,20 H20 V15 M20,20 L14,14", strokeWidth = 2f)
+    }
+    val Collapse by lazy {
+        outlineIcon("Collapse", "M4,4 L10,10 M6,10 H10 V6 M20,20 L14,14 M18,14 H14 V18", strokeWidth = 2f)
+    }
 }
