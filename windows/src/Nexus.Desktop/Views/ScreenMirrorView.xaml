@@ -5,6 +5,7 @@
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
     </UserControl.Resources>
     <StackPanel>
+        <!-- Header with Back, Live Status Pill, and Mirror Actions -->
         <DockPanel Margin="0,0,0,16">
             <Button DockPanel.Dock="Left"
                     Command="{Binding CloseToolsWorkspaceCommand}"
@@ -18,39 +19,166 @@
                     <TextBlock Text="Back" FontWeight="SemiBold" />
                 </StackPanel>
             </Button>
+
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border CornerRadius="{StaticResource RadiusPill}"
+                        Padding="12,6"
+                        BorderThickness="1"
+                        Margin="0,0,10,0"
+                        VerticalAlignment="Center">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="{DynamicResource OfflineSurfaceBrush}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsScreenMirrorStreaming}" Value="True">
+                                    <Setter Property="Background" Value="{DynamicResource SuccessSurfaceBrush}" />
+                                    <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Ellipse.Style>
+                                <Style TargetType="Ellipse">
+                                    <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsScreenMirrorStreaming}" Value="True">
+                                            <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Ellipse.Style>
+                        </Ellipse>
+                        <TextBlock Text="{Binding ScreenMirrorStatusPillText}"
+                                   FontSize="{StaticResource FontSizeCaption}"
+                                   FontWeight="SemiBold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsScreenMirrorStreaming}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
                 <Button Content="Start mirror"
                         Command="{Binding StartScreenMirrorCommand}"
+                        IsEnabled="{Binding CanStartScreenMirror}"
                         Padding="14,8"
                         Margin="0,0,8,0" />
                 <Button Content="Stop"
                         Command="{Binding StopScreenMirrorCommand}"
+                        IsEnabled="{Binding IsScreenMirrorActive}"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Padding="14,8"
                         Margin="0,0,8,0" />
                 <Button Content="Fullscreen"
                         Command="{Binding OpenScreenMirrorFullscreenCommand}"
+                        IsEnabled="{Binding HasScreenMirrorFrame}"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Padding="12,8" />
             </StackPanel>
+
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="Mirror screen" FontSize="{StaticResource FontSizePage}" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding ScreenMirrorStatusText}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                <TextBlock Text="{Binding ScreenMirrorStatusText}"
+                           Style="{StaticResource CaptionTextStyle}"
+                           TextTrimming="CharacterEllipsis"
+                           Margin="0,2,0,0" />
             </StackPanel>
         </DockPanel>
 
-        <Border Style="{DynamicResource CardBorderStyle}" Background="#121417" CornerRadius="14" MinHeight="480" Padding="10">
+        <!-- Compact 3-Metric Strip -->
+        <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Style="{DynamicResource CardBorderStyle}" Padding="14,12">
+                <DockPanel>
+                    <Viewbox DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconMonitor}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <StackPanel>
+                        <TextBlock Text="Resolution" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding ScreenMirrorResolutionText}" FontSize="16" FontWeight="SemiBold" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="2" Style="{DynamicResource CardBorderStyle}" Padding="14,12">
+                <DockPanel>
+                    <Viewbox DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconActivity}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <StackPanel>
+                        <TextBlock Text="Frame rate" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding ScreenMirrorFpsText}" FontSize="16" FontWeight="SemiBold" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <Border Grid.Column="4" Style="{DynamicResource CardBorderStyle}" Padding="14,12">
+                <DockPanel>
+                    <Viewbox DockPanel.Dock="Left" Width="16" Height="16" Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Canvas Width="24" Height="24">
+                            <Path Data="{StaticResource IconCast}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                        </Canvas>
+                    </Viewbox>
+                    <StackPanel>
+                        <TextBlock Text="Bitrate" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding ScreenMirrorBitrateText}" FontSize="16" FontWeight="SemiBold" Margin="0,2,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- Phone Mirror Stage -->
+        <Border Style="{DynamicResource CardBorderStyle}" Background="#101215" CornerRadius="14" MinHeight="460" Padding="12">
             <Grid>
                 <Image Source="{Binding ScreenMirrorPreviewImage}"
                        Stretch="Uniform"
-                       MaxHeight="680"
+                       MaxHeight="660"
                        RenderOptions.BitmapScalingMode="HighQuality"
                        Visibility="{Binding HasScreenMirrorFrame, Converter={StaticResource BoolToVis}}" />
+
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
                             Visibility="{Binding IsScreenMirrorIdle, Converter={StaticResource BoolToVis}}">
+                    <Border Width="54" Height="54" CornerRadius="14"
+                            Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                            HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <Viewbox Width="24" Height="24">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconSmartphone}"
+                                      Stroke="{DynamicResource PrimaryAccentBrush}"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
                     <TextBlock Text="Phone screen preview" FontSize="{StaticResource FontSizeSection}" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                    <TextBlock Text="Click 'Start mirror' above (or start from Tools &gt; Screen sharing on Android) to stream your phone display here over encrypted LAN."
-                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" Margin="0,6,0,0" />
+                    <TextBlock Text="Click Start mirror above or open Tools &gt; Mirror screen on Android."
+                               Style="{StaticResource CaptionTextStyle}"
+                               TextWrapping="Wrap"
+                               MaxWidth="360"
+                               TextAlignment="Center"
+                               Margin="0,6,0,0" />
                 </StackPanel>
             </Grid>
         </Border>

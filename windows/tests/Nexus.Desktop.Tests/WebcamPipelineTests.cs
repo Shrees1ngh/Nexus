@@ -169,6 +169,19 @@ internal static class WebcamPipelineTests
             assert(decoder.IsAvailable, "MfH264Decoder must initialize cleanly via native DLL or built-in Windows MF COM fallback");
             var buf = new byte[64 * 64 * 3 / 2];
             assert(decoder.Decode([], 0, 0, buf, out _) == -1, "Empty input must safely return -1");
+            // Real portrait Annex B SPS+PPS+IDR regression (catches SafeArray COM typelib & resolution issues)
+            if (decoder.IsAvailable)
+            {
+                byte[] portraitSpsPpsIdr = [
+                    0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0xC0, 0x0A, 0xDA, 0x0F, 0x0A, 0x68, 0x40,
+                    0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,
+                    0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21, 0xA0
+                ];
+                var realBuf = new byte[240 * 320 * 3 / 2];
+                var realRc = decoder.Decode(portraitSpsPpsIdr, portraitSpsPpsIdr.Length, 1000, realBuf, out var realFrame);
+                assert(realRc == 1 && realFrame.Width == 240 && realFrame.Height == 320 && realFrame.PayloadBytes == realBuf.Length,
+                    $"MfH264Decoder must decode real portrait H.264 stream cleanly (rc={realRc}, w={realFrame.Width}, h={realFrame.Height})");
+            }
             decoder.Reset();
             assert(decoder.IsAvailable, "Reset preserves decoder availability");
             decoder.Dispose();

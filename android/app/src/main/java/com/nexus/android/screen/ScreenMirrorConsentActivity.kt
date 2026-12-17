@@ -39,7 +39,7 @@ class ScreenMirrorConsentActivity : ComponentActivity() {
             }
             ContextCompat.startForegroundService(applicationContext, svcIntent)
         } else if (sid != null) {
-            ScreenMirrorController.sendReject(sid, "cancelled", "Screen capture permission was cancelled.")
+            ScreenMirrorController.sendReject(sid, "cancelled", "Screen capture permission was cancelled.", applicationContext)
         }
         finish()
     }

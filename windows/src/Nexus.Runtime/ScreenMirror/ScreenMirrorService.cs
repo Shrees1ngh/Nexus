@@ -49,6 +49,7 @@ public sealed class ScreenMirrorService : IDisposable
     private ScreenMirrorState _state = ScreenMirrorState.Standby;
     private string? _statusMessage = "Ready to mirror phone screen";
     private CancellationTokenSource? _socketCts;
+    private TaskCompletionSource<bool>? _sessionAcceptWaiter;
     private Channel<WebcamBinaryProtocol.FramePacket>? _decodeChannel;
     private Task? _decodeTask;
     private bool _disposed;
@@ -106,6 +107,8 @@ public sealed class ScreenMirrorService : IDisposable
             _activeDeviceId = deviceId;
             _state = ScreenMirrorState.WaitingForApproval;
             _statusMessage = "Check your phone to allow screen capture...";
+            _sessionAcceptWaiter?.TrySetResult(false);
+            _sessionAcceptWaiter = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
         RaiseStatusChanged();
 
@@ -128,11 +131,14 @@ public sealed class ScreenMirrorService : IDisposable
         string? devId;
         string? sid;
         CancellationTokenSource? cts;
+        TaskCompletionSource<bool>? waiter;
         lock (_gate)
         {
             devId = _activeDeviceId;
             sid = _activeSessionId;
             cts = _socketCts;
+            waiter = _sessionAcceptWaiter;
+            _sessionAcceptWaiter = null;
             _socketCts = null;
             _activeDeviceId = null;
             _activeSessionId = null;
@@ -143,6 +149,7 @@ public sealed class ScreenMirrorService : IDisposable
             _statusMessage = reason;
         }
 
+        try { waiter?.TrySetResult(false); } catch { }
         try { cts?.Cancel(); } catch { }
         Volatile.Write(ref _decodedFps, 0);
         Volatile.Write(ref _bitrateKbps, 0);
@@ -175,10 +182,13 @@ public sealed class ScreenMirrorService : IDisposable
                 if (acc is null || string.IsNullOrWhiteSpace(acc.SessionId) || string.IsNullOrWhiteSpace(acc.Token)) return;
 
                 CancellationTokenSource? prevCts;
+                TaskCompletionSource<bool>? waiter;
                 lock (_gate)
                 {
                     if (_disposed) return;
                     prevCts = _socketCts;
+                    waiter = _sessionAcceptWaiter;
+                    _sessionAcceptWaiter = null;
                     _socketCts = null;
                     _activeDeviceId = deviceId;
                     _activeSessionId = acc.SessionId;
@@ -189,6 +199,7 @@ public sealed class ScreenMirrorService : IDisposable
                     _state = ScreenMirrorState.Streaming;
                     _statusMessage = $"Connecting video {acc.Width}x{acc.Height}...";
                 }
+                try { waiter?.TrySetResult(true); } catch { }
                 try { prevCts?.Cancel(); } catch { }
                 RaiseStatusChanged();
                 break;
@@ -199,14 +210,18 @@ public sealed class ScreenMirrorService : IDisposable
                 ScreenMirrorSessionRejectPayload? rej;
                 try { rej = payload?.Deserialize<ScreenMirrorSessionRejectPayload>(ProtocolJson.Options); }
                 catch { return; }
+                TaskCompletionSource<bool>? waiter;
                 lock (_gate)
                 {
                     if (!string.Equals(_activeDeviceId, deviceId, StringComparison.Ordinal)) return;
+                    waiter = _sessionAcceptWaiter;
+                    _sessionAcceptWaiter = null;
                     _state = ScreenMirrorState.Standby;
                     _activeSessionId = null;
                     _activeToken = null;
                     _statusMessage = rej?.Message ?? "Screen capture declined on phone.";
                 }
+                try { waiter?.TrySetResult(false); } catch { }
                 RaiseStatusChanged();
                 break;
             }
@@ -273,11 +288,37 @@ public sealed class ScreenMirrorService : IDisposable
         string? deviceId;
         string? expectedSession;
         string? expectedToken;
+        TaskCompletionSource<bool>? pendingWaiter = null;
         lock (_gate)
         {
             deviceId = _activeDeviceId;
             expectedSession = _activeSessionId;
             expectedToken = _activeToken;
+            if ((string.IsNullOrWhiteSpace(expectedSession) || !string.Equals(reqSession, expectedSession, StringComparison.Ordinal))
+                && _state == ScreenMirrorState.WaitingForApproval
+                && _sessionAcceptWaiter is not null)
+            {
+                pendingWaiter = _sessionAcceptWaiter;
+            }
+        }
+
+        // Handle rare race where /ws/screen upgrade hits Kestrel a few ms before Accept control JSON is dispatched.
+        if (pendingWaiter is not null)
+        {
+            using var waitCts = CancellationTokenSource.CreateLinkedTokenSource(hostCt);
+            waitCts.CancelAfter(TimeSpan.FromMilliseconds(1500));
+            try
+            {
+                await pendingWaiter.Task.WaitAsync(waitCts.Token);
+            }
+            catch (OperationCanceledException) { }
+
+            lock (_gate)
+            {
+                deviceId = _activeDeviceId;
+                expectedSession = _activeSessionId;
+                expectedToken = _activeToken;
+            }
         }
 
         if (string.IsNullOrWhiteSpace(deviceId) ||
@@ -391,7 +432,7 @@ public sealed class ScreenMirrorService : IDisposable
                 {
                     cachedCodecConfig = packet.Payload.ToArray();
                     decoder.Decode(cachedCodecConfig, cachedCodecConfig.Length, packet.PresentationTimeUs * 10L, nv12Buffer, out _);
-                    continue;
+                    if (!packet.IsKeyFrame) continue;
                 }
                 if (waitingForKeyframe && !packet.IsKeyFrame)
                 {
@@ -453,6 +494,15 @@ public sealed class ScreenMirrorService : IDisposable
         catch (Exception ex)
         {
             _log?.Invoke($"[ScreenMirror] Decoder error: {ex.Message}");
+            lock (_gate)
+            {
+                if (_state != ScreenMirrorState.Standby)
+                {
+                    _state = ScreenMirrorState.Error;
+                    _statusMessage = $"Decoder error: {ex.Message}";
+                }
+            }
+            RaiseStatusChanged();
         }
         finally
         {

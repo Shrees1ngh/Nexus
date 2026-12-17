@@ -1,7 +1,12 @@
 package com.nexus.android.screen
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.NotificationCompat
+import com.nexus.android.R
 import com.nexus.android.protocol.MessageTypes
 import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.protocol.ScreenMirrorKeyframeRequestPayload
@@ -41,6 +46,9 @@ interface ScreenMirrorTransportBridge {
 }
 
 object ScreenMirrorController {
+    private const val APPROVAL_CHANNEL_ID = "nexus_screen_mirror_request"
+    private const val APPROVAL_NOTIFICATION_ID = 4115
+
     private val _uiState = MutableStateFlow(ScreenMirrorUiState())
     val uiState: StateFlow<ScreenMirrorUiState> = _uiState.asStateFlow()
 
@@ -50,11 +58,17 @@ object ScreenMirrorController {
     private var keyframeHandler: (() -> Unit)? = null
     @Volatile
     private var activeSessionId: String? = null
+    @Volatile
+    private var isAppForeground: Boolean = true
     private val generationCounter = AtomicLong(0L)
     private val secureRandom = SecureRandom()
 
     fun attachTransportBridge(bridge: ScreenMirrorTransportBridge) {
         transportBridge = bridge
+    }
+
+    fun setAppForeground(foreground: Boolean) {
+        isAppForeground = foreground
     }
 
     internal fun attachKeyframeHandler(handler: (() -> Unit)?) {
@@ -63,11 +77,15 @@ object ScreenMirrorController {
 
     fun activePinnedClient(): OkHttpClient? = transportBridge?.activePinnedClient()
 
-    fun requestStartFromAndroid(context: Context, maxLongEdge: Int = 1280, targetFps: Int = 30, bitrateBps: Int = 4_000_000): Boolean {
+    fun requestStartFromAndroid(
+        context: Context,
+        maxLongEdge: Int = 1280,
+        targetFps: Int = 30,
+        bitrateBps: Int = 4_000_000
+    ): Boolean {
         val bridge = transportBridge ?: return false
         val hostUrl = bridge.activeEndpointUrl() ?: return false
         val baseUrl = hostUrl.substringBefore("/ws").replace("wss://", "https://")
-        // WebSocket URL over pinned TLS
         val wsBase = if (hostUrl.startsWith("wss://")) hostUrl.substringBefore("/ws") else baseUrl.replace("https://", "wss://")
         val wsUrl = "$wsBase${ScreenMirrorProtocolConstants.WEBSOCKET_SCREEN_PATH}"
 
@@ -81,14 +99,18 @@ object ScreenMirrorController {
         _uiState.update {
             it.copy(
                 isRequestingConsent = true,
-                statusMessage = "Waiting for screen capture approval...",
+                statusMessage = if (isAppForeground) {
+                    "Approve screen capture on this phone..."
+                } else {
+                    "Tap the Nexus notification on your phone to start mirroring..."
+                },
                 lastError = null
             )
         }
 
         val intent = Intent(context, ScreenMirrorConsentActivity::class.java).apply {
             `package` = context.packageName
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(ScreenMirrorService.EXTRA_SESSION_ID, sessionId)
             putExtra(ScreenMirrorService.EXTRA_TOKEN, token)
             putExtra(ScreenMirrorService.EXTRA_WS_URL, wsUrl)
@@ -97,19 +119,28 @@ object ScreenMirrorController {
             putExtra(ScreenMirrorService.EXTRA_TARGET_FPS, targetFps)
             putExtra(ScreenMirrorService.EXTRA_BITRATE_BPS, bitrateBps)
         }
+
+        if (!isAppForeground) {
+            postApprovalNotification(context, intent, bridge.activeHostName() ?: "Windows PC")
+            return true
+        }
+
         return runCatching {
             context.startActivity(intent)
             true
         }.onFailure { err ->
-            _uiState.update {
-                it.copy(
-                    isRequestingConsent = false,
-                    statusMessage = "Open Nexus on phone to approve screen capture.",
-                    lastError = err.message
-                )
+            // Fall back to notification if OS blocked activity launch
+            if (!postApprovalNotification(context, intent, bridge.activeHostName() ?: "Windows PC")) {
+                _uiState.update {
+                    it.copy(
+                        isRequestingConsent = false,
+                        statusMessage = "Open Nexus on phone to approve screen capture.",
+                        lastError = err.message
+                    )
+                }
+                sendReject(sessionId, "consent_prompt_blocked", err.message)
             }
-            sendReject(sessionId, "consent_prompt_blocked", err.message)
-        }.getOrDefault(false)
+        }.getOrDefault(true)
     }
 
     fun onConsentApproved(
@@ -118,8 +149,10 @@ object ScreenMirrorController {
         width: Int,
         height: Int,
         fps: Int,
-        streamGeneration: Long
+        streamGeneration: Long,
+        context: Context? = null
     ) {
+        if (context != null) dismissApprovalNotification(context)
         activeSessionId = sessionId
         _uiState.update {
             it.copy(
@@ -147,7 +180,9 @@ object ScreenMirrorController {
         )
     }
 
-    fun sendReject(sessionId: String, reason: String, message: String? = null) {
+    fun sendReject(sessionId: String, reason: String, message: String? = null, context: Context? = null) {
+        if (context != null) dismissApprovalNotification(context)
+        if (activeSessionId == sessionId) activeSessionId = null
         _uiState.update {
             it.copy(
                 isMirroring = false,
@@ -192,6 +227,7 @@ object ScreenMirrorController {
     }
 
     fun stopFromAndroid(context: Context, reason: String = "Stopped on phone.") {
+        dismissApprovalNotification(context)
         val sid = activeSessionId
         activeSessionId = null
         runCatching {
@@ -224,6 +260,7 @@ object ScreenMirrorController {
             }
 
             MessageTypes.SCREEN_MIRROR_SESSION_STOP -> {
+                dismissApprovalNotification(context)
                 val stop = payload?.let {
                     runCatching { ProtocolJson.json.decodeFromJsonElement<ScreenMirrorSessionStopPayload>(it) }.getOrNull()
                 }
@@ -251,6 +288,7 @@ object ScreenMirrorController {
     }
 
     fun onHostDisconnected(context: Context) {
+        dismissApprovalNotification(context)
         if (activeSessionId != null || _uiState.value.isMirroring || _uiState.value.isRequestingConsent) {
             activeSessionId = null
             runCatching {
@@ -258,5 +296,47 @@ object ScreenMirrorController {
             }
             _uiState.value = ScreenMirrorUiState()
         }
+    }
+
+    fun dismissApprovalNotification(context: Context) {
+        runCatching {
+            val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            mgr.cancel(APPROVAL_NOTIFICATION_ID)
+        }
+    }
+
+    private fun postApprovalNotification(context: Context, consentIntent: Intent, hostName: String): Boolean {
+        return runCatching {
+            val mgr = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+            if (mgr.getNotificationChannel(APPROVAL_CHANNEL_ID) == null) {
+                val ch = NotificationChannel(
+                    APPROVAL_CHANNEL_ID,
+                    "Screen Mirror Requests",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Prompts when Windows asks to mirror your phone screen."
+                }
+                mgr.createNotificationChannel(ch)
+            }
+            val pending = PendingIntent.getActivity(
+                context,
+                4116,
+                consentIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(context, APPROVAL_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+                .setContentTitle("Screen mirror request")
+                .setContentText("Tap to share your screen with $hostName")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .setFullScreenIntent(pending, true)
+                .addAction(0, "Start mirroring", pending)
+                .build()
+            mgr.notify(APPROVAL_NOTIFICATION_ID, notif)
+            true
+        }.getOrDefault(false)
     }
 }

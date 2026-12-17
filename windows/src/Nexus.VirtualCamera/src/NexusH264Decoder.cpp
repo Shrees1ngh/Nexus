@@ -20,8 +20,8 @@ using Microsoft::WRL::ComPtr;
 
 namespace {
 
-constexpr uint32_t kMaxSupportedWidth = 1920;
-constexpr uint32_t kMaxSupportedHeight = 1080;
+constexpr uint32_t kMaxSupportedWidth = 2560;
+constexpr uint32_t kMaxSupportedHeight = 2560;
 constexpr uint32_t kMaxAnnexBInputBytes = 2 * 1024 * 1024;
 constexpr int kMaxDrainIterations = 8;
 

@@ -215,8 +215,8 @@ public sealed class MfH264Decoder : IDisposable
     /// </summary>
     private sealed class ManagedMfH264Decoder : IDisposable
     {
-        private const uint MaxSupportedWidth = 1920;
-        private const uint MaxSupportedHeight = 1080;
+        private const uint MaxSupportedWidth = 2560;
+        private const uint MaxSupportedHeight = 2560;
         private const uint MaxAnnexBInputBytes = 2 * 1024 * 1024;
         private const int MaxDrainIterations = 8;
 
@@ -256,7 +256,7 @@ public sealed class MfH264Decoder : IDisposable
         private uint _outputHeight;
         private uint _outputStride;
         private uint _outputSampleSize;
-        private readonly MftOutputDataBuffer[] _outBufferArray = new MftOutputDataBuffer[1];
+        private MftOutputDataBuffer _outBuffer;
         private bool _disposed;
 
         public bool IsAvailable => !_disposed && _mfStarted && _decoder is not null;
@@ -382,10 +382,10 @@ public sealed class MfH264Decoder : IDisposable
 
                 try
                 {
-                    _outBufferArray[0].dwStreamID = 0;
-                    _outBufferArray[0].dwStatus = 0;
-                    _outBufferArray[0].pEvents = IntPtr.Zero;
-                    _outBufferArray[0].pSample = IntPtr.Zero;
+                    _outBuffer.dwStreamID = 0;
+                    _outBuffer.dwStatus = 0;
+                    _outBuffer.pEvents = IntPtr.Zero;
+                    _outBuffer.pSample = IntPtr.Zero;
 
                     if (!mftProvides)
                     {
@@ -395,24 +395,24 @@ public sealed class MfH264Decoder : IDisposable
                         if (MFCreateMemoryBuffer(allocSize, out callerBuffer) < 0 || callerBuffer is null) return -1;
                         callerSample.AddBuffer(callerBuffer);
                         callerSamplePtr = Marshal.GetIUnknownForObject(callerSample);
-                        _outBufferArray[0].pSample = callerSamplePtr;
+                        _outBuffer.pSample = callerSamplePtr;
                     }
 
-                    int hr = decoder.ProcessOutput(0, 1, _outBufferArray, out _);
+                    int hr = decoder.ProcessOutput(0, 1, ref _outBuffer, out _);
 
-                    if (_outBufferArray[0].pEvents != IntPtr.Zero)
+                    if (_outBuffer.pEvents != IntPtr.Zero)
                     {
-                        Marshal.Release(_outBufferArray[0].pEvents);
-                        _outBufferArray[0].pEvents = IntPtr.Zero;
+                        Marshal.Release(_outBuffer.pEvents);
+                        _outBuffer.pEvents = IntPtr.Zero;
                     }
 
                     if (mftProvides)
                     {
-                        if (_outBufferArray[0].pSample != IntPtr.Zero)
+                        if (_outBuffer.pSample != IntPtr.Zero)
                         {
-                            producedSample = (IMfSample)Marshal.GetObjectForIUnknown(_outBufferArray[0].pSample);
-                            Marshal.Release(_outBufferArray[0].pSample);
-                            _outBufferArray[0].pSample = IntPtr.Zero;
+                            producedSample = (IMfSample)Marshal.GetObjectForIUnknown(_outBuffer.pSample);
+                            Marshal.Release(_outBuffer.pSample);
+                            _outBuffer.pSample = IntPtr.Zero;
                         }
                     }
                     else
@@ -958,7 +958,7 @@ public sealed class MfH264Decoder : IDisposable
             [PreserveSig] int ProcessEvent(uint id, IntPtr mfEvent);
             [PreserveSig] int ProcessMessage(uint message, IntPtr param);
             [PreserveSig] int ProcessInput(uint id, [MarshalAs(UnmanagedType.Interface)] IMfSample sample, uint flags);
-            [PreserveSig] int ProcessOutput(uint flags, uint count, [In, Out] MftOutputDataBuffer[] samples, out uint status);
+            [PreserveSig] int ProcessOutput(uint flags, uint count, ref MftOutputDataBuffer sample, out uint status);
         }
     }
 }

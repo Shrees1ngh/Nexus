@@ -1270,6 +1270,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     fun setShareTransferActive(active: Boolean) = coordinator.setShareTransferActive(active)
 
     fun onAppForegroundChanged(isForeground: Boolean) {
+        ScreenMirrorController.setAppForeground(isForeground)
         coordinator.onUiVisibilityChanged(isForeground)
     }
 

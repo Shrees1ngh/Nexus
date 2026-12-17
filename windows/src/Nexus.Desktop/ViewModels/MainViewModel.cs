@@ -959,6 +959,38 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool IsScreenMirrorIdle => !HasScreenMirrorFrame;
     public string ScreenMirrorStatusText => _screenMirrorStatus.StatusMessage ?? "Ready to mirror phone screen";
 
+    public bool IsScreenMirrorStreaming => _screenMirrorStatus.State == ScreenMirrorState.Streaming;
+
+    public bool IsScreenMirrorActive =>
+        _screenMirrorStatus.State is ScreenMirrorState.Streaming or ScreenMirrorState.WaitingForApproval;
+
+    public bool CanStartScreenMirror => !IsScreenMirrorActive;
+
+    public string ScreenMirrorStatusPillText => _screenMirrorStatus.State switch
+    {
+        ScreenMirrorState.Streaming => "Live",
+        ScreenMirrorState.WaitingForApproval => "Waiting",
+        ScreenMirrorState.Error => "Error",
+        _ => "Standby"
+    };
+
+    public string ScreenMirrorResolutionText =>
+        _screenMirrorStatus.Width > 0 && _screenMirrorStatus.Height > 0
+            ? $"{_screenMirrorStatus.Width} × {_screenMirrorStatus.Height}"
+            : "—";
+
+    public string ScreenMirrorFpsText =>
+        _screenMirrorStatus.DecodedFps >= 0.5
+            ? $"{_screenMirrorStatus.DecodedFps:F0} fps"
+            : "—";
+
+    public string ScreenMirrorBitrateText => _screenMirrorStatus.BitrateKbps switch
+    {
+        >= 1000.0 => $"{_screenMirrorStatus.BitrateKbps / 1000.0:F1} Mbps",
+        >= 1.0 => $"{_screenMirrorStatus.BitrateKbps:F0} kbps",
+        _ => "—"
+    };
+
     public ObservableCollection<PcDisplayMonitorDescriptor> PcDisplayMonitors { get; } = [];
     public PcDisplayMonitorDescriptor? SelectedPcDisplayMonitor
     {
@@ -997,6 +1029,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         _screenMirrorStatus = snap;
         OnPropertyChanged(nameof(ScreenMirrorStatusText));
+        OnPropertyChanged(nameof(IsScreenMirrorStreaming));
+        OnPropertyChanged(nameof(IsScreenMirrorActive));
+        OnPropertyChanged(nameof(CanStartScreenMirror));
+        OnPropertyChanged(nameof(ScreenMirrorStatusPillText));
+        OnPropertyChanged(nameof(ScreenMirrorResolutionText));
+        OnPropertyChanged(nameof(ScreenMirrorFpsText));
+        OnPropertyChanged(nameof(ScreenMirrorBitrateText));
     }
 
     private void OnScreenMirrorPreviewCleared() =>

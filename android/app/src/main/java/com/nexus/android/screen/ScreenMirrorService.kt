@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.view.Display
 import android.view.WindowManager
 import androidx.core.app.NotificationCompat
 import com.nexus.android.MainActivity
@@ -61,7 +62,10 @@ class ScreenMirrorService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var encoder: H264SurfaceEncoder? = null
     private var encoderThread: HandlerThread? = null
+    @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var latestCodecConfigPacket: ByteArray? = null
     private var senderThread: Thread? = null
     private val sendQueue = ArrayBlockingQueue<ByteArray>(32)
 
@@ -182,12 +186,13 @@ class ScreenMirrorService : Service() {
                         payload = unit.payload
                     )
                 )
+                if (unit.isCodecConfig) {
+                    latestCodecConfigPacket = packet
+                }
                 if (!sendQueue.offer(packet)) {
-                    // Never drop codec config packets; drop oldest delta frame if backed up.
-                    val dropped = sendQueue.poll()
-                    if (dropped != null && !sendQueue.offer(packet)) {
-                        // Drop gracefully under saturation
-                    }
+                    // Drop oldest frame under saturation, but preserve codec config in latestCodecConfigPacket.
+                    sendQueue.poll()
+                    sendQueue.offer(packet)
                 }
             },
             onError = { msg ->
@@ -225,7 +230,7 @@ class ScreenMirrorService : Service() {
         }
         virtualDisplay = vd
 
-        ScreenMirrorController.onConsentApproved(sessionId, token, targetW, targetH, fps, streamGen)
+        ScreenMirrorController.onConsentApproved(sessionId, token, targetW, targetH, fps, streamGen, applicationContext)
         connectSocketAndPump(sessionId, token, wsUrl, targetW, targetH, fps, streamGen)
     }
 
@@ -245,36 +250,68 @@ class ScreenMirrorService : Service() {
             return
         }
 
-        val req = Request.Builder()
-            .url(wsUrl)
-            .addHeader(ScreenMirrorProtocolConstants.HEADER_SESSION, sessionId)
-            .addHeader(ScreenMirrorProtocolConstants.HEADER_TOKEN, token)
-            .build()
+        val maxAttempts = 5
+        val opened = AtomicBoolean(false)
 
-        webSocket = client.newWebSocket(req, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                ScreenMirrorController.sendState(sessionId, "streaming", width, height, fps, streamGen)
-            }
+        fun openAttempt(attempt: Int) {
+            if (!running.get() || activeSessionId != sessionId) return
+            opened.set(false)
+            val req = Request.Builder()
+                .url(wsUrl)
+                .addHeader(ScreenMirrorProtocolConstants.HEADER_SESSION, sessionId)
+                .addHeader(ScreenMirrorProtocolConstants.HEADER_TOKEN, token)
+                .build()
 
-            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                if (running.get()) {
-                    stopMirror(notifyPeer = false, reason = "Windows closed mirror stream.")
-                    stopSelf()
+            webSocket = client.newWebSocket(req, object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) {
+                    // Clear pre-handshake delta backlog and send fresh SPS/PPS + IDR keyframe in order.
+                    sendQueue.clear()
+                    latestCodecConfigPacket?.let { sendQueue.offer(it) }
+                    opened.set(true)
+                    encoder?.requestSyncFrame()
+                    ScreenMirrorController.sendState(sessionId, "streaming", width, height, fps, streamGen)
                 }
-            }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (running.get()) {
-                    ScreenMirrorController.sendState(sessionId, "error", width, height, fps, streamGen, t.message ?: "Mirror socket failed.")
+                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (running.get() && this@ScreenMirrorService.webSocket === webSocket) {
+                        stopMirror(notifyPeer = false, reason = "Windows closed mirror stream.")
+                        stopSelf()
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (!running.get() || activeSessionId != sessionId) return
+                    // Retry brief 401/handshake race while Windows finishes reading SCREEN_MIRROR_SESSION_ACCEPT.
+                    if (!opened.get() && attempt < maxAttempts) {
+                        val mainHandler = Handler(mainLooper)
+                        mainHandler.postDelayed({ openAttempt(attempt + 1) }, 160L)
+                        return
+                    }
+                    ScreenMirrorController.sendState(
+                        sessionId,
+                        "error",
+                        width,
+                        height,
+                        fps,
+                        streamGen,
+                        t.message ?: "Mirror socket failed (${response?.code ?: 0})."
+                    )
                     stopMirror(notifyPeer = false, reason = t.message)
                     stopSelf()
                 }
-            }
-        })
+            })
+        }
 
         sendQueue.clear()
+        // Give the control WSS frame (SESSION_ACCEPT) a tiny head start before upgrading /ws/screen.
+        Handler(mainLooper).postDelayed({ openAttempt(1) }, 75L)
+
         senderThread = Thread({
             while (running.get()) {
+                if (!opened.get()) {
+                    runCatching { Thread.sleep(25) }
+                    continue
+                }
                 val frame = runCatching { sendQueue.poll(100, TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
                 val ws = webSocket ?: continue
                 ws.send(frame.toByteString())
@@ -286,11 +323,14 @@ class ScreenMirrorService : Service() {
     }
 
     private fun resolveAlignedCaptureSize(maxLongEdge: Int): Triple<Int, Int, Int> {
-        val wm = getSystemService(WindowManager::class.java)
-        val (rawW, rawH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val metrics = wm.currentWindowMetrics
-            val bounds = metrics.bounds
-            val density = resources.displayMetrics.densityDpi
+        val displayMgr = getSystemService(DISPLAY_SERVICE) as? DisplayManager
+            ?: getSystemService(DisplayManager::class.java)
+        val defaultDisplay = displayMgr?.getDisplay(Display.DEFAULT_DISPLAY)
+        val (rawW, rawH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && defaultDisplay != null) {
+            val displayCtx = createDisplayContext(defaultDisplay)
+            val wm = displayCtx.getSystemService(WindowManager::class.java)
+            val bounds = wm.currentWindowMetrics.bounds
+            val density = displayCtx.resources.displayMetrics.densityDpi
             Triple(bounds.width().coerceAtLeast(320), bounds.height().coerceAtLeast(320), density)
         } else {
             val dm = resources.displayMetrics
@@ -307,6 +347,7 @@ class ScreenMirrorService : Service() {
     private fun stopMirror(notifyPeer: Boolean, reason: String?) {
         running.set(false)
         ScreenMirrorController.attachKeyframeHandler(null)
+        latestCodecConfigPacket = null
 
         val sid = activeSessionId
         activeSessionId = null
