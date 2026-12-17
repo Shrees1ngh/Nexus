@@ -1,57 +1,85 @@
 package com.nexus.android.ui.screens
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.nexus.android.pcdisplay.PcDisplayController
 import com.nexus.android.pcdisplay.PcDisplayUiState
+import com.nexus.android.pcdisplay.PcDisplayViewportMath
+import com.nexus.android.ui.theme.NexusIcons
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PcDisplayViewerScreen(
     state: PcDisplayUiState,
@@ -60,16 +88,278 @@ fun PcDisplayViewerScreen(
     modifier: Modifier = Modifier
 ) {
     var touchClickEnabled by remember { mutableStateOf(false) }
+    var isFullscreen by remember { mutableStateOf(false) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val context = LocalContext.current
+    val view = LocalView.current
+
+    BackHandler(enabled = isFullscreen) {
+        isFullscreen = false
+    }
+
+    DisposableEffect(isFullscreen) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        val prevOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        val controllerCompat = if (window != null) WindowCompat.getInsetsController(window, view) else null
+
+        if (isFullscreen && activity != null) {
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            controllerCompat?.apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+
+        onDispose {
+            if (isFullscreen) {
+                controllerCompat?.show(WindowInsetsCompat.Type.systemBars())
+                if (activity != null) {
+                    activity.requestedOrientation = prevOrientation
+                }
+            }
+        }
+    }
+
+    fun resetZoom() {
+        zoomScale = 1f
+        panX = 0f
+        panY = 0f
+    }
+
+    val bmp = state.latestBitmap
+
+    val videoCanvas: @Composable (Modifier) -> Unit = { boxModifier ->
+        Box(
+            modifier = boxModifier
+                .background(Color.Black)
+                .clipToBounds()
+                .onSizeChanged { viewportSize = it }
+                .pointerInput(state.isStreaming, bmp?.width, bmp?.height, viewportSize) {
+                    if (!state.isStreaming || bmp == null) return@pointerInput
+                    detectTransformGestures { _, pan, gestureZoom, _ ->
+                        val nextZoom = (zoomScale * gestureZoom).coerceIn(1f, 4f)
+                        zoomScale = nextZoom
+                        val (clampedX, clampedY) = PcDisplayViewportMath.clampPan(
+                            panX = if (nextZoom > 1f) panX + pan.x else 0f,
+                            panY = if (nextZoom > 1f) panY + pan.y else 0f,
+                            viewportWidth = viewportSize.width.toFloat(),
+                            viewportHeight = viewportSize.height.toFloat(),
+                            bitmapWidth = bmp.width,
+                            bitmapHeight = bmp.height,
+                            zoom = nextZoom
+                        )
+                        panX = clampedX
+                        panY = clampedY
+                    }
+                }
+                .pointerInput(touchClickEnabled, state.isStreaming, bmp?.width, bmp?.height, viewportSize) {
+                    if (!state.isStreaming || bmp == null) return@pointerInput
+                    detectTapGestures(
+                        onDoubleTap = if (!touchClickEnabled) {
+                            {
+                                if (zoomScale > 1.05f) {
+                                    resetZoom()
+                                } else {
+                                    zoomScale = 2f
+                                }
+                            }
+                        } else null,
+                        onTap = { offset ->
+                            if (!touchClickEnabled) return@detectTapGestures
+                            val point = PcDisplayViewportMath.mapViewportPointToDisplayNormalized(
+                                tapX = offset.x,
+                                tapY = offset.y,
+                                viewportWidth = viewportSize.width.toFloat(),
+                                viewportHeight = viewportSize.height.toFloat(),
+                                bitmapWidth = bmp.width,
+                                bitmapHeight = bmp.height,
+                                zoom = zoomScale,
+                                panX = panX,
+                                panY = panY
+                            ) ?: return@detectTapGestures
+                            controller.sendTouchInput("tap", point.normX, point.normY)
+                        },
+                        onLongPress = { offset ->
+                            if (!touchClickEnabled) return@detectTapGestures
+                            val point = PcDisplayViewportMath.mapViewportPointToDisplayNormalized(
+                                tapX = offset.x,
+                                tapY = offset.y,
+                                viewportWidth = viewportSize.width.toFloat(),
+                                viewportHeight = viewportSize.height.toFloat(),
+                                bitmapWidth = bmp.width,
+                                bitmapHeight = bmp.height,
+                                zoom = zoomScale,
+                                panX = panX,
+                                panY = panY
+                            ) ?: return@detectTapGestures
+                            controller.sendTouchInput("right_click", point.normX, point.normY)
+                        }
+                    )
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (bmp != null && state.isStreaming) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "PC screen feed",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = panX
+                            translationY = panY
+                        }
+                )
+
+                // Top-right lightweight live pills
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (zoomScale > 1.05f) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.clickable { resetZoom() }
+                        ) {
+                            Text(
+                                text = "${"%.1f".format(zoomScale)}× Reset",
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                    if (!isFullscreen) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.clickable { isFullscreen = true }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = NexusIcons.OpenExternal,
+                                    contentDescription = "Fullscreen",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Full",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Icon(
+                        imageVector = NexusIcons.Monitor,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.45f),
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Text(
+                        text = if (state.isConnected) "Tap Cast PC monitor below" else "Connect to Windows first",
+                        color = Color.White.copy(alpha = 0.72f),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        }
+    }
+
+    if (isFullscreen) {
+        Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+            videoCanvas(Modifier.fillMaxSize())
+
+            // Floating landscape pill bar
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (state.canInjectTouch) {
+                        FilterChip(
+                            selected = touchClickEnabled,
+                            onClick = { touchClickEnabled = !touchClickEnabled },
+                            label = { Text("Touch") }
+                        )
+                    }
+                    if (state.isStreaming) {
+                        OutlinedButton(
+                            onClick = {
+                                resetZoom()
+                                controller.stopCasting()
+                                isFullscreen = false
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Stop")
+                        }
+                    }
+                    FilledTonalButton(onClick = { isFullscreen = false }) {
+                        Text("Exit")
+                    }
+                }
+            }
+        }
+        return
+    }
 
     Scaffold(
         modifier = modifier,
         topBar = {
             TopAppBar(
-                title = { Text("Second Screen (PC Cast)") },
+                title = { Text("Second Screen") },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (state.isStreaming && state.width > 0 && state.height > 0) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.padding(end = 12.dp)
+                        ) {
+                            Text(
+                                text = "${state.width}×${state.height}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             )
@@ -79,107 +369,116 @@ fun PcDisplayViewerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(state.statusMessage, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    if (!state.virtualDriverInstalled) {
-                        Text(
-                            "Casts any active Windows monitor over pinned LAN. Creating a brand-new blank extended Windows monitor requires an optional signed IddCx virtual display driver on PC.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            // Single-row compact status + display chip bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (state.isStreaming) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline
                         )
-                    }
-                }
+                )
+                Text(
+                    text = state.statusMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
             if (state.monitors.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     state.monitors.forEach { mon ->
                         FilterChip(
                             selected = state.activeDisplayId == mon.displayId,
-                            onClick = { controller.requestStart(displayId = mon.displayId) },
-                            label = { Text(mon.label) }
+                            onClick = {
+                                resetZoom()
+                                controller.requestStart(displayId = mon.displayId)
+                            },
+                            label = { Text(mon.label, maxLines = 1) }
                         )
                     }
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Maximized Video Viewport
+            videoCanvas(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
+            )
+
+            // Clean Bottom Control Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (state.isStreaming) {
-                    OutlinedButton(onClick = { controller.stopCasting() }, modifier = Modifier.weight(1f)) {
-                        Icon(Icons.Default.Close, contentDescription = null)
-                        Spacer(Modifier.padding(4.dp))
+                    OutlinedButton(
+                        onClick = {
+                            resetZoom()
+                            controller.stopCasting()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text("Stop cast")
                     }
                 } else {
                     Button(
-                        onClick = { controller.requestStart(displayId = state.activeDisplayId ?: "") },
+                        onClick = {
+                            resetZoom()
+                            controller.requestStart(displayId = state.activeDisplayId ?: "")
+                        },
                         enabled = state.isConnected,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.padding(4.dp))
+                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text("Cast PC monitor")
                     }
                 }
 
                 if (state.canInjectTouch) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Touch click", style = MaterialTheme.typography.labelMedium)
-                        Switch(checked = touchClickEnabled, onCheckedChange = { touchClickEnabled = it })
-                    }
+                    FilterChip(
+                        selected = touchClickEnabled,
+                        onClick = { touchClickEnabled = !touchClickEnabled },
+                        label = { Text("Touch") }
+                    )
                 }
-            }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color.Black)
-                    .onSizeChanged { viewportSize = it }
-                    .pointerInput(touchClickEnabled, state.isStreaming, viewportSize) {
-                        if (!touchClickEnabled || !state.isStreaming) return@pointerInput
-                        detectTapGestures(
-                            onTap = { offset ->
-                                if (viewportSize.width > 0 && viewportSize.height > 0) {
-                                    controller.sendTouchInput(
-                                        "tap",
-                                        (offset.x / viewportSize.width).toDouble(),
-                                        (offset.y / viewportSize.height).toDouble()
-                                    )
-                                }
-                            },
-                            onLongPress = { offset ->
-                                if (viewportSize.width > 0 && viewportSize.height > 0) {
-                                    controller.sendTouchInput(
-                                        "right_click",
-                                        (offset.x / viewportSize.width).toDouble(),
-                                        (offset.y / viewportSize.height).toDouble()
-                                    )
-                                }
-                            }
+                if (state.isStreaming) {
+                    FilledTonalButton(onClick = { isFullscreen = true }) {
+                        Icon(
+                            imageVector = NexusIcons.OpenExternal,
+                            contentDescription = "Fullscreen",
+                            modifier = Modifier.size(18.dp)
                         )
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                val bmp = state.latestBitmap
-                if (bmp != null && state.isStreaming) {
-                    Image(
-                        bitmap = bmp.asImageBitmap(),
-                        contentDescription = "PC screen feed",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Text(
-                        text = if (state.isConnected) "Tap 'Cast PC monitor' to view your Windows display" else "Connect to Windows first",
-                        color = Color.White.copy(alpha = 0.72f),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    }
                 }
             }
         }

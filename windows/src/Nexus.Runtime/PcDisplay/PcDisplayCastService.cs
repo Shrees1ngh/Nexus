@@ -20,7 +20,10 @@ public sealed record PcDisplayMonitorDescriptor(
     int BoundsY,
     int Width,
     int Height,
-    bool IsPrimary);
+    bool IsPrimary)
+{
+    public override string ToString() => Label;
+}
 
 public sealed record PcDisplayStatusSnapshot(
     bool IsStreaming,

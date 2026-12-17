@@ -31,6 +31,69 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString
 
+data class PcDisplayNormalizedPoint(
+    val normX: Double,
+    val normY: Double
+)
+
+object PcDisplayViewportMath {
+    fun clampPan(
+        panX: Float,
+        panY: Float,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        zoom: Float
+    ): Pair<Float, Float> {
+        if (viewportWidth <= 0f || viewportHeight <= 0f || bitmapWidth <= 0 || bitmapHeight <= 0 || zoom <= 1f) {
+            return 0f to 0f
+        }
+        val fitScale = minOf(viewportWidth / bitmapWidth.toFloat(), viewportHeight / bitmapHeight.toFloat())
+        val drawnW = bitmapWidth * fitScale * zoom
+        val drawnH = bitmapHeight * fitScale * zoom
+        val maxPanX = maxOf(0f, (drawnW - viewportWidth) / 2f)
+        val maxPanY = maxOf(0f, (drawnH - viewportHeight) / 2f)
+        return panX.coerceIn(-maxPanX, maxPanX) to panY.coerceIn(-maxPanY, maxPanY)
+    }
+
+    /**
+     * Maps a pointer tap inside the black letterboxed viewport back into 0.0..1.0 display coordinates,
+     * returning null when the tap lands on empty letterbox margins outside the rendered video frame.
+     */
+    fun mapViewportPointToDisplayNormalized(
+        tapX: Float,
+        tapY: Float,
+        viewportWidth: Float,
+        viewportHeight: Float,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+        zoom: Float = 1f,
+        panX: Float = 0f,
+        panY: Float = 0f
+    ): PcDisplayNormalizedPoint? {
+        if (viewportWidth <= 0f || viewportHeight <= 0f || bitmapWidth <= 0 || bitmapHeight <= 0 || zoom <= 0f) {
+            return null
+        }
+        val fitScale = minOf(viewportWidth / bitmapWidth.toFloat(), viewportHeight / bitmapHeight.toFloat())
+        val drawnW = bitmapWidth * fitScale * zoom
+        val drawnH = bitmapHeight * fitScale * zoom
+        if (drawnW <= 0f || drawnH <= 0f) return null
+
+        val left = (viewportWidth - drawnW) / 2f + panX
+        val top = (viewportHeight - drawnH) / 2f + panY
+        val relX = tapX - left
+        val relY = tapY - top
+        if (relX < 0f || relX > drawnW || relY < 0f || relY > drawnH) {
+            return null
+        }
+        return PcDisplayNormalizedPoint(
+            normX = (relX / drawnW).toDouble().coerceIn(0.0, 1.0),
+            normY = (relY / drawnH).toDouble().coerceIn(0.0, 1.0)
+        )
+    }
+}
+
 data class PcDisplayUiState(
     val isConnected: Boolean = false,
     val isStreaming: Boolean = false,

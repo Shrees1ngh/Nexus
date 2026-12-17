@@ -963,9 +963,32 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public PcDisplayMonitorDescriptor? SelectedPcDisplayMonitor
     {
         get => _selectedPcDisplayMonitor;
-        set => SetProperty(ref _selectedPcDisplayMonitor, value);
+        set
+        {
+            if (SetProperty(ref _selectedPcDisplayMonitor, value))
+            {
+                OnPropertyChanged(nameof(PcDisplaySelectedLabel));
+            }
+        }
     }
     public string PcDisplayStatusText => _pcDisplayStatus.StatusMessage;
+
+    public bool PcDisplayIsStreaming => _pcDisplayStatus.IsStreaming;
+
+    public string PcDisplayStatusPillText => _pcDisplayStatus.IsStreaming ? "Casting live" : "Standby";
+
+    public string PcDisplayResolutionText =>
+        _pcDisplayStatus.IsStreaming && _pcDisplayStatus.StreamWidth > 0 && _pcDisplayStatus.StreamHeight > 0
+            ? $"{_pcDisplayStatus.StreamWidth} × {_pcDisplayStatus.StreamHeight}"
+            : "—";
+
+    public string PcDisplayFpsText =>
+        _pcDisplayStatus.IsStreaming && _pcDisplayStatus.StreamFps > 0
+            ? $"{_pcDisplayStatus.StreamFps:F0} fps"
+            : "Standby";
+
+    public string PcDisplaySelectedLabel =>
+        _selectedPcDisplayMonitor?.Label ?? "Primary display";
 
     private void OnScreenMirrorStatusChanged(ScreenMirrorStatusSnapshot snap) =>
         _dispatcher.Invoke(() => ApplyScreenMirrorStatus(snap));
@@ -1030,6 +1053,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         _pcDisplayStatus = snap;
         OnPropertyChanged(nameof(PcDisplayStatusText));
+        OnPropertyChanged(nameof(PcDisplayIsStreaming));
+        OnPropertyChanged(nameof(PcDisplayStatusPillText));
+        OnPropertyChanged(nameof(PcDisplayResolutionText));
+        OnPropertyChanged(nameof(PcDisplayFpsText));
+        OnPropertyChanged(nameof(PcDisplaySelectedLabel));
         if (PcDisplayMonitors.Count != snap.Monitors.Count ||
             !PcDisplayMonitors.Select(m => m.DisplayId).SequenceEqual(snap.Monitors.Select(m => m.DisplayId)))
         {

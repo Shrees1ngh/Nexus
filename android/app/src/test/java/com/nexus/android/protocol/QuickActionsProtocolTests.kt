@@ -1,5 +1,6 @@
 package com.nexus.android.protocol
 
+import com.nexus.android.pcdisplay.PcDisplayViewportMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -110,5 +111,53 @@ class QuickActionsProtocolTests {
         assertEquals(1920, dispDecoded.width)
         displayBytes[4] = 99
         assertNull(PcDisplayBinaryProtocol.tryDecode(displayBytes))
+    }
+
+    @Test
+    fun `pc display viewport math maps fitted and zoomed points and ignores letterbox margins`() {
+        // Portrait viewport 1000x1600 showing 16:9 bitmap (1280x720) -> drawn 1000x562.5 centered vertically (top=518.75, bottom=1081.25).
+        assertNull(
+            PcDisplayViewportMath.mapViewportPointToDisplayNormalized(
+                tapX = 500f,
+                tapY = 100f,
+                viewportWidth = 1000f,
+                viewportHeight = 1600f,
+                bitmapWidth = 1280,
+                bitmapHeight = 720
+            )
+        )
+
+        val center = PcDisplayViewportMath.mapViewportPointToDisplayNormalized(
+            tapX = 500f,
+            tapY = 800f,
+            viewportWidth = 1000f,
+            viewportHeight = 1600f,
+            bitmapWidth = 1280,
+            bitmapHeight = 720
+        )
+        assertNotNull(center)
+        assertEquals(0.5, center!!.normX, 0.01)
+        assertEquals(0.5, center.normY, 0.01)
+
+        val topLeft = PcDisplayViewportMath.mapViewportPointToDisplayNormalized(
+            tapX = 0f,
+            tapY = 519f,
+            viewportWidth = 1000f,
+            viewportHeight = 1600f,
+            bitmapWidth = 1280,
+            bitmapHeight = 720
+        )
+        assertNotNull(topLeft)
+        assertEquals(0.0, topLeft!!.normX, 0.01)
+        assertTrue(topLeft.normY < 0.02)
+
+        // At 1x zoom, pan always clamps to (0, 0). At 2x zoom, pan clamps within overflow bounds.
+        val (p1x, p1y) = PcDisplayViewportMath.clampPan(150f, 150f, 1000f, 1600f, 1280, 720, zoom = 1f)
+        assertEquals(0f, p1x, 0.01f)
+        assertEquals(0f, p1y, 0.01f)
+
+        val (p2x, p2y) = PcDisplayViewportMath.clampPan(999f, 999f, 1000f, 1600f, 1280, 720, zoom = 2f)
+        assertEquals(500f, p2x, 0.5f)
+        assertEquals(0f, p2y, 0.01f)
     }
 }
