@@ -242,13 +242,34 @@ class AndroidDeviceInfoProvider(
 
     private fun resolveCoarseNetworkTransport(): String? = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching null
-        val network = cm.activeNetwork ?: return@runCatching DeviceNetworkTransports.NONE
-        val caps = cm.getNetworkCapabilities(network) ?: return@runCatching DeviceNetworkTransports.NONE
+        val active = cm.activeNetwork
+        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
+
+        if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) == true) {
+            return@runCatching DeviceNetworkTransports.ETHERNET
+        }
+        if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true) {
+            return@runCatching DeviceNetworkTransports.WIFI
+        }
+
+        // Check all connected networks so USB-Ethernet or local LAN Wi-Fi isn't masked by active Mobile Data.
+        @Suppress("DEPRECATION")
+        val allCaps = cm.allNetworks.mapNotNull { net -> cm.getNetworkCapabilities(net) }
+        if (allCaps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) }) {
+            return@runCatching DeviceNetworkTransports.ETHERNET
+        }
+        val wifiEnabled = runCatching {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+            wm?.isWifiEnabled == true
+        }.getOrDefault(false)
+        if (wifiEnabled && allCaps.any { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) }) {
+            return@runCatching DeviceNetworkTransports.WIFI
+        }
+
         when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> DeviceNetworkTransports.WIFI
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> DeviceNetworkTransports.CELLULAR
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> DeviceNetworkTransports.ETHERNET
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> DeviceNetworkTransports.OTHER
+            activeCaps == null -> DeviceNetworkTransports.NONE
+            activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> DeviceNetworkTransports.CELLULAR
+            activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) -> DeviceNetworkTransports.OTHER
             else -> DeviceNetworkTransports.NONE
         }
     }.getOrNull()

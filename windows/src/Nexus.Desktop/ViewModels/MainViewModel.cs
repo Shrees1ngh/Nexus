@@ -4949,6 +4949,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
         if (content.FilePaths is { Count: > 0 })
         {
+            // Never auto-transfer Windows Explorer files on Ctrl+C (would fill phone storage);
+            // only transfer copied files when the user explicitly clicks "Send clipboard".
+            if (requireAutoSyncEnabled) return;
             foreach (var dev in targets)
             {
                 var (queued, _) = _controller.EnqueueFiles(dev.DeviceId, content.FilePaths);

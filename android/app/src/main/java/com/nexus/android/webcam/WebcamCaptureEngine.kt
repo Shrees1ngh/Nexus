@@ -68,6 +68,8 @@ class WebcamCaptureEngine(
         camHandler.post {
             if (activeGeneration != gen || cameraDevice !== device) return@post
             runCatching { captureSession?.stopRepeating() }
+            runCatching { captureSession?.close() }
+            captureSession = null
             createSession(gen, device, cam, targets, activeFpsRange, camHandler)
         }
     }
@@ -181,6 +183,7 @@ class WebcamCaptureEngine(
         previewSurface: Surface?
     ) {
         activeGeneration = generation
+        activeCameraInfo = camera
         activeEncoderSurface = encoderSurface
         activePreviewSurface = previewSurface?.takeIf { it.isValid }
         val camHandler = getOrCreateHandler()
@@ -273,6 +276,14 @@ class WebcamCaptureEngine(
                         ?: throw IllegalStateException("No valid capture targets.")
                     session.setRepeatingRequest(requestBuilder.build(), null, camHandler)
                     onSessionReady(generation)
+
+                    // If a preview Surface attached while createSession() was in flight,
+                    // immediately reconfigure to include it so local preview is never black.
+                    val latestPreview = activePreviewSurface?.takeIf { it.isValid }
+                    val encSurface = activeEncoderSurface?.takeIf { it.isValid }
+                    if (latestPreview != null && encSurface != null && !targets.contains(latestPreview)) {
+                        attachPreviewSurfaceToActiveSession(latestPreview)
+                    }
                 } catch (e: Exception) {
                     if (activeGeneration != generation || captureSessionSeq != mySeq) {
                         runCatching { session.close() }
