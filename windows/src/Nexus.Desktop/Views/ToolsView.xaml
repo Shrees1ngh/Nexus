@@ -16,8 +16,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Screen mirroring" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Launch" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding ScreenMirrorStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Open mirror" Command="{Binding OpenScreenMirrorWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
 
@@ -42,8 +42,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Second screen" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding PcDisplayStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Open display cast" Command="{Binding OpenPcDisplayWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>
@@ -76,8 +76,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Remote phone control" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Launch" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="Control phone volume, brightness, Do Not Disturb, torch, and ring mode." Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Open controls" Command="{Binding OpenPhoneControlsCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
 
@@ -89,8 +89,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Wireless keyboard &amp; trackpad" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Launch" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding PcRemoteStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Configure" Command="{Binding OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
 
@@ -102,8 +102,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Remote PC &amp; presentation" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="Control slides, master PC volume, and confirmed Lock PC from Android." Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Configure" Command="{Binding OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>
@@ -119,8 +119,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Find My Device" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Ring device" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding FindPhoneToolTip}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="{Binding FindPhoneActionButtonLabel}" Command="{Binding TriggerFindPhoneCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>

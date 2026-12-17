@@ -531,24 +531,24 @@
                                 </StackPanel>
                             </Button>
 
-                            <!-- Planned: Find phone -->
-                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                            <!-- Implemented: Find phone -->
+                            <Button Command="{Binding TriggerFindPhoneCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="{Binding FindPhoneToolTip}">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconLocate}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconLocate}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock Text="Find phone" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                    <TextBlock Text="{Binding FindPhoneTileLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
-                            <!-- Planned: Mirror screen -->
-                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                            <!-- Implemented: Mirror screen -->
+                            <Button Command="{Binding OpenScreenMirrorWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="{Binding ScreenMirrorStatusText}">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconCast}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconCast}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
                                     <TextBlock Text="Mirror screen" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
@@ -570,36 +570,36 @@
                                 </StackPanel>
                             </Button>
 
-                            <!-- Planned: Second screen -->
-                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                            <!-- Implemented: Second screen -->
+                            <Button Command="{Binding OpenPcDisplayWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Cast a Windows display to your connected phone">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconMonitor}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconMonitor}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
                                     <TextBlock Text="Second screen" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
-                            <!-- Planned: Control phone -->
-                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                            <!-- Implemented: Control phone -->
+                            <Button Command="{Binding OpenPhoneControlsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Focus and refresh live Phone controls">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconSmartphone}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconSmartphone}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
                                     <TextBlock Text="Control phone" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
-                            <!-- Planned: PC remote -->
-                            <Button IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Coming soon">
+                            <!-- Implemented: PC remote -->
+                            <Button Command="{Binding OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Configure phone trackpad, keyboard, presentation &amp; PC audio remote">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
-                                            <Path Data="{StaticResource IconKeyboard}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            <Path Data="{StaticResource IconKeyboard}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
                                     <TextBlock Text="PC remote" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
@@ -612,7 +612,17 @@
 
             <!-- RIGHT COLUMN: Phone Controls Panel -->
             <StackPanel x:Name="SecondaryColumn" Grid.Column="2" Grid.Row="0">
-                <Border Style="{DynamicResource CardBorderStyle}" Padding="18">
+                <Border Padding="18">
+                    <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsPhoneControlsHighlighted}" Value="True">
+                                    <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                    <Setter Property="BorderThickness" Value="1.5" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
                     <StackPanel>
                         <DockPanel Margin="0,0,0,12">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

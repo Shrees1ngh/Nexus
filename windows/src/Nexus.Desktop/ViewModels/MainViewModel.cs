@@ -12,9 +12,22 @@ using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
 using Nexus.Runtime.Controls;
+using Nexus.Runtime.FindPhone;
 using Nexus.Runtime.Media;
+using Nexus.Runtime.PcDisplay;
+using Nexus.Runtime.Remote;
+using Nexus.Runtime.ScreenMirror;
 
 namespace Nexus.Desktop.ViewModels;
+
+public enum ToolsWorkspaceKind
+{
+    None,
+    Webcam,
+    ScreenMirror,
+    PcDisplay,
+    PcRemote
+}
 
 public sealed record MediaSessionChoiceView(
     string SessionKey,
@@ -283,12 +296,21 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private readonly IStartupRegistrationService? _startupService;
     private readonly ThemeManager? _themeManager;
     private readonly FeatureCapabilityRegistry _capabilityRegistry = new();
-    private readonly VirtualCameraService _virtualCameraService = new();
+    private readonly VirtualCameraService _virtualCameraService;
     private VirtualCameraSnapshot _virtualCameraSnapshot;
     private Nexus.Runtime.Webcam.WebcamStatusSnapshot _webcamStatus = new(
         Nexus.Runtime.Webcam.WebcamSessionState.Standby, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);
     private WebcamRemoteState _webcamRemoteState = new();
-    private bool _isWebcamWorkspaceOpen;
+    private ToolsWorkspaceKind _activeToolsWorkspace = ToolsWorkspaceKind.None;
+    private ScreenMirrorStatusSnapshot _screenMirrorStatus = new(ScreenMirrorState.Standby, null, null, 0, 0, 0, 0, "Ready");
+    private WriteableBitmap? _screenMirrorPreviewBitmap;
+    private int _screenMirrorPreviewPending;
+    private byte[]? _screenMirrorPreviewCopy;
+    private int _screenMirrorPreviewW;
+    private int _screenMirrorPreviewH;
+    private bool _hasScreenMirrorFrame;
+    private PcDisplayStatusSnapshot _pcDisplayStatus = new(false, null, null, 0, 0, 0, false, [], "Standby");
+    private PcDisplayMonitorDescriptor? _selectedPcDisplayMonitor;
     private bool _hasWebcamPreviewFrame;
     private System.Windows.Media.Imaging.WriteableBitmap? _webcamPreviewBitmap;
     private int _webcamPreviewPending;
@@ -360,7 +382,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         DesktopSettingsStore? settingsStore = null,
         IStartupRegistrationService? startupService = null,
         Action? requestExit = null,
-        ThemeManager? themeManager = null)
+        ThemeManager? themeManager = null,
+        VirtualCameraService? virtualCameraService = null)
     {
         _controller = controller;
         _dispatcher = dispatcher;
@@ -369,6 +392,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _settingsStore = settingsStore ?? new DesktopSettingsStore(controller.CurrentStatus.DataDir);
         _startupService = startupService;
         _themeManager = themeManager;
+        _virtualCameraService = virtualCameraService ?? new VirtualCameraService();
         _requestExit = requestExit;
 
         var (loadedSettings, settingsWarning) = _settingsStore.Load();
@@ -462,6 +486,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OpenCallsCommand = new RelayCommand(() => SelectedSection = NavSection.Calls);
         OpenToolsCommand = new RelayCommand(() => SelectedSection = NavSection.Tools);
         OpenWorkspaceCommand = new RelayCommand(() => SelectedSection = NavSection.Workspace);
+        OpenPhoneControlsCommand = new RelayCommand(OpenPhoneControls);
+        TriggerFindPhoneCommand = new RelayCommand(TriggerFindPhone, () => CanTriggerFindPhone);
         DialDigitCommand = new RelayCommand<string>(d => { if (!string.IsNullOrEmpty(d)) DialPadInput += d; });
         DialBackspaceCommand = new RelayCommand(() => { if (DialPadInput.Length > 0) DialPadInput = DialPadInput[..^1]; });
         PairPhoneCommand = new AsyncRelayCommand(PairPhoneAsync);
@@ -507,7 +533,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OpenWebcamWorkspaceCommand = new RelayCommand(() =>
         {
             SelectedSection = NavSection.Tools;
-            _isWebcamWorkspaceOpen = true;
+            _activeToolsWorkspace = ToolsWorkspaceKind.Webcam;
             RaiseWebcamNavigationChanged();
             ApplyVirtualCameraSnapshot(_virtualCameraService.RefreshStatus(), string.Empty);
             ApplyWebcamStatus(_controller.GetWebcamStatus());
@@ -515,9 +541,82 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         });
         CloseWebcamWorkspaceCommand = new RelayCommand(() =>
         {
-            _isWebcamWorkspaceOpen = false;
+            _activeToolsWorkspace = ToolsWorkspaceKind.None;
             SetWebcamPreviewActive(false);
             RaiseWebcamNavigationChanged();
+        });
+        CloseToolsWorkspaceCommand = new RelayCommand(() =>
+        {
+            if (_activeToolsWorkspace == ToolsWorkspaceKind.Webcam)
+            {
+                SetWebcamPreviewActive(false);
+            }
+            _activeToolsWorkspace = ToolsWorkspaceKind.None;
+            RaiseWebcamNavigationChanged();
+        });
+        OpenScreenMirrorWorkspaceCommand = new RelayCommand(() =>
+        {
+            SelectedSection = NavSection.Tools;
+            _activeToolsWorkspace = ToolsWorkspaceKind.ScreenMirror;
+            RaiseWebcamNavigationChanged();
+            ApplyScreenMirrorStatus(_controller.GetScreenMirrorStatus());
+        });
+        StartScreenMirrorCommand = new RelayCommand(() =>
+        {
+            var dev = _selectedDevice?.IsAuthenticatedOnline == true
+                ? _selectedDevice
+                : Devices.FirstOrDefault(d => d.IsAuthenticatedOnline);
+            if (dev is null)
+            {
+                ShowHomeFeedback("Connect your Android phone first to mirror its screen.", isError: true);
+                return;
+            }
+            _controller.RequestStartScreenMirror(dev.DeviceId);
+        });
+        StopScreenMirrorCommand = new RelayCommand(() => _controller.StopScreenMirrorSession("Stopped from Nexus Desktop."));
+        OpenScreenMirrorFullscreenCommand = new RelayCommand(() =>
+        {
+            if (HasScreenMirrorFrame)
+            {
+                var win = new Nexus.Desktop.Views.ScreenMirrorFullscreenWindow(this)
+                {
+                    Owner = System.Windows.Application.Current?.MainWindow
+                };
+                win.Show();
+            }
+        });
+        OpenPcDisplayWorkspaceCommand = new RelayCommand(() =>
+        {
+            SelectedSection = NavSection.Tools;
+            _activeToolsWorkspace = ToolsWorkspaceKind.PcDisplay;
+            RaiseWebcamNavigationChanged();
+            ApplyPcDisplayStatus(_controller.GetPcDisplayStatus());
+        });
+        StartPcDisplayCastCommand = new RelayCommand(() =>
+        {
+            var dev = _selectedDevice?.IsAuthenticatedOnline == true
+                ? _selectedDevice
+                : Devices.FirstOrDefault(d => d.IsAuthenticatedOnline);
+            if (dev is null)
+            {
+                ShowHomeFeedback("Connect your Android phone first to cast a PC display.", isError: true);
+                return;
+            }
+            var (started, msg) = _controller.StartPcDisplayCast(dev.DeviceId, _selectedPcDisplayMonitor?.DisplayId);
+            ShowHomeFeedback(msg, isError: !started);
+            ApplyPcDisplayStatus(_controller.GetPcDisplayStatus());
+        });
+        StopPcDisplayCastCommand = new RelayCommand(() =>
+        {
+            _controller.StopPcDisplayCast("Stopped from Nexus Desktop.");
+            ApplyPcDisplayStatus(_controller.GetPcDisplayStatus());
+        });
+        OpenPcRemoteWorkspaceCommand = new RelayCommand(() =>
+        {
+            SelectedSection = NavSection.Tools;
+            _activeToolsWorkspace = ToolsWorkspaceKind.PcRemote;
+            RaiseWebcamNavigationChanged();
+            RefreshPcRemotePresentation();
         });
         StartWebcamFromWindowsCommand = new RelayCommand(() =>
         {
@@ -633,6 +732,27 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             var result = await _virtualCameraService.RepairRegistrationAsync();
             _dispatcher.Invoke(() => ApplyVirtualCameraSnapshot(_virtualCameraService.CurrentSnapshot, result.Message));
         });
+        SetupVirtualCameraCommand = new AsyncRelayCommand(async () =>
+        {
+            var snap = _virtualCameraService.CurrentSnapshot;
+            var result = snap.Availability is VirtualCameraAvailability.IncompatibleScope or VirtualCameraAvailability.Error
+                ? await _virtualCameraService.RepairRegistrationAsync()
+                : await _virtualCameraService.RegisterAsync();
+            _dispatcher.Invoke(() => ApplyVirtualCameraSnapshot(_virtualCameraService.CurrentSnapshot, result.Message));
+        });
+        CopyVirtualCameraBuildCommand = new RelayCommand(() =>
+        {
+            const string cmd = @".\scripts\build-virtual-camera.ps1 -Configuration Release";
+            try
+            {
+                System.Windows.Clipboard.SetText(cmd);
+                ApplyVirtualCameraSnapshot(_virtualCameraService.CurrentSnapshot, "Copied build command to clipboard. Run it in PowerShell with MSVC + Windows 11 SDK installed.");
+            }
+            catch
+            {
+                ApplyVirtualCameraSnapshot(_virtualCameraService.CurrentSnapshot, @"Run in PowerShell: .\scripts\build-virtual-camera.ps1 -Configuration Release");
+            }
+        });
         ManageDeviceCommand = new RelayCommand<DeviceViewItem>(d =>
         {
             if (d is not null) SelectedDevice = d;
@@ -661,6 +781,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DeviceTelemetryChanged += OnDeviceTelemetryChanged;
         _controller.MediaStateChanged += OnMediaStateChanged;
         _controller.DeviceControlsChanged += OnDeviceControlsChanged;
+        _controller.FindPhoneStateChanged += OnFindPhoneStateChanged;
+        _controller.PcRemoteChanged += OnPcRemoteChanged;
+        _controller.ScreenMirrorStatusChanged += OnScreenMirrorStatusChanged;
+        _controller.ScreenMirrorPreviewFrameReady += OnScreenMirrorPreviewFrameReady;
+        _controller.ScreenMirrorPreviewCleared += OnScreenMirrorPreviewCleared;
+        _controller.PcDisplayStatusChanged += OnPcDisplayStatusChanged;
         _controller.AudioBridgeStatusChanged += OnAudioBridgeStatusChanged;
 
         if (System.Windows.Application.Current?.Dispatcher is { } appDispatcher)
@@ -679,6 +805,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDeviceTelemetryPresentation();
         RefreshMediaPresentation();
         RefreshDeviceControlsPresentation();
+        RefreshFindPhonePresentation();
+        RefreshPcRemotePresentation();
+        ApplyScreenMirrorStatus(_controller.GetScreenMirrorStatus());
+        ApplyPcDisplayStatus(_controller.GetPcDisplayStatus());
         RefreshTransferQueueAndHistory();
     }
 
@@ -719,6 +849,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand RefreshMediaCommand { get; }
     public RelayCommand EnablePhoneControlsCommand { get; }
     public RelayCommand RefreshPhoneControlsCommand { get; }
+    public RelayCommand OpenPhoneControlsCommand { get; }
+    public RelayCommand TriggerFindPhoneCommand { get; }
     public RelayCommand TogglePhoneAudioRouteCommand { get; }
     public RelayCommand TogglePhoneDndCommand { get; }
     public RelayCommand TogglePhoneTorchCommand { get; }
@@ -793,6 +925,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenWebcamManagerCommand { get; }
     public RelayCommand OpenWebcamWorkspaceCommand { get; }
     public RelayCommand CloseWebcamWorkspaceCommand { get; }
+    public RelayCommand CloseToolsWorkspaceCommand { get; }
+    public RelayCommand OpenScreenMirrorWorkspaceCommand { get; }
+    public RelayCommand StartScreenMirrorCommand { get; }
+    public RelayCommand StopScreenMirrorCommand { get; }
+    public RelayCommand OpenScreenMirrorFullscreenCommand { get; }
+    public RelayCommand OpenPcDisplayWorkspaceCommand { get; }
+    public RelayCommand StartPcDisplayCastCommand { get; }
+    public RelayCommand StopPcDisplayCastCommand { get; }
+    public RelayCommand OpenPcRemoteWorkspaceCommand { get; }
     public RelayCommand StartWebcamFromWindowsCommand { get; }
     public RelayCommand ToggleWebcamPauseCommand { get; }
     public RelayCommand SwitchWebcamCameraCommand { get; }
@@ -807,8 +948,270 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenWebcamTroubleshootingCommand { get; }
     public RelayCommand EnableVirtualCameraDiagnosticCommand { get; }
 
-    public bool ShowToolsList => IsToolsSelected && !_isWebcamWorkspaceOpen;
-    public bool ShowWebcamWorkspace => IsToolsSelected && _isWebcamWorkspaceOpen;
+    public bool ShowToolsList => IsToolsSelected && _activeToolsWorkspace == ToolsWorkspaceKind.None;
+    public bool ShowWebcamWorkspace => IsToolsSelected && _activeToolsWorkspace == ToolsWorkspaceKind.Webcam;
+    public bool ShowScreenMirrorWorkspace => IsToolsSelected && _activeToolsWorkspace == ToolsWorkspaceKind.ScreenMirror;
+    public bool ShowPcDisplayWorkspace => IsToolsSelected && _activeToolsWorkspace == ToolsWorkspaceKind.PcDisplay;
+    public bool ShowPcRemoteWorkspace => IsToolsSelected && _activeToolsWorkspace == ToolsWorkspaceKind.PcRemote;
+
+    public WriteableBitmap? ScreenMirrorPreviewImage => _screenMirrorPreviewBitmap;
+    public bool HasScreenMirrorFrame => _hasScreenMirrorFrame && _screenMirrorPreviewBitmap is not null;
+    public bool IsScreenMirrorIdle => !HasScreenMirrorFrame;
+    public string ScreenMirrorStatusText => _screenMirrorStatus.StatusMessage ?? "Ready to mirror phone screen";
+
+    public ObservableCollection<PcDisplayMonitorDescriptor> PcDisplayMonitors { get; } = [];
+    public PcDisplayMonitorDescriptor? SelectedPcDisplayMonitor
+    {
+        get => _selectedPcDisplayMonitor;
+        set => SetProperty(ref _selectedPcDisplayMonitor, value);
+    }
+    public string PcDisplayStatusText => _pcDisplayStatus.StatusMessage;
+
+    private void OnScreenMirrorStatusChanged(ScreenMirrorStatusSnapshot snap) =>
+        _dispatcher.Invoke(() => ApplyScreenMirrorStatus(snap));
+
+    private void ApplyScreenMirrorStatus(ScreenMirrorStatusSnapshot snap)
+    {
+        _screenMirrorStatus = snap;
+        OnPropertyChanged(nameof(ScreenMirrorStatusText));
+    }
+
+    private void OnScreenMirrorPreviewCleared() =>
+        _dispatcher.Invoke(() =>
+        {
+            _hasScreenMirrorFrame = false;
+            OnPropertyChanged(nameof(HasScreenMirrorFrame));
+            OnPropertyChanged(nameof(IsScreenMirrorIdle));
+        });
+
+    private void OnScreenMirrorPreviewFrameReady(byte[] bgraBuffer, int width, int height, ulong generation)
+    {
+        if (Interlocked.CompareExchange(ref _screenMirrorPreviewPending, 1, 0) != 0) return;
+        var needed = width * height * 4;
+        if (_screenMirrorPreviewCopy is null || _screenMirrorPreviewCopy.Length < needed)
+        {
+            _screenMirrorPreviewCopy = new byte[needed];
+        }
+        Buffer.BlockCopy(bgraBuffer, 0, _screenMirrorPreviewCopy, 0, needed);
+        _screenMirrorPreviewW = width;
+        _screenMirrorPreviewH = height;
+
+        _dispatcher.Invoke(() =>
+        {
+            try
+            {
+                if (_screenMirrorPreviewCopy is null) return;
+                var w = _screenMirrorPreviewW;
+                var h = _screenMirrorPreviewH;
+                if (_screenMirrorPreviewBitmap is null || _screenMirrorPreviewBitmap.PixelWidth != w || _screenMirrorPreviewBitmap.PixelHeight != h)
+                {
+                    _screenMirrorPreviewBitmap = new WriteableBitmap(w, h, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null);
+                    OnPropertyChanged(nameof(ScreenMirrorPreviewImage));
+                }
+                _screenMirrorPreviewBitmap.WritePixels(new System.Windows.Int32Rect(0, 0, w, h), _screenMirrorPreviewCopy, w * 4, 0);
+                if (!_hasScreenMirrorFrame)
+                {
+                    _hasScreenMirrorFrame = true;
+                    OnPropertyChanged(nameof(HasScreenMirrorFrame));
+                    OnPropertyChanged(nameof(IsScreenMirrorIdle));
+                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _screenMirrorPreviewPending, 0);
+            }
+        });
+    }
+
+    private void OnPcDisplayStatusChanged(PcDisplayStatusSnapshot snap) =>
+        _dispatcher.Invoke(() => ApplyPcDisplayStatus(snap));
+
+    private void ApplyPcDisplayStatus(PcDisplayStatusSnapshot snap)
+    {
+        _pcDisplayStatus = snap;
+        OnPropertyChanged(nameof(PcDisplayStatusText));
+        if (PcDisplayMonitors.Count != snap.Monitors.Count ||
+            !PcDisplayMonitors.Select(m => m.DisplayId).SequenceEqual(snap.Monitors.Select(m => m.DisplayId)))
+        {
+            var prevId = _selectedPcDisplayMonitor?.DisplayId;
+            PcDisplayMonitors.Clear();
+            foreach (var m in snap.Monitors) PcDisplayMonitors.Add(m);
+            SelectedPcDisplayMonitor = snap.Monitors.FirstOrDefault(m => m.DisplayId == prevId)
+                ?? snap.Monitors.FirstOrDefault(m => m.IsPrimary)
+                ?? snap.Monitors.FirstOrDefault();
+        }
+    }
+
+    public bool PcRemoteEnabledForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return false;
+            return _desktopSettings.PcRemoteDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var list = (_desktopSettings.PcRemoteDeviceIds ?? []).ToList();
+            if (value)
+            {
+                if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
+            }
+            else
+            {
+                list.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            _desktopSettings = _desktopSettings with { PcRemoteDeviceIds = list };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetPcRemoteEnabledForDevice(dev.DeviceId, value);
+            OnPropertyChanged();
+            RefreshPcRemotePresentation();
+        }
+    }
+
+    public string PcRemoteStatusText =>
+        _selectedDevice is not { IsAuthenticatedOnline: true }
+            ? "Connect your phone first to allow PC remote access."
+            : _controller.GetPcRemoteSnapshot(_selectedDevice.DeviceId).StatusMessage;
+
+    public string PcRemoteSelectedDeviceName =>
+        _selectedDevice?.DeviceName ?? "No phone selected";
+
+    public bool PcRemoteIsReady
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return false;
+            var snap = _controller.GetPcRemoteSnapshot(dev.DeviceId);
+            return snap.IsSupported && snap.EnabledForDevice;
+        }
+    }
+
+    public string PcRemoteStatusPillText
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return "Offline";
+            var snap = _controller.GetPcRemoteSnapshot(dev.DeviceId);
+            if (!snap.IsSupported) return "Update phone app";
+            return snap.EnabledForDevice ? "Active" : "Access off";
+        }
+    }
+
+    public string PcRemoteHeroStatusText
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev)
+            {
+                return "Connect your paired phone on the same Wi-Fi network to use remote mouse, keyboard, and presentation controls.";
+            }
+
+            var snap = _controller.GetPcRemoteSnapshot(dev.DeviceId);
+            if (!snap.IsSupported) return "Update Nexus on your phone to unlock PC remote controls.";
+            if (!snap.EnabledForDevice) return $"Disabled for {dev.DeviceName}. Turn this on to accept remote input from your phone.";
+
+            return FormatPcRemoteActivity(snap.StatusMessage);
+        }
+    }
+
+    public string PcRemoteCapabilityText
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return "Offline";
+            var snap = _controller.GetPcRemoteSnapshot(dev.DeviceId);
+            if (!snap.IsSupported) return "Update phone app";
+            if (!snap.EnabledForDevice) return "Disabled";
+            return FormatPcRemoteActivity(snap.StatusMessage);
+        }
+    }
+
+    public int PcRemoteVolumePercent
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return 0;
+            return Math.Clamp(_controller.GetPcRemoteSnapshot(dev.DeviceId).VolumePercent, 0, 100);
+        }
+    }
+
+    public string PcRemoteVolumeText =>
+        _selectedDevice is { IsAuthenticatedOnline: true } dev
+            ? $"{Math.Clamp(_controller.GetPcRemoteSnapshot(dev.DeviceId).VolumePercent, 0, 100)}%"
+            : "—";
+
+    public bool PcRemoteIsMuted =>
+        _selectedDevice is { IsAuthenticatedOnline: true } dev &&
+        _controller.GetPcRemoteSnapshot(dev.DeviceId).IsMuted;
+
+    public string PcRemoteVolumeStateText
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return "Offline";
+            return _controller.GetPcRemoteSnapshot(dev.DeviceId).IsMuted ? "Muted" : "Audio active";
+        }
+    }
+
+    public string PcRemoteVolumeSummary
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return "PC Master Volume: —";
+            var snap = _controller.GetPcRemoteSnapshot(dev.DeviceId);
+            return $"PC Master Volume: {snap.VolumePercent}% {(snap.IsMuted ? "(Muted)" : "")}";
+        }
+    }
+
+    private static string FormatPcRemoteActivity(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw, "Active and ready", StringComparison.Ordinal))
+        {
+            return "Ready";
+        }
+        if (raw.StartsWith("Last action: ", StringComparison.Ordinal))
+        {
+            var body = raw["Last action: ".Length..];
+            var action = body.Split(' ')[0];
+            var label = action switch
+            {
+                "set_volume" => "Volume updated",
+                "toggle_mute" => "Mute toggled",
+                "type_text" => "Text typed",
+                "key_tap" => "Key pressed",
+                "pointer_click" or "pointer_down" or "pointer_up" => "Mouse clicked",
+                "pointer_scroll" => "Scrolled",
+                "presentation" => "Slide changed",
+                "lock_pc" => "PC locked",
+                _ => action
+            };
+            return body.Contains("(rate_limited)", StringComparison.Ordinal)
+                ? $"{label} (rate limited)"
+                : label;
+        }
+        return raw;
+    }
+
+    private void OnPcRemoteChanged() => _dispatcher.Invoke(RefreshPcRemotePresentation);
+
+    private void RefreshPcRemotePresentation()
+    {
+        OnPropertyChanged(nameof(PcRemoteEnabledForSelectedDevice));
+        OnPropertyChanged(nameof(PcRemoteStatusText));
+        OnPropertyChanged(nameof(PcRemoteSelectedDeviceName));
+        OnPropertyChanged(nameof(PcRemoteIsReady));
+        OnPropertyChanged(nameof(PcRemoteStatusPillText));
+        OnPropertyChanged(nameof(PcRemoteHeroStatusText));
+        OnPropertyChanged(nameof(PcRemoteCapabilityText));
+        OnPropertyChanged(nameof(PcRemoteVolumePercent));
+        OnPropertyChanged(nameof(PcRemoteVolumeText));
+        OnPropertyChanged(nameof(PcRemoteIsMuted));
+        OnPropertyChanged(nameof(PcRemoteVolumeStateText));
+        OnPropertyChanged(nameof(PcRemoteVolumeSummary));
+    }
 
     public bool HasWebcamPreviewFrame => _hasWebcamPreviewFrame && _webcamPreviewBitmap is not null;
     public bool ShowWebcamPreviewPlaceholder => !HasWebcamPreviewFrame;
@@ -847,9 +1250,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     };
 
     public bool CanStartWebcamFromWindows =>
-        !HasWebcamError &&
         (_selectedDevice?.IsAuthenticatedOnline == true || Devices.Any(d => d.IsAuthenticatedOnline)) &&
-        _webcamStatus.State is Nexus.Runtime.Webcam.WebcamSessionState.Standby;
+        _webcamStatus.State is Nexus.Runtime.Webcam.WebcamSessionState.Standby or Nexus.Runtime.Webcam.WebcamSessionState.Error;
 
     public System.Windows.Media.Brush WebcamStatusDotBrush => WebcamTileStateLabel switch
     {
@@ -952,11 +1354,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         OnPropertyChanged(nameof(ShowToolsList));
         OnPropertyChanged(nameof(ShowWebcamWorkspace));
+        OnPropertyChanged(nameof(ShowScreenMirrorWorkspace));
+        OnPropertyChanged(nameof(ShowPcDisplayWorkspace));
+        OnPropertyChanged(nameof(ShowPcRemoteWorkspace));
     }
 
     private void OnWebcamPreviewFrameReady(byte[] bgraBuffer, int width, int height, ulong generation)
     {
-        if (!_isWebcamWorkspaceOpen) return;
+        if (_activeToolsWorkspace != ToolsWorkspaceKind.Webcam) return;
         // Coalesce preview updates: at most ONE frame queued on WPF Dispatcher at a time.
         if (Interlocked.CompareExchange(ref _webcamPreviewPending, 1, 0) != 0) return;
 
@@ -974,7 +1379,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             try
             {
-                if (!_isWebcamWorkspaceOpen || _webcamPreviewCopy is null) return;
+                if (_activeToolsWorkspace != ToolsWorkspaceKind.Webcam || _webcamPreviewCopy is null) return;
                 var w = _webcamPreviewW;
                 var h = _webcamPreviewH;
                 var frameGen = _webcamPreviewGeneration;
@@ -1063,21 +1468,34 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     public bool HasWebcamError =>
         _webcamStatus.State == Nexus.Runtime.Webcam.WebcamSessionState.Error ||
-        !string.IsNullOrWhiteSpace(_webcamStatus.LastError) ||
-        _virtualCameraSnapshot.Availability is VirtualCameraAvailability.UnsupportedOs
-            or VirtualCameraAvailability.ComponentMissing
-            or VirtualCameraAvailability.NotRegistered
+        !string.IsNullOrWhiteSpace(_webcamStatus.LastError);
+
+    public string WebcamActiveErrorText => _webcamStatus.LastError ?? string.Empty;
+
+    public bool HasVirtualCameraSetupNotice =>
+        _virtualCameraSnapshot.Availability is not (VirtualCameraAvailability.RegisteredStandby or VirtualCameraAvailability.RegisteredDiagnostic);
+
+    public bool IsVirtualCameraComponentMissing =>
+        _virtualCameraSnapshot.IsPlatformSupported && !_virtualCameraSnapshot.IsNativeComponentInstalled;
+
+    public bool CanSetupVirtualCamera =>
+        _virtualCameraSnapshot.IsPlatformSupported &&
+        _virtualCameraSnapshot.IsNativeComponentInstalled &&
+        _virtualCameraSnapshot.Availability is VirtualCameraAvailability.NotRegistered
             or VirtualCameraAvailability.IncompatibleScope
             or VirtualCameraAvailability.Error;
 
-    public string WebcamActiveErrorText =>
-        !string.IsNullOrWhiteSpace(_webcamStatus.LastError)
-            ? _webcamStatus.LastError!
-            : _virtualCameraSnapshot.Availability is VirtualCameraAvailability.RegisteredStandby or VirtualCameraAvailability.RegisteredDiagnostic
-                ? string.Empty
-                : !string.IsNullOrWhiteSpace(_virtualCameraSnapshot.LastError)
-                    ? _virtualCameraSnapshot.LastError!
-                    : _virtualCameraSnapshot.ActionableHint;
+    public string VirtualCameraSetupButtonText =>
+        _virtualCameraSnapshot.Availability is VirtualCameraAvailability.IncompatibleScope or VirtualCameraAvailability.Error
+            ? "Repair virtual camera"
+            : "Set up virtual camera";
+
+    public string VirtualCameraSetupBannerText =>
+        !string.IsNullOrWhiteSpace(VirtualCameraNotice)
+            ? VirtualCameraNotice
+            : !string.IsNullOrWhiteSpace(_virtualCameraSnapshot.LastError)
+                ? _virtualCameraSnapshot.LastError!
+                : _virtualCameraSnapshot.ActionableHint;
 
     public string WebcamTileStateLabel
     {
@@ -1213,6 +1631,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     }
     public RelayCommand DisableVirtualCameraDiagnosticCommand { get; }
     public AsyncRelayCommand RepairVirtualCameraCommand { get; }
+    public AsyncRelayCommand SetupVirtualCameraCommand { get; }
+    public RelayCommand CopyVirtualCameraBuildCommand { get; }
 
     public string VirtualCameraAvailabilityText => _virtualCameraSnapshot.IsPlatformSupported
         ? $"Supported (Windows build {_virtualCameraSnapshot.OsBuild})"
@@ -1256,9 +1676,20 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(VirtualCameraComponentText));
         OnPropertyChanged(nameof(VirtualCameraRegistrationText));
         OnPropertyChanged(nameof(VirtualCameraHintText));
+        OnPropertyChanged(nameof(HasVirtualCameraSetupNotice));
+        OnPropertyChanged(nameof(IsVirtualCameraComponentMissing));
+        OnPropertyChanged(nameof(CanSetupVirtualCamera));
+        OnPropertyChanged(nameof(VirtualCameraSetupButtonText));
+        OnPropertyChanged(nameof(VirtualCameraSetupBannerText));
         OnPropertyChanged(nameof(CanEnableVirtualCameraDiagnostic));
         OnPropertyChanged(nameof(CanDisableVirtualCameraDiagnostic));
         OnPropertyChanged(nameof(CanRepairVirtualCamera));
+        OnPropertyChanged(nameof(HasWebcamError));
+        OnPropertyChanged(nameof(WebcamActiveErrorText));
+        OnPropertyChanged(nameof(CanStartWebcamFromWindows));
+        OnPropertyChanged(nameof(WebcamTileStateLabel));
+        OnPropertyChanged(nameof(WebcamStatusDotBrush));
+        OnPropertyChanged(nameof(WebcamTileSubtitleText));
     }
     public RelayCommand<DeviceViewItem> ManageDeviceCommand { get; }
     public RelayCommand<string> CopyTextCommand { get; }
@@ -1413,13 +1844,19 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(IsFilesSelected));
                 OnPropertyChanged(nameof(IsClipboardSelected));
                 OnPropertyChanged(nameof(IsToolsSelected));
-                if (_selectedSection != NavSection.Tools && _isWebcamWorkspaceOpen)
+                if (_selectedSection != NavSection.Tools && _activeToolsWorkspace != ToolsWorkspaceKind.None)
                 {
-                    _isWebcamWorkspaceOpen = false;
-                    SetWebcamPreviewActive(false);
+                    if (_activeToolsWorkspace == ToolsWorkspaceKind.Webcam)
+                    {
+                        SetWebcamPreviewActive(false);
+                    }
+                    _activeToolsWorkspace = ToolsWorkspaceKind.None;
                 }
                 OnPropertyChanged(nameof(ShowToolsList));
                 OnPropertyChanged(nameof(ShowWebcamWorkspace));
+                OnPropertyChanged(nameof(ShowScreenMirrorWorkspace));
+                OnPropertyChanged(nameof(ShowPcDisplayWorkspace));
+                OnPropertyChanged(nameof(ShowPcRemoteWorkspace));
                 OnPropertyChanged(nameof(IsWorkspaceSelected));
                 OnPropertyChanged(nameof(IsSettingsSelected));
                 SyncMediaProgressTimer();
@@ -1814,6 +2251,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 RefreshMediaPresentation();
                 OnPropertyChanged(nameof(DeviceControlsForSelectedDevice));
                 RefreshDeviceControlsPresentation();
+                RefreshFindPhonePresentation();
+                RefreshPcRemotePresentation();
                 OnPropertyChanged(nameof(NotificationsCapability));
                 OnPropertyChanged(nameof(FilesCapability));
                 OnPropertyChanged(nameof(ClipboardCapability));
@@ -2365,6 +2804,98 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private double _homeBrightnessPercent;
     private bool _isVolumeDragging;
     private bool _isBrightnessDragging;
+    private bool _isPhoneControlsHighlighted;
+    private CancellationTokenSource? _phoneControlsHighlightCts;
+
+    public bool IsPhoneControlsHighlighted
+    {
+        get => _isPhoneControlsHighlighted;
+        private set => SetProperty(ref _isPhoneControlsHighlighted, value);
+    }
+
+    private void OpenPhoneControls()
+    {
+        SelectedSection = NavSection.Home;
+        if (_selectedDevice is { IsAuthenticatedOnline: true } dev)
+        {
+            if (!DeviceControlsForSelectedDevice && SelectedDeviceControlsSnapshot?.SupportedByPeer == true)
+            {
+                EnableDeviceControlsQuick();
+            }
+            else
+            {
+                _controller.RequestDeviceControlsRefresh(dev.DeviceId);
+            }
+            ShowHomeFeedback("Phone controls panel is active on the right column.", isError: false);
+        }
+        else
+        {
+            ShowHomeFeedback("Connect your Android phone first to control volume, brightness, DND, or torch.", isError: true);
+        }
+
+        _phoneControlsHighlightCts?.Cancel();
+        _phoneControlsHighlightCts?.Dispose();
+        _phoneControlsHighlightCts = new CancellationTokenSource();
+        var ct = _phoneControlsHighlightCts.Token;
+        IsPhoneControlsHighlighted = true;
+        _ = Task.Delay(1800, ct).ContinueWith(_ =>
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                _dispatcher.Invoke(() => IsPhoneControlsHighlighted = false);
+            }
+        }, TaskScheduler.Default);
+    }
+
+    private DeviceFindPhoneState? ActiveFindPhoneSnapshot =>
+        _selectedDevice is { } dev ? _controller.GetFindPhoneSnapshot(dev.DeviceId) : null;
+
+    public bool CanTriggerFindPhone =>
+        _selectedDevice is { IsAuthenticatedOnline: true } &&
+        ActiveFindPhoneSnapshot is { IsSupported: true, EnabledForHost: true, IsBusy: false };
+
+    public bool FindPhoneIsRinging => ActiveFindPhoneSnapshot?.IsRinging == true;
+
+    public string FindPhoneTileLabel => FindPhoneIsRinging
+        ? $"Stop ({ActiveFindPhoneSnapshot?.RemainingSeconds ?? 0}s)"
+        : "Find phone";
+
+    public string FindPhoneActionButtonLabel => FindPhoneIsRinging ? "Stop ringing" : "Ring device";
+
+    public string FindPhoneToolTip =>
+        _selectedDevice is not { IsAuthenticatedOnline: true }
+            ? "Connect your phone to ring it remotely."
+            : ActiveFindPhoneSnapshot is { IsSupported: false }
+                ? "Update Nexus on your phone to use Find My Phone."
+                : ActiveFindPhoneSnapshot is { EnabledForHost: false }
+                    ? "Disabled on phone settings for this PC."
+                    : FindPhoneIsRinging
+                        ? "Phone alarm is ringing. Click to stop."
+                        : "Ring phone at alarm volume even when on silent.";
+
+    private void OnFindPhoneStateChanged() =>
+        _dispatcher.Invoke(RefreshFindPhonePresentation);
+
+    private void RefreshFindPhonePresentation()
+    {
+        OnPropertyChanged(nameof(CanTriggerFindPhone));
+        OnPropertyChanged(nameof(FindPhoneIsRinging));
+        OnPropertyChanged(nameof(FindPhoneTileLabel));
+        OnPropertyChanged(nameof(FindPhoneActionButtonLabel));
+        OnPropertyChanged(nameof(FindPhoneToolTip));
+        TriggerFindPhoneCommand.RaiseCanExecuteChanged();
+    }
+
+    private void TriggerFindPhone()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        var shouldStart = !FindPhoneIsRinging;
+        var (sent, msg) = shouldStart
+            ? _controller.TriggerFindPhoneRing(dev.DeviceId, durationSeconds: 60, flashTorch: true)
+            : _controller.StopFindPhoneRing(dev.DeviceId);
+        ShowHomeFeedback(msg, isError: !sent);
+        RefreshFindPhonePresentation();
+    }
     private DateTimeOffset _suppressVolumeEchoUntilUtc = DateTimeOffset.MinValue;
     private DateTimeOffset _suppressBrightnessEchoUntilUtc = DateTimeOffset.MinValue;
     private int? _pendingVolumeTargetPercent;
@@ -3626,6 +4157,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _desktopSettings = _desktopSettings with { DeviceControlsDeviceIds = controlsList };
             settingsChanged = true;
         }
+        var pcRemoteList = _desktopSettings.PcRemoteDeviceIds?.ToList();
+        if (pcRemoteList is not null && pcRemoteList.RemoveAll(id => string.Equals(id, item.DeviceId, StringComparison.Ordinal)) > 0)
+        {
+            _desktopSettings = _desktopSettings with { PcRemoteDeviceIds = pcRemoteList };
+            settingsChanged = true;
+        }
         if (settingsChanged)
         {
             _settingsStore.Save(_desktopSettings);
@@ -3635,6 +4172,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDeviceTelemetryPresentation();
         RefreshMediaPresentation();
         RefreshDeviceControlsPresentation();
+        RefreshFindPhonePresentation();
     }
 
     private void SendPing()
@@ -3867,7 +4405,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DeviceTelemetryChanged -= OnDeviceTelemetryChanged;
         _controller.MediaStateChanged -= OnMediaStateChanged;
         _controller.DeviceControlsChanged -= OnDeviceControlsChanged;
+        _controller.FindPhoneStateChanged -= OnFindPhoneStateChanged;
+        _controller.PcRemoteChanged -= OnPcRemoteChanged;
+        _controller.ScreenMirrorStatusChanged -= OnScreenMirrorStatusChanged;
+        _controller.ScreenMirrorPreviewFrameReady -= OnScreenMirrorPreviewFrameReady;
+        _controller.ScreenMirrorPreviewCleared -= OnScreenMirrorPreviewCleared;
+        _controller.PcDisplayStatusChanged -= OnPcDisplayStatusChanged;
         _controller.AudioBridgeStatusChanged -= OnAudioBridgeStatusChanged;
+        _phoneControlsHighlightCts?.Cancel();
+        _phoneControlsHighlightCts?.Dispose();
 
         await _controller.DisposeAsync();
     }
@@ -3958,6 +4504,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
             var controlsEnabled = _desktopSettings.DeviceControlsDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
             _controller.SetDeviceControlsEnabledForDevice(dev.DeviceId, controlsEnabled);
+            var pcRemoteEnabled = _desktopSettings.PcRemoteDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+            _controller.SetPcRemoteEnabledForDevice(dev.DeviceId, pcRemoteEnabled);
         }
         _controller.SetMediaDisplayPausedLocally(_desktopSettings.IsMediaDisplayPausedLocally);
         _controller.SetHideMediaMetadata(_desktopSettings.HideMediaMetadata);
@@ -3965,6 +4513,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDeviceTelemetryPresentation();
         RefreshMediaPresentation();
         RefreshDeviceControlsPresentation();
+        RefreshFindPhonePresentation();
+        RefreshPcRemotePresentation();
     }
 
     private string _clipboardStatusText = "Clipboard sync is off for this device.";

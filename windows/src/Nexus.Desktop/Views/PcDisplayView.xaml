@@ -1,0 +1,65 @@
+<UserControl x:Class="Nexus.Desktop.Views.PcDisplayView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <DockPanel Margin="0,0,0,18">
+            <Button DockPanel.Dock="Left"
+                    Command="{Binding CloseToolsWorkspaceCommand}"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Padding="12,8"
+                    Margin="0,0,14,0">
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="10" Height="10" Margin="0,0,8,0" Stretch="Uniform"
+                          Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8"
+                          Data="M 15 18 L 9 12 L 15 6" />
+                    <TextBlock Text="Back" FontWeight="SemiBold" />
+                </StackPanel>
+            </Button>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Second screen (PC display cast)" FontSize="{StaticResource FontSizePage}" FontWeight="SemiBold" />
+                <TextBlock Text="Stream a Windows monitor live to your connected Android phone with optional touch-to-click."
+                           Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
+            </StackPanel>
+        </DockPanel>
+
+        <Border Style="{DynamicResource CardBorderStyle}" Padding="20" Margin="0,0,0,14">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,12">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                        <Button Content="Start casting"
+                                Command="{Binding StartPcDisplayCastCommand}"
+                                Padding="14,8"
+                                Margin="0,0,8,0" />
+                        <Button Content="Stop"
+                                Command="{Binding StopPcDisplayCastCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="14,8" />
+                    </StackPanel>
+                    <StackPanel>
+                        <TextBlock Text="Live status" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSection}" />
+                        <TextBlock Text="{Binding PcDisplayStatusText}" Style="{StaticResource SecondaryTextStyle}" Margin="0,4,0,0" />
+                    </StackPanel>
+                </DockPanel>
+
+                <TextBlock Text="Select Windows display to cast" FontWeight="SemiBold" FontSize="{StaticResource FontSizeCaption}" Margin="0,4,0,6" />
+                <ComboBox ItemsSource="{Binding PcDisplayMonitors}"
+                          SelectedItem="{Binding SelectedPcDisplayMonitor}"
+                          DisplayMemberPath="Label"
+                          MaxWidth="380"
+                          HorizontalAlignment="Left" />
+            </StackPanel>
+        </Border>
+
+        <Border Style="{DynamicResource CardBorderStyle}" Padding="18">
+            <StackPanel>
+                <TextBlock Text="Display architecture note" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" Margin="0,0,0,6" />
+                <TextBlock Text="• User-mode casting streams any attached Windows desktop monitor securely over /ws/display (zero kernel driver required)."
+                           Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                <TextBlock Text="• Note: Creating a brand-new blank extended virtual monitor (DISPLAY2 with no physical monitor attached) requires a signed Windows IddCx indirect display driver, which Nexus does not silently install without explicit admin driver installation."
+                           Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,0,0,4" />
+                <TextBlock Text="• Open Tools &gt; Second screen on your Android phone to view the live monitor feed."
+                           Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

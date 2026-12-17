@@ -95,6 +95,10 @@ private val toolCategoryGroups = listOf(
 fun ToolsScreen(
     state: NexusUiState,
     onOpenWebcam: () -> Unit = {},
+    onOpenPcRemote: (PcRemoteMode) -> Unit = {},
+    onOpenScreenMirror: () -> Unit = {},
+    onOpenPcDisplay: () -> Unit = {},
+    onStopFindPhoneAlert: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalNexusSemanticColors.current
@@ -132,9 +136,20 @@ fun ToolsScreen(
                     modifier = Modifier.semantics { heading() }
                 )
                 NexusCapabilityBanner(
-                    title = "Planned ecosystem tools",
-                    detail = "Remote input, display, audio, and power tools are catalogued here and will activate as each protocol capability ships."
+                    title = "Cross-device tools",
+                    detail = "Live PC remote, screen mirror, second screen, and wireless webcam launch directly below. System power and extra tools remain catalogued for upcoming phases."
                 )
+                if (state.findPhoneState.isRinging) {
+                    androidx.compose.material3.Button(
+                        onClick = onStopFindPhoneAlert,
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Find My Phone ringing (${state.findPhoneState.remainingSeconds}s) — Tap to stop")
+                    }
+                }
             }
         }
 
@@ -155,13 +170,31 @@ fun ToolsScreen(
                             rowItems.forEach { entry ->
                                 val descriptor = FeatureCapabilityRegistry.evaluate(entry.capabilityId, state)
                                 val isWebcam = entry.capabilityId == FeatureCapabilityId.WIRELESS_WEBCAM
+                                val pcRemoteMode = when (entry.capabilityId) {
+                                    FeatureCapabilityId.REMOTE_CONTROL_PC -> PcRemoteMode.ALL
+                                    FeatureCapabilityId.WIRELESS_KEYBOARD -> PcRemoteMode.KEYBOARD
+                                    FeatureCapabilityId.TRACKPAD -> PcRemoteMode.TRACKPAD
+                                    FeatureCapabilityId.PRESENTATION_MODE -> PcRemoteMode.PRESENTATION
+                                    FeatureCapabilityId.MEDIA_PLAYBACK -> PcRemoteMode.MEDIA
+                                    FeatureCapabilityId.LOCK_PC -> PcRemoteMode.LOCK
+                                    else -> null
+                                }
+                                val isScreenMirror = entry.capabilityId == FeatureCapabilityId.SCREEN_SHARING
+                                val isSecondScreen = entry.capabilityId == FeatureCapabilityId.SECOND_SCREEN
+                                val isLaunchable = isWebcam || pcRemoteMode != null || isScreenMirror || isSecondScreen
                                 NexusActionTile(
                                     title = descriptor.title,
                                     icon = entry.icon,
-                                    enabled = if (isWebcam) true else descriptor.canOperate,
-                                    isPlanned = if (isWebcam) false else !descriptor.isImplemented,
+                                    enabled = if (isLaunchable) true else descriptor.canOperate,
+                                    isPlanned = if (isLaunchable) false else !descriptor.isImplemented,
                                     onClick = {
-                                        if (isWebcam) onOpenWebcam() else selectedPlanned = descriptor
+                                        when {
+                                            isWebcam -> onOpenWebcam()
+                                            pcRemoteMode != null -> onOpenPcRemote(pcRemoteMode)
+                                            isScreenMirror -> onOpenScreenMirror()
+                                            isSecondScreen -> onOpenPcDisplay()
+                                            else -> selectedPlanned = descriptor
+                                        }
                                     },
                                     modifier = Modifier.weight(1f)
                                 )

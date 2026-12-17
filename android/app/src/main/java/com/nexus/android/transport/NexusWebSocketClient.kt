@@ -4,6 +4,8 @@ import android.os.Build
 import com.nexus.android.clipboard.ClipboardPeer
 import com.nexus.android.clipboard.ClipboardProtocol
 import com.nexus.android.controls.DeviceControlsPeer
+import com.nexus.android.protocol.FindPhonePeer
+import com.nexus.android.protocol.PcRemotePeer
 import com.nexus.android.deviceinfo.DeviceTelemetryPeer
 import com.nexus.android.discovery.DiscoveredHostRegistry
 import com.nexus.android.media.MediaPeer
@@ -96,6 +98,10 @@ class NexusWebSocketClient(
     private val onDeviceInfoMessage: (DeviceTelemetryPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onMediaMessage: (MediaPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onDeviceControlsMessage: (DeviceControlsPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
+    private val onFindPhoneMessage: (FindPhonePeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
+    private val onPcRemoteMessage: (PcRemotePeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
+    private val onScreenMirrorMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
+    private val onPcDisplayMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
     private val onWebcamMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
     private val onAudioMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
 ) {
@@ -247,6 +253,30 @@ class NexusWebSocketClient(
 
     fun <T> withDeviceControlsPeer(peer: DeviceControlsPeer, operation: () -> T): T? = synchronized(stateLock) {
         if (activeDeviceControlsPeer() != peer) return null
+        operation()
+    }
+
+    fun activeFindPhonePeer(): FindPhonePeer? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady || activeWebSocket == null) return null
+        val host = targetPairedHost ?: return null
+        val supported = Capabilities.DEVICE_FIND_V1 in activePeerCapabilities
+        FindPhonePeer(host.hostDeviceId, sessionGeneration.get(), supported)
+    }
+
+    fun <T> withFindPhonePeer(peer: FindPhonePeer, operation: () -> T): T? = synchronized(stateLock) {
+        if (activeFindPhonePeer() != peer) return null
+        operation()
+    }
+
+    fun activePcRemotePeer(): PcRemotePeer? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady || activeWebSocket == null) return null
+        val host = targetPairedHost ?: return null
+        val supported = Capabilities.PC_REMOTE_V1 in activePeerCapabilities
+        PcRemotePeer(host.hostDeviceId, sessionGeneration.get(), supported)
+    }
+
+    fun <T> withPcRemotePeer(peer: PcRemotePeer, operation: () -> T): T? = synchronized(stateLock) {
+        if (activePcRemotePeer() != peer) return null
         operation()
     }
 
@@ -1020,7 +1050,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1)
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1, Capabilities.DEVICE_FIND_V1, Capabilities.PC_REMOTE_V1, Capabilities.SCREEN_MIRROR_V1, Capabilities.PC_DISPLAY_V1)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -1139,6 +1169,33 @@ class NexusWebSocketClient(
                     if (activeWebSocket === ws && gen == sessionGeneration.get()) activeDeviceControlsPeer() else null
                 }
                 if (peer != null) onDeviceControlsMessage(peer, env.type, env.id, env.payload)
+            }
+            MessageTypes.DEVICE_FIND_COMMAND -> {
+                val peer = synchronized(stateLock) {
+                    if (activeWebSocket === ws && gen == sessionGeneration.get()) activeFindPhonePeer() else null
+                }
+                if (peer != null) onFindPhoneMessage(peer, env.type, env.id, env.payload)
+            }
+            MessageTypes.PC_REMOTE_STATUS,
+            MessageTypes.PC_REMOTE_STATE,
+            MessageTypes.PC_REMOTE_COMMAND_ACK -> {
+                val peer = synchronized(stateLock) {
+                    if (activeWebSocket === ws && gen == sessionGeneration.get()) activePcRemotePeer() else null
+                }
+                if (peer != null) onPcRemoteMessage(peer, env.type, env.id, env.payload)
+            }
+            MessageTypes.SCREEN_MIRROR_START_REQUEST,
+            MessageTypes.SCREEN_MIRROR_SESSION_STOP,
+            MessageTypes.SCREEN_MIRROR_KEYFRAME_REQUEST -> {
+                val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
+                if (ok) onScreenMirrorMessage(env.type, env.payload)
+            }
+            MessageTypes.PC_DISPLAY_SESSION_ACCEPT,
+            MessageTypes.PC_DISPLAY_SESSION_REJECT,
+            MessageTypes.PC_DISPLAY_SESSION_STOP,
+            MessageTypes.PC_DISPLAY_STATE -> {
+                val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
+                if (ok) onPcDisplayMessage(env.type, env.payload)
             }
             com.nexus.android.telemetry.HostTelemetryStore.MSG_HOST_INFO -> {
                 val ok = synchronized(stateLock) {

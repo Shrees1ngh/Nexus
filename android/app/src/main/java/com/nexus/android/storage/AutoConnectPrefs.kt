@@ -279,6 +279,7 @@ class AutoConnectPrefs internal constructor(
         editor.remove("device_telemetry_$hostDeviceId")
         editor.remove("media_controls_$hostDeviceId")
         editor.remove("device_controls_$hostDeviceId")
+        editor.remove("find_phone_$hostDeviceId")
         editor.commit()
         _manualDisconnectFlow.value = false
     }
@@ -378,6 +379,13 @@ class AutoConnectPrefs internal constructor(
 
     fun setDeviceControlsEnabledForHost(hostDeviceId: String, enabled: Boolean) {
         prefs.edit().putBoolean("device_controls_$hostDeviceId", enabled).commit()
+    }
+
+    fun isFindPhoneEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("find_phone_$hostDeviceId", true)
+
+    fun setFindPhoneEnabledForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("find_phone_$hostDeviceId", enabled).commit()
     }
 
     var isDoodlePatternEnabled: Boolean

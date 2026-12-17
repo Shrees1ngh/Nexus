@@ -186,6 +186,62 @@ object FeatureCapabilityRegistry {
                     canOperate = avail == CapabilityAvailability.READY_TO_USE
                 )
             }
+            FeatureCapabilityId.REMOTE_CONTROL_PC,
+            FeatureCapabilityId.WIRELESS_KEYBOARD,
+            FeatureCapabilityId.TRACKPAD,
+            FeatureCapabilityId.PRESENTATION_MODE,
+            FeatureCapabilityId.MEDIA_PLAYBACK,
+            FeatureCapabilityId.LOCK_PC -> {
+                val (title, category, detail) = when (id) {
+                    FeatureCapabilityId.REMOTE_CONTROL_PC -> Triple("Control PC", "Remote interaction", "Control Windows cursor, keys, audio, and screen lock remotely.")
+                    FeatureCapabilityId.WIRELESS_KEYBOARD -> Triple("Wireless keyboard", "Remote interaction", "Type text and send special keys directly to your Windows PC.")
+                    FeatureCapabilityId.TRACKPAD -> Triple("Trackpad", "Remote interaction", "Use your phone screen as a low-latency wireless trackpad with scroll.")
+                    FeatureCapabilityId.PRESENTATION_MODE -> Triple("Presentation mode", "Remote interaction", "Control slides (F5, Next, Prev, Black screen) over encrypted LAN.")
+                    FeatureCapabilityId.MEDIA_PLAYBACK -> Triple("PC volume & media", "Sound & media", "Adjust master PC volume, mute, and play/pause/skip media on Windows.")
+                    else -> Triple("Lock PC", "System & power", "Lock your Windows session securely with confirmation.")
+                }
+                val avail = when {
+                    !isConnected -> CapabilityAvailability.DEVICE_DISCONNECTED
+                    state.pcRemoteState.isEnabledOnPc -> CapabilityAvailability.READY_TO_USE
+                    else -> CapabilityAvailability.PERMISSION_REQUIRED
+                }
+                val label = when {
+                    !isConnected -> "PC offline"
+                    state.pcRemoteState.isEnabledOnPc -> "Ready"
+                    else -> "Enable on PC"
+                }
+                CapabilityDescriptor(id, title, category, avail, label, detail, isImplemented = true, canOperate = isConnected)
+            }
+            FeatureCapabilityId.SCREEN_SHARING -> CapabilityDescriptor(
+                id = id,
+                title = "Mirror screen",
+                category = "Display & camera",
+                availability = if (isConnected) CapabilityAvailability.READY_TO_USE else CapabilityAvailability.DEVICE_DISCONNECTED,
+                statusLabel = if (isConnected) "Ready" else "PC offline",
+                detailText = "Stream your Android screen live to Windows over pinned H.264 WebSocket.",
+                isImplemented = true,
+                canOperate = isConnected
+            )
+            FeatureCapabilityId.SECOND_SCREEN -> CapabilityDescriptor(
+                id = id,
+                title = "Second screen",
+                category = "Display & camera",
+                availability = if (isConnected) CapabilityAvailability.READY_TO_USE else CapabilityAvailability.DEVICE_DISCONNECTED,
+                statusLabel = if (isConnected) "Ready" else "PC offline",
+                detailText = "Cast a Windows monitor to your phone with optional touch click.",
+                isImplemented = true,
+                canOperate = isConnected
+            )
+            FeatureCapabilityId.WIRELESS_WEBCAM -> CapabilityDescriptor(
+                id = id,
+                title = "Wireless webcam",
+                category = "Display & camera",
+                availability = if (isConnected) CapabilityAvailability.READY_TO_USE else CapabilityAvailability.DEVICE_DISCONNECTED,
+                statusLabel = if (isConnected) "Ready" else "PC offline",
+                detailText = "Stream your phone camera as a PC webcam over encrypted LAN.",
+                isImplemented = true,
+                canOperate = true
+            )
             else -> plannedDescriptor(id)
         }
     }

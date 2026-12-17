@@ -14,20 +14,26 @@ import com.nexus.android.NexusApplication
 class NexusNotificationActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_NOTIFICATION_DISCONNECT = "com.nexus.android.action.NOTIFICATION_DISCONNECT"
+        const val ACTION_STOP_FIND_PHONE = "com.nexus.android.action.STOP_FIND_PHONE"
     }
 
     override fun onReceive(context: Context, intent: Intent?) {
+        val action = intent?.action
+        if (action == ACTION_STOP_FIND_PHONE) {
+            (context.applicationContext as? NexusApplication)?.container?.stopFindPhoneAlert()
+            return
+        }
         val id = intent?.data?.lastPathSegment
         if (id != null) {
             val container = (context.applicationContext as NexusApplication).container
-            when (intent.action) {
+            when (action) {
                 "accept" -> container.acceptFileTransfer(id)
                 "reject" -> container.rejectFileTransfer(id)
                 "cancel" -> container.cancelFileTransfer(id)
             }
             return
         }
-        if (intent?.action != ACTION_NOTIFICATION_DISCONNECT) return
+        if (action != ACTION_NOTIFICATION_DISCONNECT) return
         val app = context.applicationContext as? NexusApplication
         app?.container?.onDisconnectRequestedFromNotification()
         runCatching {

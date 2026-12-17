@@ -89,6 +89,10 @@ import com.nexus.android.ui.screens.SettingsCategory
 import com.nexus.android.ui.screens.SettingsScreen
 import com.nexus.android.ui.screens.StoragePrivacySettingsScreen
 import com.nexus.android.ui.screens.ToolsScreen
+import com.nexus.android.ui.screens.PcRemoteMode
+import com.nexus.android.ui.screens.PcRemoteScreen
+import com.nexus.android.ui.screens.ScreenMirrorScreen
+import com.nexus.android.ui.screens.PcDisplayViewerScreen
 import com.nexus.android.ui.screens.WebcamScreen
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.state.SelectedAndroidFile
@@ -112,6 +116,10 @@ object NexusRoutes {
     const val PAIRING = "pairing"
     const val DIAGNOSTICS = "diagnostics"
     const val WEBCAM = "tools/webcam"
+    const val PC_REMOTE = "tools/pc_remote"
+    const val PC_REMOTE_WITH_MODE = "tools/pc_remote?mode={mode}"
+    const val SCREEN_MIRROR = "tools/screen_mirror"
+    const val PC_DISPLAY = "tools/pc_display"
     const val DEVICE_DETAILS_PATTERN = "device_details/{hostId}"
     const val SETTINGS_APPEARANCE = "settings/appearance"
     const val SETTINGS_GENERAL = "settings/general"
@@ -121,6 +129,7 @@ object NexusRoutes {
     const val SETTINGS_ABOUT = "settings/about"
 
     fun deviceDetails(hostId: String): String = "device_details/${Uri.encode(hostId)}"
+    fun pcRemote(mode: PcRemoteMode = PcRemoteMode.ALL): String = "tools/pc_remote?mode=${mode.routeArg}"
 }
 
 private data class TopLevelDestination(
@@ -214,7 +223,11 @@ fun NexusAppShell(
     onMediaHideMetadataChanged: (Boolean) -> Unit = {},
     onDeviceControlsForHostChanged: (String, Boolean) -> Unit = { _, _ -> },
     onDeviceControlsForActiveHostChanged: (Boolean) -> Unit = {},
-    onRefreshDeviceControlsPermission: () -> Unit = {}
+    onRefreshDeviceControlsPermission: () -> Unit = {},
+    onFindPhoneForHostChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onStopFindPhoneAlert: () -> Unit = {},
+    pcRemoteController: com.nexus.android.pcremote.PcRemoteController? = null,
+    pcDisplayController: com.nexus.android.pcdisplay.PcDisplayController? = null
 ) {
     val semantic = LocalNexusSemanticColors.current
     val reducedMotion = isReducedMotionActive()
@@ -316,7 +329,11 @@ fun NexusAppShell(
                     onMediaHideMetadataChanged = onMediaHideMetadataChanged,
                     onDeviceControlsForHostChanged = onDeviceControlsForHostChanged,
                     onDeviceControlsForActiveHostChanged = onDeviceControlsForActiveHostChanged,
-                    onRefreshDeviceControlsPermission = onRefreshDeviceControlsPermission
+                    onRefreshDeviceControlsPermission = onRefreshDeviceControlsPermission,
+                    onFindPhoneForHostChanged = onFindPhoneForHostChanged,
+                    onStopFindPhoneAlert = onStopFindPhoneAlert,
+                    pcRemoteController = pcRemoteController,
+                    pcDisplayController = pcDisplayController
                 )
             }
         }
@@ -491,7 +508,11 @@ private fun NexusMainScaffold(
     onMediaHideMetadataChanged: (Boolean) -> Unit,
     onDeviceControlsForHostChanged: (String, Boolean) -> Unit,
     onDeviceControlsForActiveHostChanged: (Boolean) -> Unit,
-    onRefreshDeviceControlsPermission: () -> Unit
+    onRefreshDeviceControlsPermission: () -> Unit,
+    onFindPhoneForHostChanged: (String, Boolean) -> Unit,
+    onStopFindPhoneAlert: () -> Unit,
+    pcRemoteController: com.nexus.android.pcremote.PcRemoteController?,
+    pcDisplayController: com.nexus.android.pcdisplay.PcDisplayController?
 ) {
     val semantic = LocalNexusSemanticColors.current
     val reducedMotion = isReducedMotionActive()
@@ -691,8 +712,49 @@ private fun NexusMainScaffold(
                         composable(NexusRoutes.TOOLS) {
                             ToolsScreen(
                                 state = state,
-                                onOpenWebcam = { navController.navigate(NexusRoutes.WEBCAM) }
+                                onOpenWebcam = { navController.navigate(NexusRoutes.WEBCAM) },
+                                onOpenPcRemote = { mode -> navController.navigate(NexusRoutes.pcRemote(mode)) },
+                                onOpenScreenMirror = { navController.navigate(NexusRoutes.SCREEN_MIRROR) },
+                                onOpenPcDisplay = { navController.navigate(NexusRoutes.PC_DISPLAY) },
+                                onStopFindPhoneAlert = onStopFindPhoneAlert
                             )
+                        }
+                        composable(
+                            route = NexusRoutes.PC_REMOTE_WITH_MODE,
+                            arguments = listOf(
+                                navArgument("mode") {
+                                    type = NavType.StringType
+                                    defaultValue = PcRemoteMode.ALL.routeArg
+                                }
+                            )
+                        ) { backStackEntry ->
+                            val ctrl = pcRemoteController
+                            if (ctrl != null) {
+                                val mode = PcRemoteMode.fromRouteArg(backStackEntry.arguments?.getString("mode"))
+                                PcRemoteScreen(
+                                    state = state.pcRemoteState,
+                                    controller = ctrl,
+                                    mode = mode,
+                                    onNavigateBack = { navController.popBackStack() }
+                                )
+                            }
+                        }
+                        composable(NexusRoutes.SCREEN_MIRROR) {
+                            ScreenMirrorScreen(
+                                state = state.screenMirrorState,
+                                isConnectedToPc = state.connectionState == com.nexus.android.protocol.ConnectionState.PairedReady,
+                                onNavigateBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(NexusRoutes.PC_DISPLAY) {
+                            val ctrl = pcDisplayController
+                            if (ctrl != null) {
+                                PcDisplayViewerScreen(
+                                    state = state.pcDisplayState,
+                                    controller = ctrl,
+                                    onNavigateBack = { navController.popBackStack() }
+                                )
+                            }
                         }
                         composable(NexusRoutes.WEBCAM) {
                             WebcamScreen(
@@ -846,6 +908,7 @@ private fun NexusMainScaffold(
                                 onDeviceTelemetryChanged = onDeviceTelemetryForHostChanged,
                                 onMediaControlsChanged = onMediaControlsForHostChanged,
                                 onDeviceControlsChanged = onDeviceControlsForHostChanged,
+                                onFindPhoneChanged = onFindPhoneForHostChanged,
                                 onForgetHost = onForgetHost,
                                 onNavigateBack = { navController.popBackStack() }
                             )

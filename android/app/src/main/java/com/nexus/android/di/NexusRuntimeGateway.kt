@@ -4,7 +4,13 @@ import com.nexus.android.clipboard.ClipboardSyncSnapshot
 import com.nexus.android.controls.DeviceControlsUiState
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
+import com.nexus.android.findphone.FindPhoneUiState
 import com.nexus.android.media.MediaControlsUiState
+import com.nexus.android.pcremote.PcRemoteController
+import com.nexus.android.pcremote.PcRemoteUiState
+import com.nexus.android.pcdisplay.PcDisplayController
+import com.nexus.android.pcdisplay.PcDisplayUiState
+import com.nexus.android.screen.ScreenMirrorUiState
 import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.storage.PairedHostRecord
@@ -188,6 +194,23 @@ interface NexusRuntimeGateway {
     fun isDeviceControlsEnabledForHost(hostId: String): Boolean = false
     fun setDeviceControlsForHost(hostId: String, enabled: Boolean) {}
     fun refreshDeviceControlsPermission() {}
+
+    val findPhoneStatus: StateFlow<FindPhoneUiState>
+        get() = MutableStateFlow(FindPhoneUiState())
+    fun isFindPhoneEnabledForHost(hostId: String): Boolean = true
+    fun setFindPhoneForHost(hostId: String, enabled: Boolean) {}
+    fun stopFindPhoneAlert() {}
+
+    val pcRemoteState: StateFlow<PcRemoteUiState>
+        get() = MutableStateFlow(PcRemoteUiState())
+    fun pcRemoteController(): PcRemoteController? = null
+
+    val screenMirrorState: StateFlow<ScreenMirrorUiState>
+        get() = MutableStateFlow(ScreenMirrorUiState())
+
+    val pcDisplayState: StateFlow<PcDisplayUiState>
+        get() = MutableStateFlow(PcDisplayUiState())
+    fun pcDisplayController(): PcDisplayController? = null
 
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()

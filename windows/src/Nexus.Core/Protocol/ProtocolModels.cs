@@ -95,6 +95,34 @@ public static class MessageTypes
     public const string DeviceControlsCommand = "device.controls.command";
     public const string DeviceControlsCommandAck = "device.controls.command.ack";
     public const string DeviceControlsRequest = "device.controls.request";
+
+    // Find phone
+    public const string DeviceFindStatus = "device.find.status";
+    public const string DeviceFindCommand = "device.find.command";
+    public const string DeviceFindCommandAck = "device.find.command.ack";
+
+    // PC remote controls (Android -> Windows)
+    public const string PcRemoteStatus = "pc.remote.status";
+    public const string PcRemoteState = "pc.remote.state";
+    public const string PcRemoteCommand = "pc.remote.command";
+    public const string PcRemoteCommandAck = "pc.remote.command.ack";
+    public const string PcRemoteRequest = "pc.remote.request";
+
+    // Screen mirroring (Android -> Windows)
+    public const string ScreenMirrorStartRequest = "screen.mirror.start.request";
+    public const string ScreenMirrorSessionAccept = "screen.mirror.session.accept";
+    public const string ScreenMirrorSessionReject = "screen.mirror.session.reject";
+    public const string ScreenMirrorSessionStop = "screen.mirror.session.stop";
+    public const string ScreenMirrorKeyframeRequest = "screen.mirror.keyframe.request";
+    public const string ScreenMirrorState = "screen.mirror.state";
+
+    // PC Display cast / Second screen (Windows -> Android)
+    public const string PcDisplaySessionRequest = "pc.display.session.request";
+    public const string PcDisplaySessionAccept = "pc.display.session.accept";
+    public const string PcDisplaySessionReject = "pc.display.session.reject";
+    public const string PcDisplaySessionStop = "pc.display.session.stop";
+    public const string PcDisplayState = "pc.display.state";
+    public const string PcDisplayInput = "pc.display.input";
 }
 
 public static class Capabilities
@@ -109,6 +137,10 @@ public static class Capabilities
     public const string DeviceInfoV1 = "device.info.v1";
     public const string MediaControlsV1 = "media.controls.v1";
     public const string DeviceControlsV1 = "device.controls.v1";
+    public const string DeviceFindV1 = "device.find.v1";
+    public const string PcRemoteV1 = "pc.remote.v1";
+    public const string ScreenMirrorV1 = "screen.mirror.v1";
+    public const string PcDisplayV1 = "pc.display.v1";
 }
 
 /// <summary>

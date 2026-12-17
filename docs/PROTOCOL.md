@@ -179,3 +179,27 @@ Nexus requests **only** permissions required for implemented features:
   - `device.controls.command.ack` *(Android → Windows, `replyTo = commandEnvelope.id`)*: `{ sequenceNumber, capturedAtUtc, target, status, detail? }` with closed ack statuses (`executed`, `permission_denied`, `unsupported`, `busy`, `disabled`, `rate_limited`, `invalid_parameter`, `failed`).
   - `device.controls.request` *(Windows → Android)*: `{ reason: "manual_refresh" | "user_enabled" | "reconnect" }` subject to a `2s` per-peer manual refresh cooldown on both Windows and Android.
 - **Sequencing & Safety Limits:** One shared strictly increasing Android-to-Windows `sequenceNumber` covers all `device.controls.*` frames per authenticated session (`LastSequence` resets only when `SessionId` changes). Windows enforces `40/10s` inbound and `30/5s` outbound limits, `8` concurrent pending commands per peer with `5s` timeout sweeps, and immediate RAM state cleanup on opt-out, remote disable, disconnect, or revocation.
+
+## Find My Phone (`device.find.v1`)
+
+- **Capability & Direction:** Peers advertise `"device.find.v1"`. Direction is **Windows → Android**, per-host enabled by default (`AutoConnectPrefs` `find_phone_<hostId>`).
+- **Messages (`<= 16,384` UTF-8 bytes):**
+  - `device.find.command` *(Windows → Android)*: `{ sessionId, action: "ring" | "stop", durationSeconds: 5..120, flashTorch, commandId? }`.
+  - `device.find.command.ack` *(Android → Windows, `replyTo`)*: `{ sessionId, commandId?, action, status: "executed" | "already_active" | "disabled" | "unsupported" | "rate_limited" | "invalid_parameter" | "failed", isRinging, detail? }`.
+  - `device.find.status` *(Android → Windows)*: `{ sequenceNumber, capturedAtUtc, state: "idle" | "ringing" | "disabled", enabledForHost, remainingSeconds, reason? }`.
+
+## PC Remote Control (`pc.remote.v1`)
+
+- **Capability & Safety Opt-In:** Peers advertise `"pc.remote.v1"`. Direction is **Android → Windows**. Strictly **opt-in defaulting to `false`** per paired phone (`DesktopSettings.PcRemoteDeviceIds`). Arbitrary shell execution and OS system hotkeys (`Win+R`, `Alt+F4`) are explicitly forbidden.
+- **Messages (`<= 16,384` UTF-8 bytes):**
+  - `pc.remote.status` / `pc.remote.state` *(Windows → Android)*: per-device authorization flag, CoreAudio master `volumePercent`, `isMuted`, `hostName`.
+  - `pc.remote.request` *(Android → Windows)*: requests current status and audio state.
+  - `pc.remote.command` / `pc.remote.command.ack` *(Android ↔ Windows)*: bounded `pointer_move` (`|dx|,|dy| <= 2000`), `pointer_click` / `pointer_down` / `pointer_up`, `pointer_scroll`, `type_text` (`1..256` Unicode chars), `key_tap` (strict 22-key whitelist), `presentation` (`start_beginning`, `start_current`, `next`, `previous`, `black_screen`, `exit`), `set_volume` (`0..100`), `toggle_mute`, and `lock_pc` (`confirmed == true` required).
+
+## Screen Mirroring (`screen.mirror.v1`)
+
+- **Control & Binary Transport (`/ws/screen`):** Peers advertise `"screen.mirror.v1"`. Control messages (`screen.mirror.start.request`, `screen.mirror.session.accept`, `screen.mirror.session.reject`, `screen.mirror.session.stop`, `screen.mirror.keyframe.request`, `screen.mirror.state`) negotiate a session ID, cryptographically random `token`, and H.264 stream parameters. Android streams `NXSM` (`0x4E58534D`) 44-byte little-endian H.264 Annex B binary packets over pinned WSS `/ws/screen` authenticated via `X-Nexus-Screen-Session` and `X-Nexus-Screen-Token` headers.
+
+## Second Screen / PC Display Cast (`pc.display.v1`)
+
+- **Control & Binary Transport (`/ws/display`):** Peers advertise `"pc.display.v1"`. Control messages (`pc.display.session.request`, `pc.display.session.accept`, `pc.display.session.reject`, `pc.display.session.stop`, `pc.display.state`, `pc.display.input`) enumerate active Windows displays and accept user-mode JPEG display frames over `/ws/display` (`NXDP` `0x4E584450` 32-byte little-endian header). Touch input (`pc.display.input` normalized `0..1` coordinates) is accepted only when PC Remote permission is enabled for that phone.

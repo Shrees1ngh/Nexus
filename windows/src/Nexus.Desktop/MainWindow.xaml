@@ -323,6 +323,9 @@
                             <views:ClipboardView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsClipboardSelected, Converter={StaticResource BoolToVis}}" />
                             <views:ToolsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowToolsList, Converter={StaticResource BoolToVis}}" />
                             <views:WebcamView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowWebcamWorkspace, Converter={StaticResource BoolToVis}}" />
+                            <views:ScreenMirrorView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowScreenMirrorWorkspace, Converter={StaticResource BoolToVis}}" />
+                            <views:PcDisplayView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowPcDisplayWorkspace, Converter={StaticResource BoolToVis}}" />
+                            <views:PcRemoteView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowPcRemoteWorkspace, Converter={StaticResource BoolToVis}}" />
                             <views:WorkspaceView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsWorkspaceSelected, Converter={StaticResource BoolToVis}}" />
                         </Grid>
                     </StackPanel>

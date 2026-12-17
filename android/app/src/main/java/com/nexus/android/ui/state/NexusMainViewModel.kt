@@ -163,6 +163,22 @@ class NexusMainViewModel(
         TransferUiBundle(transfers, batch, history, selected)
     }
 
+    private data class UtilitiesUiBundle(
+        val findPhone: com.nexus.android.findphone.FindPhoneUiState,
+        val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
+        val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
+        val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState
+    )
+
+    private val utilitiesBundleFlow = combine(
+        gateway.findPhoneStatus,
+        gateway.pcRemoteState,
+        gateway.screenMirrorState,
+        gateway.pcDisplayState
+    ) { fp, pcr, sm, pcd ->
+        UtilitiesUiBundle(fp, pcr, sm, pcd)
+    }
+
     val uiState: StateFlow<NexusUiState> = combine(
         gateway.sessionSnapshot,
         gateway.discoveredHosts,
@@ -176,7 +192,8 @@ class NexusMainViewModel(
         gateway.notificationMirrorStatus,
         gateway.deviceTelemetryStatus,
         gateway.mediaControlsStatus,
-        gateway.deviceControlsStatus
+        gateway.deviceControlsStatus,
+        utilitiesBundleFlow
     ) { arr ->
         val snap = arr[0] as SessionSnapshot
         @Suppress("UNCHECKED_CAST")
@@ -195,6 +212,7 @@ class NexusMainViewModel(
         val telemetryState = arr[10] as DeviceTelemetryUiState
         val mediaState = arr[11] as MediaControlsUiState
         val controlsState = arr[12] as com.nexus.android.controls.DeviceControlsUiState
+        val utilities = arr[13] as UtilitiesUiBundle
 
         buildUiState(
             snap,
@@ -209,7 +227,8 @@ class NexusMainViewModel(
             notificationState,
             telemetryState,
             mediaState,
-            controlsState
+            controlsState,
+            utilities
         )
     }.stateIn(
         scope = viewModelScope,
@@ -237,7 +256,8 @@ class NexusMainViewModel(
         notificationState: NotificationMirrorUiState,
         telemetryState: DeviceTelemetryUiState,
         mediaState: MediaControlsUiState,
-        controlsState: com.nexus.android.controls.DeviceControlsUiState
+        controlsState: com.nexus.android.controls.DeviceControlsUiState,
+        utilities: UtilitiesUiBundle
     ): NexusUiState {
         val discoveredByHostId = discovered
             .filter { !it.hostDeviceId.isNullOrBlank() }
@@ -395,6 +415,18 @@ class NexusMainViewModel(
             deviceControlsEnabledByHostId = paired.associate { host ->
                 host.hostDeviceId to gateway.isDeviceControlsEnabledForHost(host.hostDeviceId)
             },
+            findPhoneState = utilities.findPhone,
+            findPhoneEnabledForActiveHost = (snap.activeHostDeviceId
+                ?: prefs.selectedHostId
+                ?: prefs.preferredHostId
+                ?: paired.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId)
+                ?.let { gateway.isFindPhoneEnabledForHost(it) } ?: true,
+            findPhoneEnabledByHostId = paired.associate { host ->
+                host.hostDeviceId to gateway.isFindPhoneEnabledForHost(host.hostDeviceId)
+            },
+            pcRemoteState = utilities.pcRemote,
+            screenMirrorState = utilities.screenMirror,
+            pcDisplayState = utilities.pcDisplay,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -787,6 +819,18 @@ class NexusMainViewModel(
         gateway.refreshDeviceControlsPermission()
         _autoAcceptVersion.update { it + 1 }
     }
+
+    fun setFindPhoneForHost(hostDeviceId: String, enabled: Boolean) {
+        gateway.setFindPhoneForHost(hostDeviceId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun stopFindPhoneAlert() {
+        gateway.stopFindPhoneAlert()
+    }
+
+    fun pcRemoteController() = gateway.pcRemoteController()
+    fun pcDisplayController() = gateway.pcDisplayController()
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode

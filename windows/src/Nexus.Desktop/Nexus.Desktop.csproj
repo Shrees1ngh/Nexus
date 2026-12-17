@@ -29,4 +29,19 @@
     <PackageReference Include="QRCoder" Version="1.9.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="..\Nexus.VirtualCamera\build\Release\Nexus.VirtualCamera.dll" Condition="Exists('..\Nexus.VirtualCamera\build\Release\Nexus.VirtualCamera.dll')">
+      <Link>Nexus.VirtualCamera.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\Nexus.VirtualCamera\build\Release\Nexus.H264Decoder.dll" Condition="Exists('..\Nexus.VirtualCamera\build\Release\Nexus.H264Decoder.dll')">
+      <Link>Nexus.H264Decoder.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="..\Nexus.VirtualCamera\build\Release\Nexus.VirtualCamera.Control.exe" Condition="Exists('..\Nexus.VirtualCamera\build\Release\Nexus.VirtualCamera.Control.exe')">
+      <Link>Nexus.VirtualCamera.Control.exe</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemGroup>
+
 </Project>

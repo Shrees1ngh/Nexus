@@ -163,6 +163,121 @@ internal static class WebcamPipelineTests
             assert(landscape[0] == 210 && landscape[12 * 4 + 6] == 210, "Fill mode preserves centered upright content with zero dark bars");
         }
 
+        // 7. Built-in Media Foundation H.264 decoder COM fallback (works without prebuilt Nexus.H264Decoder.dll)
+        {
+            using var decoder = new MfH264Decoder();
+            assert(decoder.IsAvailable, "MfH264Decoder must initialize cleanly via native DLL or built-in Windows MF COM fallback");
+            var buf = new byte[64 * 64 * 3 / 2];
+            assert(decoder.Decode([], 0, 0, buf, out _) == -1, "Empty input must safely return -1");
+            decoder.Reset();
+            assert(decoder.IsAvailable, "Reset preserves decoder availability");
+            decoder.Dispose();
+            assert(!decoder.IsAvailable, "Dispose transitions decoder availability to false");
+            assert(decoder.Decode([0, 0, 0, 1, 0x67], 5, 0, buf, out _) == -1, "Decode after Dispose must safely return -1");
+        }
+
+        // 8. Non-blocking MainViewModel behavior when VirtualCamera DLL is missing on dev PC
+        {
+            var env = new TestMissingVcamEnv();
+            var vcam = new Nexus.Desktop.Services.VirtualCameraService(env);
+            assert(vcam.CurrentSnapshot.Availability == Nexus.Desktop.Services.VirtualCameraAvailability.ComponentMissing,
+                "Simulated missing DLL reports ComponentMissing");
+
+            // Verify decoupled properties using Nexus.Desktop.ViewModels.MainViewModel with online phone
+            var tempDir = Path.Combine(Path.GetTempPath(), $"nexus-vm-vcam-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            try
+            {
+                var ctrl = new TestOnlineWebcamController();
+                var vm = new Nexus.Desktop.ViewModels.MainViewModel(
+                    ctrl,
+                    new TestImmediateUiDispatcher(),
+                    qrRenderer: _ => null,
+                    settingsStore: new Nexus.Desktop.Services.DesktopSettingsStore(tempDir),
+                    virtualCameraService: vcam);
+                try
+                {
+                    assert(!vm.HasWebcamError, "Missing external Virtual Camera DLL must NOT block webcam with HasWebcamError");
+                    assert(vm.WebcamActiveErrorText == string.Empty, "WebcamActiveErrorText must be empty when no stream error occurred");
+                    assert(vm.CanStartWebcamFromWindows, "Green Start webcam button must remain enabled for in-app preview when phone is online");
+                    assert(vm.WebcamTileStateLabel == "Ready", "Webcam tile must report Ready instead of Error");
+                    assert(vm.HasVirtualCameraSetupNotice && vm.IsVirtualCameraComponentMissing,
+                        "Non-blocking virtual camera setup banner must surface missing external driver guidance");
+                }
+                finally
+                {
+                    vm.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+
         pass("WebcamPipeline session auth, stale-generation guard, seqlock IPC publisher, NV12 rotation, portrait header, remote commands, BGRA preview, and Annex B validation");
+    }
+
+    private sealed class TestImmediateUiDispatcher : Nexus.Desktop.ViewModels.IUiDispatcher
+    {
+        public void Invoke(Action action) => action();
+    }
+
+    private sealed class TestMissingVcamEnv : Nexus.Desktop.Services.IVirtualCameraEnvironment
+    {
+        public int GetOsBuild() => 26300;
+        public string? FindNativeDllPath() => null;
+        public string? FindControlExePath() => null;
+        public bool IsComRegisteredInHive(bool localMachine, string clsid) => false;
+        public Nexus.Desktop.Services.VirtualCameraOperationResult RunRegSvr32(string dllPath, bool unregister) => new(false, "n/a");
+        public Nexus.Desktop.Services.VirtualCameraOperationResult RunControlCommand(string controlExePath, string command) => new(false, "n/a");
+        public bool TrySetCrossProcessDiagnosticMode(bool enabled, out string? error) { error = null; return false; }
+        public bool TryGetCrossProcessDiagnosticMode(out bool enabled, out string? error) { enabled = false; error = null; return true; }
+    }
+
+    private sealed class TestOnlineWebcamController : Nexus.Runtime.INexusHostController
+    {
+        public Nexus.Runtime.HostStatusSnapshot CurrentStatus { get; } = new(
+            Nexus.Runtime.HostLifecycleState.Running, "host-vc", "PC", "pin", Path.GetTempPath(), 5443, ["https://127.0.0.1:5443"], false, [], null);
+#pragma warning disable CS0067
+        public event Action<Nexus.Runtime.HostStatusSnapshot>? StatusChanged;
+        public event Action? DevicesChanged;
+        public event Action<Nexus.Host.Pairing.PendingApprovalRequest>? PairingApprovalRequested;
+        public event Action<Nexus.Runtime.PairingLifecycleEvent>? PairingStateChanged;
+        public event Action<string, string, string>? ChatMessageReceived;
+        public event Action<string, long>? PongReceived;
+        public event Action<string>? LogEmitted;
+        public event Action<Nexus.Host.Transfers.FileTransferSnapshot>? FileTransferUpdated;
+        public event Action? TransferQueueChanged;
+        public event Action<Nexus.Host.Clipboard.ClipboardSyncSnapshot>? ClipboardUpdated;
+        public event Func<string, uint?, string?, bool>? ApplyLocalClipboardRequested;
+        public event Action<Nexus.Host.Notifications.NotificationFeedSnapshot>? NotificationsUpdated;
+        public event Action<Nexus.Host.Notifications.NotificationAlertEvent>? NotificationAlertRequested;
+        public event Action? DeviceTelemetryChanged;
+        public event Action? MediaStateChanged;
+        public event Action? DeviceControlsChanged;
+        public event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
+        public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
+        public event Action? WebcamPreviewCleared;
+        public event Action<WebcamRemoteState>? WebcamRemoteStateChanged;
+        public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
+        public event Action<string>? WebcamPhoneSessionStarted;
+#pragma warning restore CS0067
+        public Task<bool> StartAsync(int port = 5443, CancellationToken ct = default) => Task.FromResult(true);
+        public Task StopAsync() => Task.CompletedTask;
+        public Nexus.Core.Protocol.QrPairingPayload? CreatePairingSession(out string? errorMessage) { errorMessage = null; return null; }
+        public bool CancelPairing() => false;
+        public bool ApprovePairing(string pairingId) => false;
+        public bool RejectPairing(string pairingId) => false;
+        public IReadOnlyList<Nexus.Host.Storage.TrustedDeviceRecord> ListTrustedDevices() =>
+            [new Nexus.Host.Storage.TrustedDeviceRecord("ph-1", "SM-A166P", "android", "spki", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null)];
+        public IReadOnlyList<Nexus.Runtime.AuthenticatedSessionInfo> GetAuthenticatedSessions() =>
+            [new Nexus.Runtime.AuthenticatedSessionInfo("s-1", "ph-1", "SM-A166P", "android", DateTimeOffset.UtcNow, [Capabilities.DeviceInfoV1])];
+        public Task<Nexus.Runtime.DisconnectDeviceOutcome> DisconnectDeviceAsync(string deviceId, CancellationToken ct = default) =>
+            Task.FromResult(new Nexus.Runtime.DisconnectDeviceOutcome(false, false, "n/a"));
+        public bool RevokeDevice(string deviceId) => false;
+        public Nexus.Runtime.SendMessageOutcome SendChatMessage(string deviceId, string text) => new(false);
+        public bool SendPing(string deviceId) => false;
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

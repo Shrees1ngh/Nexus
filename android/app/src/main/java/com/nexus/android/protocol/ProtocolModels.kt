@@ -76,6 +76,30 @@ object MessageTypes {
     const val DEVICE_CONTROLS_COMMAND = "device.controls.command"
     const val DEVICE_CONTROLS_COMMAND_ACK = "device.controls.command.ack"
     const val DEVICE_CONTROLS_REQUEST = "device.controls.request"
+
+    const val DEVICE_FIND_STATUS = "device.find.status"
+    const val DEVICE_FIND_COMMAND = "device.find.command"
+    const val DEVICE_FIND_COMMAND_ACK = "device.find.command.ack"
+
+    const val PC_REMOTE_STATUS = "pc.remote.status"
+    const val PC_REMOTE_STATE = "pc.remote.state"
+    const val PC_REMOTE_COMMAND = "pc.remote.command"
+    const val PC_REMOTE_COMMAND_ACK = "pc.remote.command.ack"
+    const val PC_REMOTE_REQUEST = "pc.remote.request"
+
+    const val SCREEN_MIRROR_START_REQUEST = "screen.mirror.start.request"
+    const val SCREEN_MIRROR_SESSION_ACCEPT = "screen.mirror.session.accept"
+    const val SCREEN_MIRROR_SESSION_REJECT = "screen.mirror.session.reject"
+    const val SCREEN_MIRROR_SESSION_STOP = "screen.mirror.session.stop"
+    const val SCREEN_MIRROR_KEYFRAME_REQUEST = "screen.mirror.keyframe.request"
+    const val SCREEN_MIRROR_STATE = "screen.mirror.state"
+
+    const val PC_DISPLAY_SESSION_REQUEST = "pc.display.session.request"
+    const val PC_DISPLAY_SESSION_ACCEPT = "pc.display.session.accept"
+    const val PC_DISPLAY_SESSION_REJECT = "pc.display.session.reject"
+    const val PC_DISPLAY_SESSION_STOP = "pc.display.session.stop"
+    const val PC_DISPLAY_STATE = "pc.display.state"
+    const val PC_DISPLAY_INPUT = "pc.display.input"
 }
 
 object Capabilities {
@@ -89,6 +113,10 @@ object Capabilities {
     const val DEVICE_INFO_V1 = "device.info.v1"
     const val MEDIA_CONTROLS_V1 = "media.controls.v1"
     const val DEVICE_CONTROLS_V1 = "device.controls.v1"
+    const val DEVICE_FIND_V1 = "device.find.v1"
+    const val PC_REMOTE_V1 = "pc.remote.v1"
+    const val SCREEN_MIRROR_V1 = "screen.mirror.v1"
+    const val PC_DISPLAY_V1 = "pc.display.v1"
 }
 
 object ProtocolErrorCodes {

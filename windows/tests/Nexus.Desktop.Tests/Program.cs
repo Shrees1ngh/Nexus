@@ -1363,6 +1363,7 @@ try
     await DeviceControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     VirtualCameraServiceTests.RunAll(Pass, Assert);
     WebcamPipelineTests.RunAll(Pass, Assert);
+    await QuickActionsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
 
     // 26. Unified Messages hub + dynamic SMS / WhatsApp / Telegram / Other channel tree
     {

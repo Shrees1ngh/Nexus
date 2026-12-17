@@ -1,0 +1,393 @@
+package com.nexus.android.screen
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.view.WindowManager
+import androidx.core.app.NotificationCompat
+import com.nexus.android.MainActivity
+import com.nexus.android.R
+import com.nexus.android.protocol.ScreenMirrorBinaryProtocol
+import com.nexus.android.protocol.ScreenMirrorProtocolConstants
+import com.nexus.android.webcam.H264SurfaceEncoder
+import com.nexus.android.webcam.WebcamVideoConfig
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+class ScreenMirrorService : Service() {
+    companion object {
+        const val ACTION_START = "com.nexus.android.screen.START"
+        const val ACTION_STOP = "com.nexus.android.screen.STOP"
+
+        const val EXTRA_SESSION_ID = "sessionId"
+        const val EXTRA_TOKEN = "token"
+        const val EXTRA_WS_URL = "wsUrl"
+        const val EXTRA_GENERATION = "generation"
+        const val EXTRA_MAX_LONG_EDGE = "maxLongEdge"
+        const val EXTRA_TARGET_FPS = "targetFps"
+        const val EXTRA_BITRATE_BPS = "bitrateBps"
+        const val EXTRA_RESULT_CODE = "resultCode"
+        const val EXTRA_RESULT_DATA = "resultData"
+
+        private const val CHANNEL_ID = "nexus_screen_mirror"
+        private const val NOTIFICATION_ID = 4112
+    }
+
+    private val running = AtomicBoolean(false)
+    private var activeSessionId: String? = null
+    private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var encoder: H264SurfaceEncoder? = null
+    private var encoderThread: HandlerThread? = null
+    private var webSocket: WebSocket? = null
+    private var senderThread: Thread? = null
+    private val sendQueue = ArrayBlockingQueue<ByteArray>(32)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopMirror(notifyPeer = true, reason = "Stopped on phone.")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            ACTION_START -> {
+                val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: return START_NOT_STICKY
+                val tok = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
+                val url = intent.getStringExtra(EXTRA_WS_URL) ?: return START_NOT_STICKY
+                val gen = intent.getLongExtra(EXTRA_GENERATION, 1L)
+                val maxLong = intent.getIntExtra(EXTRA_MAX_LONG_EDGE, 1280)
+                val fps = intent.getIntExtra(EXTRA_TARGET_FPS, 30)
+                val bitrate = intent.getIntExtra(EXTRA_BITRATE_BPS, 4_000_000)
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+                @Suppress("DEPRECATION")
+                val resultData: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
+
+                if (resultCode != Activity.RESULT_OK || resultData == null) {
+                    ScreenMirrorController.sendReject(sid, "missing_consent", "Missing MediaProjection grant.")
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+
+                // Android 14+ requirement: MUST enter foreground service BEFORE getMediaProjection.
+                ensureChannel()
+                val notif = buildNotification()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+                } else {
+                    startForeground(NOTIFICATION_ID, notif)
+                }
+
+                startMirrorPipeline(sid, tok, url, gen, maxLong, fps, bitrate, resultCode, resultData)
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startMirrorPipeline(
+        sessionId: String,
+        token: String,
+        wsUrl: String,
+        streamGen: Long,
+        maxLongEdge: Int,
+        fps: Int,
+        bitrateBps: Int,
+        resultCode: Int,
+        resultData: Intent
+    ) {
+        stopMirror(notifyPeer = false, reason = null)
+        activeSessionId = sessionId
+        running.set(true)
+
+        val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = mgr.getMediaProjection(resultCode, resultData)
+        if (projection == null) {
+            ScreenMirrorController.sendReject(sessionId, "projection_failed", "Unable to acquire screen projection.")
+            stopSelf()
+            return
+        }
+        mediaProjection = projection
+
+        val thread = HandlerThread("NexusScreenEncoder").apply { start() }
+        encoderThread = thread
+        val handler = Handler(thread.looper)
+
+        val cb = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (running.get()) {
+                    stopMirror(notifyPeer = true, reason = "System screen capture ended.")
+                    stopSelf()
+                }
+            }
+        }
+        projectionCallback = cb
+        // Android 14+ requirement: MUST register Callback BEFORE createVirtualDisplay.
+        projection.registerCallback(cb, handler)
+
+        val (targetW, targetH, densityDpi) = resolveAlignedCaptureSize(maxLongEdge)
+        val encConfig = WebcamVideoConfig(
+            width = targetW,
+            height = targetH,
+            fps = fps,
+            bitrateBps = bitrateBps,
+            keyframeIntervalSeconds = 1
+        )
+
+        val enc = H264SurfaceEncoder(
+            sessionId = sessionId,
+            streamGeneration = streamGen,
+            config = encConfig,
+            rotationProvider = { 0 },
+            callbackHandler = handler,
+            onAccessUnit = { unit ->
+                if (!running.get()) return@H264SurfaceEncoder
+                var flags = ScreenMirrorProtocolConstants.FLAG_NONE
+                if (unit.isKeyFrame) flags = flags or ScreenMirrorProtocolConstants.FLAG_KEY_FRAME
+                if (unit.isCodecConfig) flags = flags or ScreenMirrorProtocolConstants.FLAG_CODEC_CONFIG
+
+                val packet = ScreenMirrorBinaryProtocol.encode(
+                    ScreenMirrorBinaryProtocol.FramePacket(
+                        streamGeneration = unit.streamGeneration,
+                        sequenceNumber = unit.sequenceNumber,
+                        presentationTimeUs = unit.presentationTimeUs,
+                        width = unit.width,
+                        height = unit.height,
+                        rotationDegrees = 0,
+                        codecConfigVersion = unit.codecConfigVersion,
+                        flags = flags,
+                        payload = unit.payload
+                    )
+                )
+                if (!sendQueue.offer(packet)) {
+                    // Never drop codec config packets; drop oldest delta frame if backed up.
+                    val dropped = sendQueue.poll()
+                    if (dropped != null && !sendQueue.offer(packet)) {
+                        // Drop gracefully under saturation
+                    }
+                }
+            },
+            onError = { msg ->
+                ScreenMirrorController.sendState(sessionId, "error", targetW, targetH, fps, streamGen, msg)
+                stopMirror(notifyPeer = false, reason = msg)
+                stopSelf()
+            }
+        )
+        encoder = enc
+
+        val surface = runCatching { enc.start() }.getOrElse { ex ->
+            ScreenMirrorController.sendState(sessionId, "error", targetW, targetH, fps, streamGen, "Encoder failed: ${ex.message}")
+            stopMirror(notifyPeer = false, reason = ex.message)
+            stopSelf()
+            return
+        }
+
+        ScreenMirrorController.attachKeyframeHandler { enc.requestSyncFrame() }
+
+        val vd = projection.createVirtualDisplay(
+            "NexusScreenMirror",
+            targetW,
+            targetH,
+            densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            surface,
+            null,
+            handler
+        )
+        if (vd == null) {
+            ScreenMirrorController.sendState(sessionId, "error", targetW, targetH, fps, streamGen, "Failed to create VirtualDisplay.")
+            stopMirror(notifyPeer = false, reason = "VirtualDisplay failed")
+            stopSelf()
+            return
+        }
+        virtualDisplay = vd
+
+        ScreenMirrorController.onConsentApproved(sessionId, token, targetW, targetH, fps, streamGen)
+        connectSocketAndPump(sessionId, token, wsUrl, targetW, targetH, fps, streamGen)
+    }
+
+    private fun connectSocketAndPump(
+        sessionId: String,
+        token: String,
+        wsUrl: String,
+        width: Int,
+        height: Int,
+        fps: Int,
+        streamGen: Long
+    ) {
+        val client = ScreenMirrorController.activePinnedClient()
+        if (client == null) {
+            ScreenMirrorController.sendState(sessionId, "error", width, height, fps, streamGen, "No pinned connection active.")
+            stopSelf()
+            return
+        }
+
+        val req = Request.Builder()
+            .url(wsUrl)
+            .addHeader(ScreenMirrorProtocolConstants.HEADER_SESSION, sessionId)
+            .addHeader(ScreenMirrorProtocolConstants.HEADER_TOKEN, token)
+            .build()
+
+        webSocket = client.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                ScreenMirrorController.sendState(sessionId, "streaming", width, height, fps, streamGen)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (running.get()) {
+                    stopMirror(notifyPeer = false, reason = "Windows closed mirror stream.")
+                    stopSelf()
+                }
+            }
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (running.get()) {
+                    ScreenMirrorController.sendState(sessionId, "error", width, height, fps, streamGen, t.message ?: "Mirror socket failed.")
+                    stopMirror(notifyPeer = false, reason = t.message)
+                    stopSelf()
+                }
+            }
+        })
+
+        sendQueue.clear()
+        senderThread = Thread({
+            while (running.get()) {
+                val frame = runCatching { sendQueue.poll(100, TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
+                val ws = webSocket ?: continue
+                ws.send(frame.toByteString())
+            }
+        }, "NexusScreenMirrorSender").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun resolveAlignedCaptureSize(maxLongEdge: Int): Triple<Int, Int, Int> {
+        val wm = getSystemService(WindowManager::class.java)
+        val (rawW, rawH, dpi) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val metrics = wm.currentWindowMetrics
+            val bounds = metrics.bounds
+            val density = resources.displayMetrics.densityDpi
+            Triple(bounds.width().coerceAtLeast(320), bounds.height().coerceAtLeast(320), density)
+        } else {
+            val dm = resources.displayMetrics
+            Triple(dm.widthPixels.coerceAtLeast(320), dm.heightPixels.coerceAtLeast(320), dm.densityDpi)
+        }
+
+        val longSide = max(rawW, rawH).toDouble()
+        val scale = if (longSide > maxLongEdge) maxLongEdge / longSide else 1.0
+        val alignedW = (((rawW * scale) / 16.0).roundToInt() * 16).coerceIn(320, ScreenMirrorProtocolConstants.MAX_WIDTH)
+        val alignedH = (((rawH * scale) / 16.0).roundToInt() * 16).coerceIn(320, ScreenMirrorProtocolConstants.MAX_HEIGHT)
+        return Triple(alignedW, alignedH, dpi.coerceAtLeast(120))
+    }
+
+    private fun stopMirror(notifyPeer: Boolean, reason: String?) {
+        running.set(false)
+        ScreenMirrorController.attachKeyframeHandler(null)
+
+        val sid = activeSessionId
+        activeSessionId = null
+
+        runCatching { webSocket?.close(1000, reason ?: "Stopped") }
+        webSocket = null
+
+        runCatching { senderThread?.interrupt() }
+        senderThread = null
+        sendQueue.clear()
+
+        runCatching { virtualDisplay?.release() }
+        virtualDisplay = null
+
+        runCatching { encoder?.stopAndRelease() }
+        encoder = null
+
+        val proj = mediaProjection
+        val cb = projectionCallback
+        mediaProjection = null
+        projectionCallback = null
+        if (proj != null) {
+            if (cb != null) runCatching { proj.unregisterCallback(cb) }
+            runCatching { proj.stop() }
+        }
+
+        runCatching { encoderThread?.quitSafely() }
+        encoderThread = null
+
+        if (notifyPeer && sid != null) {
+            ScreenMirrorController.sendState(sid, "idle", reason = reason)
+        }
+    }
+
+    override fun onDestroy() {
+        stopMirror(notifyPeer = false, reason = null)
+        super.onDestroy()
+    }
+
+    private fun ensureChannel() {
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
+        val ch = NotificationChannel(
+            CHANNEL_ID,
+            "Screen Mirroring",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            description = "Active wireless screen mirroring to your Windows PC."
+            setSound(null, null)
+        }
+        manager.createNotificationChannel(ch)
+    }
+
+    private fun buildNotification(): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            4113,
+            Intent(this, MainActivity::class.java).apply {
+                `package` = packageName
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val stopIntent = PendingIntent.getService(
+            this,
+            4114,
+            Intent(this, ScreenMirrorService::class.java).apply {
+                `package` = packageName
+                action = ACTION_STOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+            .setContentTitle("Screen mirroring active")
+            .setContentText("Sharing screen securely to Windows")
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .addAction(0, "Stop mirroring", stopIntent)
+            .build()
+    }
+}

@@ -1,0 +1,58 @@
+<UserControl x:Class="Nexus.Desktop.Views.ScreenMirrorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
+    <StackPanel>
+        <DockPanel Margin="0,0,0,16">
+            <Button DockPanel.Dock="Left"
+                    Command="{Binding CloseToolsWorkspaceCommand}"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Padding="12,8"
+                    Margin="0,0,14,0">
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="10" Height="10" Margin="0,0,8,0" Stretch="Uniform"
+                          Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8"
+                          Data="M 15 18 L 9 12 L 15 6" />
+                    <TextBlock Text="Back" FontWeight="SemiBold" />
+                </StackPanel>
+            </Button>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button Content="Start mirror"
+                        Command="{Binding StartScreenMirrorCommand}"
+                        Padding="14,8"
+                        Margin="0,0,8,0" />
+                <Button Content="Stop"
+                        Command="{Binding StopScreenMirrorCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Padding="14,8"
+                        Margin="0,0,8,0" />
+                <Button Content="Fullscreen"
+                        Command="{Binding OpenScreenMirrorFullscreenCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Padding="12,8" />
+            </StackPanel>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Mirror screen" FontSize="{StaticResource FontSizePage}" FontWeight="SemiBold" />
+                <TextBlock Text="{Binding ScreenMirrorStatusText}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+            </StackPanel>
+        </DockPanel>
+
+        <Border Style="{DynamicResource CardBorderStyle}" Background="#121417" CornerRadius="14" MinHeight="480" Padding="10">
+            <Grid>
+                <Image Source="{Binding ScreenMirrorPreviewImage}"
+                       Stretch="Uniform"
+                       MaxHeight="680"
+                       RenderOptions.BitmapScalingMode="HighQuality"
+                       Visibility="{Binding HasScreenMirrorFrame, Converter={StaticResource BoolToVis}}" />
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Visibility="{Binding IsScreenMirrorIdle, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="Phone screen preview" FontSize="{StaticResource FontSizeSection}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                    <TextBlock Text="Click 'Start mirror' above (or start from Tools &gt; Screen sharing on Android) to stream your phone display here over encrypted LAN."
+                               Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" Margin="0,6,0,0" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </StackPanel>
+</UserControl>

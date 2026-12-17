@@ -145,20 +145,24 @@ public sealed class FeatureCapabilityRegistry
                 "Automated two-way folder synchronization is planned."),
             [FeatureCapabilityId.WirelessInput] = new(
                 FeatureCapabilityId.WirelessInput, "Wireless keyboard & trackpad", "Tools",
-                false, false, true, string.Empty,
-                "Low-latency wireless input is planned."),
+                true, false, true,
+                "Control your PC cursor and type text from your Android phone (per-device permission).",
+                string.Empty),
             [FeatureCapabilityId.RemotePcControls] = new(
                 FeatureCapabilityId.RemotePcControls, "Remote PC & presentation mode", "Tools",
-                false, false, true, string.Empty,
-                "Remote presentation and PC control tools are planned."),
+                true, false, true,
+                "Advance slides, control master PC volume and media, or lock your PC with confirmation.",
+                string.Empty),
             [FeatureCapabilityId.FindMyDevice] = new(
                 FeatureCapabilityId.FindMyDevice, "Find My Device", "Tools",
-                false, false, true, string.Empty,
-                "Remote ring and device location trigger is planned."),
+                true, false, true,
+                "Ring your connected phone at alarm volume even on silent and stop remotely.",
+                string.Empty),
             [FeatureCapabilityId.ScreenMirroring] = new(
-                FeatureCapabilityId.ScreenMirroring, "Screen mirroring & audio", "Tools",
-                false, false, true, string.Empty,
-                "Low-latency screen and audio streaming is planned."),
+                FeatureCapabilityId.ScreenMirroring, "Screen mirroring", "Tools",
+                true, false, true,
+                "Stream your Android phone display live to Windows over pinned H.264 WebSocket (/ws/screen).",
+                string.Empty),
             [FeatureCapabilityId.RemotePhoneControl] = new(
                 FeatureCapabilityId.RemotePhoneControl, "Phone controls", "Tools",
                 true, false, true,
@@ -170,9 +174,10 @@ public sealed class FeatureCapabilityRegistry
                 "Stream your Android camera securely to Windows apps via Nexus Virtual Camera.",
                 string.Empty),
             [FeatureCapabilityId.SecondScreen] = new(
-                FeatureCapabilityId.SecondScreen, "Phone as second screen", "Tools",
-                false, false, true, string.Empty,
-                "Extended virtual display streaming is planned."),
+                FeatureCapabilityId.SecondScreen, "Second screen (PC cast)", "Tools",
+                true, false, true,
+                "Cast a Windows monitor live to your phone with optional touch click. (Blank extended virtual monitor requires an IddCx driver.)",
+                string.Empty),
             [FeatureCapabilityId.MultiDeviceConnections] = new(
                 FeatureCapabilityId.MultiDeviceConnections, "Multiple connected devices", "Connectivity",
                 false, false, false, string.Empty,

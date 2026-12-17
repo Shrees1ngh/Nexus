@@ -107,7 +107,11 @@ class AndroidUiModernizationTests {
         assertEquals(CapabilityAvailability.DISABLED_BY_USER, pausedMirrorEval.availability)
         assertEquals("Paused", pausedMirrorEval.statusLabel)
 
-        val planned = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.LOCK_PC, connectedState)
+        val lockRequired = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.LOCK_PC, connectedState)
+        assertEquals(CapabilityAvailability.PERMISSION_REQUIRED, lockRequired.availability)
+        assertTrue(lockRequired.isImplemented)
+
+        val planned = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.SLEEP_PC, connectedState)
         assertEquals(CapabilityAvailability.PLANNED_NOT_IMPLEMENTED, planned.availability)
         assertFalse(planned.isImplemented)
         assertFalse(planned.canOperate)

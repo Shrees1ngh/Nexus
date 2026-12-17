@@ -1,0 +1,262 @@
+package com.nexus.android.screen
+
+import android.content.Context
+import android.content.Intent
+import com.nexus.android.protocol.MessageTypes
+import com.nexus.android.protocol.ProtocolJson
+import com.nexus.android.protocol.ScreenMirrorKeyframeRequestPayload
+import com.nexus.android.protocol.ScreenMirrorProtocolConstants
+import com.nexus.android.protocol.ScreenMirrorSessionAcceptPayload
+import com.nexus.android.protocol.ScreenMirrorSessionRejectPayload
+import com.nexus.android.protocol.ScreenMirrorSessionStopPayload
+import com.nexus.android.protocol.ScreenMirrorStartRequestPayload
+import com.nexus.android.protocol.ScreenMirrorStatePayload
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import okhttp3.OkHttpClient
+import java.security.SecureRandom
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+
+data class ScreenMirrorUiState(
+    val isMirroring: Boolean = false,
+    val isRequestingConsent: Boolean = false,
+    val statusMessage: String = "Idle",
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Int = 0,
+    val lastError: String? = null
+)
+
+interface ScreenMirrorTransportBridge {
+    fun activeHostName(): String?
+    fun activeEndpointUrl(): String?
+    fun activePinnedClient(): OkHttpClient?
+    fun sendControlMessage(type: String, payload: JsonElement): Boolean
+}
+
+object ScreenMirrorController {
+    private val _uiState = MutableStateFlow(ScreenMirrorUiState())
+    val uiState: StateFlow<ScreenMirrorUiState> = _uiState.asStateFlow()
+
+    @Volatile
+    private var transportBridge: ScreenMirrorTransportBridge? = null
+    @Volatile
+    private var keyframeHandler: (() -> Unit)? = null
+    @Volatile
+    private var activeSessionId: String? = null
+    private val generationCounter = AtomicLong(0L)
+    private val secureRandom = SecureRandom()
+
+    fun attachTransportBridge(bridge: ScreenMirrorTransportBridge) {
+        transportBridge = bridge
+    }
+
+    internal fun attachKeyframeHandler(handler: (() -> Unit)?) {
+        keyframeHandler = handler
+    }
+
+    fun activePinnedClient(): OkHttpClient? = transportBridge?.activePinnedClient()
+
+    fun requestStartFromAndroid(context: Context, maxLongEdge: Int = 1280, targetFps: Int = 30, bitrateBps: Int = 4_000_000): Boolean {
+        val bridge = transportBridge ?: return false
+        val hostUrl = bridge.activeEndpointUrl() ?: return false
+        val baseUrl = hostUrl.substringBefore("/ws").replace("wss://", "https://")
+        // WebSocket URL over pinned TLS
+        val wsBase = if (hostUrl.startsWith("wss://")) hostUrl.substringBefore("/ws") else baseUrl.replace("https://", "wss://")
+        val wsUrl = "$wsBase${ScreenMirrorProtocolConstants.WEBSOCKET_SCREEN_PATH}"
+
+        val sessionId = UUID.randomUUID().toString()
+        val tokenBytes = ByteArray(24)
+        secureRandom.nextBytes(tokenBytes)
+        val token = tokenBytes.joinToString("") { "%02x".format(it) }
+        val gen = generationCounter.incrementAndGet()
+
+        activeSessionId = sessionId
+        _uiState.update {
+            it.copy(
+                isRequestingConsent = true,
+                statusMessage = "Waiting for screen capture approval...",
+                lastError = null
+            )
+        }
+
+        val intent = Intent(context, ScreenMirrorConsentActivity::class.java).apply {
+            `package` = context.packageName
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            putExtra(ScreenMirrorService.EXTRA_SESSION_ID, sessionId)
+            putExtra(ScreenMirrorService.EXTRA_TOKEN, token)
+            putExtra(ScreenMirrorService.EXTRA_WS_URL, wsUrl)
+            putExtra(ScreenMirrorService.EXTRA_GENERATION, gen)
+            putExtra(ScreenMirrorService.EXTRA_MAX_LONG_EDGE, maxLongEdge)
+            putExtra(ScreenMirrorService.EXTRA_TARGET_FPS, targetFps)
+            putExtra(ScreenMirrorService.EXTRA_BITRATE_BPS, bitrateBps)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.onFailure { err ->
+            _uiState.update {
+                it.copy(
+                    isRequestingConsent = false,
+                    statusMessage = "Open Nexus on phone to approve screen capture.",
+                    lastError = err.message
+                )
+            }
+            sendReject(sessionId, "consent_prompt_blocked", err.message)
+        }.getOrDefault(false)
+    }
+
+    fun onConsentApproved(
+        sessionId: String,
+        token: String,
+        width: Int,
+        height: Int,
+        fps: Int,
+        streamGeneration: Long
+    ) {
+        activeSessionId = sessionId
+        _uiState.update {
+            it.copy(
+                isMirroring = true,
+                isRequestingConsent = false,
+                width = width,
+                height = height,
+                fps = fps,
+                statusMessage = "Mirroring ${width}x${height} @ ${fps}fps",
+                lastError = null
+            )
+        }
+        val payload = ScreenMirrorSessionAcceptPayload(
+            sessionId = sessionId,
+            token = token,
+            webSocketPath = ScreenMirrorProtocolConstants.WEBSOCKET_SCREEN_PATH,
+            width = width,
+            height = height,
+            fps = fps,
+            streamGeneration = streamGeneration
+        )
+        transportBridge?.sendControlMessage(
+            MessageTypes.SCREEN_MIRROR_SESSION_ACCEPT,
+            ProtocolJson.json.encodeToJsonElement(payload)
+        )
+    }
+
+    fun sendReject(sessionId: String, reason: String, message: String? = null) {
+        _uiState.update {
+            it.copy(
+                isMirroring = false,
+                isRequestingConsent = false,
+                statusMessage = message ?: "Screen mirroring declined.",
+                lastError = message
+            )
+        }
+        val payload = ScreenMirrorSessionRejectPayload(sessionId = sessionId, reason = reason, message = message)
+        transportBridge?.sendControlMessage(
+            MessageTypes.SCREEN_MIRROR_SESSION_REJECT,
+            ProtocolJson.json.encodeToJsonElement(payload)
+        )
+    }
+
+    fun sendState(sessionId: String, state: String, width: Int = 0, height: Int = 0, fps: Int = 0, streamGen: Long = 0, reason: String? = null) {
+        val active = state == "streaming"
+        _uiState.update {
+            it.copy(
+                isMirroring = active,
+                isRequestingConsent = false,
+                width = if (width > 0) width else it.width,
+                height = if (height > 0) height else it.height,
+                fps = if (fps > 0) fps else it.fps,
+                statusMessage = reason ?: if (active) "Mirroring active" else "Idle",
+                lastError = if (state == "error") reason else null
+            )
+        }
+        val payload = ScreenMirrorStatePayload(
+            sessionId = sessionId,
+            state = state,
+            width = width,
+            height = height,
+            fps = fps,
+            streamGeneration = streamGen,
+            reason = reason
+        )
+        transportBridge?.sendControlMessage(
+            MessageTypes.SCREEN_MIRROR_STATE,
+            ProtocolJson.json.encodeToJsonElement(payload)
+        )
+    }
+
+    fun stopFromAndroid(context: Context, reason: String = "Stopped on phone.") {
+        val sid = activeSessionId
+        activeSessionId = null
+        runCatching {
+            context.startService(Intent(context, ScreenMirrorService::class.java).apply {
+                action = ScreenMirrorService.ACTION_STOP
+            })
+        }
+        if (sid != null) {
+            val payload = ScreenMirrorSessionStopPayload(sessionId = sid, reason = reason)
+            transportBridge?.sendControlMessage(
+                MessageTypes.SCREEN_MIRROR_SESSION_STOP,
+                ProtocolJson.json.encodeToJsonElement(payload)
+            )
+        }
+        _uiState.value = ScreenMirrorUiState(statusMessage = reason)
+    }
+
+    fun handleControlMessage(context: Context, type: String, payload: JsonElement?) {
+        when (type) {
+            MessageTypes.SCREEN_MIRROR_START_REQUEST -> {
+                val req = payload?.let {
+                    runCatching { ProtocolJson.json.decodeFromJsonElement<ScreenMirrorStartRequestPayload>(it) }.getOrNull()
+                }
+                requestStartFromAndroid(
+                    context = context,
+                    maxLongEdge = (req?.maxLongEdge ?: 1280).coerceIn(640, 1920),
+                    targetFps = (req?.targetFps ?: 30).coerceIn(15, 60),
+                    bitrateBps = (req?.bitrateBps ?: 4_000_000).coerceIn(1_000_000, 10_000_000)
+                )
+            }
+
+            MessageTypes.SCREEN_MIRROR_SESSION_STOP -> {
+                val stop = payload?.let {
+                    runCatching { ProtocolJson.json.decodeFromJsonElement<ScreenMirrorSessionStopPayload>(it) }.getOrNull()
+                }
+                val sid = stop?.sessionId
+                if (sid == null || sid == activeSessionId) {
+                    activeSessionId = null
+                    runCatching {
+                        context.startService(Intent(context, ScreenMirrorService::class.java).apply {
+                            action = ScreenMirrorService.ACTION_STOP
+                        })
+                    }
+                    _uiState.value = ScreenMirrorUiState(statusMessage = stop?.reason ?: "Stopped by PC")
+                }
+            }
+
+            MessageTypes.SCREEN_MIRROR_KEYFRAME_REQUEST -> {
+                val kf = payload?.let {
+                    runCatching { ProtocolJson.json.decodeFromJsonElement<ScreenMirrorKeyframeRequestPayload>(it) }.getOrNull()
+                }
+                if (kf == null || kf.sessionId == activeSessionId) {
+                    keyframeHandler?.invoke()
+                }
+            }
+        }
+    }
+
+    fun onHostDisconnected(context: Context) {
+        if (activeSessionId != null || _uiState.value.isMirroring || _uiState.value.isRequestingConsent) {
+            activeSessionId = null
+            runCatching {
+                context.stopService(Intent(context, ScreenMirrorService::class.java))
+            }
+            _uiState.value = ScreenMirrorUiState()
+        }
+    }
+}

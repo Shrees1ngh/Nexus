@@ -19,13 +19,19 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - **Media Controls (`media.controls.v1`):** Per-host opt-in Windows-to-Android playback controls (Play/Pause, Toggle Play/Pause, Previous/Next, Stop, Seek Forward/Backward via `ACTION_SEEK_TO`), multi-session switcher, manual **Refresh**, presentation-only progress interpolation, and SHA-256/header-verified album artwork kept strictly in RAM with independent pause and hide-metadata privacy controls.
 - **Phone Controls (`device.controls.v1`):** Per-host opt-in Windows-to-Android control over Android media volume slider, screen brightness slider (`Settings.System.canWrite`), Do Not Disturb toggle (`isNotificationPolicyAccessGranted`), rear camera flashlight/torch (`CameraManager` with camera-in-use `Busy` detection), ring mode cycling (`Normal`/`Vibrate`/`Silent` with DND policy checks), and live audio output routing readout (with active-call speakerphone toggle where Android OS permits).
 - **Wireless webcam:** Use an Android phone as a wireless Windows webcam via the system-wide **Nexus Virtual Camera** (Windows 11 x64). Includes Camera2 capture, hardware H.264 encoding, pinned `wss://` video transport, Media Foundation H.264 decoding, live desktop preview, `480p`/`720p`/`1080p` quality presets, front/rear switching, remote zoom & flashlight, freeze-frame Pause/Resume, automatic camera-only Picture-in-Picture, explicit lock-screen approval (`Accept` requires device unlock), and user-controlled locked-screen streaming (off by default). See [Wireless webcam](docs/features/wireless-webcam.md).
+- **Quick Actions & Ecosystem Tools (`device.find.v1`, `pc.remote.v1`, `screen.mirror.v1`, `pc.display.v1`):** All 8 Home Quick Action tiles and interactive Tools workspaces are live:
+  - **Find phone (`device.find.v1`):** Rings your phone at `USAGE_ALARM` audio + vibration + optional SOS torch flash even when media/ringer is muted, with notification **Stop ringing** action, 5–120s auto-stop, and per-host opt-out.
+  - **Control phone (`device.controls.v1`):** One-tap Home focus/highlight + live Phone controls sync for media volume, brightness, audio route, DND, torch, and ring mode.
+  - **Mirror screen (`screen.mirror.v1`):** Real-time Android → Windows screen mirroring (`MediaProjection` + `H264SurfaceEncoder` over `/ws/screen` `NXSM` frames + Media Foundation H.264 decode + Fullscreen viewer).
+  - **PC remote (`pc.remote.v1`):** Opt-in (`default = false`) Android → Windows trackpad, Unicode keyboard, presentation remote (`F5`/`Shift+F5`/arrows/`B`/`Esc`), CoreAudio master volume/mute, media keys, and confirmed `LockWorkStation`.
+  - **Second screen (`pc.display.v1`):** User-mode Windows monitor casting over `/ws/display` (`NXDP` JPEG frames + monitor selector + optional touch-to-click input gated by PC Remote permission; notes transparently when no `IddCx` extended display driver is installed).
 
 ## Planned Features
 
 - Two-way carrier SMS composer integration (Feature 13)
 - Call status & controls
 - Phone Storage browser, Gallery sync, and Folder sync
-- Screen locate / Find My Phone and cross-device Workspace continuity
+- Extended hardware virtual monitor driver (`IddCx`) and cross-device Workspace continuity
 
 ## Security & Privacy Architecture
 

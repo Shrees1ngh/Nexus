@@ -12,9 +12,29 @@ internal static class VirtualCameraServiceTests
         public bool DiagnosticMode { get; set; }
         public int RegisterCalls { get; private set; }
         public int UnregisterCalls { get; private set; }
+        public int ElevatedCalls { get; private set; }
+        public bool Elevated { get; set; } = true;
+        public bool CancelElevation { get; set; }
         public List<string> ControlCommands { get; } = [];
         public VirtualCameraOperationResult NextRegResult { get; set; } = new(true, "OK");
         public bool FailDiagnosticCall { get; set; }
+
+        public bool IsElevated => Elevated;
+
+        public VirtualCameraOperationResult RunElevatedSetup(string dllPath, string? controlExePath, bool unregister, bool repair = false)
+        {
+            ElevatedCalls++;
+            if (CancelElevation) return new VirtualCameraOperationResult(false, "Administrator approval was cancelled.");
+            if (unregister)
+            {
+                RegisteredLm = false;
+                RegisteredCu = false;
+                return new VirtualCameraOperationResult(true, "Elevated unregister OK");
+            }
+            RegisteredLm = true;
+            RegisteredCu = false;
+            return new VirtualCameraOperationResult(true, repair ? "Elevated repair OK" : "Elevated register OK");
+        }
 
         public int GetOsBuild() => OsBuild;
         public string? FindNativeDllPath() => DllPath;
@@ -156,6 +176,23 @@ internal static class VirtualCameraServiceTests
             var disable = service.SetDiagnosticMode(false);
             assert(disable.Succeeded && service.CurrentSnapshot.Availability == VirtualCameraAvailability.RegisteredStandby,
                 "Disabling diagnostic feed returns to RegisteredStandby");
+        }
+
+        // 6. Non-elevated registration & single-prompt repair + UAC cancel handling
+        {
+            var env = new FakeVirtualCameraEnvironment { OsBuild = 26300, Elevated = false, RegisteredCu = true, RegisteredLm = false };
+            var service = new VirtualCameraService(env);
+            assert(service.CurrentSnapshot.Availability == VirtualCameraAvailability.IncompatibleScope, "Starts IncompatibleScope");
+
+            env.CancelElevation = true;
+            var cancelled = service.RepairRegistrationAsync().GetAwaiter().GetResult();
+            assert(!cancelled.Succeeded && cancelled.Message.Contains("cancelled", StringComparison.OrdinalIgnoreCase) && env.ElevatedCalls == 1,
+                "Cancelled UAC surfaces message without registering");
+
+            env.CancelElevation = false;
+            var repaired = service.RepairRegistrationAsync().GetAwaiter().GetResult();
+            assert(repaired.Succeeded && env.ElevatedCalls == 2 && service.CurrentSnapshot.Availability == VirtualCameraAvailability.RegisteredStandby,
+                "Single-prompt elevated repair registers HKLM cleanly");
         }
 
         pass("VirtualCameraService HKLM scope check, MF lifecycle ordering, cross-process diagnostic transitions, and error handling");

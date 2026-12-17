@@ -134,6 +134,12 @@ data class NexusUiState(
     val deviceControlsState: DeviceControlsUiState = DeviceControlsUiState(),
     val deviceControlsEnabledForActiveHost: Boolean = false,
     val deviceControlsEnabledByHostId: Map<String, Boolean> = emptyMap(),
+    val findPhoneState: com.nexus.android.findphone.FindPhoneUiState = com.nexus.android.findphone.FindPhoneUiState(),
+    val findPhoneEnabledForActiveHost: Boolean = true,
+    val findPhoneEnabledByHostId: Map<String, Boolean> = emptyMap(),
+    val pcRemoteState: com.nexus.android.pcremote.PcRemoteUiState = com.nexus.android.pcremote.PcRemoteUiState(),
+    val screenMirrorState: com.nexus.android.screen.ScreenMirrorUiState = com.nexus.android.screen.ScreenMirrorUiState(),
+    val pcDisplayState: com.nexus.android.pcdisplay.PcDisplayUiState = com.nexus.android.pcdisplay.PcDisplayUiState(),
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

@@ -24,6 +24,9 @@ import com.nexus.android.deviceinfo.DeviceTelemetryPeer
 import com.nexus.android.deviceinfo.DeviceTelemetryUiState
 import com.nexus.android.discovery.DiscoveredHost
 import com.nexus.android.discovery.NsdDiscoveryManager
+import com.nexus.android.findphone.AndroidFindPhoneAlarmGateway
+import com.nexus.android.findphone.FindPhoneManager
+import com.nexus.android.findphone.FindPhoneUiState
 import com.nexus.android.media.AndroidMediaSessionGateway
 import com.nexus.android.media.MediaControlsManager
 import com.nexus.android.media.MediaControlsUiState
@@ -32,7 +35,15 @@ import com.nexus.android.notifications.NexusNotificationListenerService
 import com.nexus.android.notifications.NotificationMirrorManager
 import com.nexus.android.notifications.NotificationMirrorUiState
 import com.nexus.android.notifications.NotificationPeer
+import com.nexus.android.pcremote.PcRemoteController
+import com.nexus.android.pcremote.PcRemoteUiState
+import com.nexus.android.pcdisplay.PcDisplayController
+import com.nexus.android.pcdisplay.PcDisplayTransportBridge
+import com.nexus.android.pcdisplay.PcDisplayUiState
 import com.nexus.android.protocol.ConnectionState
+import com.nexus.android.screen.ScreenMirrorController
+import com.nexus.android.screen.ScreenMirrorTransportBridge
+import com.nexus.android.screen.ScreenMirrorUiState
 import com.nexus.android.protocol.QrPairingPayload
 import com.nexus.android.security.AndroidDeviceIdentity
 import com.nexus.android.service.NexusCompanionManager
@@ -114,6 +125,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         },
         onDeviceControlsMessage = { peer, type, envelopeId, payload ->
             deviceControlsManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
+        },
+        onFindPhoneMessage = { peer, type, envelopeId, payload ->
+            findPhoneManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
+        },
+        onPcRemoteMessage = { peer, type, _, payload ->
+            pcRemoteController.handleIncomingControlMessage(peer, type, payload)
+        },
+        onScreenMirrorMessage = { type, payload ->
+            ScreenMirrorController.handleControlMessage(context, type, payload)
+        },
+        onPcDisplayMessage = { type, payload ->
+            pcDisplayController.handleControlMessage(type, payload)
         },
         onWebcamMessage = { type, payload ->
             webcamController.handleControlMessage(type, payload)
@@ -227,6 +250,68 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override val deviceControlsStatus: StateFlow<DeviceControlsUiState>
         get() = deviceControlsManager.uiState
+
+    private fun activeTrustedFindPhonePeer(): com.nexus.android.protocol.FindPhonePeer? =
+        wsClient.activeFindPhonePeer()?.takeIf { peer ->
+            hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+        }
+
+    private val findPhoneManager: FindPhoneManager = FindPhoneManager(
+        gateway = AndroidFindPhoneAlarmGateway(context),
+        activePeer = ::activeTrustedFindPhonePeer,
+        sendSerializedEnvelope = { peer, rawJson ->
+            wsClient.withFindPhonePeer(peer) {
+                wsClient.sendSerializedEnvelope(peer.id, peer.session, rawJson)
+            } == true
+        },
+        isEnabledForHost = { hostId -> autoConnectPrefs.isFindPhoneEnabledForHost(hostId) },
+        hostDisplayName = { hostId ->
+            hostStore.listHosts().firstOrNull { it.hostDeviceId == hostId }?.hostName ?: "Windows PC"
+        },
+        onDiagnosticLog = ::appendDiagnosticLog
+    )
+
+    override val findPhoneStatus: StateFlow<FindPhoneUiState>
+        get() = findPhoneManager.uiState
+
+    private fun activeTrustedPcRemotePeer(): com.nexus.android.protocol.PcRemotePeer? =
+        wsClient.activePcRemotePeer()?.takeIf { peer ->
+            hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+        }
+
+    private val pcRemoteController: PcRemoteController = PcRemoteController(
+        activePeer = ::activeTrustedPcRemotePeer,
+        sendSerializedEnvelope = { peer, rawJson ->
+            wsClient.withPcRemotePeer(peer) {
+                wsClient.sendSerializedEnvelope(peer.id, peer.session, rawJson)
+            } == true
+        },
+        hostDisplayName = { hostId ->
+            hostStore.listHosts().firstOrNull { it.hostDeviceId == hostId }?.hostName ?: "Windows PC"
+        },
+        onDiagnosticLog = ::appendDiagnosticLog
+    )
+
+    override val pcRemoteState: StateFlow<PcRemoteUiState>
+        get() = pcRemoteController.uiState
+
+    override fun pcRemoteController(): PcRemoteController = pcRemoteController
+
+    override val screenMirrorState: StateFlow<ScreenMirrorUiState>
+        get() = ScreenMirrorController.uiState
+
+    private val pcDisplayController: PcDisplayController = PcDisplayController(object : PcDisplayTransportBridge {
+        override fun activeHostName(): String? = wsClient.activeHostName()
+        override fun activeEndpointUrl(): String? = wsClient.activeEndpointUrl()
+        override fun activePinnedClient(): okhttp3.OkHttpClient? = wsClient.activePinnedOkHttpClient()
+        override fun sendControlMessage(type: String, payload: kotlinx.serialization.json.JsonElement): Boolean =
+            wsClient.sendControlJson(type, payload)
+    })
+
+    override val pcDisplayState: StateFlow<PcDisplayUiState>
+        get() = pcDisplayController.uiState
+
+    override fun pcDisplayController(): PcDisplayController = pcDisplayController
 
     private fun activeTrustedClipboardPeer(): ClipboardPeer? = wsClient.activeClipboardPeer()?.takeIf { peer ->
         hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
@@ -441,6 +526,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     )
 
     init {
+        ScreenMirrorController.attachTransportBridge(object : ScreenMirrorTransportBridge {
+            override fun activeHostName(): String? = wsClient.activeHostName()
+            override fun activeEndpointUrl(): String? = wsClient.activeEndpointUrl()
+            override fun activePinnedClient(): okhttp3.OkHttpClient? = wsClient.activePinnedOkHttpClient()
+            override fun sendControlMessage(type: String, payload: kotlinx.serialization.json.JsonElement): Boolean =
+                wsClient.sendControlJson(type, payload)
+        })
         containerScope.launch {
             val notices = com.nexus.android.service.TransferNotifications(context)
             fileTransferManager.transfersFlow.collect { items ->
@@ -466,6 +558,13 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 deviceInfoReporter.onSessionChanged(activeTrustedTelemetryPeer())
                 mediaControlsManager.onSessionChanged(activeTrustedMediaPeer())
                 deviceControlsManager.onSessionChanged(activeTrustedDeviceControlsPeer())
+                findPhoneManager.onSessionChanged(activeTrustedFindPhonePeer())
+                pcRemoteController.onSessionChanged(activeTrustedPcRemotePeer())
+                val connected = snap.state == ConnectionState.PairedReady
+                if (!connected) {
+                    ScreenMirrorController.onHostDisconnected(context)
+                }
+                pcDisplayController.onConnectionChanged(connected)
                 webcamController.onHostConnectionChanged(
                     if (snap.state == ConnectionState.PairedReady) wsClient.activeHostName() else null
                 )
@@ -1139,6 +1238,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun refreshDeviceControlsPermission() {
         deviceControlsManager.refreshEnvironmentAndSettings(forceStateResync = true)
+    }
+
+    override fun isFindPhoneEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isFindPhoneEnabledForHost(hostId)
+
+    override fun setFindPhoneForHost(hostId: String, enabled: Boolean) {
+        autoConnectPrefs.setFindPhoneEnabledForHost(hostId, enabled)
+        findPhoneManager.onHostSettingChanged(hostId)
+    }
+
+    override fun stopFindPhoneAlert() {
+        findPhoneManager.stopFromLocalUser()
     }
 
     override fun appendDiagnosticLog(entry: String) {

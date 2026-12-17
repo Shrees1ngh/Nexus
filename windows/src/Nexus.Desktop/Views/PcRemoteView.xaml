@@ -1,0 +1,290 @@
+<UserControl x:Class="Nexus.Desktop.Views.PcRemoteView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <!-- Compact Header -->
+        <DockPanel Margin="0,0,0,18">
+            <Button DockPanel.Dock="Left"
+                    Command="{Binding CloseToolsWorkspaceCommand}"
+                    Style="{StaticResource SecondaryButtonStyle}"
+                    Padding="12,8"
+                    Margin="0,0,14,0">
+                <StackPanel Orientation="Horizontal">
+                    <Path Width="10" Height="10" Margin="0,0,8,0" Stretch="Uniform"
+                          Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8"
+                          Data="M 15 18 L 9 12 L 15 6" />
+                    <TextBlock Text="Back" FontWeight="SemiBold" />
+                </StackPanel>
+            </Button>
+
+            <Border DockPanel.Dock="Right"
+                    CornerRadius="{StaticResource RadiusPill}"
+                    Padding="12,6"
+                    BorderThickness="1"
+                    VerticalAlignment="Center">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Background" Value="{DynamicResource OfflineSurfaceBrush}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource SuccessSurfaceBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" VerticalAlignment="Center">
+                        <Ellipse.Style>
+                            <Style TargetType="Ellipse">
+                                <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                        <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Ellipse.Style>
+                    </Ellipse>
+                    <TextBlock Text="{Binding PcRemoteStatusPillText}"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               FontWeight="SemiBold">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="PC remote"
+                       FontSize="{StaticResource FontSizePage}"
+                       FontWeight="SemiBold"
+                       VerticalAlignment="Center" />
+        </DockPanel>
+
+        <!-- Primary Access Toggle -->
+        <Border Style="{DynamicResource CardBorderStyle}" Padding="18" Margin="0,0,0,14">
+            <DockPanel LastChildFill="True">
+                <CheckBox DockPanel.Dock="Right"
+                          VerticalAlignment="Center"
+                          Style="{StaticResource ToggleSwitchStyle}"
+                          IsChecked="{Binding PcRemoteEnabledForSelectedDevice}" />
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="42" Height="42" CornerRadius="11" Margin="0,0,14,0">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconKeyboard}"
+                                      Stroke="{DynamicResource PrimaryAccentBrush}"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+
+                    <TextBlock Text="Allow PC remote"
+                               FontWeight="SemiBold"
+                               FontSize="{StaticResource FontSizeSection}"
+                               VerticalAlignment="Center" />
+
+                    <Border Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                            CornerRadius="{StaticResource RadiusSmall}"
+                            Padding="8,3"
+                            Margin="12,0,0,0"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding PcRemoteSelectedDeviceName}"
+                                   FontSize="{StaticResource FontSizeMicro}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryAccentBrush}" />
+                    </Border>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Two Clean Visual Status Cards -->
+        <Grid Margin="0,0,0,14">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Master Volume -->
+            <Border Grid.Column="0" Style="{DynamicResource CardBorderStyle}" Padding="18">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,14">
+                        <TextBlock DockPanel.Dock="Right"
+                                   Text="{Binding PcRemoteVolumeText}"
+                                   FontSize="22"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Viewbox Width="18" Height="18" Margin="0,0,8,0">
+                                <Canvas Width="24" Height="24">
+                                    <Path StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round">
+                                        <Path.Style>
+                                            <Style TargetType="Path">
+                                                <Setter Property="Data" Value="{StaticResource IconVolume}" />
+                                                <Setter Property="Stroke" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding PcRemoteIsMuted}" Value="True">
+                                                        <Setter Property="Data" Value="{StaticResource IconVolumeMute}" />
+                                                        <Setter Property="Stroke" Value="{DynamicResource DangerBrush}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Path.Style>
+                                    </Path>
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock Text="PC volume"
+                                       FontWeight="SemiBold"
+                                       FontSize="{StaticResource FontSizeBody}" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <ProgressBar Minimum="0"
+                                 Maximum="100"
+                                 Value="{Binding PcRemoteVolumePercent, Mode=OneWay}"
+                                 Height="7" />
+                </StackPanel>
+            </Border>
+
+            <!-- Controller Status -->
+            <Border Grid.Column="2" Style="{DynamicResource CardBorderStyle}" Padding="18">
+                <DockPanel VerticalAlignment="Center">
+                    <Border DockPanel.Dock="Right"
+                            CornerRadius="{StaticResource RadiusSmall}"
+                            Padding="9,4"
+                            VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock Text="{Binding PcRemoteCapabilityText}"
+                                   FontSize="{StaticResource FontSizeMicro}"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource PrimaryAccentBrush}" />
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="18" Height="18" Margin="0,0,10,0">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconSmartphone}"
+                                      Stroke="{DynamicResource PrimaryAccentBrush}"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                        <TextBlock Text="{Binding PcRemoteSelectedDeviceName}"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </Grid>
+
+        <!-- 4 Sleek Visual Feature Tiles (Icon + Label Only) -->
+        <UniformGrid Columns="4" Margin="-6,0,-6,0">
+            <UniformGrid.Style>
+                <Style TargetType="UniformGrid">
+                    <Setter Property="Opacity" Value="0.55" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                            <Setter Property="Opacity" Value="1.0" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </UniformGrid.Style>
+
+            <Border Style="{DynamicResource SecondaryCardBorderStyle}" Margin="6" Padding="14,16">
+                <StackPanel HorizontalAlignment="Center">
+                    <Border Width="38" Height="38" CornerRadius="10"
+                            Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                            HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <Viewbox Width="18" Height="18">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconMonitor}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock Text="Trackpad" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource SecondaryCardBorderStyle}" Margin="6" Padding="14,16">
+                <StackPanel HorizontalAlignment="Center">
+                    <Border Width="38" Height="38" CornerRadius="10"
+                            Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                            HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <Viewbox Width="18" Height="18">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconKeyboard}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock Text="Keyboard" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource SecondaryCardBorderStyle}" Margin="6" Padding="14,16">
+                <StackPanel HorizontalAlignment="Center">
+                    <Border Width="38" Height="38" CornerRadius="10"
+                            Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                            HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <Viewbox Width="18" Height="18">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock Text="Slides" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <Border Style="{DynamicResource SecondaryCardBorderStyle}" Margin="6" Padding="14,16">
+                <StackPanel HorizontalAlignment="Center">
+                    <Border Width="38" Height="38" CornerRadius="10"
+                            Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                            HorizontalAlignment="Center" Margin="0,0,0,10">
+                        <Viewbox Width="18" Height="18">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconSliders}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <TextBlock Text="Media &amp; Lock" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </UniformGrid>
+    </StackPanel>
+</UserControl>

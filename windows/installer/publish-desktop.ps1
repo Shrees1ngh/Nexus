@@ -32,6 +32,14 @@ if (-not (Test-Path $exePath)) {
     throw "Expected published executable not found: $exePath"
 }
 
+$vcamReleaseDir = Join-Path $repoRoot "windows\src\Nexus.VirtualCamera\build\Release"
+foreach ($nativeFile in @("Nexus.VirtualCamera.dll", "Nexus.H264Decoder.dll", "Nexus.VirtualCamera.Control.exe")) {
+    $srcNative = Join-Path $vcamReleaseDir $nativeFile
+    if (Test-Path $srcNative) {
+        Copy-Item -Path $srcNative -Destination (Join-Path $OutputDir $nativeFile) -Force
+    }
+}
+
 $exeInfo = Get-Item $exePath
 $exeHash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash
 $totalBytes = (Get-ChildItem -Path $OutputDir -Recurse -File | Measure-Object -Property Length -Sum).Sum

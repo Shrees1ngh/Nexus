@@ -44,6 +44,7 @@ fun DeviceDetailsScreen(
     onDeviceTelemetryChanged: (String, Boolean) -> Unit = { _, _ -> },
     onMediaControlsChanged: (String, Boolean) -> Unit = { _, _ -> },
     onDeviceControlsChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onFindPhoneChanged: (String, Boolean) -> Unit = { _, _ -> },
     onForgetHost: (String) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -154,6 +155,7 @@ fun DeviceDetailsScreen(
         val isTelemetryEnabled = state.deviceTelemetryEnabledByHostId[host.hostDeviceId] ?: true
         val isMediaEnabled = state.mediaControlsEnabledByHostId[host.hostDeviceId] ?: false
         val isControlsEnabled = state.deviceControlsEnabledByHostId[host.hostDeviceId] ?: false
+        val isFindPhoneEnabled = state.findPhoneEnabledByHostId[host.hostDeviceId] ?: true
         NexusCard {
             Text("Privacy & sharing", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
@@ -200,6 +202,22 @@ fun DeviceDetailsScreen(
                         checked = isControlsEnabled,
                         enabled = host.statusCategory != HostStatusCategory.REVOKED,
                         onCheckedChange = { enabled -> onDeviceControlsChanged(host.hostDeviceId, enabled) }
+                    )
+                }
+            )
+            androidx.compose.material3.HorizontalDivider(color = semantic.cardBorder)
+            NexusSettingsRow(
+                title = "Allow Find My Phone",
+                subtitle = if (isFindPhoneEnabled) {
+                    "Allows ${host.hostName} to ring this phone at alarm volume even on silent."
+                } else {
+                    "Off for ${host.hostName}. Remote ring commands are blocked."
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = isFindPhoneEnabled,
+                        enabled = host.statusCategory != HostStatusCategory.REVOKED,
+                        onCheckedChange = { enabled -> onFindPhoneChanged(host.hostDeviceId, enabled) }
                     )
                 }
             )

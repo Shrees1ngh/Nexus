@@ -1,4 +1,5 @@
 using Nexus.Core.Protocol;
+using Nexus.Runtime.FindPhone;
 using Nexus.Host.Clipboard;
 using Nexus.Host.Notifications;
 using Nexus.Host.Pairing;
@@ -8,6 +9,9 @@ using Nexus.Host.Transfers;
 using Nexus.Runtime.Audio;
 using Nexus.Runtime.Controls;
 using Nexus.Runtime.Media;
+using Nexus.Runtime.PcDisplay;
+using Nexus.Runtime.Remote;
+using Nexus.Runtime.ScreenMirror;
 using Nexus.Runtime.Webcam;
 
 namespace Nexus.Runtime;
@@ -83,6 +87,12 @@ public interface INexusHostController : IAsyncDisposable
     event Action? DeviceTelemetryChanged;
     event Action? MediaStateChanged;
     event Action? DeviceControlsChanged;
+    event Action? FindPhoneStateChanged { add { } remove { } }
+    event Action? PcRemoteChanged { add { } remove { } }
+    event Action<ScreenMirrorStatusSnapshot>? ScreenMirrorStatusChanged { add { } remove { } }
+    event Action<byte[], int, int, ulong>? ScreenMirrorPreviewFrameReady { add { } remove { } }
+    event Action? ScreenMirrorPreviewCleared { add { } remove { } }
+    event Action<PcDisplayStatusSnapshot>? PcDisplayStatusChanged { add { } remove { } }
     event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
     event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
     event Action? WebcamPreviewCleared;
@@ -189,6 +199,29 @@ public interface INexusHostController : IAsyncDisposable
     (bool Sent, string? ErrorMessage) SendDeviceControlCommand(
         string deviceId, string target, string action, int? intValue = null, bool? boolValue = null, string? modeValue = null) => (false, "Not supported.");
     (bool Sent, string? Message) RequestDeviceControlsRefresh(string deviceId) => (false, "Not supported.");
+
+    DeviceFindPhoneState GetFindPhoneSnapshot(string? deviceId) =>
+        new(deviceId ?? string.Empty, false, false, false, 0, false, "Not supported.");
+    (bool Sent, string Message) TriggerFindPhoneRing(string deviceId, int durationSeconds = 60, bool flashTorch = false) =>
+        (false, "Not supported.");
+    (bool Sent, string Message) StopFindPhoneRing(string deviceId) =>
+        (false, "Not supported.");
+
+    PcRemoteDeviceSnapshot GetPcRemoteSnapshot(string? deviceId) =>
+        new(deviceId ?? string.Empty, false, false, 0, false, "Not supported.");
+    bool IsPcRemoteEnabledForDevice(string deviceId) => false;
+    void SetPcRemoteEnabledForDevice(string deviceId, bool enabled) { }
+
+    ScreenMirrorStatusSnapshot GetScreenMirrorStatus() =>
+        new(ScreenMirrorState.Standby, null, null, 0, 0, 0, 0, null);
+    bool RequestStartScreenMirror(string deviceId, int maxLongEdge = 1280, int targetFps = 30, int bitrateBps = 4_000_000) => false;
+    void StopScreenMirrorSession(string reason = "Stopped on Windows.") { }
+
+    PcDisplayStatusSnapshot GetPcDisplayStatus() =>
+        new(false, null, null, 0, 0, 0, false, [], "Standby");
+    (bool Started, string Message) StartPcDisplayCast(string deviceId, string? displayId = null) =>
+        (false, "Not supported.");
+    void StopPcDisplayCast(string reason = "Stopped on Windows.") { }
 
     WebcamStatusSnapshot GetWebcamStatus() => new(
         WebcamSessionState.Standby, null, null, null, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null);

@@ -16,7 +16,11 @@ using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
 using Nexus.Runtime.Audio;
 using Nexus.Runtime.Controls;
+using Nexus.Runtime.FindPhone;
 using Nexus.Runtime.Media;
+using Nexus.Runtime.PcDisplay;
+using Nexus.Runtime.Remote;
+using Nexus.Runtime.ScreenMirror;
 using Nexus.Runtime.Webcam;
 
 namespace Nexus.Runtime;
@@ -97,6 +101,12 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action? DeviceTelemetryChanged;
     public event Action? MediaStateChanged;
     public event Action? DeviceControlsChanged;
+    public event Action? FindPhoneStateChanged;
+    public event Action? PcRemoteChanged;
+    public event Action<ScreenMirrorStatusSnapshot>? ScreenMirrorStatusChanged;
+    public event Action<byte[], int, int, ulong>? ScreenMirrorPreviewFrameReady;
+    public event Action? ScreenMirrorPreviewCleared;
+    public event Action<PcDisplayStatusSnapshot>? PcDisplayStatusChanged;
     public event Action<WebcamStatusSnapshot>? WebcamStatusChanged;
     public event Action<byte[], int, int, ulong>? WebcamPreviewFrameReady;
     public event Action? WebcamPreviewCleared;
@@ -115,6 +125,10 @@ public sealed class NexusHostRuntime : INexusHostController
     private DeviceTelemetryEngine? _deviceTelemetryEngine;
     private MediaControlsEngine? _mediaControlsEngine;
     private DeviceControlsEngine? _deviceControlsEngine;
+    private FindPhoneEngine? _findPhoneEngine;
+    private PcRemoteEngine? _pcRemoteEngine;
+    private ScreenMirrorService? _screenMirrorService;
+    private PcDisplayCastService? _pcDisplayCastService;
     private WebcamStreamingService? _webcamStreamingService;
     private AudioBridgeService? _audioBridgeService;
     private HostTelemetryPublisher? _hostTelemetryPublisher;
@@ -201,6 +215,10 @@ public sealed class NexusHostRuntime : INexusHostController
                         _deviceTelemetryEngine?.OnPeerDisconnected(id);
                         _mediaControlsEngine?.OnPeerDisconnected(id);
                         _deviceControlsEngine?.OnPeerDisconnected(id);
+                        _findPhoneEngine?.OnDeviceDisconnected(id);
+                        _pcRemoteEngine?.OnDeviceDisconnected(id);
+                        _screenMirrorService?.OnPeerDisconnected(id);
+                        _pcDisplayCastService?.OnPeerDisconnected(id);
                         _webcamStreamingService?.OnPeerDisconnected(id);
                         _audioBridgeService?.OnPeerDisconnected(id);
                     }
@@ -216,6 +234,9 @@ public sealed class NexusHostRuntime : INexusHostController
                         _deviceTelemetryEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _mediaControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _deviceControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
+                        _findPhoneEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
+                        _pcRemoteEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
+                        _pcDisplayCastService?.OnDeviceSessionConnected(session.DeviceId, session.Capabilities ?? []);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -303,6 +324,24 @@ public sealed class NexusHostRuntime : INexusHostController
                 _deviceControlsEngine.DeviceControlsChanged += () => RaiseSafe(DeviceControlsChanged);
                 _wsHandler.DeviceControlsMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _deviceControlsEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
+                _findPhoneEngine = new FindPhoneEngine(
+                    sendRawEnvelope: (devId, sessionId, rawJson) =>
+                        _wsHandler is { } handler && handler.WithCurrentFindPhoneSession(devId, sessionId,
+                            () => handler.SendFindPhoneEnvelopeToDevice(devId, rawJson, sessionId)),
+                    log: EmitLog);
+                _findPhoneEngine.StateChanged += () => RaiseSafe(FindPhoneStateChanged);
+                _wsHandler.FindPhoneMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
+                    _findPhoneEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
+
+                _pcRemoteEngine = new PcRemoteEngine(
+                    sendRawEnvelope: (devId, sessionId, rawJson) =>
+                        _wsHandler is { } handler && handler.WithCurrentPcRemoteSession(devId, sessionId,
+                            () => handler.SendPcRemoteEnvelopeToDevice(devId, rawJson, sessionId)),
+                    hostName: Environment.MachineName,
+                    log: EmitLog);
+                _pcRemoteEngine.StateChanged += () => RaiseSafe(PcRemoteChanged);
+                _wsHandler.PcRemoteMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
+                    _pcRemoteEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
                 _wsHandler.DeviceRevoked += devId =>
                 {
                     _fileTransferEngine?.RevokePeer(devId);
@@ -312,6 +351,10 @@ public sealed class NexusHostRuntime : INexusHostController
                     _deviceTelemetryEngine?.RevokePeer(devId);
                     _mediaControlsEngine?.RevokePeer(devId);
                     _deviceControlsEngine?.RevokePeer(devId);
+                    _findPhoneEngine?.RevokePeer(devId);
+                    _pcRemoteEngine?.RevokePeer(devId);
+                    _screenMirrorService?.OnDeviceRevoked(devId);
+                    _pcDisplayCastService?.OnDeviceRevoked(devId);
                     _webcamStreamingService?.OnDeviceRevoked(devId);
                     _audioBridgeService?.OnPeerDisconnected(devId);
                 };
@@ -345,6 +388,30 @@ public sealed class NexusHostRuntime : INexusHostController
                         _audioBridgeService?.HandleControlMessage(devId, msgType, payload.Value);
                 };
 
+                _screenMirrorService = new ScreenMirrorService(
+                    sendControlMessage: (devId, msgType, payload, sessionId) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
+                    isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
+                    log: EmitLog);
+                _screenMirrorService.StatusChanged += snap => RaiseSafe(ScreenMirrorStatusChanged, snap);
+                _screenMirrorService.PreviewFrameReady += (buf, w, h, gen) =>
+                {
+                    try { ScreenMirrorPreviewFrameReady?.Invoke(buf, w, h, gen); } catch { }
+                };
+                _screenMirrorService.PreviewCleared += () => RaiseSafe(ScreenMirrorPreviewCleared);
+                _wsHandler.ScreenMirrorMessageReceived += (devId, sessionId, msgType, payload) =>
+                    _screenMirrorService?.HandleControlMessage(devId, sessionId, msgType, payload);
+
+                _pcDisplayCastService = new PcDisplayCastService(
+                    sendControlMessage: (devId, msgType, payload, sessionId) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
+                    isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
+                    canInjectTouch: devId => _pcRemoteEngine?.IsEnabledForDevice(devId) ?? false,
+                    log: EmitLog);
+                _pcDisplayCastService.StatusChanged += snap => RaiseSafe(PcDisplayStatusChanged, snap);
+                _wsHandler.PcDisplayMessageReceived += (devId, sessionId, msgType, payload) =>
+                    _pcDisplayCastService?.HandleControlMessage(devId, sessionId, msgType, payload);
+
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 _lanHost = new SupervisedLanHost(
                     port,
@@ -361,7 +428,9 @@ public sealed class NexusHostRuntime : INexusHostController
                     _bleAdvertiserFactory,
                     _fileTransferEngine,
                     _webcamStreamingService,
-                    _audioBridgeService);
+                    _audioBridgeService,
+                    _screenMirrorService,
+                    _pcDisplayCastService);
 
                 _lanHost.StateChanged += RefreshStatusFromLanHost;
                 PublishStatus(HostLifecycleState.Starting, null);
@@ -666,6 +735,14 @@ public sealed class NexusHostRuntime : INexusHostController
         _mediaControlsEngine = null;
         _deviceControlsEngine?.Dispose();
         _deviceControlsEngine = null;
+        _findPhoneEngine?.Dispose();
+        _findPhoneEngine = null;
+        _pcRemoteEngine?.Dispose();
+        _pcRemoteEngine = null;
+        try { _screenMirrorService?.Dispose(); } catch { }
+        _screenMirrorService = null;
+        try { _pcDisplayCastService?.Dispose(); } catch { }
+        _pcDisplayCastService = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -911,6 +988,49 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public (bool Sent, string? Message) RequestDeviceControlsRefresh(string deviceId) =>
         _deviceControlsEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");
+
+    public DeviceFindPhoneState GetFindPhoneSnapshot(string? deviceId) =>
+        _findPhoneEngine?.GetSnapshot(deviceId)
+        ?? new DeviceFindPhoneState(deviceId ?? string.Empty, false, false, false, 0, false, "Host runtime is not running.");
+
+    public (bool Sent, string Message) TriggerFindPhoneRing(string deviceId, int durationSeconds = 60, bool flashTorch = false) =>
+        _findPhoneEngine?.RingOrStop(deviceId, startRinging: true, durationSeconds, flashTorch)
+        ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string Message) StopFindPhoneRing(string deviceId) =>
+        _findPhoneEngine?.RingOrStop(deviceId, startRinging: false)
+        ?? (false, "Host runtime is not running.");
+
+    public PcRemoteDeviceSnapshot GetPcRemoteSnapshot(string? deviceId) =>
+        _pcRemoteEngine?.GetSnapshot(deviceId)
+        ?? new PcRemoteDeviceSnapshot(deviceId ?? string.Empty, false, false, 0, false, "Host runtime is not running.");
+
+    public bool IsPcRemoteEnabledForDevice(string deviceId) =>
+        _pcRemoteEngine?.IsEnabledForDevice(deviceId) ?? false;
+
+    public void SetPcRemoteEnabledForDevice(string deviceId, bool enabled) =>
+        _pcRemoteEngine?.SetEnabledForDevice(deviceId, enabled);
+
+    public ScreenMirrorStatusSnapshot GetScreenMirrorStatus() =>
+        _screenMirrorService?.CurrentSnapshot
+        ?? new ScreenMirrorStatusSnapshot(ScreenMirrorState.Standby, null, null, 0, 0, 0, 0, "Host runtime is not running.");
+
+    public bool RequestStartScreenMirror(string deviceId, int maxLongEdge = 1280, int targetFps = 30, int bitrateBps = 4_000_000) =>
+        _screenMirrorService?.RequestStartFromWindows(deviceId, maxLongEdge, targetFps, bitrateBps) ?? false;
+
+    public void StopScreenMirrorSession(string reason = "Stopped on Windows.") =>
+        _screenMirrorService?.StopSession(reason);
+
+    public PcDisplayStatusSnapshot GetPcDisplayStatus() =>
+        _pcDisplayCastService?.CurrentSnapshot
+        ?? new PcDisplayStatusSnapshot(false, null, null, 0, 0, 0, false, [], "Host runtime is not running.");
+
+    public (bool Started, string Message) StartPcDisplayCast(string deviceId, string? displayId = null) =>
+        _pcDisplayCastService?.StartSessionForDevice(deviceId, displayId)
+        ?? (false, "Host runtime is not running.");
+
+    public void StopPcDisplayCast(string reason = "Stopped on Windows.") =>
+        _pcDisplayCastService?.StopSession(reason);
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e)
     {

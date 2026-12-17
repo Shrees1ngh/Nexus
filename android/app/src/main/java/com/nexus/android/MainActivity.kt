@@ -324,7 +324,11 @@ class MainActivity : ComponentActivity() {
                     onMediaHideMetadataChanged = viewModel::setMediaHideMetadata,
                     onDeviceControlsForHostChanged = viewModel::setDeviceControlsForHost,
                     onDeviceControlsForActiveHostChanged = viewModel::setDeviceControlsForActiveHost,
-                    onRefreshDeviceControlsPermission = viewModel::refreshDeviceControlsPermission
+                    onRefreshDeviceControlsPermission = viewModel::refreshDeviceControlsPermission,
+                    onFindPhoneForHostChanged = viewModel::setFindPhoneForHost,
+                    onStopFindPhoneAlert = viewModel::stopFindPhoneAlert,
+                    pcRemoteController = viewModel.pcRemoteController(),
+                    pcDisplayController = viewModel.pcDisplayController()
                 )
             }
         }

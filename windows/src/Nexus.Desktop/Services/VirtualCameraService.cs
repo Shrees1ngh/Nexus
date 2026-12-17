@@ -41,6 +41,9 @@ public interface IVirtualCameraEnvironment
     VirtualCameraOperationResult RunControlCommand(string controlExePath, string command);
     bool TrySetCrossProcessDiagnosticMode(bool enabled, out string? error);
     bool TryGetCrossProcessDiagnosticMode(out bool enabled, out string? error);
+    bool IsElevated => true;
+    VirtualCameraOperationResult RunElevatedSetup(string dllPath, string? controlExePath, bool unregister, bool repair = false) =>
+        new(false, "Administrator privileges are required.");
 }
 
 public sealed class WindowsVirtualCameraEnvironment : IVirtualCameraEnvironment
@@ -49,6 +52,96 @@ public sealed class WindowsVirtualCameraEnvironment : IVirtualCameraEnvironment
     private const string DiagnosticModeValueName = "DiagnosticMode";
     private const string DiagnosticExpiresValueName = "DiagnosticExpiresUtcUnix";
     private const long DiagnosticDefaultTtlSeconds = 3600;
+
+    public bool IsElevated
+    {
+        get
+        {
+            try
+            {
+                using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+                return new System.Security.Principal.WindowsPrincipal(id)
+                    .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public VirtualCameraOperationResult RunElevatedSetup(string dllPath, string? controlExePath, bool unregister, bool repair = false)
+    {
+        if (string.IsNullOrWhiteSpace(dllPath) || !File.Exists(dllPath))
+        {
+            return new VirtualCameraOperationResult(false, "Native virtual camera library was not found.");
+        }
+
+        // Execute strictly quoted paths via cmd.exe under UAC elevation (no shell interpolation of user input).
+        var commands = new List<string>();
+        var regSvr = Path.Combine(Environment.SystemDirectory, "regsvr32.exe");
+        var hasControl = !string.IsNullOrWhiteSpace(controlExePath) && File.Exists(controlExePath);
+
+        if (repair)
+        {
+            var preClean = new List<string>();
+            if (hasControl) preClean.Add($"\"{controlExePath}\" remove");
+            preClean.Add($"\"{regSvr}\" /u /s \"{dllPath}\"");
+            // Pre-clean is best-effort ('&') so clean machines still execute strict registration ('&&') in one UAC prompt.
+            var postInstall = hasControl
+                ? $"\"{regSvr}\" /s \"{dllPath}\" && \"{controlExePath}\" register"
+                : $"\"{regSvr}\" /s \"{dllPath}\"";
+            commands.Add(string.Join(" & ", preClean) + " & " + postInstall);
+        }
+        else if (unregister)
+        {
+            if (hasControl) commands.Add($"\"{controlExePath}\" remove");
+            commands.Add($"\"{regSvr}\" /u /s \"{dllPath}\"");
+        }
+        else
+        {
+            commands.Add($"\"{regSvr}\" /s \"{dllPath}\"");
+            if (hasControl) commands.Add($"\"{controlExePath}\" register");
+        }
+
+        var cmdLine = "/c " + (repair ? commands[0] : string.Join(" && ", commands));
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                Arguments = cmdLine,
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null)
+            {
+                return new VirtualCameraOperationResult(false, "Could not launch elevated setup process.");
+            }
+            if (!proc.WaitForExit(30000))
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                return new VirtualCameraOperationResult(false, "Virtual camera setup timed out.");
+            }
+            if (proc.ExitCode != 0)
+            {
+                return new VirtualCameraOperationResult(false, $"Elevated setup exited with code {proc.ExitCode}.");
+            }
+            return new VirtualCameraOperationResult(
+                true,
+                unregister ? "Nexus Virtual Camera unregistered." : "Nexus Virtual Camera registered cleanly.");
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return new VirtualCameraOperationResult(false, "Administrator approval was cancelled.");
+        }
+        catch (Exception ex)
+        {
+            return new VirtualCameraOperationResult(false, $"Elevated setup failed: {ex.Message}");
+        }
+    }
 
     public int GetOsBuild() => Environment.OSVersion.Version.Build;
 
@@ -97,9 +190,15 @@ public sealed class WindowsVirtualCameraEnvironment : IVirtualCameraEnvironment
     {
         var candidates = new[]
         {
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Nexus", "VirtualCamera", fileName),
             Path.Combine(AppContext.BaseDirectory, fileName),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Nexus", fileName)
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Nexus", "VirtualCamera", fileName),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Nexus", fileName),
+            Path.Combine(Environment.CurrentDirectory, "windows", "src", "Nexus.VirtualCamera", "build", "Release", fileName),
+            Path.Combine(Environment.CurrentDirectory, "windows", "src", "Nexus.VirtualCamera", "build", "Debug", fileName),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Nexus.VirtualCamera", "build", "Release", fileName)),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "Nexus.VirtualCamera", "build", "Debug", fileName)),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "windows", "src", "Nexus.VirtualCamera", "build", "Release", fileName)),
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "..", "windows", "src", "Nexus.VirtualCamera", "build", "Debug", fileName))
         };
 
         return candidates.FirstOrDefault(File.Exists);
@@ -357,6 +456,15 @@ public sealed class VirtualCameraService
                 return new VirtualCameraOperationResult(true, "Nexus Virtual Camera is already registered (HKLM / AllUsers).");
             }
 
+            var controlExe = _environment.FindControlExePath();
+            if (!_environment.IsElevated)
+            {
+                var elevatedResult = _environment.RunElevatedSetup(snapshot.NativeDllPath, controlExe, unregister: false);
+                _lastError = elevatedResult.Succeeded ? null : elevatedResult.Message;
+                CurrentSnapshot = BuildSnapshot();
+                return elevatedResult;
+            }
+
             var comResult = _environment.RunRegSvr32(snapshot.NativeDllPath, unregister: false);
             if (!comResult.Succeeded)
             {
@@ -365,7 +473,6 @@ public sealed class VirtualCameraService
                 return comResult;
             }
 
-            var controlExe = _environment.FindControlExePath();
             if (!string.IsNullOrWhiteSpace(controlExe))
             {
                 var mfResult = _environment.RunControlCommand(controlExe, "register");
@@ -398,6 +505,14 @@ public sealed class VirtualCameraService
 
             // Always remove the Media Foundation virtual camera before unregistering COM.
             var controlExe = _environment.FindControlExePath();
+            if (!_environment.IsElevated)
+            {
+                var elevatedResult = _environment.RunElevatedSetup(snapshot.NativeDllPath, controlExe, unregister: true);
+                _lastError = elevatedResult.Succeeded ? null : elevatedResult.Message;
+                CurrentSnapshot = BuildSnapshot();
+                return elevatedResult;
+            }
+
             if (!string.IsNullOrWhiteSpace(controlExe))
             {
                 _environment.RunControlCommand(controlExe, "remove");
@@ -431,6 +546,14 @@ public sealed class VirtualCameraService
             }
 
             var controlExe = _environment.FindControlExePath();
+            if (!_environment.IsElevated)
+            {
+                var elevatedReg = _environment.RunElevatedSetup(snapshot.NativeDllPath, controlExe, unregister: false, repair: true);
+                _lastError = elevatedReg.Succeeded ? null : elevatedReg.Message;
+                CurrentSnapshot = BuildSnapshot();
+                return elevatedReg;
+            }
+
             if (!string.IsNullOrWhiteSpace(controlExe))
             {
                 _environment.RunControlCommand(controlExe, "remove");
@@ -504,9 +627,9 @@ public sealed class VirtualCameraService
                 regCurrentUser,
                 regAllUsers,
                 false,
-                "Virtual camera component missing",
+                "Virtual camera component not installed",
                 _lastError,
-                "The Nexus Virtual Camera component is not installed on this PC. Use Set up virtual camera or reinstall Nexus with the virtual camera option.");
+                "External virtual camera (for OBS, Meet & Windows Camera) is not installed on this PC. In-app preview still works; build with scripts/build-virtual-camera.ps1 (MSVC + Windows 11 SDK) or reinstall Nexus with the virtual camera option.");
         }
 
         if (!registered)
@@ -523,7 +646,7 @@ public sealed class VirtualCameraService
                 diagEnabled,
                 "Virtual camera installed, not registered",
                 _lastError,
-                "Click Set up / Repair virtual camera to finish registering Nexus Virtual Camera.");
+                "Click Set up virtual camera to finish registering Nexus Virtual Camera.");
         }
 
         if (regCurrentUser && !regAllUsers)

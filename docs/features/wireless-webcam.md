@@ -41,7 +41,7 @@ Windows Camera / Google Meet / Zoom / Teams / Discord / OBS Studio
 - **Synced mirroring:** Front camera is mirrored identically on both Android and Windows previews; rear camera stays unmirrored. Transmitted virtual camera output remains unmirrored by default to avoid double-mirroring in apps such as Google Meet.
 - **Remote controls:** Start request, Front/Rear camera switch, quality preset, zoom slider, flashlight (where supported), Pause/Resume (freeze-frame while stopping physical camera capture), and Stop.
 - **Android experience:** Single-surface automatic `16:9` camera-only Picture-in-Picture on Home / Back while active (with `sourceRectHint`), tap-to-focus preview, and a clean icon-driven UI.
-- **Windows experience:** Live `WriteableBitmap` preview inside the rounded `16:9` workspace, fullscreen preview window, live tile on **Home** and **Tools**, and clean minimal icon controls.
+- **Windows experience:** Live `WriteableBitmap` preview inside the rounded `16:9` workspace (using `Nexus.H264Decoder.dll` when installed or the built-in pure-C# Windows Media Foundation `CLSID_CMSH264DecoderMFT` COM fallback automatically), fullscreen preview window, live tile on **Home** and **Tools**, non-blocking Virtual Camera setup bar (so in-app streaming works immediately even before external Virtual Camera registration), and clean UAC-elevated **Set up virtual camera** / **Repair** setup when native components are present.
 
 ## Session Lifecycle & Privacy Controls
 

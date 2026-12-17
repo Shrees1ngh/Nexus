@@ -74,6 +74,10 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, JsonElement?, int>? DeviceTelemetryMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? MediaMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? DeviceControlsMessageReceived;
+    public event Action<string, string, string, string?, string?, JsonElement?, int>? FindPhoneMessageReceived;
+    public event Action<string, string, string, string?, string?, JsonElement?, int>? PcRemoteMessageReceived;
+    public event Action<string, string, string, JsonElement?>? ScreenMirrorMessageReceived;
+    public event Action<string, string, string, JsonElement?>? PcDisplayMessageReceived;
     public event Action<string, string, string, JsonElement?>? WebcamMessageReceived;
     public event Action<string, string, JsonElement?>? AudioBridgeMessageReceived;
     public event Action<string>? DeviceRevoked;
@@ -207,6 +211,90 @@ public sealed class SecureWebSocketHandler
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.NotificationsClosing &&
+                (sessionId == null || s.SessionId == sessionId));
+        }
+
+        return target is not null && target.TryEnqueue(rawJson);
+    }
+
+    public bool WithCurrentFindPhoneSession(string deviceId, string sessionId, Func<bool> operation)
+    {
+        lock (_authRevokeLock)
+        {
+            var trusted = _deviceStore.GetDevice(deviceId);
+            if (trusted is null || trusted.RevokedAtUtc is not null) return false;
+            var session = _activeSessions.Values
+                .Where(s => s.State == ConnectionState.PairedReady && s.AuthenticatedDeviceId == deviceId)
+                .OrderByDescending(s => s.AuthenticatedAtUtc)
+                .ThenBy(s => s.SessionId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            return session?.SessionId == sessionId &&
+                   !session.FindPhoneClosing &&
+                   session.PeerCapabilities.Contains(Capabilities.DeviceFindV1, StringComparer.Ordinal) &&
+                   operation();
+        }
+    }
+
+    public bool SendFindPhoneEnvelopeToDevice(string deviceId, string rawJson, string? sessionId = null)
+    {
+        if (string.IsNullOrEmpty(rawJson) ||
+            Encoding.UTF8.GetByteCount(rawJson) > FindPhoneProtocolBounds.MaxEnvelopeBytes)
+        {
+            return false;
+        }
+
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null) return false;
+            target = _activeSessions.Values.FirstOrDefault(s =>
+                s.State == ConnectionState.PairedReady &&
+                s.AuthenticatedDeviceId == deviceId &&
+                !s.FindPhoneClosing &&
+                s.PeerCapabilities.Contains(Capabilities.DeviceFindV1, StringComparer.Ordinal) &&
+                (sessionId == null || s.SessionId == sessionId));
+        }
+
+        return target is not null && target.TryEnqueue(rawJson);
+    }
+
+    public bool WithCurrentPcRemoteSession(string deviceId, string sessionId, Func<bool> operation)
+    {
+        lock (_authRevokeLock)
+        {
+            var trusted = _deviceStore.GetDevice(deviceId);
+            if (trusted is null || trusted.RevokedAtUtc is not null) return false;
+            var session = _activeSessions.Values
+                .Where(s => s.State == ConnectionState.PairedReady && s.AuthenticatedDeviceId == deviceId)
+                .OrderByDescending(s => s.AuthenticatedAtUtc)
+                .ThenBy(s => s.SessionId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            return session?.SessionId == sessionId &&
+                   !session.PcRemoteClosing &&
+                   session.PeerCapabilities.Contains(Capabilities.PcRemoteV1, StringComparer.Ordinal) &&
+                   operation();
+        }
+    }
+
+    public bool SendPcRemoteEnvelopeToDevice(string deviceId, string rawJson, string? sessionId = null)
+    {
+        if (string.IsNullOrEmpty(rawJson) ||
+            Encoding.UTF8.GetByteCount(rawJson) > PcRemoteProtocolBounds.MaxEnvelopeBytes)
+        {
+            return false;
+        }
+
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null) return false;
+            target = _activeSessions.Values.FirstOrDefault(s =>
+                s.State == ConnectionState.PairedReady &&
+                s.AuthenticatedDeviceId == deviceId &&
+                !s.PcRemoteClosing &&
+                s.PeerCapabilities.Contains(Capabilities.PcRemoteV1, StringComparer.Ordinal) &&
                 (sessionId == null || s.SessionId == sessionId));
         }
 
@@ -477,6 +565,8 @@ public sealed class SecureWebSocketHandler
                 client.TelemetryClosing = true;
                 client.MediaClosing = true;
                 client.DeviceControlsClosing = true;
+                client.FindPhoneClosing = true;
+                client.PcRemoteClosing = true;
             }
         }
 
@@ -801,7 +891,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1, Capabilities.DeviceFindV1, Capabilities.PcRemoteV1, Capabilities.ScreenMirrorV1, Capabilities.PcDisplayV1]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -952,6 +1042,43 @@ public sealed class SecureWebSocketHandler
                 case MessageTypes.DeviceControlsState:
                 case MessageTypes.DeviceControlsCommandAck:
                     HandleDeviceControlsMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
+                    break;
+
+                case MessageTypes.DeviceFindStatus:
+                case MessageTypes.DeviceFindCommandAck:
+                    HandleCapabilityControlMessage(
+                        client, env, Capabilities.DeviceFindV1, Encoding.UTF8.GetByteCount(outcome.Text),
+                        FindPhoneMessageReceived);
+                    break;
+
+                case MessageTypes.PcRemoteCommand:
+                case MessageTypes.PcRemoteRequest:
+                    HandleCapabilityControlMessage(
+                        client, env, Capabilities.PcRemoteV1, Encoding.UTF8.GetByteCount(outcome.Text),
+                        PcRemoteMessageReceived);
+                    break;
+
+                case MessageTypes.ScreenMirrorSessionAccept:
+                case MessageTypes.ScreenMirrorSessionReject:
+                case MessageTypes.ScreenMirrorSessionStop:
+                case MessageTypes.ScreenMirrorState:
+                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+                    {
+                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                        break;
+                    }
+                    ScreenMirrorMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
+                    break;
+
+                case MessageTypes.PcDisplaySessionRequest:
+                case MessageTypes.PcDisplaySessionStop:
+                case MessageTypes.PcDisplayInput:
+                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+                    {
+                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                        break;
+                    }
+                    PcDisplayMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
                     break;
 
                 case WebcamProtocolConstants.SessionRequest:
@@ -1170,6 +1297,42 @@ public sealed class SecureWebSocketHandler
             env.ReplyTo,
             env.Payload,
             serializedEnvelopeBytes);
+    }
+
+    private void HandleCapabilityControlMessage(
+        SessionClient client,
+        ProtocolEnvelope env,
+        string requiredCapability,
+        int serializedEnvelopeBytes,
+        Action<string, string, string, string?, string?, JsonElement?, int>? callback)
+    {
+        string deviceId;
+        string sessionId;
+        lock (_authRevokeLock)
+        {
+            if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+            {
+                client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                return;
+            }
+            var currentRecord = _deviceStore.GetDevice(client.AuthenticatedDeviceId);
+            if (currentRecord is null || currentRecord.RevokedAtUtc is not null)
+            {
+                client.State = ConnectionState.Revoked;
+                client.EnqueueError(env.Id, ProtocolErrorCodes.DeviceRevoked, "Device has been revoked.");
+                client.RequestCancelAfter(TimeSpan.FromMilliseconds(150));
+                return;
+            }
+            if (!client.PeerCapabilities.Contains(requiredCapability, StringComparer.Ordinal))
+            {
+                client.EnqueueError(env.Id, ProtocolErrorCodes.UnsupportedType, $"Peer did not advertise {requiredCapability} capability.");
+                return;
+            }
+            deviceId = client.AuthenticatedDeviceId;
+            sessionId = client.SessionId;
+        }
+
+        callback?.Invoke(deviceId, sessionId, env.Type, env.Id, env.ReplyTo, env.Payload, serializedEnvelopeBytes);
     }
 
     private void HandleChatMessage(SessionClient client, ProtocolEnvelope env)
@@ -1656,6 +1819,8 @@ public sealed class SecureWebSocketHandler
         public bool TelemetryClosing { get; set; }
         public bool MediaClosing { get; set; }
         public bool DeviceControlsClosing { get; set; }
+        public bool FindPhoneClosing { get; set; }
+        public bool PcRemoteClosing { get; set; }
 
         private readonly ConcurrentDictionary<string, long> _pendingPings = new();
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingDisconnectAcks = new();
