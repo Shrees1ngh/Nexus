@@ -129,6 +129,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onFindPhoneMessage = { peer, type, envelopeId, payload ->
             findPhoneManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
         },
+        onCrossControlMessage = { peer, type, payload ->
+            when (type) {
+                com.nexus.android.crosscontrol.CrossControlProtocol.SESSION_REQUEST ->
+                    com.nexus.android.crosscontrol.CrossControlAccessibilityService.handleSessionRequest(peer, payload)
+                com.nexus.android.crosscontrol.CrossControlProtocol.SESSION_STOP ->
+                    com.nexus.android.crosscontrol.CrossControlAccessibilityService.stop("remote_session_stop")
+                com.nexus.android.crosscontrol.CrossControlProtocol.INPUT ->
+                    com.nexus.android.crosscontrol.CrossControlAccessibilityService.deliver(peer, payload)
+                com.nexus.android.crosscontrol.CrossControlProtocol.KEY ->
+                    com.nexus.android.crosscontrol.CrossControlAccessibilityService.deliverKey(peer, payload)
+            }
+        },
         onPcRemoteMessage = { peer, type, _, payload ->
             pcRemoteController.handleIncomingControlMessage(peer, type, payload)
         },
@@ -273,6 +285,45 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override val findPhoneStatus: StateFlow<FindPhoneUiState>
         get() = findPhoneManager.uiState
+
+    private val crossControlAuthStore = com.nexus.android.crosscontrol.CrossControlAuthorizationStore(appContext)
+
+    fun activeCrossControlPeer(): com.nexus.android.crosscontrol.CrossControlPeer? =
+        wsClient.activeCrossControlPeer()?.takeIf { peer ->
+            hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+        }
+
+    fun crossControlHostName(): String? = activeCrossControlPeer()?.let { peer ->
+        hostStore.listHosts().firstOrNull { it.hostDeviceId == peer.id }?.hostName
+    }
+
+    fun isCrossControlAuthorized(hostDeviceId: String): Boolean =
+        crossControlAuthStore.isAuthorized(hostDeviceId)
+
+    fun setCrossControlAuthorized(hostDeviceId: String, authorized: Boolean) {
+        crossControlAuthStore.setAuthorized(hostDeviceId, authorized)
+        com.nexus.android.crosscontrol.CrossControlAccessibilityService.updateAuthorizedState(authorized)
+        if (!authorized) {
+            com.nexus.android.crosscontrol.CrossControlAccessibilityService.stop("authorization_revoked")
+        }
+    }
+
+    fun sendCrossControlMessage(
+        peer: com.nexus.android.crosscontrol.CrossControlPeer,
+        type: String,
+        payload: kotlinx.serialization.json.JsonObject
+    ): Boolean {
+        if (activeCrossControlPeer() != peer) return false
+        val env = com.nexus.android.protocol.ProtocolEnvelope(
+            v = 1,
+            type = type,
+            id = java.util.UUID.randomUUID().toString(),
+            timestampUtc = java.time.Instant.now().toString(),
+            payload = payload
+        )
+        val raw = com.nexus.android.protocol.ProtocolJson.json.encodeToString(env)
+        return wsClient.sendSerializedEnvelope(peer.id, peer.generation, raw)
+    }
 
     private fun activeTrustedPcRemotePeer(): com.nexus.android.protocol.PcRemotePeer? =
         wsClient.activePcRemotePeer()?.takeIf { peer ->

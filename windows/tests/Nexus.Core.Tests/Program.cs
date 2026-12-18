@@ -384,6 +384,27 @@ RunTest("notification.sync, notification.remove, and notification.dismiss.ack in
 DeviceInfoProtocolTests.RunAll(RunTest, Assert);
 MediaControlsProtocolTests.RunAll(RunTest, Assert);
 DeviceControlsProtocolTests.RunAll(RunTest, Assert);
+RunTest("Cross Control validates allowed actions, edges, deltas, and normalized coordinates", () =>
+{
+    Assert(CrossControlProtocol.IsValid("move", 0, 1), "edge coordinates");
+    Assert(CrossControlProtocol.IsValid("click", .5, .5), "click");
+    Assert(CrossControlProtocol.IsValid("double_click", .5, .5), "double_click");
+    Assert(CrossControlProtocol.IsValid("long_press", .5, .5), "long_press");
+    Assert(CrossControlProtocol.IsValid("right_click", .5, .5), "right_click");
+    Assert(CrossControlProtocol.IsValid("middle_click", .5, .5), "middle_click");
+    Assert(CrossControlProtocol.IsValid("scroll", .5, .5), "scroll");
+    Assert(CrossControlProtocol.IsValid("drag", .5, .5), "drag");
+    Assert(CrossControlProtocol.IsValid("stop", 0, 0), "stop");
+    Assert(CrossControlProtocol.IsValidEdge("left") && CrossControlProtocol.IsValidEdge("right"), "edges");
+    Assert(!CrossControlProtocol.IsValidEdge("top"), "invalid edge");
+    Assert(CrossControlProtocol.IsValidDelta(-240.5, 180.0), "valid delta");
+    Assert(!CrossControlProtocol.IsValidDelta(double.NaN, 0), "nan delta");
+    Assert(!CrossControlProtocol.IsValid("shell", 0, 0), "unexpected action");
+    Assert(!CrossControlProtocol.IsValid("click", -1, 0), "negative coordinate");
+    Assert(!CrossControlProtocol.IsValid("move", 0, 1.01), "oversized coordinate");
+    Assert(!CrossControlProtocol.IsValid("move", double.NaN, 0), "non-finite coordinate");
+    Assert(!CrossControlProtocol.IsValid("move", double.PositiveInfinity, 0), "infinite coordinate");
+});
 WebcamProtocolTests.RunAll(msg => RunTest(msg, () => { }), Assert);
 QuickActionsProtocolTests.RunAll(RunTest, Assert);
 

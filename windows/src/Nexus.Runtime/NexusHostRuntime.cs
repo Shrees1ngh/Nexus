@@ -16,6 +16,7 @@ using Nexus.Host.Transfers;
 using Nexus.Host.Transport;
 using Nexus.Runtime.Audio;
 using Nexus.Runtime.Controls;
+using Nexus.Runtime.CrossControl;
 using Nexus.Runtime.FindPhone;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.PcDisplay;
@@ -103,6 +104,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action? DeviceControlsChanged;
     public event Action? FindPhoneStateChanged;
     public event Action? PcRemoteChanged;
+    public event Action? CrossControlStateChanged;
     public event Action<ScreenMirrorStatusSnapshot>? ScreenMirrorStatusChanged;
     public event Action<byte[], int, int, ulong>? ScreenMirrorPreviewFrameReady;
     public event Action? ScreenMirrorPreviewCleared;
@@ -127,6 +129,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private DeviceControlsEngine? _deviceControlsEngine;
     private FindPhoneEngine? _findPhoneEngine;
     private PcRemoteEngine? _pcRemoteEngine;
+    private CrossControlService? _crossControlService;
     private ScreenMirrorService? _screenMirrorService;
     private PcDisplayCastService? _pcDisplayCastService;
     private WebcamStreamingService? _webcamStreamingService;
@@ -342,8 +345,18 @@ public sealed class NexusHostRuntime : INexusHostController
                 _pcRemoteEngine.StateChanged += () => RaiseSafe(PcRemoteChanged);
                 _wsHandler.PcRemoteMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _pcRemoteEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
+                _crossControlService = new CrossControlService(
+                    (devId, sessId, msgType, payload) => _wsHandler?.SendCrossControlEnvelope(devId, sessId, msgType, payload) == true,
+                    () => GetAuthenticatedSessions(),
+                    EmitLog);
+                _crossControlService.StateChanged += () => RaiseSafe(CrossControlStateChanged);
+                _wsHandler.CrossControlMessageReceived += (devId, sessId, msgType, payload) =>
+                    _crossControlService?.HandleIncomingMessage(devId, sessId, msgType, payload);
+                _wsHandler.CrossControlDisconnected += devId =>
+                    _crossControlService?.OnSessionDisconnected(devId);
                 _wsHandler.DeviceRevoked += devId =>
                 {
+                    _crossControlService?.OnSessionDisconnected(devId);
                     _fileTransferEngine?.RevokePeer(devId);
                     _clipboardSyncEngine?.SetClipboardSyncEnabledForDevice(devId, false);
                     _clipboardSyncEngine?.OnPeerDisconnected(devId);
@@ -1117,6 +1130,18 @@ public sealed class NexusHostRuntime : INexusHostController
     public void SetWebcamPreviewEnabled(bool enabled) =>
         _webcamStreamingService?.SetPreviewEnabled(enabled);
 
+    public CrossControlDiagnosticsSnapshot GetCrossControlDiagnostics(string deviceId) =>
+        _wsHandler?.GetCrossControlDiagnostics(deviceId) ?? new();
+
+    public CrossControlRuntimeState GetCrossControlState() =>
+        _crossControlService?.GetState() ?? new();
+
+    public void UpdateCrossControlConfig(CrossControlConfig config) =>
+        _crossControlService?.UpdateConfig(config);
+
+    public void StopCrossControl(string reason = "emergency_stop") =>
+        _crossControlService?.EmergencyStop(reason);
+
     public bool SendWebcamStartRequest(string deviceId, string preset = "balanced", string facing = "back") =>
         _webcamStreamingService?.SendStartRequest(deviceId, preset, facing) ?? false;
 
@@ -1162,6 +1187,7 @@ public sealed class NexusHostRuntime : INexusHostController
     {
         if (_disposed) return;
         _disposed = true;
+        _crossControlService?.Dispose();
         await StopAsync();
         _lifecycleGate.Dispose();
     }

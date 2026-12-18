@@ -99,6 +99,7 @@ class NexusWebSocketClient(
     private val onMediaMessage: (MediaPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onDeviceControlsMessage: (DeviceControlsPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onFindPhoneMessage: (FindPhonePeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
+    private val onCrossControlMessage: (com.nexus.android.crosscontrol.CrossControlPeer, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _ -> },
     private val onPcRemoteMessage: (PcRemotePeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onScreenMirrorMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
     private val onPcDisplayMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
@@ -266,6 +267,13 @@ class NexusWebSocketClient(
     fun <T> withFindPhonePeer(peer: FindPhonePeer, operation: () -> T): T? = synchronized(stateLock) {
         if (activeFindPhonePeer() != peer) return null
         operation()
+    }
+
+    fun activeCrossControlPeer(): com.nexus.android.crosscontrol.CrossControlPeer? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady || activeWebSocket == null ||
+            com.nexus.android.crosscontrol.CrossControlProtocol.CAPABILITY !in activePeerCapabilities) return null
+        val host = targetPairedHost ?: return null
+        com.nexus.android.crosscontrol.CrossControlPeer(host.hostDeviceId, sessionGeneration.get())
     }
 
     fun activePcRemotePeer(): PcRemotePeer? = synchronized(stateLock) {
@@ -779,6 +787,7 @@ class NexusWebSocketClient(
             cancelHeartbeatLocked()
             activeWebSocket = null
             activeClient = null
+            com.nexus.android.crosscontrol.CrossControlAccessibilityService.stop()
             authChallengeOutstanding = false
             pendingPings.clear()
 
@@ -1050,7 +1059,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1, Capabilities.DEVICE_FIND_V1, Capabilities.PC_REMOTE_V1, Capabilities.SCREEN_MIRROR_V1, Capabilities.PC_DISPLAY_V1)
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1, Capabilities.DEVICE_FIND_V1, Capabilities.PC_REMOTE_V1, Capabilities.SCREEN_MIRROR_V1, Capabilities.PC_DISPLAY_V1, com.nexus.android.crosscontrol.CrossControlProtocol.CAPABILITY)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -1176,6 +1185,27 @@ class NexusWebSocketClient(
                     if (activeWebSocket === ws && gen == sessionGeneration.get()) activeFindPhonePeer() else null
                 }
                 if (peer != null) onFindPhoneMessage(peer, env.type, env.id, env.payload)
+            }
+            com.nexus.android.crosscontrol.CrossControlProtocol.SESSION_REQUEST,
+            com.nexus.android.crosscontrol.CrossControlProtocol.SESSION_STOP,
+            com.nexus.android.crosscontrol.CrossControlProtocol.INPUT,
+            com.nexus.android.crosscontrol.CrossControlProtocol.KEY -> {
+                val peer = synchronized(stateLock) {
+                    if (activeWebSocket === ws && gen == sessionGeneration.get()) activeCrossControlPeer() else null
+                }
+                if (peer == null) {
+                    com.nexus.android.crosscontrol.CrossControlAccessibilityService.recordTransportRejection("inactive_or_unsupported_peer")
+                    return
+                }
+                if (!com.nexus.android.crosscontrol.CrossControlProtocol.isFreshTimestamp(env.timestampUtc)) {
+                    com.nexus.android.crosscontrol.CrossControlAccessibilityService.recordTransportRejection("stale_or_unparseable_timestamp:${env.timestampUtc}")
+                    return
+                }
+                if (text.toByteArray(Charsets.UTF_8).size > com.nexus.android.crosscontrol.CrossControlProtocol.MAX_ENVELOPE_BYTES) {
+                    com.nexus.android.crosscontrol.CrossControlAccessibilityService.recordTransportRejection("envelope_too_large")
+                    return
+                }
+                onCrossControlMessage(peer, env.type, env.payload)
             }
             MessageTypes.PC_REMOTE_STATUS,
             MessageTypes.PC_REMOTE_STATE,
@@ -1455,6 +1485,7 @@ class NexusWebSocketClient(
         }
         if (committed) {
             onStatusLog("Paired with ${ack.hostName}! State: PairedReady.")
+            com.nexus.android.crosscontrol.CrossControlAccessibilityService.broadcastStatus()
         }
     }
 
@@ -1545,6 +1576,7 @@ class NexusWebSocketClient(
         }
         if (authedHostName != null) {
             onStatusLog("Authenticated with $authedHostName. State: PairedReady.")
+            com.nexus.android.crosscontrol.CrossControlAccessibilityService.broadcastStatus()
         }
     }
 

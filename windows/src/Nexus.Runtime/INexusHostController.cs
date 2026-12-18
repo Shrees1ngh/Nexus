@@ -1,4 +1,5 @@
 using Nexus.Core.Protocol;
+using Nexus.Runtime.CrossControl;
 using Nexus.Runtime.FindPhone;
 using Nexus.Host.Clipboard;
 using Nexus.Host.Notifications;
@@ -36,6 +37,21 @@ public sealed record HostStatusSnapshot(
     bool IsMdnsAdvertising,
     IReadOnlyList<string> AdvertisedEndpoints,
     string? LastError);
+
+public sealed record CrossControlDiagnosticsSnapshot(
+    long GeneratedCount = 0,
+    long SentCount = 0,
+    long TransportFailures = 0,
+    string LastTransportError = "none",
+    long AckReceivedCount = 0,
+    bool PhoneServiceAvailable = false,
+    bool PhoneArmed = false,
+    bool PhoneCursorOverlay = false,
+    long PhoneReceivedCount = 0,
+    long PhoneAcceptedCount = 0,
+    long PhoneRejectedCount = 0,
+    string PhoneLastRejection = "none",
+    string PhoneLastGestureResult = "none");
 
 public sealed record AuthenticatedSessionInfo(
     string SessionId,
@@ -230,6 +246,11 @@ public interface INexusHostController : IAsyncDisposable
     WebcamRemoteState GetWebcamRemoteState() => new();
     void StopWebcamSession(string reason = "Stopped on Windows.") { }
     void SetWebcamPreviewEnabled(bool enabled) { }
+    CrossControlDiagnosticsSnapshot GetCrossControlDiagnostics(string deviceId) => new();
+    CrossControlRuntimeState GetCrossControlState() => new();
+    void UpdateCrossControlConfig(CrossControlConfig config) { }
+    void StopCrossControl(string reason = "emergency_stop") { }
+    event Action? CrossControlStateChanged { add { } remove { } }
     bool SendWebcamStartRequest(string deviceId, string preset = "balanced", string facing = "back") => false;
     bool SendWebcamRemoteCommand(string command, string? value = null) => false;
     void SetWebcamOrientationOptions(bool autoOrientation, int manualRotationOffset, bool outputMirror) { }

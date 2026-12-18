@@ -1,0 +1,3 @@
+<resources>
+    <string name="cross_control_description">Optional Nexus Cross Control: show a pointer, perform user-requested gestures, and type into the focused text field from your paired PC. Does not store or transmit screen content.</string>
+</resources>

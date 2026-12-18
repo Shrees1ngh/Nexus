@@ -2,6 +2,9 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:Nexus.Desktop.Controls">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
     <StackPanel>
         <controls:CapabilityBanner Descriptor="{Binding ToolsCapability}" />
 
@@ -107,6 +110,168 @@
                 </StackPanel>
             </Border>
         </UniformGrid>
+
+        <Border Style="{DynamicResource CardBorderStyle}" Padding="18" Margin="0,0,0,18">
+            <StackPanel>
+                <!-- Header row -->
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Cross Control" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center" />
+                            <Border Background="#303637" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="999" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="#D5DA95" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding CrossControlStatusText}" FontSize="11" Foreground="#F0F1E9" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="Move your PC cursor past the screen edge to share your trackpad and keyboard with your phone."
+                                   Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                        <Button Content="Stop control"
+                                Command="{Binding StopCrossControlCommand}"
+                                Style="{DynamicResource SecondaryButtonStyle}"
+                                Visibility="{Binding IsCrossControlControlling, Converter={StaticResource BoolToVis}}"
+                                Margin="0,0,8,0" />
+                        <Button Content="{Binding CrossControlToggleLabel}"
+                                Command="{Binding ToggleCrossControlCommand}"
+                                Style="{DynamicResource PrimaryButtonStyle}" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- Two balanced sub-cards -->
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <!-- Left: Screen arrangement -->
+                    <Border Grid.Column="0" Background="#1B1E20" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="12" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="Screen arrangement" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,2" />
+                            <TextBlock Text="{Binding CrossControlTargetName, StringFormat='Device: {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,0,0,10" />
+
+                            <Grid Margin="0,0,0,12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="26" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Background="#303637" BorderBrush="#D5DA95" BorderThickness="1.2" CornerRadius="8" Padding="10,10"
+                                        Visibility="{Binding IsCrossControlLeftEdge, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Phone" Foreground="#D5DA95" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                </Border>
+                                <Border Grid.Column="0" Background="#232729" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="8" Padding="10,10"
+                                        Visibility="{Binding IsCrossControlRightEdge, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Windows PC" Foreground="#F0F1E9" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                </Border>
+                                <TextBlock Grid.Column="1" Text="↔" Foreground="#A5AEAE" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Border Grid.Column="2" Background="#232729" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="8" Padding="10,10"
+                                        Visibility="{Binding IsCrossControlLeftEdge, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Windows PC" Foreground="#F0F1E9" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                </Border>
+                                <Border Grid.Column="2" Background="#303637" BorderBrush="#D5DA95" BorderThickness="1.2" CornerRadius="8" Padding="10,10"
+                                        Visibility="{Binding IsCrossControlRightEdge, Converter={StaticResource BoolToVis}}">
+                                    <TextBlock Text="Phone" Foreground="#D5DA95" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                </Border>
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button Grid.Column="0" Content="Left of PC"
+                                        Command="{Binding SetCrossControlEdgeCommand}" CommandParameter="left">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsCrossControlLeftEdge}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="#D5DA95" />
+                                                    <Setter Property="Foreground" Value="#D5DA95" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                                <Button Grid.Column="2" Content="Right of PC"
+                                        Command="{Binding SetCrossControlEdgeCommand}" CommandParameter="right">
+                                    <Button.Style>
+                                        <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsCrossControlRightEdge}" Value="True">
+                                                    <Setter Property="BorderBrush" Value="#D5DA95" />
+                                                    <Setter Property="Foreground" Value="#D5DA95" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Right: Pointer & scroll -->
+                    <Border Grid.Column="2" Background="#1B1E20" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="12" Padding="14">
+                        <StackPanel>
+                            <TextBlock Text="Pointer &amp; gestures" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,10" />
+                            <DockPanel Margin="0,0,0,2">
+                                <TextBlock Text="Cursor speed" Style="{StaticResource CaptionTextStyle}" DockPanel.Dock="Left" />
+                                <TextBlock Text="{Binding CrossControlSensitivityLabel}" Foreground="#D5DA95" FontWeight="SemiBold" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" />
+                            </DockPanel>
+                            <Slider Minimum="0.5" Maximum="4.0" TickFrequency="0.1" IsSnapToTickEnabled="True"
+                                    Foreground="#D5DA95"
+                                    Value="{Binding CrossControlSensitivity, Mode=TwoWay}" Margin="0,0,0,8" />
+
+                            <DockPanel Margin="0,0,0,2">
+                                <TextBlock Text="Scroll speed" Style="{StaticResource CaptionTextStyle}" DockPanel.Dock="Left" />
+                                <TextBlock Text="{Binding CrossControlScrollSensitivityLabel}" Foreground="#D5DA95" FontWeight="SemiBold" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" />
+                            </DockPanel>
+                            <Slider Minimum="0.5" Maximum="2.5" TickFrequency="0.1" IsSnapToTickEnabled="True"
+                                    Foreground="#D5DA95"
+                                    Value="{Binding CrossControlScrollSensitivity, Mode=TwoWay}" Margin="0,0,0,10" />
+
+                            <StackPanel Orientation="Horizontal">
+                                <CheckBox Content="Natural scrolling"
+                                          IsChecked="{Binding CrossControlNaturalScrolling, Mode=TwoWay}"
+                                          Margin="0,0,14,0" />
+                                <CheckBox Content="Right-click goes Back"
+                                          IsChecked="{Binding CrossControlRightClickGoesBack, Mode=TwoWay}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- Footer -->
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0"
+                               Text="Emergency stop: Ctrl + Alt + Esc on Windows, or tap Cross Control · STOP on your phone."
+                               Style="{StaticResource CaptionTextStyle}"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Content="Advanced diagnostics"
+                            Command="{Binding ToggleCrossControlAdvancedCommand}"
+                            Style="{DynamicResource SecondaryButtonStyle}" />
+                </Grid>
+                <TextBlock Text="{Binding CrossControlDiagnosticsText}"
+                           Style="{StaticResource CaptionTextStyle}"
+                           TextWrapping="Wrap"
+                           Margin="0,8,0,0"
+                           Visibility="{Binding ShowCrossControlAdvanced, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
+        </Border>
 
         <!-- Device Utilities -->
         <TextBlock Text="Device utilities" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />

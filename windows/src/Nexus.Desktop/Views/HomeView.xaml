@@ -555,6 +555,22 @@
                                 </StackPanel>
                             </Button>
 
+                            <!-- Implemented: Cross Control -->
+                            <Button Command="{Binding ToggleCrossControlCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Margin="4" Padding="10,10" Height="82"
+                                    ToolTip="Toggle Cross Control mouse sharing (open Tools for arrangement and sensitivity)">
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,4">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="M5,4 L5,19 L9.5,14.5 L13,20 L15.5,18.5 L12,13 L18,13 Z" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeLineJoin="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Cross Control" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                                    <TextBlock Text="{Binding CrossControlHomeStateLabel}" FontSize="10" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                                </StackPanel>
+                            </Button>
+
                             <!-- Implemented: Wireless webcam -->
                             <Button Command="{Binding OpenWebcamWorkspaceCommand}"
                                     Style="{StaticResource SecondaryButtonStyle}"

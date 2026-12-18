@@ -12,6 +12,7 @@ using Nexus.Host.Telemetry;
 using Nexus.Host.Transfers;
 using Nexus.Runtime;
 using Nexus.Runtime.Controls;
+using Nexus.Runtime.CrossControl;
 using Nexus.Runtime.FindPhone;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.PcDisplay;
@@ -856,6 +857,25 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             RaiseWebcamNavigationChanged();
             RefreshPcRemotePresentation();
         });
+        SetCrossControlEdgeCommand = new RelayCommand<string>(edge =>
+        {
+            if (edge is "left" or "right")
+            {
+                _crossControlEdge = edge;
+                OnPropertyChanged(nameof(CrossControlEdge));
+                OnPropertyChanged(nameof(IsCrossControlLeftEdge));
+                OnPropertyChanged(nameof(IsCrossControlRightEdge));
+                ApplyCrossControlConfig();
+            }
+        });
+        StopCrossControlCommand = new RelayCommand(() => _controller.StopCrossControl("manual_stop"));
+        ToggleCrossControlCommand = new RelayCommand(() => CrossControlEnabled = !CrossControlEnabled);
+        OpenCrossControlSettingsCommand = new RelayCommand(() => SelectedSection = NavSection.Tools);
+        ToggleCrossControlAdvancedCommand = new RelayCommand(() =>
+        {
+            _showCrossControlAdvanced = !_showCrossControlAdvanced;
+            OnPropertyChanged(nameof(ShowCrossControlAdvanced));
+        });
         StartWebcamFromWindowsCommand = new RelayCommand(() =>
         {
             var dev = _selectedDevice?.IsAuthenticatedOnline == true
@@ -1021,6 +1041,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DeviceControlsChanged += OnDeviceControlsChanged;
         _controller.FindPhoneStateChanged += OnFindPhoneStateChanged;
         _controller.PcRemoteChanged += OnPcRemoteChanged;
+        _controller.CrossControlStateChanged += OnCrossControlStateChanged;
         _controller.ScreenMirrorStatusChanged += OnScreenMirrorStatusChanged;
         _controller.ScreenMirrorPreviewFrameReady += OnScreenMirrorPreviewFrameReady;
         _controller.ScreenMirrorPreviewCleared += OnScreenMirrorPreviewCleared;
@@ -1045,6 +1066,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDeviceControlsPresentation();
         RefreshFindPhonePresentation();
         RefreshPcRemotePresentation();
+        RefreshCrossControlPresentation();
         ApplyScreenMirrorStatus(_controller.GetScreenMirrorStatus());
         ApplyPcDisplayStatus(_controller.GetPcDisplayStatus());
         RefreshTransferQueueAndHistory();
@@ -1167,6 +1189,173 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand RefreshVirtualCameraStatusCommand { get; }
     public RelayCommand StopWebcamSessionCommand { get; }
     public RelayCommand OpenWebcamManagerCommand { get; }
+    public RelayCommand<string> SetCrossControlEdgeCommand { get; }
+    public RelayCommand StopCrossControlCommand { get; }
+    public RelayCommand ToggleCrossControlCommand { get; }
+    public RelayCommand OpenCrossControlSettingsCommand { get; }
+    public RelayCommand ToggleCrossControlAdvancedCommand { get; }
+
+    private bool _crossControlEnabled;
+    private string _crossControlEdge = "right";
+    private double _crossControlSensitivity = 1.8;
+    private double _crossControlScrollSensitivity = 1.0;
+    private bool _crossControlNaturalScrolling = true;
+    private bool _crossControlRightClickGoesBack;
+    private bool _showCrossControlAdvanced;
+
+    public bool CrossControlEnabled
+    {
+        get => _crossControlEnabled;
+        set
+        {
+            if (_crossControlEnabled == value) return;
+            _crossControlEnabled = value;
+            OnPropertyChanged();
+            ApplyCrossControlConfig();
+        }
+    }
+
+    public string CrossControlEdge => _crossControlEdge;
+    public bool IsCrossControlLeftEdge => _crossControlEdge == "left";
+    public bool IsCrossControlRightEdge => _crossControlEdge == "right";
+
+    public double CrossControlSensitivity
+    {
+        get => _crossControlSensitivity;
+        set
+        {
+            var clamped = Math.Clamp(Math.Round(value, 1), 0.5, 4.0);
+            if (Math.Abs(_crossControlSensitivity - clamped) < 0.01) return;
+            _crossControlSensitivity = clamped;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CrossControlSensitivityLabel));
+            ApplyCrossControlConfig();
+        }
+    }
+
+    public string CrossControlSensitivityLabel => $"{_crossControlSensitivity:0.0}x";
+
+    public double CrossControlScrollSensitivity
+    {
+        get => _crossControlScrollSensitivity;
+        set
+        {
+            var clamped = Math.Clamp(Math.Round(value, 1), 0.5, 4.0);
+            if (Math.Abs(_crossControlScrollSensitivity - clamped) < 0.01) return;
+            _crossControlScrollSensitivity = clamped;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CrossControlScrollSensitivityLabel));
+            ApplyCrossControlConfig();
+        }
+    }
+
+    public string CrossControlScrollSensitivityLabel => $"{_crossControlScrollSensitivity:0.0}x";
+
+    public bool CrossControlNaturalScrolling
+    {
+        get => _crossControlNaturalScrolling;
+        set
+        {
+            if (_crossControlNaturalScrolling == value) return;
+            _crossControlNaturalScrolling = value;
+            OnPropertyChanged();
+            ApplyCrossControlConfig();
+        }
+    }
+
+    public bool CrossControlRightClickGoesBack
+    {
+        get => _crossControlRightClickGoesBack;
+        set
+        {
+            if (_crossControlRightClickGoesBack == value) return;
+            _crossControlRightClickGoesBack = value;
+            OnPropertyChanged();
+            ApplyCrossControlConfig();
+        }
+    }
+
+    public string CrossControlToggleLabel => _crossControlEnabled ? "Disable" : "Enable";
+
+    public bool ShowCrossControlAdvanced => _showCrossControlAdvanced;
+
+    public string CrossControlTargetName
+    {
+        get
+        {
+            var dev = _selectedDevice?.IsAuthenticatedOnline == true
+                ? _selectedDevice
+                : Devices.FirstOrDefault(d => d.IsAuthenticatedOnline);
+            return dev is null ? "No connected phone" : dev.DeviceName;
+        }
+    }
+
+    public string CrossControlStatusText => _controller.GetCrossControlState().StatusMessage;
+
+    public bool IsCrossControlControlling =>
+        _controller.GetCrossControlState().Ownership != CrossControlOwnership.LocalWindows;
+
+    public string CrossControlHomeStateLabel
+    {
+        get
+        {
+            var dev = _selectedDevice?.IsAuthenticatedOnline == true
+                ? _selectedDevice
+                : Devices.FirstOrDefault(d => d.IsAuthenticatedOnline);
+            if (dev is null) return "Disconnected";
+            var st = _controller.GetCrossControlState();
+            if (!st.Enabled) return "Disabled";
+            if (st.Ownership == CrossControlOwnership.ControllingAndroid) return "Controlling phone";
+            if (!st.PhoneServiceAvailable || !st.PhoneAuthorized) return "Permission required";
+            if (!st.PhoneUnlocked || !st.PhoneReady) return "Phone locked";
+            return "Ready";
+        }
+    }
+
+    public string CrossControlDiagnosticsText
+    {
+        get
+        {
+            var dev = _selectedDevice?.IsAuthenticatedOnline == true
+                ? _selectedDevice
+                : Devices.FirstOrDefault(d => d.IsAuthenticatedOnline);
+            if (dev is null) return "No connected phone.";
+            var d = _controller.GetCrossControlDiagnostics(dev.DeviceId);
+            var st = _controller.GetCrossControlState();
+            return $"Rate: {st.MeasuredHz:0.0} Hz | Win Gen: {d.GeneratedCount} · Sent: {d.SentCount} · TxFail: {d.TransportFailures} ({d.LastTransportError}) | " +
+                   $"Phone Svc: {d.PhoneServiceAvailable} · Armed: {d.PhoneArmed} · Rx: {d.PhoneReceivedCount} · Acc: {d.PhoneAcceptedCount} · Rej: {d.PhoneRejectedCount} · Last: {d.PhoneLastRejection} · Gesture: {d.PhoneLastGestureResult}";
+        }
+    }
+
+    private void ApplyCrossControlConfig()
+    {
+        var dev = _selectedDevice?.IsAuthenticatedOnline == true
+            ? _selectedDevice
+            : Devices.FirstOrDefault(d => d.IsAuthenticatedOnline);
+        _controller.UpdateCrossControlConfig(new CrossControlConfig(
+            Enabled: _crossControlEnabled,
+            TargetDeviceId: dev?.DeviceId,
+            Edge: _crossControlEdge,
+            Sensitivity: _crossControlSensitivity,
+            ScrollSensitivity: _crossControlScrollSensitivity,
+            NaturalScrolling: _crossControlNaturalScrolling,
+            RightClickGoesBack: _crossControlRightClickGoesBack));
+        RefreshCrossControlPresentation();
+    }
+
+    private void OnCrossControlStateChanged() =>
+        _dispatcher.Invoke(RefreshCrossControlPresentation);
+
+    private void RefreshCrossControlPresentation()
+    {
+        OnPropertyChanged(nameof(CrossControlEnabled));
+        OnPropertyChanged(nameof(CrossControlToggleLabel));
+        OnPropertyChanged(nameof(CrossControlTargetName));
+        OnPropertyChanged(nameof(CrossControlStatusText));
+        OnPropertyChanged(nameof(IsCrossControlControlling));
+        OnPropertyChanged(nameof(CrossControlHomeStateLabel));
+        OnPropertyChanged(nameof(CrossControlDiagnosticsText));
+    }
     public RelayCommand OpenWebcamWorkspaceCommand { get; }
     public RelayCommand CloseWebcamWorkspaceCommand { get; }
     public RelayCommand CloseToolsWorkspaceCommand { get; }
@@ -2577,6 +2766,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 RefreshDeviceControlsPresentation();
                 RefreshFindPhonePresentation();
                 RefreshPcRemotePresentation();
+                RefreshCrossControlPresentation();
                 OnPropertyChanged(nameof(NotificationsCapability));
                 OnPropertyChanged(nameof(FilesCapability));
                 OnPropertyChanged(nameof(ClipboardCapability));
@@ -4839,6 +5029,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDeviceControlsPresentation();
         RefreshFindPhonePresentation();
         RefreshPcRemotePresentation();
+        RefreshCrossControlPresentation();
     }
 
     private string _clipboardStatusText = "Clipboard sync is off for this device.";

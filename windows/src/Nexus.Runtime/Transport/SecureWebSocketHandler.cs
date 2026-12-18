@@ -76,6 +76,8 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, string?, string?, JsonElement?, int>? DeviceControlsMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? FindPhoneMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? PcRemoteMessageReceived;
+    public event Action<string, string, string, JsonElement>? CrossControlMessageReceived;
+    public event Action<string>? CrossControlDisconnected;
     public event Action<string, string, string, JsonElement?>? ScreenMirrorMessageReceived;
     public event Action<string, string, string, JsonElement?>? PcDisplayMessageReceived;
     public event Action<string, string, string, JsonElement?>? WebcamMessageReceived;
@@ -299,6 +301,87 @@ public sealed class SecureWebSocketHandler
         }
 
         return target is not null && target.TryEnqueue(rawJson);
+    }
+
+    private readonly ConcurrentDictionary<string, CrossControlDiagnosticsSnapshot> _crossControlDiagnostics = new(StringComparer.Ordinal);
+    private long _lastCrossControlLogTick;
+
+    public CrossControlDiagnosticsSnapshot GetCrossControlDiagnostics(string deviceId) =>
+        _crossControlDiagnostics.TryGetValue(deviceId, out var snap) ? snap : new CrossControlDiagnosticsSnapshot();
+
+    private void UpdateCrossControlDiag(string deviceId, Func<CrossControlDiagnosticsSnapshot, CrossControlDiagnosticsSnapshot> update) =>
+        _crossControlDiagnostics.AddOrUpdate(deviceId, _ => update(new CrossControlDiagnosticsSnapshot()), (_, cur) => update(cur));
+
+    private void LogCrossControlRateLimited(string message)
+    {
+        var now = Environment.TickCount64;
+        var prev = Interlocked.Read(ref _lastCrossControlLogTick);
+        if (now - prev >= 1000 && Interlocked.CompareExchange(ref _lastCrossControlLogTick, now, prev) == prev)
+        {
+            _log($"[CrossControl] {message}");
+        }
+    }
+
+    public bool SendCrossControlEnvelope(string deviceId, string sessionId, string type, JsonElement payload)
+    {
+        UpdateCrossControlDiag(deviceId, s => s with { GeneratedCount = s.GeneratedCount + 1 });
+        var envelope = new ProtocolEnvelope(
+            V: 1,
+            Type: type,
+            Id: Guid.NewGuid().ToString("D"),
+            TimestampUtc: DateTimeOffset.UtcNow,
+            Payload: payload);
+        var raw = System.Text.Json.JsonSerializer.Serialize(envelope, ProtocolJson.Options);
+        if (Encoding.UTF8.GetByteCount(raw) > CrossControlProtocol.MaxEnvelopeBytes)
+        {
+            UpdateCrossControlDiag(deviceId, s => s with { TransportFailures = s.TransportFailures + 1, LastTransportError = "envelope_too_large" });
+            return false;
+        }
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null)
+            {
+                UpdateCrossControlDiag(deviceId, s => s with { TransportFailures = s.TransportFailures + 1, LastTransportError = "device_not_trusted" });
+                return false;
+            }
+            var target = _activeSessions.Values
+                .Where(s => s.State == ConnectionState.PairedReady && s.AuthenticatedDeviceId == deviceId)
+                .OrderByDescending(s => s.AuthenticatedAtUtc).ThenBy(s => s.SessionId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            if (target is null)
+            {
+                UpdateCrossControlDiag(deviceId, s => s with { TransportFailures = s.TransportFailures + 1, LastTransportError = "no_active_session" });
+                return false;
+            }
+            if (target.SessionId != sessionId)
+            {
+                UpdateCrossControlDiag(deviceId, s => s with { TransportFailures = s.TransportFailures + 1, LastTransportError = "session_mismatch" });
+                return false;
+            }
+            if (target.CrossControlClosing)
+            {
+                UpdateCrossControlDiag(deviceId, s => s with { TransportFailures = s.TransportFailures + 1, LastTransportError = "session_closing" });
+                return false;
+            }
+            if (!target.PeerCapabilities.Contains(CrossControlProtocol.Capability, StringComparer.Ordinal))
+            {
+                UpdateCrossControlDiag(deviceId, s => s with { TransportFailures = s.TransportFailures + 1, LastTransportError = "peer_missing_capability" });
+                return false;
+            }
+            var enqueued = target.TryEnqueue(raw);
+            if (enqueued)
+            {
+                UpdateCrossControlDiag(deviceId, s => s with { SentCount = s.SentCount + 1, LastTransportError = "none" });
+                LogCrossControlRateLimited($"Sent {type} to {deviceId}");
+            }
+            else
+            {
+                UpdateCrossControlDiag(deviceId, s => s with { TransportFailures = s.TransportFailures + 1, LastTransportError = "send_queue_full_or_closed" });
+                LogCrossControlRateLimited($"Send failed ({type}) to {deviceId}: queue full/closed");
+            }
+            return enqueued;
+        }
     }
 
     public bool WithCurrentTelemetrySession(string deviceId, string sessionId, Func<bool> operation)
@@ -567,7 +650,9 @@ public sealed class SecureWebSocketHandler
                 client.DeviceControlsClosing = true;
                 client.FindPhoneClosing = true;
                 client.PcRemoteClosing = true;
+                client.CrossControlClosing = true;
             }
+            CrossControlDisconnected?.Invoke(deviceId);
         }
 
         if (targets.Count == 0)
@@ -775,6 +860,10 @@ public sealed class SecureWebSocketHandler
                 client.CompleteOutgoing();
                 if (wasAuthenticated)
                 {
+                    if (client.AuthenticatedDeviceId is not null)
+                    {
+                        CrossControlDisconnected?.Invoke(client.AuthenticatedDeviceId);
+                    }
                     RaiseEventSafely(SessionsChanged);
                 }
             }
@@ -891,7 +980,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1, Capabilities.DeviceFindV1, Capabilities.PcRemoteV1, Capabilities.ScreenMirrorV1, Capabilities.PcDisplayV1]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1, Capabilities.DeviceFindV1, Capabilities.PcRemoteV1, Capabilities.ScreenMirrorV1, Capabilities.PcDisplayV1, CrossControlProtocol.Capability]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -1043,6 +1132,42 @@ public sealed class SecureWebSocketHandler
                 case MessageTypes.DeviceControlsState:
                 case MessageTypes.DeviceControlsCommandAck:
                     HandleDeviceControlsMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
+                    break;
+
+                case CrossControlProtocol.SessionAck:
+                case CrossControlProtocol.EdgeReturn:
+                case CrossControlProtocol.SessionStop:
+                case CrossControlProtocol.Status:
+                    if (client.State == ConnectionState.PairedReady &&
+                        client.AuthenticatedDeviceId is not null &&
+                        client.PeerCapabilities.Contains(CrossControlProtocol.Capability, StringComparer.Ordinal) &&
+                        env.Payload is { ValueKind: JsonValueKind.Object } ccPayload)
+                    {
+                        CrossControlMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, ccPayload);
+                    }
+                    break;
+
+                case CrossControlProtocol.Ack:
+                    if (client.State == ConnectionState.PairedReady &&
+                        client.AuthenticatedDeviceId is not null &&
+                        client.PeerCapabilities.Contains(CrossControlProtocol.Capability, StringComparer.Ordinal) &&
+                        env.Payload is { ValueKind: JsonValueKind.Object } ackPayload)
+                    {
+                        var devId = client.AuthenticatedDeviceId;
+                        UpdateCrossControlDiag(devId, s => s with
+                        {
+                            AckReceivedCount = s.AckReceivedCount + 1,
+                            PhoneServiceAvailable = ackPayload.TryGetProperty("serviceAvailable", out var sa) && sa.ValueKind == JsonValueKind.True,
+                            PhoneArmed = ackPayload.TryGetProperty("armed", out var ar) && ar.ValueKind == JsonValueKind.True,
+                            PhoneCursorOverlay = ackPayload.TryGetProperty("cursorOverlay", out var co) && co.ValueKind == JsonValueKind.True,
+                            PhoneReceivedCount = ackPayload.TryGetProperty("receivedCount", out var rc) && rc.TryGetInt64(out var rcv) ? rcv : s.PhoneReceivedCount,
+                            PhoneAcceptedCount = ackPayload.TryGetProperty("acceptedCount", out var ac) && ac.TryGetInt64(out var acv) ? acv : s.PhoneAcceptedCount,
+                            PhoneRejectedCount = ackPayload.TryGetProperty("rejectedCount", out var jc) && jc.TryGetInt64(out var jcv) ? jcv : s.PhoneRejectedCount,
+                            PhoneLastRejection = ackPayload.TryGetProperty("lastRejection", out var lr) && lr.ValueKind == JsonValueKind.String ? (lr.GetString() ?? "none") : s.PhoneLastRejection,
+                            PhoneLastGestureResult = ackPayload.TryGetProperty("lastGestureResult", out var lg) && lg.ValueKind == JsonValueKind.String ? (lg.GetString() ?? "none") : s.PhoneLastGestureResult
+                        });
+                        LogCrossControlRateLimited($"Ack from {devId}: armed={(ackPayload.TryGetProperty("armed", out var a2) && a2.ValueKind == JsonValueKind.True)}");
+                    }
                     break;
 
                 case MessageTypes.DeviceFindStatus:
@@ -1822,6 +1947,7 @@ public sealed class SecureWebSocketHandler
         public bool DeviceControlsClosing { get; set; }
         public bool FindPhoneClosing { get; set; }
         public bool PcRemoteClosing { get; set; }
+        public bool CrossControlClosing { get; set; }
 
         private readonly ConcurrentDictionary<string, long> _pendingPings = new();
         private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pendingDisconnectAcks = new();
