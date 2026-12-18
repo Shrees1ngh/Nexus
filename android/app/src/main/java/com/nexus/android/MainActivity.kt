@@ -7,11 +7,18 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.nexus.android.storage.ThemeMode
+import com.nexus.android.ui.components.SignatureStartupOverlay
 import com.nexus.android.ui.navigation.NexusAppShell
 import com.nexus.android.ui.state.NexusMainViewModel
 import com.nexus.android.ui.theme.NexusTheme
@@ -20,6 +27,11 @@ class MainActivity : ComponentActivity() {
     private val openFiles = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val openWebcam = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val isInPipMode = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    companion object {
+        @Volatile
+        private var coldStartupAnimationCompleted = false
+    }
 
     override fun onStart() {
         super.onStart()
@@ -247,16 +259,26 @@ class MainActivity : ComponentActivity() {
                 reducedMotion = uiState.reducedMotionEnabled
             ) {
                 val inPip by isInPipMode.collectAsStateWithLifecycle()
-                // Keep NexusAppShell + WebcamScreen permanently mounted so the single TextureView
-                // preview Surface is NEVER destroyed or recreated on PiP enter/exit (zero flash, zero stutter).
-                NexusAppShell(
-                    state = uiState,
-                    openFilesRequested = openFiles.collectAsStateWithLifecycle().value,
-                    onFilesOpened = { openFiles.value = false },
-                    openWebcamRequested = openWebcam.collectAsStateWithLifecycle().value,
-                    onWebcamOpened = { openWebcam.value = false },
-                    onEnterWebcamPip = { enterWebcamPip() },
-                    isInPip = inPip,
+                val openFilesRequested by openFiles.collectAsStateWithLifecycle()
+                val openWebcamRequested by openWebcam.collectAsStateWithLifecycle()
+                var showStartupIntro by rememberSaveable {
+                    mutableStateOf(
+                        !coldStartupAnimationCompleted &&
+                            !openFilesRequested &&
+                            !openWebcamRequested
+                    )
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    // Keep NexusAppShell + WebcamScreen permanently mounted so the single TextureView
+                    // preview Surface is NEVER destroyed or recreated on PiP enter/exit (zero flash, zero stutter).
+                    NexusAppShell(
+                        state = uiState,
+                        openFilesRequested = openFilesRequested,
+                        onFilesOpened = { openFiles.value = false },
+                        openWebcamRequested = openWebcamRequested,
+                        onWebcamOpened = { openWebcam.value = false },
+                        onEnterWebcamPip = { enterWebcamPip() },
+                        isInPip = inPip,
                     onConnectHost = viewModel::connectToHost,
                     onDisconnect = viewModel::disconnect,
                     onTogglePreferred = { hostId, makePreferred ->
@@ -340,9 +362,19 @@ class MainActivity : ComponentActivity() {
                     onStopFindPhoneAlert = viewModel::stopFindPhoneAlert,
                     onCallsForActiveHostChanged = viewModel::setCallsForActiveHost,
                     onRefreshCallsPermission = viewModel::refreshCallsPermission,
-                    pcRemoteController = viewModel.pcRemoteController(),
-                    pcDisplayController = viewModel.pcDisplayController()
-                )
+                        pcRemoteController = viewModel.pcRemoteController(),
+                        pcDisplayController = viewModel.pcDisplayController()
+                    )
+
+                    if (showStartupIntro && !inPip) {
+                        SignatureStartupOverlay(
+                            onFinished = {
+                                coldStartupAnimationCompleted = true
+                                showStartupIntro = false
+                            }
+                        )
+                    }
+                }
             }
         }
     }

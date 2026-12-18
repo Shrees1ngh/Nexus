@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Win32;
 using Nexus.Core.Protocol;
 using Nexus.Core.Security;
+using Nexus.Desktop.Controls;
 using Nexus.Desktop.Services;
 using Nexus.Desktop.ViewModels;
 using Nexus.Host.Discovery;
@@ -1714,6 +1715,37 @@ try
         doc4.LoadXml(localNoticeXml);
     }
     Pass("WindowsToastNotificationService renders clean Toast XML with circular badge, inline reply, and no Dismiss bloat");
+
+    // SignatureStartupTimeline geometry, spring physics, and final-frame invariants
+    {
+        Assert(SignatureStartupTimeline.LogoPoints.Length == 360, "Logo silhouette must have 360 vertices");
+        Assert(SignatureStartupTimeline.Parts.Length == 2 && SignatureStartupTimeline.AlignedSources.Length == 2,
+            "Morph parts and aligned sources must have 2 halves");
+        Assert(SignatureStartupTimeline.Parts[0].Length == SignatureStartupTimeline.MorphVertexCount &&
+               SignatureStartupTimeline.AlignedSources[0].Length == SignatureStartupTimeline.MorphVertexCount,
+            "Morph polygons must match MorphVertexCount");
+
+        var vaultStart = SignatureStartupTimeline.VaultPath(0.49).P;
+        Assert(Math.Abs(vaultStart.X - 196.5) < 0.01 && Math.Abs(vaultStart.Y - 165.0) < 0.01,
+            "Vault trajectory must start at laptop file destination");
+
+        var vaultEnd = SignatureStartupTimeline.VaultPath(1.0).P;
+        Assert(Math.Abs(vaultEnd.X - SignatureStartupTimeline.DotTarget.X) < 0.001 &&
+               Math.Abs(vaultEnd.Y - SignatureStartupTimeline.DotTarget.Y) < 0.001,
+            "Vault trajectory must land exactly on DotTarget");
+
+        var flexPeak = SignatureStartupTimeline.VaultFlex(0.81, new System.Windows.Point(311.0, 160.0));
+        Assert(Math.Abs(flexPeak.Y - 160.0) > 5.0, "VaultFlex must noticeably flex the logo curve during dip");
+        var flexEnd = SignatureStartupTimeline.VaultFlex(1.0, new System.Windows.Point(311.0, 160.0));
+        Assert(Math.Abs(flexEnd.X - 311.0) < 0.001 && Math.Abs(flexEnd.Y - 160.0) < 0.001,
+            "VaultFlex must return to exact identity at t=1.0");
+
+        var entryBounce = SignatureStartupTimeline.SpringOut(0.19, 0.0, 0.58);
+        Assert(entryBounce > 1.0, "Device entry SpringOut should overshoot 1.0");
+        var entrySettled = SignatureStartupTimeline.SpringOut(0.58, 0.0, 0.58);
+        Assert(Math.Abs(entrySettled - 1.0) < 0.001, "Device entry SpringOut must settle at 1.0");
+    }
+    Pass("SignatureStartupTimeline geometry, spring physics, and final-frame invariants verified");
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;

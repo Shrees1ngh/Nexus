@@ -694,6 +694,7 @@ class NexusNotificationListenerService : NotificationListenerService() {
                 if (selectedLines.size >= MAX_RICH_STYLE_LINES) break
                 val (sender, body) = valid[i]
                 val formatted = if (includeSenderPrefix && sender != null) "$sender: $body" else body
+                if (selectedLines.lastOrNull() == formatted) continue
                 val extraLen = if (selectedLines.isEmpty()) formatted.length else formatted.length + 1
                 if (selectedLines.isNotEmpty() && usedChars + extraLen > MAX_RICH_STYLE_CHARS) break
                 selectedLines.add(formatted)

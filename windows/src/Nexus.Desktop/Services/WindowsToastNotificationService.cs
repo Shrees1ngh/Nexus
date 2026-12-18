@@ -272,7 +272,7 @@ public sealed class WindowsToastNotificationService : IDisposable
         string launchArg = "open_app")
     {
         var escTitle = EscapeXml(string.IsNullOrWhiteSpace(title) ? "Nexus" : title.Trim());
-        var cleanBody = SanitizeXmlControlChars(body ?? string.Empty).Trim();
+        var cleanBody = DedupeConsecutiveLines(SanitizeXmlControlChars(body ?? string.Empty).Trim());
         var escBody = EscapeXml(cleanBody);
         var logoXml = !string.IsNullOrWhiteSpace(logoUri)
             ? $"<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"{EscapeXml(logoUri)}\"/>"
@@ -365,7 +365,7 @@ public sealed class WindowsToastNotificationService : IDisposable
         var escApp = EscapeXml(string.IsNullOrWhiteSpace(appName) ? "Phone" : appName.Trim());
         var escDevice = EscapeXml(string.IsNullOrWhiteSpace(deviceName) ? "Android" : deviceName.Trim());
         var escTitle = EscapeXml(string.IsNullOrWhiteSpace(title) ? (string.IsNullOrWhiteSpace(appName) ? "Notification" : appName.Trim()) : title.Trim());
-        var cleanBody = SanitizeXmlControlChars(body ?? string.Empty).Trim();
+        var cleanBody = DedupeConsecutiveLines(SanitizeXmlControlChars(body ?? string.Empty).Trim());
         var escBody = EscapeXml(cleanBody);
         var escId = EscapeXml(notificationId ?? string.Empty);
 
@@ -415,6 +415,22 @@ public sealed class WindowsToastNotificationService : IDisposable
             "</binding></visual>" +
             actionsXml +
             "</toast>";
+    }
+
+    private static string DedupeConsecutiveLines(string text)
+    {
+        if (string.IsNullOrEmpty(text) || text.IndexOf('\n') < 0) return text;
+        var rawLines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var kept = new List<string>(rawLines.Length);
+        foreach (var raw in rawLines)
+        {
+            var line = raw.Trim();
+            if (line.Length == 0) continue;
+            if (kept.Count > 0 && string.Equals(kept[^1], line, StringComparison.Ordinal))
+                continue;
+            kept.Add(line);
+        }
+        return string.Join("\n", kept);
     }
 
     private static string? ExtractReplyText(ToastActivatedEventArgs? args)

@@ -185,6 +185,10 @@ public partial class App : System.Windows.Application
         if (share != null || !hideOnLaunch)
         {
             _mainWindow.Show();
+            if (share == null)
+            {
+                _mainWindow.StartSignatureStartupAnimation();
+            }
         }
         else if (_mainViewModel.TryMarkFirstTrayNotice())
         {

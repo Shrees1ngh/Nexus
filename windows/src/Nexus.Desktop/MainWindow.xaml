@@ -451,5 +451,11 @@
                 </StackPanel>
             </Border>
         </Grid>
+
+        <!-- Signature Startup Animation Overlay (Cold Visible Launch Only) -->
+        <controls:SignatureStartupOverlay x:Name="SignatureStartupOverlayControl"
+                                          Grid.Column="0"
+                                          Grid.ColumnSpan="2"
+                                          Visibility="Collapsed" />
     </Grid>
 </Window>

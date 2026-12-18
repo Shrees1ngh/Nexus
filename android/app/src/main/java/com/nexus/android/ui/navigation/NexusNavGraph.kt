@@ -371,22 +371,7 @@ private fun NexusStartupSurface() {
         modifier = Modifier
             .fillMaxSize()
             .background(semantic.background)
-            .statusBarsPadding()
-            .navigationBarsPadding(),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            WindowsPcIllustration(isConnected = true, width = 96.dp, height = 72.dp)
-            Text(
-                text = "Nexus",
-                style = MaterialTheme.typography.headlineMedium,
-                color = semantic.textPrimary
-            )
-        }
-    }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

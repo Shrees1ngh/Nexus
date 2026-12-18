@@ -61,6 +61,16 @@ public partial class MainWindow : Window
             });
     }
 
+    private bool _hasStartedSignatureIntro;
+
+    public void StartSignatureStartupAnimation()
+    {
+        if (_hasStartedSignatureIntro) return;
+        _hasStartedSignatureIntro = true;
+        var reducedMotion = !SystemParameters.ClientAreaAnimation || _viewModel.ReducedMotion;
+        SignatureStartupOverlayControl.Start(reducedMotion);
+    }
+
     private void OnWindowSizeChanged(object sender, SizeChangedEventArgs e)
     {
         PageScroll.Padding = e.NewSize.Width >= 1600
