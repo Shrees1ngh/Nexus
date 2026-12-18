@@ -13,6 +13,8 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - **Secure Pairing & Trust:** QR pairing (`QRCoder` + CameraX/ML Kit) with ECDSA P-256 device identities, exact-leaf TLS 1.2/1.3 certificate pinning, DPAPI/SQLite storage on Windows, and Android Keystore AES-256-GCM storage on Android.
 - **Automatic Discovery & Connectivity:** mDNS (`_nexus._tcp.local.`), hotspot-aware UDP announcements, foreground/background auto-reconnect with exponential backoff, Windows system tray lifecycle, and optional startup integration.
 - **Bidirectional File Transfers:** Authenticated HTTPS streaming with incremental SHA-256 verification, sequential queue management, multi-file and folder transfers, pause/resume checkpoint recovery, Windows Explorer **Send with Nexus**, and Android native share-sheet integration.
+- **Phone Storage Browser (`phone.storage.v1`):** Browse Android shared storage from Windows after enabling Android's all-files access setting, then download files or folders over the authenticated local connection and streaming transfer pipeline. Other apps' private data and Android-protected system folders remain inaccessible.
+- **PC Storage Browser (`pc.storage.v1`):** Browse Android's paired Windows PC local fixed/removable drives and download selected files or folders over the authenticated local connection. Windows Phone Storage can switch between list and icon-grid views; downloads reuse streamed transfers, progress, and cancellation. Windows ACLs apply; links and mapped network drives are excluded.
 - **Smart Clipboard (Standard Mode):** Opt-in bidirectional text and rich HTML sync (`clipboard.sync.v1`), automatic Windows-to-Android screenshot/image sync (`clipboard.media.v1`), `CF_HDROP` file staging, optional `Win+V` inclusion, and opt-in encrypted local clipboard history. See [Smart Clipboard Architecture](docs/SMART_CLIPBOARD.md).
 - **Notification Mirroring & Unified Messages Hub:** Real-time Android-to-Windows notification and message stream (`notifications.v1`) held strictly in RAM, presented on Windows in a single **Messages** tab with a dynamic `SMS` / `WhatsApp` / `Telegram` / app channel tree (`MessageChannelClassifier`), **Mark as read**, two-phase dismissal, privacy redaction, pause/resume, and per-app allowlist/blocklist filtering.
 - **Device Information & Battery Status:** Event-driven Android battery, charging state, optional health/temperature, power-save mode, coarse network transport, and OS/hardware identity sync (`device.info.v1`) over encrypted WSS, displayed live in Windows Home and Workspace Device Health with per-host opt-out privacy controls.
@@ -30,7 +32,7 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 
 - Two-way carrier SMS composer integration (Feature 13)
 - Call status & controls
-- Phone Storage browser, Gallery sync, and Folder sync
+- Gallery sync and automatic Folder sync
 - Extended hardware virtual monitor driver (`IddCx`) and cross-device Workspace continuity
 
 ## Security & Privacy Architecture

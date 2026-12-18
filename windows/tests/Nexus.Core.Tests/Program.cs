@@ -407,6 +407,7 @@ RunTest("Cross Control validates allowed actions, edges, deltas, and normalized 
 });
 WebcamProtocolTests.RunAll(msg => RunTest(msg, () => { }), Assert);
 QuickActionsProtocolTests.RunAll(RunTest, Assert);
+PhoneStorageProtocolTests.RunAll(RunTest, Assert);
 
 Console.WriteLine($"ALL {passed} NEXUS.CORE PROTOCOL TESTS PASSED.");
 

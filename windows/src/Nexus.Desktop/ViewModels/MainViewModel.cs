@@ -16,6 +16,7 @@ using Nexus.Runtime.CrossControl;
 using Nexus.Runtime.FindPhone;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.PcDisplay;
+using Nexus.Runtime.PhoneStorage;
 using Nexus.Runtime.Remote;
 using Nexus.Runtime.ScreenMirror;
 
@@ -442,6 +443,46 @@ public enum CallsTab
     Contacts
 }
 
+public sealed class PhoneStorageItemView : BaseViewModel
+{
+    private bool _isSelected;
+
+    public PhoneStorageItemView(
+        string name,
+        string path,
+        bool isDirectory,
+        long sizeBytes,
+        string sizeDisplay,
+        string modifiedDisplay,
+        string typeDisplay)
+    {
+        Name = name;
+        Path = path;
+        IsDirectory = isDirectory;
+        SizeBytes = sizeBytes;
+        SizeDisplay = sizeDisplay;
+        ModifiedDisplay = modifiedDisplay;
+        TypeDisplay = typeDisplay;
+    }
+
+    public string Name { get; }
+    public string Path { get; }
+    public bool IsDirectory { get; }
+    public bool IsFile => !IsDirectory;
+    public long SizeBytes { get; }
+    public string SizeDisplay { get; }
+    public string ModifiedDisplay { get; }
+    public string TypeDisplay { get; }
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set => SetProperty(ref _isSelected, value);
+    }
+}
+
+public sealed record PhoneStorageBreadcrumbView(string Label, string Path);
+
 public sealed record DeviceViewItem(
     string DeviceId,
     string DeviceName,
@@ -684,6 +725,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RunHistoryContextActionCommand = new RelayCommand<ClipboardHistoryEntry>(RunHistoryContextAction);
         PickFileToSendCommand = new RelayCommand(PickFileToSend);
         PickFolderToSendCommand = new RelayCommand(PickFolderToSend);
+        PhoneStorageBackCommand = new RelayCommand(NavigatePhoneStorageBack, () => CanPhoneStorageBack);
+        PhoneStorageForwardCommand = new RelayCommand(NavigatePhoneStorageForward, () => CanPhoneStorageForward);
+        PhoneStorageUpCommand = new RelayCommand(NavigatePhoneStorageUp, () => CanPhoneStorageUp);
+        PhoneStorageRefreshCommand = new RelayCommand(RefreshPhoneStorage, () => _selectedDevice is { IsAuthenticatedOnline: true });
+        PhoneStorageCheckAccessCommand = new RelayCommand(CheckPhoneStorageAccess, () => _selectedDevice is { IsAuthenticatedOnline: true });
+        PhoneStorageNavigateBreadcrumbCommand = new RelayCommand<string>(path => NavigatePhoneStorageTo(path ?? string.Empty));
+        PhoneStorageOpenItemCommand = new RelayCommand<PhoneStorageItemView>(OpenPhoneStorageItem);
+        PhoneStorageDownloadSelectedCommand = new RelayCommand(DownloadSelectedPhoneStorageItems, () => HasPhoneStorageSelection && _selectedDevice is { IsAuthenticatedOnline: true });
+        PhoneStorageCopySelectedCommand = new RelayCommand(CopySelectedPhoneStorageItems, () => HasPhoneStorageSelection && _selectedDevice is { IsAuthenticatedOnline: true });
+        PhoneStorageClearSearchCommand = new RelayCommand(() => PhoneStorageSearchQuery = string.Empty, () => !string.IsNullOrEmpty(_phoneStorageSearchQuery));
         SendSelectedFileCommand = new RelayCommand(SendSelectedFile, () => _selectedDevice is { IsAuthenticatedOnline: true } && (SelectedFilesToSend.Count > 0 || !string.IsNullOrWhiteSpace(_selectedFileToSendPath)));
         ClearSelectedFilesCommand = new RelayCommand(ClearSelectedFiles, () => SelectedFilesToSend.Count > 0);
         RemoveSelectedFileCommand = new RelayCommand<string>(RemoveSelectedFile);
@@ -1070,6 +1121,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.ScreenMirrorPreviewCleared += OnScreenMirrorPreviewCleared;
         _controller.PcDisplayStatusChanged += OnPcDisplayStatusChanged;
         _controller.AudioBridgeStatusChanged += OnAudioBridgeStatusChanged;
+        _controller.PhoneStorageStateChanged += OnPhoneStorageStateChanged;
+        _controller.PhoneStorageClipboardCopyReady += OnPhoneStorageClipboardCopyReady;
 
         if (System.Windows.Application.Current?.Dispatcher is { } appDispatcher)
         {
@@ -1175,6 +1228,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<ClipboardHistoryEntry> RunHistoryContextActionCommand { get; }
     public ObservableCollection<ClipboardHistoryEntry> ClipboardHistoryEntries { get; } = [];
     public RelayCommand PickFileToSendCommand { get; }
+    public RelayCommand PhoneStorageBackCommand { get; }
+    public RelayCommand PhoneStorageForwardCommand { get; }
+    public RelayCommand PhoneStorageUpCommand { get; }
+    public RelayCommand PhoneStorageRefreshCommand { get; }
+    public RelayCommand PhoneStorageCheckAccessCommand { get; }
+    public RelayCommand<string> PhoneStorageNavigateBreadcrumbCommand { get; }
+    public RelayCommand<PhoneStorageItemView> PhoneStorageOpenItemCommand { get; }
+    public RelayCommand PhoneStorageDownloadSelectedCommand { get; }
+    public RelayCommand PhoneStorageCopySelectedCommand { get; }
+    public RelayCommand PhoneStorageClearSearchCommand { get; }
     public RelayCommand PickFolderToSendCommand { get; }
     public RelayCommand SendSelectedFileCommand { get; }
     public RelayCommand ClearSelectedFilesCommand { get; }
@@ -2708,6 +2771,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(IsFilesPhoneStorageSelected));
                 OnPropertyChanged(nameof(IsFilesGallerySelected));
                 OnPropertyChanged(nameof(IsFilesFolderSyncSelected));
+                if (value == FilesTab.PhoneStorage)
+                {
+                    EnsurePhoneStorageLoaded();
+                }
             }
         }
     }
@@ -3282,7 +3349,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 RefreshCrossControlPresentation();
                 OnPropertyChanged(nameof(NotificationsCapability));
                 OnPropertyChanged(nameof(FilesCapability));
+                OnPropertyChanged(nameof(PhoneStorageCapability));
                 OnPropertyChanged(nameof(ClipboardCapability));
+                _phoneStorageBackStack.Clear();
+                _phoneStorageForwardStack.Clear();
+                _phoneStorageBannerNotice = null;
+                EnsurePhoneStorageLoaded();
             }
         }
     }
@@ -5475,6 +5547,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.ScreenMirrorPreviewCleared -= OnScreenMirrorPreviewCleared;
         _controller.PcDisplayStatusChanged -= OnPcDisplayStatusChanged;
         _controller.AudioBridgeStatusChanged -= OnAudioBridgeStatusChanged;
+        _controller.PhoneStorageStateChanged -= OnPhoneStorageStateChanged;
+        _controller.PhoneStorageClipboardCopyReady -= OnPhoneStorageClipboardCopyReady;
         _phoneControlsHighlightCts?.Cancel();
         _phoneControlsHighlightCts?.Dispose();
 
@@ -6361,6 +6435,22 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
+    public void ReplyToNotificationFromToast(string notificationId, string replyText)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId) || string.IsNullOrWhiteSpace(replyText)) return;
+        var trimmed = replyText.Trim();
+        _pendingReplyTextsByNotificationId[notificationId] = trimmed;
+        var (sent, err) = _controller.ReplyToNotification(notificationId, trimmed);
+        if (!sent)
+        {
+            _pendingReplyTextsByNotificationId.Remove(notificationId);
+        }
+        if (err is not null)
+        {
+            NotificationActionStatusText = err;
+        }
+    }
+
     private void OnNotificationExpandedChanged(string id, bool expanded)
     {
         if (expanded) _expandedNotificationIds.Add(id);
@@ -6440,7 +6530,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                         alert.AppName,
                         "New phone notification (content hidden)",
                         canDismiss: false,
-                        isUpdate: alert.IsUpdate);
+                        isUpdate: alert.IsUpdate,
+                        canReply: false,
+                        replyPlaceholder: null,
+                        hideContent: true);
                 }
                 else
                 {
@@ -6449,12 +6542,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             }
             else
             {
-                var singleLineText = alert.Text?
-                    .Replace("\r\n", "\n", StringComparison.Ordinal)
-                    .Replace("\n", " • ", StringComparison.Ordinal) ?? string.Empty;
+                var normalizedText = alert.Text?
+                    .Replace("\r\n", "\n", StringComparison.Ordinal) ?? string.Empty;
                 var title = !string.IsNullOrWhiteSpace(alert.Title) ? alert.Title! : alert.AppName;
-                var body = string.IsNullOrWhiteSpace(singleLineText) ? "New notification" : singleLineText;
-                if (body.Length > 200) body = body[..197] + "...";
+                var toastBody = normalizedText.Trim();
+                if (toastBody.Length > 220) toastBody = toastBody[..217] + "...";
 
                 _activeToastIds.Add(notifId);
                 if (_toastService is not null)
@@ -6465,13 +6557,20 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                         devName,
                         alert.AppName,
                         title,
-                        body,
+                        toastBody,
                         canDismiss: alert.CanDismiss,
-                        isUpdate: alert.IsUpdate);
+                        isUpdate: alert.IsUpdate,
+                        canReply: alert.CanReply,
+                        replyPlaceholder: alert.ReplyActionLabel,
+                        hideContent: false,
+                        packageName: alert.PackageName,
+                        appIconBase64: alert.AppIconBase64);
                 }
                 else
                 {
-                    _showNotificationNoticeAction?.Invoke(alert.AppName, $"{title} — {body}");
+                    var singleLineBody = normalizedText.Replace("\n", " • ", StringComparison.Ordinal).Trim();
+                    if (singleLineBody.Length > 200) singleLineBody = singleLineBody[..197] + "...";
+                    _showNotificationNoticeAction?.Invoke(alert.AppName, string.IsNullOrWhiteSpace(singleLineBody) ? title : $"{title} — {singleLineBody}");
                 }
             }
         });
@@ -7355,16 +7454,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 else if (snap.State == FileTransferState.Failed)
                 {
                     ClipboardStatusText = $"Clipboard transfer failed: {snap.ErrorMessage}";
-                    _showTransferNoticeAction?.Invoke("Clipboard Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}");
+                    ShowTransferToastOrNotice("Clipboard Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}", $"xfer|{snap.TransferId}");
                 }
                 return;
             }
             if (snap.State == FileTransferState.Offered && snap.Direction == FileTransferDirection.AndroidToWindows)
-                _showTransferNoticeAction?.Invoke("Incoming file", $"{snap.FileName} · Open Nexus to accept or reject.");
+                ShowTransferToastOrNotice("Incoming file", $"{snap.FileName} · Open Nexus to accept or reject.", $"xfer|{snap.TransferId}");
             if (snap.State == FileTransferState.Transferring && (snap.BatchIndex ?? 1) <= 1)
-                _showTransferNoticeAction?.Invoke("Transfer started", snap.FileName);
+                ShowTransferToastOrNotice("Transfer started", snap.FileName, $"xfer|{snap.TransferId}");
             if (snap.State == FileTransferState.Cancelled)
-                _showTransferNoticeAction?.Invoke("Transfer cancelled", snap.FileName);
+                ShowTransferToastOrNotice("Transfer cancelled", snap.FileName, $"xfer|{snap.TransferId}");
             if (snap.State is FileTransferState.Completed or FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted)
             {
                 _historyDirty = true;
@@ -7384,17 +7483,36 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 {
                     var entries = _controller.GetTransferQueue().Where(f => f.BatchId == snap.BatchId).ToList();
                     if (entries.Count == snap.BatchTotalFiles && entries.All(f => f.State is FileTransferState.Completed or FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted))
-                        _showTransferNoticeAction?.Invoke("Batch finished", $"{entries.Count(f => f.State == FileTransferState.Completed)} of {entries.Count} files completed.");
+                        ShowTransferToastOrNotice("Batch finished", $"{entries.Count(f => f.State == FileTransferState.Completed)} of {entries.Count} files completed.", $"batch|{snap.BatchId}");
                 }
-                else _showTransferNoticeAction?.Invoke($"File {verb}", $"{snap.FileName} ({FormatBytes(snap.TotalBytes)})");
+                else
+                {
+                    ShowTransferToastOrNotice(
+                        $"File {verb}",
+                        $"{snap.FileName} ({FormatBytes(snap.TotalBytes)})",
+                        $"xfer|{snap.TransferId}",
+                        heroImagePath: snap.Direction == FileTransferDirection.AndroidToWindows ? snap.FinalFilePath : null);
+                }
             }
             else if (snap.State == FileTransferState.Failed)
             {
                 FileTransferStatusText = $"Failed ({snap.FileName}): {snap.ErrorMessage}";
                 ShowHomeFeedback($"Transfer failed: {snap.FileName} ({snap.ErrorMessage})", isError: true);
-                _showTransferNoticeAction?.Invoke("File Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}");
+                ShowTransferToastOrNotice("File Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}", $"xfer|{snap.TransferId}");
             }
         });
+    }
+
+    private void ShowTransferToastOrNotice(string title, string body, string tagKey, string? heroImagePath = null)
+    {
+        if (_toastService is not null)
+        {
+            _toastService.ShowLocalNotice(title, body, tagKey: tagKey, heroImagePath: heroImagePath, openFilesOnClick: true);
+        }
+        else
+        {
+            _showTransferNoticeAction?.Invoke(title, body);
+        }
     }
 
     private static FileTransferViewItem ToTransferViewItem(QueuedTransferView q)
@@ -7443,6 +7561,345 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             q.BatchId,
             q.FinalFilePath,
             q.ErrorMessage);
+    }
+
+    private string _phoneStorageSearchQuery = string.Empty;
+    private string? _phoneStorageBannerNotice;
+    private readonly Stack<string> _phoneStorageBackStack = new();
+    private readonly Stack<string> _phoneStorageForwardStack = new();
+    private PhoneStorageDeviceSnapshot _phoneStorageSnapshot = new(
+        string.Empty, false, false, null, "Select a connected Android phone.", string.Empty, null, [], false, null);
+    private bool _isPhoneStorageGridView;
+
+    public ObservableCollection<PhoneStorageItemView> PhoneStorageItems { get; } = [];
+    public ObservableCollection<PhoneStorageBreadcrumbView> PhoneStorageBreadcrumbs { get; } = [];
+    public bool IsPhoneStorageGridView => _isPhoneStorageGridView;
+    public bool IsPhoneStorageListView => !_isPhoneStorageGridView;
+    public bool HasPhoneStorageGridView => HasPhoneStorageAccess && IsPhoneStorageGridView;
+    public bool HasPhoneStorageListView => HasPhoneStorageAccess && IsPhoneStorageListView;
+
+    public void SetPhoneStorageGridView(bool isGridView)
+    {
+        if (_isPhoneStorageGridView == isGridView) return;
+        _isPhoneStorageGridView = isGridView;
+        OnPropertyChanged(nameof(IsPhoneStorageGridView));
+        OnPropertyChanged(nameof(IsPhoneStorageListView));
+        OnPropertyChanged(nameof(HasPhoneStorageGridView));
+        OnPropertyChanged(nameof(HasPhoneStorageListView));
+    }
+
+    public string PhoneStorageSearchQuery
+    {
+        get => _phoneStorageSearchQuery;
+        set
+        {
+            if (SetProperty(ref _phoneStorageSearchQuery, value))
+            {
+                RebuildPhoneStorageItems();
+                PhoneStorageClearSearchCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool HasPhoneStorageAccess => _phoneStorageSnapshot.AccessGranted;
+    public bool NeedsPhoneStorageAccess => !_phoneStorageSnapshot.AccessGranted;
+    public bool IsPhoneStorageLoading => _phoneStorageSnapshot.IsLoading;
+    public bool HasPhoneStorageError => !string.IsNullOrWhiteSpace(_phoneStorageSnapshot.ErrorMessage);
+    public string PhoneStorageErrorText => _phoneStorageSnapshot.ErrorMessage ?? string.Empty;
+    public bool IsPhoneStorageEmpty => !IsPhoneStorageLoading && HasPhoneStorageAccess && PhoneStorageItems.Count == 0 && !HasPhoneStorageError;
+    public bool CanPhoneStorageBack => _phoneStorageBackStack.Count > 0 && _selectedDevice is { IsAuthenticatedOnline: true };
+    public bool CanPhoneStorageForward => _phoneStorageForwardStack.Count > 0 && _selectedDevice is { IsAuthenticatedOnline: true };
+    public bool CanPhoneStorageUp => !string.IsNullOrEmpty(_phoneStorageSnapshot.CurrentPath) && _selectedDevice is { IsAuthenticatedOnline: true };
+    public bool HasPhoneStorageSelection => PhoneStorageItems.Any(i => i.IsSelected);
+    public string PhoneStorageStatusText => _phoneStorageBannerNotice
+        ?? _phoneStorageSnapshot.StatusMessage
+        ?? "Connect your phone to browse storage.";
+
+    public string PhoneStorageSelectionSummaryText
+    {
+        get
+        {
+            var selected = PhoneStorageItems.Where(i => i.IsSelected).ToList();
+            if (selected.Count == 0)
+            {
+                return $"{PhoneStorageItems.Count} item(s)";
+            }
+            var totalBytes = selected.Where(i => !i.IsDirectory).Sum(i => i.SizeBytes);
+            return totalBytes > 0
+                ? $"{selected.Count} selected ({FormatBytes(totalBytes)})"
+                : $"{selected.Count} selected";
+        }
+    }
+
+    public void UpdatePhoneStorageSelection(IEnumerable<PhoneStorageItemView> selectedItems)
+    {
+        var set = selectedItems.ToHashSet();
+        foreach (var item in PhoneStorageItems)
+        {
+            item.IsSelected = set.Contains(item);
+        }
+        NotifyPhoneStorageSelectionChanged();
+    }
+
+    private void NotifyPhoneStorageSelectionChanged()
+    {
+        OnPropertyChanged(nameof(HasPhoneStorageSelection));
+        OnPropertyChanged(nameof(PhoneStorageSelectionSummaryText));
+        PhoneStorageDownloadSelectedCommand.RaiseCanExecuteChanged();
+        PhoneStorageCopySelectedCommand.RaiseCanExecuteChanged();
+    }
+
+    private void EnsurePhoneStorageLoaded()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev)
+        {
+            ApplyPhoneStorageSnapshot(_controller.GetPhoneStorageSnapshot(_selectedDevice?.DeviceId));
+            return;
+        }
+        var snap = _controller.GetPhoneStorageSnapshot(dev.DeviceId);
+        ApplyPhoneStorageSnapshot(snap);
+        if (!snap.AccessGranted)
+        {
+            _controller.RequestPhoneStorageAccessStatus(dev.DeviceId);
+        }
+        else if (snap.Entries.Count == 0 && !snap.IsLoading)
+        {
+            _controller.ListPhoneStorageDirectory(dev.DeviceId, snap.CurrentPath);
+        }
+    }
+
+    private void CheckPhoneStorageAccess()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        _phoneStorageBannerNotice = null;
+        _controller.RequestPhoneStorageAccessStatus(dev.DeviceId);
+    }
+
+    private void RefreshPhoneStorage()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        _phoneStorageBannerNotice = null;
+        if (!_phoneStorageSnapshot.AccessGranted)
+        {
+            _controller.RequestPhoneStorageAccessStatus(dev.DeviceId);
+        }
+        else
+        {
+            _controller.ListPhoneStorageDirectory(dev.DeviceId, _phoneStorageSnapshot.CurrentPath);
+        }
+    }
+
+    private void NavigatePhoneStorageTo(string targetPath, bool recordHistory = true)
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        _phoneStorageBannerNotice = null;
+        var current = _phoneStorageSnapshot.CurrentPath;
+        if (recordHistory && !string.Equals(current, targetPath, StringComparison.Ordinal))
+        {
+            _phoneStorageBackStack.Push(current);
+            _phoneStorageForwardStack.Clear();
+        }
+        _controller.ListPhoneStorageDirectory(dev.DeviceId, targetPath);
+        RaisePhoneStorageNavCanExecute();
+    }
+
+    private void NavigatePhoneStorageBack()
+    {
+        if (_phoneStorageBackStack.Count == 0 || _selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        _phoneStorageForwardStack.Push(_phoneStorageSnapshot.CurrentPath);
+        var prev = _phoneStorageBackStack.Pop();
+        _controller.ListPhoneStorageDirectory(dev.DeviceId, prev);
+        RaisePhoneStorageNavCanExecute();
+    }
+
+    private void NavigatePhoneStorageForward()
+    {
+        if (_phoneStorageForwardStack.Count == 0 || _selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        _phoneStorageBackStack.Push(_phoneStorageSnapshot.CurrentPath);
+        var next = _phoneStorageForwardStack.Pop();
+        _controller.ListPhoneStorageDirectory(dev.DeviceId, next);
+        RaisePhoneStorageNavCanExecute();
+    }
+
+    private void NavigatePhoneStorageUp()
+    {
+        var current = _phoneStorageSnapshot.CurrentPath;
+        if (string.IsNullOrEmpty(current)) return;
+        var idx = current.LastIndexOf('/');
+        var parent = idx > 0 ? current[..idx] : string.Empty;
+        NavigatePhoneStorageTo(parent);
+    }
+
+    private void OpenPhoneStorageItem(PhoneStorageItemView? item)
+    {
+        if (item is null) return;
+        if (item.IsDirectory)
+        {
+            NavigatePhoneStorageTo(item.Path);
+            return;
+        }
+        UpdatePhoneStorageSelection([item]);
+        DownloadSelectedPhoneStorageItems();
+    }
+
+    private void DownloadSelectedPhoneStorageItems()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        var paths = PhoneStorageItems.Where(i => i.IsSelected).Select(i => i.Path).ToList();
+        if (paths.Count == 0) return;
+
+        var destDir = _pickFolderAction?.Invoke();
+        if (string.IsNullOrWhiteSpace(destDir))
+        {
+            return;
+        }
+
+        var (sent, err) = _controller.DownloadFromPhoneStorage(dev.DeviceId, paths, destDir, isClipboardCopy: false);
+        _phoneStorageBannerNotice = sent
+            ? $"Downloading {paths.Count} item(s) to '{destDir}' (see Transfers tab for progress)."
+            : (err ?? "Could not start download.");
+        OnPropertyChanged(nameof(PhoneStorageStatusText));
+    }
+
+    private void CopySelectedPhoneStorageItems()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        var paths = PhoneStorageItems.Where(i => i.IsSelected).Select(i => i.Path).ToList();
+        if (paths.Count == 0) return;
+
+        var stageDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Nexus",
+            "PhoneStorageClipboard",
+            Guid.NewGuid().ToString("N")[..10]);
+        Directory.CreateDirectory(stageDir);
+
+        var (sent, err) = _controller.DownloadFromPhoneStorage(dev.DeviceId, paths, stageDir, isClipboardCopy: true);
+        _phoneStorageBannerNotice = sent
+            ? $"Preparing {paths.Count} item(s) for Windows clipboard..."
+            : (err ?? "Could not prepare copy.");
+        OnPropertyChanged(nameof(PhoneStorageStatusText));
+    }
+
+    private void OnPhoneStorageStateChanged(string deviceId)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            if (_selectedDevice?.DeviceId == deviceId || string.IsNullOrEmpty(deviceId))
+            {
+                ApplyPhoneStorageSnapshot(_controller.GetPhoneStorageSnapshot(_selectedDevice?.DeviceId));
+            }
+        });
+    }
+
+    private void OnPhoneStorageClipboardCopyReady(ClipboardCopyReadyEvent evt)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            try
+            {
+                var list = new System.Collections.Specialized.StringCollection();
+                foreach (var path in evt.LocalPaths)
+                {
+                    if (File.Exists(path) || Directory.Exists(path))
+                    {
+                        list.Add(path);
+                    }
+                }
+                if (list.Count > 0)
+                {
+                    System.Windows.Clipboard.SetFileDropList(list);
+                    _phoneStorageBannerNotice = evt.SummaryMessage;
+                }
+                else
+                {
+                    _phoneStorageBannerNotice = "Copy failed: no local files were available.";
+                }
+            }
+            catch (Exception ex)
+            {
+                _phoneStorageBannerNotice = $"Could not copy to Windows clipboard: {ex.Message}";
+            }
+            OnPropertyChanged(nameof(PhoneStorageStatusText));
+        });
+    }
+
+    private void ApplyPhoneStorageSnapshot(PhoneStorageDeviceSnapshot snap)
+    {
+        _phoneStorageSnapshot = snap;
+        RebuildPhoneStorageItems();
+        RebuildPhoneStorageBreadcrumbs();
+        OnPropertyChanged(nameof(HasPhoneStorageAccess));
+        OnPropertyChanged(nameof(NeedsPhoneStorageAccess));
+        OnPropertyChanged(nameof(HasPhoneStorageGridView));
+        OnPropertyChanged(nameof(HasPhoneStorageListView));
+        OnPropertyChanged(nameof(IsPhoneStorageLoading));
+        OnPropertyChanged(nameof(HasPhoneStorageError));
+        OnPropertyChanged(nameof(PhoneStorageErrorText));
+        OnPropertyChanged(nameof(IsPhoneStorageEmpty));
+        OnPropertyChanged(nameof(PhoneStorageStatusText));
+        RaisePhoneStorageNavCanExecute();
+        NotifyPhoneStorageSelectionChanged();
+    }
+
+    private void RebuildPhoneStorageItems()
+    {
+        PhoneStorageItems.Clear();
+        var query = _phoneStorageSearchQuery.Trim();
+        foreach (var entry in _phoneStorageSnapshot.Entries)
+        {
+            if (!string.IsNullOrEmpty(query) &&
+                !entry.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var sizeDisplay = entry.IsDirectory ? "—" : FormatBytes(entry.SizeBytes);
+            var modifiedDisplay = entry.LastModified > 0
+                ? DateTimeOffset.FromUnixTimeMilliseconds(entry.LastModified).ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                : "—";
+            var typeDisplay = entry.IsDirectory
+                ? "Folder"
+                : (string.IsNullOrWhiteSpace(entry.MimeType) ? "File" : entry.MimeType);
+            PhoneStorageItems.Add(new PhoneStorageItemView(
+                entry.Name,
+                entry.Path,
+                entry.IsDirectory,
+                entry.SizeBytes,
+                sizeDisplay,
+                modifiedDisplay,
+                typeDisplay));
+        }
+        OnPropertyChanged(nameof(IsPhoneStorageEmpty));
+    }
+
+    private void RebuildPhoneStorageBreadcrumbs()
+    {
+        PhoneStorageBreadcrumbs.Clear();
+        var rootLabel = string.IsNullOrWhiteSpace(_phoneStorageSnapshot.RootName)
+            ? "Phone storage"
+            : _phoneStorageSnapshot.RootName!;
+        PhoneStorageBreadcrumbs.Add(new PhoneStorageBreadcrumbView(rootLabel, string.Empty));
+        if (string.IsNullOrWhiteSpace(_phoneStorageSnapshot.CurrentPath)) return;
+
+        var parts = _phoneStorageSnapshot.CurrentPath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var acc = string.Empty;
+        foreach (var part in parts)
+        {
+            acc = string.IsNullOrEmpty(acc) ? part : $"{acc}/{part}";
+            PhoneStorageBreadcrumbs.Add(new PhoneStorageBreadcrumbView(part, acc));
+        }
+    }
+
+    private void RaisePhoneStorageNavCanExecute()
+    {
+        OnPropertyChanged(nameof(CanPhoneStorageBack));
+        OnPropertyChanged(nameof(CanPhoneStorageForward));
+        OnPropertyChanged(nameof(CanPhoneStorageUp));
+        PhoneStorageBackCommand.RaiseCanExecuteChanged();
+        PhoneStorageForwardCommand.RaiseCanExecuteChanged();
+        PhoneStorageUpCommand.RaiseCanExecuteChanged();
+        PhoneStorageRefreshCommand.RaiseCanExecuteChanged();
+        PhoneStorageCheckAccessCommand.RaiseCanExecuteChanged();
     }
 
     private static string FormatBytes(long bytes)

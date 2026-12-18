@@ -192,6 +192,14 @@ fun NexusAppShell(
     onAcceptIncomingBatch: (String) -> Unit = {},
     onRejectIncomingBatch: (String) -> Unit = {},
     onClearTransferHistory: () -> Unit = {},
+    onRefreshPhoneStorageAccess: () -> Unit = {},
+    onEnsurePcStorageLoaded: () -> Unit = {},
+    onNavigatePcStorageTo: (String) -> Unit = {},
+    onNavigatePcStorageBack: () -> Unit = {},
+    onNavigatePcStorageForward: () -> Unit = {},
+    onNavigatePcStorageUp: () -> Unit = {},
+    onRefreshPcStorage: () -> Unit = {},
+    onDownloadPcStoragePaths: (List<String>) -> Boolean = { false },
     openFilesRequested: Boolean = false,
     onFilesOpened: () -> Unit = {},
     openWebcamRequested: Boolean = false,
@@ -300,6 +308,14 @@ fun NexusAppShell(
                     onAcceptIncomingBatch = onAcceptIncomingBatch,
                     onRejectIncomingBatch = onRejectIncomingBatch,
                     onClearTransferHistory = onClearTransferHistory,
+                    onRefreshPhoneStorageAccess = onRefreshPhoneStorageAccess,
+                    onEnsurePcStorageLoaded = onEnsurePcStorageLoaded,
+                    onNavigatePcStorageTo = onNavigatePcStorageTo,
+                    onNavigatePcStorageBack = onNavigatePcStorageBack,
+                    onNavigatePcStorageForward = onNavigatePcStorageForward,
+                    onNavigatePcStorageUp = onNavigatePcStorageUp,
+                    onRefreshPcStorage = onRefreshPcStorage,
+                    onDownloadPcStoragePaths = onDownloadPcStoragePaths,
                     openFilesRequested = openFilesRequested,
                     onFilesOpened = onFilesOpened,
                     openWebcamRequested = openWebcamRequested,
@@ -481,6 +497,14 @@ private fun NexusMainScaffold(
     onAcceptIncomingBatch: (String) -> Unit,
     onRejectIncomingBatch: (String) -> Unit,
     onClearTransferHistory: () -> Unit,
+    onRefreshPhoneStorageAccess: () -> Unit,
+    onEnsurePcStorageLoaded: () -> Unit,
+    onNavigatePcStorageTo: (String) -> Unit,
+    onNavigatePcStorageBack: () -> Unit,
+    onNavigatePcStorageForward: () -> Unit,
+    onNavigatePcStorageUp: () -> Unit,
+    onRefreshPcStorage: () -> Unit,
+    onDownloadPcStoragePaths: (List<String>) -> Boolean,
     openFilesRequested: Boolean,
     onFilesOpened: () -> Unit,
     openWebcamRequested: Boolean,
@@ -703,7 +727,14 @@ private fun NexusMainScaffold(
                                 onCancelAllTransfers = onCancelAllTransfers,
                                 onAcceptIncomingBatch = onAcceptIncomingBatch,
                                 onRejectIncomingBatch = onRejectIncomingBatch,
-                                onClearTransferHistory = onClearTransferHistory
+                                onClearTransferHistory = onClearTransferHistory,
+                                onEnsurePcStorageLoaded = onEnsurePcStorageLoaded,
+                                onNavigatePcStorageTo = onNavigatePcStorageTo,
+                                onNavigatePcStorageBack = onNavigatePcStorageBack,
+                                onNavigatePcStorageForward = onNavigatePcStorageForward,
+                                onNavigatePcStorageUp = onNavigatePcStorageUp,
+                                onRefreshPcStorage = onRefreshPcStorage,
+                                onDownloadPcStoragePaths = onDownloadPcStoragePaths
                             )
                         }
                         composable(NexusRoutes.CLIPBOARD) {
@@ -876,7 +907,8 @@ private fun NexusMainScaffold(
                                 onAutoAcceptForActiveHostChanged = onAutoAcceptForActiveHostChanged,
                                 onClipboardSyncForActiveHostChanged = onClipboardSyncForActiveHostChanged,
                                 onClipboardAutoSendChanged = onClipboardAutoSendChanged,
-                                onClipboardAutoReceiveChanged = onClipboardAutoReceiveChanged
+                                onClipboardAutoReceiveChanged = onClipboardAutoReceiveChanged,
+                                onRefreshPhoneStorageAccess = onRefreshPhoneStorageAccess
                             )
                         }
                         composable(NexusRoutes.SETTINGS_STORAGE_PRIVACY) {

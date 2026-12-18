@@ -20,6 +20,8 @@ using Nexus.Runtime.CrossControl;
 using Nexus.Runtime.FindPhone;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.PcDisplay;
+using Nexus.Runtime.PcStorage;
+using Nexus.Runtime.PhoneStorage;
 using Nexus.Runtime.Remote;
 using Nexus.Runtime.ScreenMirror;
 using Nexus.Runtime.Webcam;
@@ -118,6 +120,8 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<WebcamCommandAck>? WebcamCommandAckReceived;
     public event Action<string>? WebcamPhoneSessionStarted;
     public event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged;
+    public event Action<string>? PhoneStorageStateChanged;
+    public event Action<ClipboardCopyReadyEvent>? PhoneStorageClipboardCopyReady;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
@@ -137,6 +141,8 @@ public sealed class NexusHostRuntime : INexusHostController
     private PcDisplayCastService? _pcDisplayCastService;
     private WebcamStreamingService? _webcamStreamingService;
     private AudioBridgeService? _audioBridgeService;
+    private PhoneStorageEngine? _phoneStorageEngine;
+    private PcStorageEngine? _pcStorageEngine;
     private HostTelemetryPublisher? _hostTelemetryPublisher;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
     private readonly object _peerTrackingLock = new();
@@ -228,6 +234,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _pcDisplayCastService?.OnPeerDisconnected(id);
                         _webcamStreamingService?.OnPeerDisconnected(id);
                         _audioBridgeService?.OnPeerDisconnected(id);
+                        _phoneStorageEngine?.OnPeerDisconnected(id);
                     }
                     foreach (var id in connectedNow)
                     {
@@ -245,6 +252,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _callsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _pcRemoteEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
                         _pcDisplayCastService?.OnDeviceSessionConnected(session.DeviceId, session.Capabilities ?? []);
+                        _phoneStorageEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -266,7 +274,19 @@ public sealed class NexusHostRuntime : INexusHostController
                     checkpointStore: _transferCheckpointStore,
                     isClipboardAutoReceiveEnabled: devId => _clipboardSyncEngine?.IsAutoReceiveEnabledForDevice(devId) ?? false);
                 _transferQueueManager.QueueChanged += () => RaiseSafe(TransferQueueChanged);
-                _fileTransferEngine.TransferUpdated += snap => RaiseSafe(FileTransferUpdated, snap);
+                _fileTransferEngine.TransferUpdated += snap =>
+                {
+                    if (snap.Direction == FileTransferDirection.AndroidToWindows &&
+                        snap.State == FileTransferState.Offered &&
+                        _phoneStorageEngine is not null &&
+                        _phoneStorageEngine.TryBindIncomingTransferDestination(snap, out var destDir) &&
+                        !string.IsNullOrWhiteSpace(destDir))
+                    {
+                        _fileTransferEngine?.AcceptIncomingOffer(snap.TransferId, destDir);
+                    }
+                    _phoneStorageEngine?.OnTransferUpdated(snap);
+                    RaiseSafe(FileTransferUpdated, snap);
+                };
                 try { _fileTransferEngine.CleanupStalePartialFiles(TimeSpan.FromDays(7)); } catch { }
                 _wsHandler.FileTransferMessageReceived += (devId, msgType, payload) =>
                     _fileTransferEngine?.HandleControlMessage(devId, msgType, payload);
@@ -391,6 +411,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     _pcDisplayCastService?.OnDeviceRevoked(devId);
                     _webcamStreamingService?.OnDeviceRevoked(devId);
                     _audioBridgeService?.OnPeerDisconnected(devId);
+                    _phoneStorageEngine?.RevokePeer(devId);
                 };
 
                 _webcamStreamingService = new WebcamStreamingService(
@@ -445,6 +466,33 @@ public sealed class NexusHostRuntime : INexusHostController
                 _pcDisplayCastService.StatusChanged += snap => RaiseSafe(PcDisplayStatusChanged, snap);
                 _wsHandler.PcDisplayMessageReceived += (devId, sessionId, msgType, payload) =>
                     _pcDisplayCastService?.HandleControlMessage(devId, sessionId, msgType, payload);
+
+                _phoneStorageEngine = new PhoneStorageEngine(
+                    sendControlMessage: (devId, sessionId, msgType, payload) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
+                    log: EmitLog);
+                _phoneStorageEngine.StateChanged += devId => RaiseSafe(PhoneStorageStateChanged, devId);
+                _phoneStorageEngine.ClipboardCopyReady += evt => RaiseSafe(PhoneStorageClipboardCopyReady, evt);
+                _wsHandler.PhoneStorageMessageReceived += (devId, sessionId, msgType, payload) =>
+                    _phoneStorageEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, payload);
+
+                _pcStorageEngine = new PcStorageEngine(
+                    sendControlMessage: (devId, sessionId, msgType, payload) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
+                    enqueueFiles: (devId, paths, batchId, maxItems) =>
+                    {
+                        var result = _transferQueueManager?.EnqueueOutgoingFiles(
+                            devId,
+                            paths,
+                            requestedBatchId: batchId,
+                            maxItems: maxItems);
+                        return result is null
+                            ? (0, (IReadOnlyList<string>)["Host transfer queue is not running."])
+                            : (result.Value.QueuedCount, (IReadOnlyList<string>)result.Value.Errors);
+                    },
+                    log: EmitLog);
+                _wsHandler.PcStorageMessageReceived += (devId, sessionId, msgType, payload) =>
+                    _pcStorageEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, payload);
 
                 _runtimeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 _lanHost = new SupervisedLanHost(
@@ -779,6 +827,10 @@ public sealed class NexusHostRuntime : INexusHostController
         _screenMirrorService = null;
         try { _pcDisplayCastService?.Dispose(); } catch { }
         _pcDisplayCastService = null;
+        _phoneStorageEngine?.Dispose();
+        _phoneStorageEngine = null;
+        _pcStorageEngine?.Dispose();
+        _pcStorageEngine = null;
         _pairingManager = null;
         try { _qrImageManager?.Dispose(); } catch { }
         _qrImageManager = null;
@@ -1236,6 +1288,24 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public void StopAudioBridgeSession(string reason = "Stopped on Windows.") =>
         _audioBridgeService?.StopSession(sendStopToPeer: true, reason: reason);
+
+    public PhoneStorageDeviceSnapshot GetPhoneStorageSnapshot(string? deviceId) =>
+        _phoneStorageEngine?.GetSnapshot(deviceId)
+        ?? new PhoneStorageDeviceSnapshot(deviceId ?? string.Empty, false, false, null, "Host runtime is not running.", string.Empty, null, [], false, null);
+
+    public bool RequestPhoneStorageAccessStatus(string deviceId) =>
+        _phoneStorageEngine?.RequestAccessStatus(deviceId) ?? false;
+
+    public bool ListPhoneStorageDirectory(string deviceId, string path) =>
+        _phoneStorageEngine?.ListDirectory(deviceId, path) ?? false;
+
+    public (bool Sent, string? ErrorMessage) DownloadFromPhoneStorage(
+        string deviceId,
+        IReadOnlyList<string> paths,
+        string destinationDirectory,
+        bool isClipboardCopy = false) =>
+        _phoneStorageEngine?.RequestDownload(deviceId, paths, destinationDirectory, isClipboardCopy)
+        ?? (false, "Host runtime is not running.");
 
     public async ValueTask DisposeAsync()
     {

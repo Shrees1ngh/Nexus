@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
         container.refreshMediaControlsPermission()
         container.refreshDeviceControlsPermission()
         container.refreshCallsPermission()
+        container.refreshPhoneStorageAccess()
         updateAutoPipParams()
     }
 
@@ -297,6 +298,14 @@ class MainActivity : ComponentActivity() {
                     onAcceptIncomingBatch = viewModel::acceptIncomingBatch,
                     onRejectIncomingBatch = viewModel::rejectIncomingBatch,
                     onClearTransferHistory = viewModel::clearTransferHistory,
+                    onRefreshPhoneStorageAccess = viewModel::refreshPhoneStorageAccess,
+                    onEnsurePcStorageLoaded = viewModel::ensurePcStorageLoaded,
+                    onNavigatePcStorageTo = viewModel::navigatePcStorageTo,
+                    onNavigatePcStorageBack = viewModel::navigatePcStorageBack,
+                    onNavigatePcStorageForward = viewModel::navigatePcStorageForward,
+                    onNavigatePcStorageUp = viewModel::navigatePcStorageUp,
+                    onRefreshPcStorage = viewModel::refreshPcStorage,
+                    onDownloadPcStoragePaths = viewModel::downloadPcStoragePaths,
                     onAutoAcceptForActiveHostChanged = viewModel::setAutoAcceptForActiveHost,
                     onClipboardSyncForActiveHostChanged = viewModel::setClipboardSyncForActiveHost,
                     onClipboardAutoSendChanged = viewModel::setClipboardAutoSendForActiveHost,

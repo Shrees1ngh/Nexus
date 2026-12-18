@@ -145,6 +145,18 @@ See [Roadmap](ROADMAP.md) for the full phased plan, [Protocol Specification](PRO
   - `Nexus.Desktop.exe --share <paths...>` validates untrusted CLI/IPC paths (existence, size, Unicode/long-path support), forwards batches over the same-user single-instance pipe when already running or launches a compact confirmation `ShareWindow` without starting duplicate host instances.
   - `Nexus.Desktop.iss` registers an optional user-controlled `Send with Nexus` shortcut in `%AppData%\Microsoft\Windows\SendTo` (`--share`), cleans it up if deselected or uninstalled, and preserves the scoped `TCP 5443` / `UDP 5353` `LocalSubnet` firewall rules.
 
+## Phase 5F — Phone Storage Browser (`phone.storage.v1`)
+
+- **Android (`PhoneStorageManager.kt`):** Uses Android's all-files access special permission to browse user-accessible shared storage through bounded, read-only filesystem operations. Requested paths are normalized, confined to the shared-storage root, and symbolic links are skipped. Selected files and folders use the existing streamed transfer queue; the former single-folder SAF grant is removed and released.
+- **Windows (`PhoneStorageEngine.cs`, `FilesView.xaml`):** The Phone Storage tab requests access status, assembles bounded directory-listing chunks, and correlates download batches to the requested destination. Existing transfer UI provides streaming progress, cancellation, and transfer status.
+- **Offline & platform limits:** Control messages use the authenticated local WSS session and file bytes use the existing pinned HTTPS transfer endpoint. No cloud or internet service is involved. Android still blocks other apps' private data and restricts locations such as `Android/data` and `Android/obb`; all-files access is a user-enabled special setting and may be restricted by app-store policy.
+
+## Phase 5G — PC Storage Browser (`pc.storage.v1`)
+
+- **Windows (`PcStorageEngine.cs`, `TransferQueueManager.cs`, `FilesView.xaml`):** The authenticated host exposes ready local fixed/removable drive roots, builds bounded directory-listing chunks off the WSS callback thread, validates every requested path against the allowed roots, skips link/junction entries, and queues bounded file/folder downloads with the Android-requested batch ID. Phone Storage view supports list and icon-grid layouts with shared selection and download actions.
+- **Android (`PcStorageBrowserManager.kt`, `NexusWebSocketClient.kt`, `FilesScreen.kt`):** The PC files tab requests and assembles correlated listing chunks, supports drive/folder navigation and multi-selection, and requests downloads using the existing file-transfer pipeline. Requested batches are pre-approved narrowly by batch ID so downloads enter Transfers without weakening the user's general incoming-file preferences.
+- **Offline & permissions:** All control and data traffic uses the existing paired local WSS/HTTPS Nexus connection. No internet, cloud service, broad Android storage permission, Windows elevation, file mutation, or remote command execution is introduced. Windows file access remains subject to the current user's ACLs; mapped network drives, alternate data streams, and reparse points are excluded.
+
 ## Smart Clipboard
 
 - The Windows clipboard adapter is attached to the WPF window and registers with Win32 only for eligible automatic clipboard operations. It uses native revision and privacy metadata when reading and writing. The shared runtime enforces peer authorization and sequences.

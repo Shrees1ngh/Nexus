@@ -1,11 +1,14 @@
 package com.nexus.android.di
 
+import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Environment
 import androidx.core.content.ContextCompat
 import com.nexus.android.clipboard.AndroidClipboardProvider
 import com.nexus.android.clipboard.ClipboardCoordinator
@@ -75,6 +78,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import com.nexus.android.phonestorage.PhoneStorageManager
+import com.nexus.android.pcstorage.PcStorageBrowserManager
 
 /**
  * Single application-scoped container owning Nexus's identity, encrypted host store,
@@ -105,6 +110,93 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     private var lastPresenceEventKey: String? = null
     private var lastPresenceEventAtMs: Long = 0L
+
+    private val phoneStorageManager: PhoneStorageManager by lazy {
+        clearLegacyPhoneStorageGrant()
+        PhoneStorageManager(
+            storageRoot = ::phoneSharedStorageRoot,
+            hasStorageAccess = ::hasPhoneStorageAccess,
+            sendControlJson = { peerId, type, payload ->
+                wsClient.sendControlJson(type, payload, expectedPeer = peerId)
+            },
+            enqueueDownloadEntries = { peerId, entries, batchId ->
+                fileTransferManager.enqueueOutgoingEntries(entries, expectedPeer = peerId, requestedBatchId = batchId)
+            },
+            onDiagnosticLog = ::appendDiagnosticLog
+        )
+    }
+
+    override val phoneStorageState: StateFlow<com.nexus.android.phonestorage.PhoneStorageUiState>
+        get() = phoneStorageManager.uiState
+
+    override fun refreshPhoneStorageAccess() {
+        phoneStorageManager.refreshAccessStatus()
+        wsClient.sessionSnapshot.value.activeHostDeviceId?.let { hostId ->
+            if (wsClient.sessionSnapshot.value.state == ConnectionState.PairedReady) {
+                phoneStorageManager.pushAccessStatus(hostId)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun phoneSharedStorageRoot() = Environment.getExternalStorageDirectory()
+
+    private fun hasPhoneStorageAccess(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            context.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun clearLegacyPhoneStorageGrant() {
+        val preferences = context.getSharedPreferences("nexus_phone_storage", Context.MODE_PRIVATE)
+        val legacyUri = preferences.getString("root_uri", null)
+            ?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+        if (legacyUri != null) {
+            try {
+                context.contentResolver.releasePersistableUriPermission(
+                    legacyUri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (error: SecurityException) {
+                appendDiagnosticLog("[PhoneStorage] Could not release the previous folder grant: ${error.message}")
+            } catch (error: IllegalArgumentException) {
+                appendDiagnosticLog("[PhoneStorage] Previous folder grant was already released: ${error.message}")
+            }
+        }
+        preferences.edit().remove("root_uri").remove("root_name").apply()
+    }
+
+    private val pcStorageBrowserManager: PcStorageBrowserManager by lazy {
+        PcStorageBrowserManager(
+            sendControlJson = { peerId, type, payload ->
+                wsClient.sendControlJson(type, payload, expectedPeer = peerId)
+            },
+            markBatchForAutoAccept = fileTransferManager::preapproveBatch,
+            clearBatchAutoAccept = fileTransferManager::clearBatchPreapproval,
+            onDiagnosticLog = ::appendDiagnosticLog
+        )
+    }
+
+    override val pcStorageState: StateFlow<com.nexus.android.pcstorage.PcStorageUiState>
+        get() = pcStorageBrowserManager.uiState
+
+    override fun ensurePcStorageLoaded() {
+        val snapshot = wsClient.sessionSnapshot.value
+        if (snapshot.state == ConnectionState.PairedReady) {
+            snapshot.activeHostDeviceId?.let(pcStorageBrowserManager::ensureLoaded)
+        }
+    }
+
+    override fun navigatePcStorageTo(path: String) = pcStorageBrowserManager.navigateTo(path)
+    override fun navigatePcStorageBack() = pcStorageBrowserManager.navigateBack()
+    override fun navigatePcStorageForward() = pcStorageBrowserManager.navigateForward()
+    override fun navigatePcStorageUp() = pcStorageBrowserManager.navigateUp()
+    override fun refreshPcStorage() = pcStorageBrowserManager.refresh()
+    override fun downloadPcStoragePaths(paths: List<String>) = pcStorageBrowserManager.download(paths)
+    override fun peerSupportsPcStorage(): Boolean =
+        com.nexus.android.protocol.Capabilities.PC_STORAGE_V1 in wsClient.activePeerCapabilities()
 
     private val wsClient: NexusWebSocketClient = NexusWebSocketClient(
         identity = identity,
@@ -159,6 +251,12 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         },
         onAudioMessage = { type, payload ->
             com.nexus.android.audio.AudioBridgeController.handleControlMessage(context, wsClient, type, payload)
+        },
+        onPhoneStorageMessage = { peerId, type, payload ->
+            phoneStorageManager.handleMessage(peerId, type, payload)
+        },
+        onPcStorageMessage = { peerId, type, payload ->
+            pcStorageBrowserManager.handleIncomingMessage(peerId, type, payload)
         }
     )
 

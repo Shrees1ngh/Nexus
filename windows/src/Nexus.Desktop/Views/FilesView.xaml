@@ -254,33 +254,295 @@
             </Grid>
         </StackPanel>
 
-        <!-- TAB 2: PHONE STORAGE (Planned) -->
+        <!-- TAB 2: PHONE STORAGE (Explorer) -->
         <StackPanel Visibility="{Binding IsFilesPhoneStorageSelected, Converter={StaticResource BoolToVis}}">
-            <controls:CapabilityBanner Descriptor="{Binding PhoneStorageCapability}" />
             <Border Style="{DynamicResource CardBorderStyle}">
                 <StackPanel>
-                    <DockPanel Margin="0,0,0,14">
+                    <!-- Explorer navigation and address rows -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+                        <DockPanel Grid.Row="0" Margin="0,0,0,8" LastChildFill="True">
+                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="0,0,12,0">
+                                <Button Content="←" ToolTip="Back" AutomationProperties.Name="Back"
+                                        Command="{Binding PhoneStorageBackCommand}" Style="{StaticResource SecondaryButtonStyle}"
+                                        Width="36" Padding="0" Margin="0,0,4,0" />
+                                <Button Content="→" ToolTip="Forward" AutomationProperties.Name="Forward"
+                                        Command="{Binding PhoneStorageForwardCommand}" Style="{StaticResource SecondaryButtonStyle}"
+                                        Width="36" Padding="0" Margin="0,0,4,0" />
+                                <Button Content="↑" ToolTip="Up one folder" AutomationProperties.Name="Up one folder"
+                                        Command="{Binding PhoneStorageUpCommand}" Style="{StaticResource SecondaryButtonStyle}"
+                                        Width="36" Padding="0" Margin="0,0,4,0" />
+                                <Button Content="↻" ToolTip="Refresh" AutomationProperties.Name="Refresh"
+                                        Command="{Binding PhoneStorageRefreshCommand}" Style="{StaticResource SecondaryButtonStyle}"
+                                        Width="36" Padding="0" />
+                            </StackPanel>
+
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                                <TextBox Tag="Search current folder…"
+                                         Text="{Binding PhoneStorageSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource SearchTextBoxStyle}"
+                                         MinWidth="130" Width="200" Margin="0,0,6,0" />
+                                <Button Content="Clear" ToolTip="Clear search"
+                                        Command="{Binding PhoneStorageClearSearchCommand}"
+                                        Style="{StaticResource SecondaryButtonStyle}" Padding="10,6" />
+                            </StackPanel>
+                            <TextBlock Text="Phone storage" Style="{StaticResource SectionHeadingStyle}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+
+                        <Border Grid.Row="1" Background="{DynamicResource SecondarySurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1"
+                                CornerRadius="8" Padding="8,4" MinHeight="38">
+                            <ItemsControl ItemsSource="{Binding PhoneStorageBreadcrumbs}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <WrapPanel Orientation="Horizontal" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Button Content="{Binding Label}"
+                                                    Command="{Binding DataContext.PhoneStorageNavigateBreadcrumbCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding Path}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    Padding="6,2"
+                                                    FontSize="{StaticResource FontSizeCaption}" />
+                                            <TextBlock Text="›" Margin="4,0" VerticalAlignment="Center" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </Grid>
+
+                    <!-- Action Bar: Download, Copy, Select All, Status -->
+                    <DockPanel Margin="0,0,0,12">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <TextBox Tag="Search phone storage…" Style="{StaticResource SearchTextBoxStyle}" Width="220" IsEnabled="False" Margin="0,0,8,0" />
-                            <Button Content="Download" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" />
+                            <RadioButton Content="List" GroupName="PhoneStorageViewMode"
+                                         IsChecked="{Binding IsPhoneStorageListView, Mode=OneWay}"
+                                         Checked="OnPhoneStorageListModeChecked"
+                                         Style="{StaticResource SegmentedTabStyle}" Margin="0,0,4,0" />
+                            <RadioButton Content="Grid" GroupName="PhoneStorageViewMode"
+                                         IsChecked="{Binding IsPhoneStorageGridView, Mode=OneWay}"
+                                         Checked="OnPhoneStorageGridModeChecked"
+                                         Style="{StaticResource SegmentedTabStyle}" Margin="0,0,8,0" />
+                            <Button Content="Select all" Click="OnSelectAllPhoneStorageClick" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                            <Button Content="Copy (Ctrl+C)" Command="{Binding PhoneStorageCopySelectedCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                            <Button Content="Download to…" Command="{Binding PhoneStorageDownloadSelectedCommand}" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="10,6">
-                                <TextBlock Text="Internal storage  ›  Documents" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
-                            </Border>
+                            <TextBlock Text="{Binding PhoneStorageSelectionSummaryText}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <TextBlock Text="{Binding PhoneStorageStatusText}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="420" />
                         </StackPanel>
                     </DockPanel>
-                    <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="28">
-                        <StackPanel HorizontalAlignment="Center">
-                            <Viewbox Width="32" Height="32" Margin="0,0,0,10">
-                                <Canvas Width="24" Height="24">
-                                    <Path Data="{StaticResource IconFolderOpen}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock Text="Remote phone storage explorer" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                            <TextBlock Text="Browse folders, preview files, and download items directly from your phone once remote storage access is implemented." Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0" />
+
+                    <!-- Error Banner -->
+                    <Border Visibility="{Binding HasPhoneStorageError, Converter={StaticResource BoolToVis}}"
+                            Background="{DynamicResource SecondarySurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="12,8"
+                            Margin="0,0,0,10">
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Retry" Command="{Binding PhoneStorageRefreshCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" />
+                            <TextBlock Text="{Binding PhoneStorageErrorText}" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                        </DockPanel>
+                    </Border>
+
+                    <!-- Access Not Granted Banner -->
+                    <Border Visibility="{Binding NeedsPhoneStorageAccess, Converter={StaticResource BoolToVis}}"
+                            Background="{DynamicResource SecondarySurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="24"
+                            Margin="0,0,0,10">
+                        <StackPanel HorizontalAlignment="Center" MaxWidth="440">
+                            <TextBlock Text="Enable shared-storage access on your phone" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,0,0,6" />
+                            <TextBlock Text="On Android, open Nexus → Settings → Files &amp; Sync → Phone storage, then enable all-files access. Android may still restrict protected folders."
+                                       Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,12" />
+                            <Button Content="Check access" Command="{Binding PhoneStorageCheckAccessCommand}" HorizontalAlignment="Center" />
                         </StackPanel>
                     </Border>
+
+                    <!-- Loading Indicator -->
+                    <TextBlock Text="Loading phone folder…"
+                               Visibility="{Binding IsPhoneStorageLoading, Converter={StaticResource BoolToVis}}"
+                               Style="{StaticResource SecondaryTextStyle}"
+                               Margin="0,0,0,8" />
+
+                    <!-- Explorer ListView -->
+                    <ListView x:Name="PhoneStorageListView"
+                              Visibility="{Binding HasPhoneStorageListView, Converter={StaticResource BoolToVis}}"
+                              ItemsSource="{Binding PhoneStorageItems}"
+                              SelectionMode="Extended"
+                              MinHeight="180"
+                              MaxHeight="460"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              Background="{DynamicResource SecondarySurfaceBrush}"
+                              BorderBrush="{DynamicResource BorderSubtleBrush}"
+                              BorderThickness="1"
+                              SelectionChanged="OnPhoneStorageSelectionChanged"
+                              MouseDoubleClick="OnPhoneStorageItemDoubleClick"
+                              KeyDown="OnPhoneStorageKeyDown">
+                        <ListView.Resources>
+                            <Style TargetType="{x:Type ListViewItem}">
+                                <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="Padding" Value="8,7" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource HoverSurfaceBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                            <Style TargetType="{x:Type GridViewColumnHeader}">
+                                <Setter Property="Background" Value="{DynamicResource SecondarySurfaceBrush}" />
+                                <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                <Setter Property="BorderThickness" Value="0,0,0,1" />
+                                <Setter Property="FontWeight" Value="SemiBold" />
+                                <Setter Property="Padding" Value="10,8" />
+                                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                            </Style>
+                        </ListView.Resources>
+                        <ListView.ContextMenu>
+                            <ContextMenu>
+                                <MenuItem Header="Download to…" Command="{Binding PhoneStorageDownloadSelectedCommand}" />
+                                <MenuItem Header="Copy to Windows clipboard (Ctrl+C)" Command="{Binding PhoneStorageCopySelectedCommand}" />
+                                <Separator />
+                                <MenuItem Header="Refresh" Command="{Binding PhoneStorageRefreshCommand}" />
+                            </ContextMenu>
+                        </ListView.ContextMenu>
+                        <ListView.View>
+                            <GridView>
+                                <GridViewColumn Header="Name" Width="320">
+                                    <GridViewColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Viewbox Width="16" Height="16" Margin="0,0,8,0">
+                                                    <Canvas Width="24" Height="24">
+                                                        <Path Data="{StaticResource IconFolderOpen}"
+                                                              Visibility="{Binding IsDirectory, Converter={StaticResource BoolToVis}}"
+                                                              Stroke="{DynamicResource PrimaryAccentBrush}"
+                                                              StrokeThickness="1.8"
+                                                              StrokeStartLineCap="Round"
+                                                              StrokeEndLineCap="Round" />
+                                                        <Path Data="{StaticResource IconFiles}"
+                                                              Visibility="{Binding IsFile, Converter={StaticResource BoolToVis}}"
+                                                              Stroke="{DynamicResource SecondaryTextBrush}"
+                                                              StrokeThickness="1.8"
+                                                              StrokeStartLineCap="Round"
+                                                              StrokeEndLineCap="Round" />
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </DataTemplate>
+                                    </GridViewColumn.CellTemplate>
+                                </GridViewColumn>
+                                <GridViewColumn Header="Modified" Width="150" DisplayMemberBinding="{Binding ModifiedDisplay}" />
+                                <GridViewColumn Header="Type" Width="170" DisplayMemberBinding="{Binding TypeDisplay}" />
+                                <GridViewColumn Header="Size" Width="100" DisplayMemberBinding="{Binding SizeDisplay}" />
+                            </GridView>
+                        </ListView.View>
+                    </ListView>
+
+                    <ListView x:Name="PhoneStorageGridView"
+                              Visibility="{Binding HasPhoneStorageGridView, Converter={StaticResource BoolToVis}}"
+                              ItemsSource="{Binding PhoneStorageItems}"
+                              SelectionMode="Extended"
+                              MinHeight="180"
+                              MaxHeight="460"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              ScrollViewer.CanContentScroll="False"
+                              Background="{DynamicResource SecondarySurfaceBrush}"
+                              BorderBrush="{DynamicResource BorderSubtleBrush}"
+                              BorderThickness="1"
+                              SelectionChanged="OnPhoneStorageSelectionChanged"
+                              MouseDoubleClick="OnPhoneStorageItemDoubleClick"
+                              KeyDown="OnPhoneStorageKeyDown">
+                        <ListView.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" ItemWidth="146" />
+                            </ItemsPanelTemplate>
+                        </ListView.ItemsPanel>
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="{x:Type ListViewItem}">
+                                <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="Padding" Value="4" />
+                                <Setter Property="Margin" Value="3" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource HoverSurfaceBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsSelected" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Border HorizontalAlignment="Stretch" Height="112"
+                                        Background="{DynamicResource SecondarySurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="10"
+                                        Padding="12">
+                                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Viewbox Width="30" Height="30" Margin="0,0,0,8">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconFolderOpen}"
+                                                      Visibility="{Binding IsDirectory, Converter={StaticResource BoolToVis}}"
+                                                      Stroke="{DynamicResource PrimaryAccentBrush}"
+                                                      StrokeThickness="1.8"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round" />
+                                                <Path Data="{StaticResource IconFiles}"
+                                                      Visibility="{Binding IsFile, Converter={StaticResource BoolToVis}}"
+                                                      Stroke="{DynamicResource SecondaryTextBrush}"
+                                                      StrokeThickness="1.8"
+                                                      StrokeStartLineCap="Round"
+                                                      StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="128" />
+                                        <TextBlock Text="{Binding TypeDisplay}" Style="{StaticResource CaptionTextStyle}"
+                                                   HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                   MaxWidth="128" />
+                                        <TextBlock Text="{Binding SizeDisplay}" Style="{StaticResource CaptionTextStyle}"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+
+                    <!-- Empty Folder State -->
+                    <TextBlock Text="This folder is empty (or no items match your search)."
+                               Visibility="{Binding IsPhoneStorageEmpty, Converter={StaticResource BoolToVis}}"
+                               Style="{StaticResource SecondaryTextStyle}"
+                               HorizontalAlignment="Center"
+                               Margin="0,12,0,4" />
                 </StackPanel>
             </Border>
         </StackPanel>

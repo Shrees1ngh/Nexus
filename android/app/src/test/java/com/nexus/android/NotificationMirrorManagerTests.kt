@@ -1032,4 +1032,72 @@ class NotificationMirrorManagerTests {
         )
         assertEquals(2, NexusNotificationListenerService.selectReplyActionIndex(actions))
     }
+
+    @Test
+    fun liveGroupSummaryDoesNotShadowReplyableChildNotification() {
+        val f = Fixture()
+        f.manager.onSessionChanged(f.peer)
+
+        val summary = rec(
+            idx = 1,
+            pkg = "com.whatsapp",
+            app = "WhatsApp",
+            title = "Papa Ji",
+            text = "Hi",
+            summary = true
+        )
+        val child = NotificationRecord(
+            key = "0|com.whatsapp|2|tag",
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            title = "Papa Ji",
+            text = "Hi",
+            subText = null,
+            postTimeMs = f.now + 1L,
+            isClearable = true,
+            isGroupSummary = false,
+            canReply = true,
+            replyActionLabel = "Reply"
+        )
+        f.osNotifications.addAll(listOf(summary, child))
+        f.sentEnvelopes.clear()
+
+        f.manager.onNotificationPosted(summary)
+        f.manager.onNotificationPosted(child)
+
+        val posts = f.sentPosts()
+        assertEquals(1, posts.size)
+        assertEquals(child.key, posts.single().notificationKey)
+        assertTrue(posts.single().canReply)
+        assertEquals("Reply", posts.single().replyActionLabel)
+    }
+
+    @Test
+    fun whatsappNewlineTaggedKeyHashesToValidWireKeyAndPreservesReply() {
+        val f = Fixture()
+        f.manager.onSessionChanged(f.peer)
+        f.sentEnvelopes.clear()
+
+        val waKeyWithNewline = "0|com.whatsapp|1|Elta99gNdAAs3O2J3dXEOEYzvOWAZt8w9YgbbT/pAgo=\n|10330"
+        val waMsg = NotificationRecord(
+            key = waKeyWithNewline,
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            title = "Papa Ji",
+            text = "Hi",
+            subText = null,
+            postTimeMs = f.now,
+            isClearable = true,
+            isGroupSummary = false,
+            canReply = true,
+            replyActionLabel = "Reply"
+        )
+        f.osNotifications.add(waMsg)
+        f.manager.onNotificationPosted(waMsg)
+
+        val post = f.sentPosts().single()
+        assertTrue(post.notificationKey.startsWith("ksha256:"))
+        assertTrue(post.canReply)
+        assertEquals("Reply", post.replyActionLabel)
+    }
 }

@@ -1,3 +1,4 @@
+using System.Security;
 using Nexus.Core.Protocol;
 
 namespace Nexus.Host.Transfers;
@@ -268,13 +269,25 @@ public sealed class TransferQueueManager
     public (int QueuedCount, List<string> Errors) EnqueueOutgoingFiles(
         string peerDeviceId,
         IReadOnlyList<string> filePaths,
-        FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename)
+        FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename,
+        string? requestedBatchId = null,
+        int maxItems = int.MaxValue)
     {
         var errors = new List<string>();
+        if (maxItems < 1)
+        {
+            errors.Add("The download item limit must be at least one.");
+            return (0, errors);
+        }
         var validEntries = new List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)>();
 
         foreach (var path in filePaths)
         {
+            if (validEntries.Count >= maxItems)
+            {
+                errors.Add($"The download exceeded the {maxItems}-item limit.");
+                break;
+            }
             if (string.IsNullOrWhiteSpace(path))
             {
                 errors.Add("Missing path.");
@@ -282,7 +295,7 @@ public sealed class TransferQueueManager
             }
             if (Directory.Exists(path))
             {
-                CollectFolderEntries(path, errors, validEntries);
+                CollectFolderEntries(path, errors, validEntries, maxItems);
                 continue;
             }
             if (!File.Exists(path))
@@ -306,7 +319,7 @@ public sealed class TransferQueueManager
             }
         }
 
-        return EnqueuePreparedEntries(peerDeviceId, validEntries, collisionPolicy, errors);
+        return EnqueuePreparedEntries(peerDeviceId, validEntries, collisionPolicy, errors, requestedBatchId);
     }
 
     public (int QueuedCount, List<string> Errors) EnqueueOutgoingFolder(
@@ -323,7 +336,8 @@ public sealed class TransferQueueManager
     private static void CollectFolderEntries(
         string folderPath,
         List<string> errors,
-        List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)> output)
+        List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)> output,
+        int maxItems = int.MaxValue)
     {
         if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
         {
@@ -345,58 +359,67 @@ public sealed class TransferQueueManager
         while (stack.Count > 0)
         {
             var (currentDir, relPrefix) = stack.Pop();
-            FileInfo[] files;
-            DirectoryInfo[] subdirs;
+            var hasEntries = false;
             try
             {
-                files = currentDir.GetFiles();
-                subdirs = currentDir.GetDirectories();
+                foreach (var entryPath in Directory.EnumerateFileSystemEntries(currentDir.FullName))
+                {
+                    hasEntries = true;
+                    var name = Path.GetFileName(entryPath);
+                    var attributes = File.GetAttributes(entryPath);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        errors.Add($"{name}: Skipped symbolic link or junction.");
+                        continue;
+                    }
+
+                    if ((attributes & FileAttributes.Directory) != 0)
+                    {
+                        var subRel = $"{relPrefix}/{FileNameSanitizer.Sanitize(name)}";
+                        if (!FileNameSanitizer.TrySanitizeRelativePath(subRel, out _))
+                        {
+                            errors.Add($"{name}: Nested path exceeds maximum depth or length.");
+                            continue;
+                        }
+                        if (output.Count + stack.Count >= maxItems)
+                        {
+                            errors.Add($"The download exceeded the {maxItems}-item limit.");
+                            return;
+                        }
+                        stack.Push((new DirectoryInfo(entryPath), subRel));
+                        continue;
+                    }
+
+                    if (output.Count >= maxItems)
+                    {
+                        errors.Add($"The download exceeded the {maxItems}-item limit.");
+                        return;
+                    }
+                    var fileRel = $"{relPrefix}/{FileNameSanitizer.Sanitize(name)}";
+                    if (!FileNameSanitizer.TrySanitizeRelativePath(fileRel, out var safeFileRel) || safeFileRel is null)
+                    {
+                        errors.Add($"{name}: Path exceeds maximum depth or length.");
+                        continue;
+                    }
+                    var file = new FileInfo(entryPath);
+                    output.Add((file.FullName, FileNameSanitizer.Sanitize(name), file.Length, safeFileRel, false, FileTransferEngine.ComputeSourceFingerprint(file)));
+                }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
             {
                 errors.Add($"{relPrefix}: {ex.Message}");
                 continue;
             }
 
-            if (files.Length == 0 && subdirs.Length == 0)
+            if (!hasEntries)
             {
+                if (output.Count >= maxItems)
+                {
+                    errors.Add($"The download exceeded the {maxItems}-item limit.");
+                    return;
+                }
                 if (FileNameSanitizer.TrySanitizeRelativePath(relPrefix, out var safeDirRel) && safeDirRel is not null)
-                {
                     output.Add((null, FileNameSanitizer.Sanitize(currentDir.Name), 0, safeDirRel, true, null));
-                }
-                continue;
-            }
-
-            foreach (var sub in subdirs)
-            {
-                if ((sub.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    errors.Add($"{sub.Name}: Skipped symbolic link folder.");
-                    continue;
-                }
-                var subRel = $"{relPrefix}/{FileNameSanitizer.Sanitize(sub.Name)}";
-                if (!FileNameSanitizer.TrySanitizeRelativePath(subRel, out _))
-                {
-                    errors.Add($"{sub.Name}: Nested path exceeds maximum depth or length.");
-                    continue;
-                }
-                stack.Push((sub, subRel));
-            }
-
-            foreach (var fi in files)
-            {
-                if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
-                {
-                    errors.Add($"{fi.Name}: Skipped symbolic link file.");
-                    continue;
-                }
-                var fileRel = $"{relPrefix}/{FileNameSanitizer.Sanitize(fi.Name)}";
-                if (!FileNameSanitizer.TrySanitizeRelativePath(fileRel, out var safeFileRel) || safeFileRel is null)
-                {
-                    errors.Add($"{fi.Name}: Path exceeds maximum depth or length.");
-                    continue;
-                }
-                output.Add((fi.FullName, FileNameSanitizer.Sanitize(fi.Name), fi.Length, safeFileRel, false, FileTransferEngine.ComputeSourceFingerprint(fi)));
             }
         }
     }
@@ -405,11 +428,12 @@ public sealed class TransferQueueManager
         string peerDeviceId,
         List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)> validEntries,
         FileCollisionPolicy collisionPolicy,
-        List<string> errors)
+        List<string> errors,
+        string? requestedBatchId = null)
     {
         if (validEntries.Count == 0) return (0, errors);
 
-        var batchId = Guid.NewGuid().ToString("N")[..12];
+        var batchId = requestedBatchId ?? Guid.NewGuid().ToString("N")[..12];
         var batchTotalBytes = validEntries.Sum(f => f.Size);
         var peerName = _resolvePeerName(peerDeviceId);
 

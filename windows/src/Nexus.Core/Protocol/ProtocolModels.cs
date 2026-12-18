@@ -133,6 +133,20 @@ public static class MessageTypes
     public const string CallsCommand = "calls.command";
     public const string CallsCommandAck = "calls.command.ack";
     public const string CallsRequest = "calls.request";
+
+    // Phone Storage
+    public const string PhoneStorageAccessRequest = "phone.storage.access.request";
+    public const string PhoneStorageAccessStatus = "phone.storage.access.status";
+    public const string PhoneStorageListRequest = "phone.storage.list.request";
+    public const string PhoneStorageListResponse = "phone.storage.list.response";
+    public const string PhoneStorageDownloadRequest = "phone.storage.download.request";
+    public const string PhoneStorageDownloadResponse = "phone.storage.download.response";
+
+    // Windows PC storage browser (Android -> Windows)
+    public const string PcStorageListRequest = "pc.storage.list.request";
+    public const string PcStorageListResponse = "pc.storage.list.response";
+    public const string PcStorageDownloadRequest = "pc.storage.download.request";
+    public const string PcStorageDownloadResponse = "pc.storage.download.response";
 }
 
 public static class Capabilities
@@ -152,6 +166,8 @@ public static class Capabilities
     public const string ScreenMirrorV1 = "screen.mirror.v1";
     public const string PcDisplayV1 = "pc.display.v1";
     public const string CallsV1 = "calls.v1";
+    public const string PhoneStorageV1 = "phone.storage.v1";
+    public const string PcStorageV1 = "pc.storage.v1";
 }
 
 /// <summary>
@@ -507,7 +523,8 @@ public sealed record NotificationPostPayload(
     bool IsSnapshot = false,
     string? SyncId = null,
     bool CanReply = false,
-    string? ReplyActionLabel = null);
+    string? ReplyActionLabel = null,
+    string? AppIconBase64 = null);
 
 public sealed record NotificationRemovePayload(
     IReadOnlyList<string> NotificationKeys,

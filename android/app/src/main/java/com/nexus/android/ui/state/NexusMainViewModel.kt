@@ -169,17 +169,52 @@ class NexusMainViewModel(
         val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
         val audioBridge: com.nexus.android.audio.AudioBridgeUiState,
         val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
-        val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState
+        val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState,
+        val phoneStorage: com.nexus.android.phonestorage.PhoneStorageUiState,
+        val pcStorage: com.nexus.android.pcstorage.PcStorageUiState
     )
 
-    private val utilitiesBundleFlow = combine(
-        combine(gateway.findPhoneStatus, gateway.callsStatus) { fp, cs -> fp to cs },
+    private data class UtilitiesCoreUiBundle(
+        val findPhone: com.nexus.android.findphone.FindPhoneUiState,
+        val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
+        val audioBridge: com.nexus.android.audio.AudioBridgeUiState,
+        val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
+        val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState,
+        val phoneStorage: com.nexus.android.phonestorage.PhoneStorageUiState
+    )
+
+    private val utilitiesCoreBundleFlow = combine(
+        gateway.findPhoneStatus,
         gateway.pcRemoteState,
         gateway.audioBridgeState,
         gateway.screenMirrorState,
-        gateway.pcDisplayState
-    ) { fpAndCs, pcr, audio, sm, pcd ->
-        UtilitiesUiBundle(fpAndCs.first, fpAndCs.second, pcr, audio, sm, pcd)
+        gateway.pcDisplayState,
+        gateway.phoneStorageState
+    ) { arr ->
+        val findPhone = arr[0] as com.nexus.android.findphone.FindPhoneUiState
+        val pcRemote = arr[1] as com.nexus.android.pcremote.PcRemoteUiState
+        val audioBridge = arr[2] as com.nexus.android.audio.AudioBridgeUiState
+        val screenMirror = arr[3] as com.nexus.android.screen.ScreenMirrorUiState
+        val pcDisplay = arr[4] as com.nexus.android.pcdisplay.PcDisplayUiState
+        val phoneStorage = arr[5] as com.nexus.android.phonestorage.PhoneStorageUiState
+        UtilitiesCoreUiBundle(findPhone, pcRemote, audioBridge, screenMirror, pcDisplay, phoneStorage)
+    }
+
+    private val utilitiesBundleFlow = combine(
+        utilitiesCoreBundleFlow,
+        gateway.pcStorageState,
+        gateway.callsStatus
+    ) { core, pcs, cs ->
+        UtilitiesUiBundle(
+            findPhone = core.findPhone,
+            calls = cs,
+            pcRemote = core.pcRemote,
+            audioBridge = core.audioBridge,
+            screenMirror = core.screenMirror,
+            pcDisplay = core.pcDisplay,
+            phoneStorage = core.phoneStorage,
+            pcStorage = pcs
+        )
     }
 
     val uiState: StateFlow<NexusUiState> = combine(
@@ -351,6 +386,7 @@ class NexusMainViewModel(
             startupState = startupState,
             isOnboardingDismissed = prefs.onboardingDismissed,
             peerSupportsClipboard = gateway.clipboardStatus.value.peerSupportsClipboard,
+            peerSupportsPcStorage = gateway.peerSupportsPcStorage(),
             trustedHosts = trustedItems,
             discoveredHosts = discoveredItems,
             diagnosticMessages = messages,
@@ -440,6 +476,8 @@ class NexusMainViewModel(
             callsEnabledByHostId = paired.associate { host ->
                 host.hostDeviceId to gateway.isCallsEnabledForHost(host.hostDeviceId)
             },
+            phoneStorageState = utilities.phoneStorage,
+            pcStorageState = utilities.pcStorage,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -669,6 +707,14 @@ class NexusMainViewModel(
     fun acceptIncomingBatch(batchId: String) = gateway.acceptIncomingBatch(batchId)
     fun rejectIncomingBatch(batchId: String) = gateway.rejectIncomingBatch(batchId)
     fun clearTransferHistory() = gateway.clearTransferHistory()
+    fun refreshPhoneStorageAccess() = gateway.refreshPhoneStorageAccess()
+    fun ensurePcStorageLoaded() = gateway.ensurePcStorageLoaded()
+    fun navigatePcStorageTo(path: String) = gateway.navigatePcStorageTo(path)
+    fun navigatePcStorageBack() = gateway.navigatePcStorageBack()
+    fun navigatePcStorageForward() = gateway.navigatePcStorageForward()
+    fun navigatePcStorageUp() = gateway.navigatePcStorageUp()
+    fun refreshPcStorage() = gateway.refreshPcStorage()
+    fun downloadPcStoragePaths(paths: List<String>): Boolean = gateway.downloadPcStoragePaths(paths)
     fun setAutoAcceptForActiveHost(enabled: Boolean) {
         val hostId = gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: return
         gateway.setAutoAcceptForHost(hostId, enabled)

@@ -129,6 +129,32 @@ Nexus requests **only** permissions required for implemented features:
   - **Android → Windows:** `PUT /api/files/upload/{transferId}` with `X-Nexus-Device-Id` and `X-Nexus-Transfer-Token`. Streams directly to `.nexus-part-{transferId}` with incremental SHA-256 and atomic non-overwriting finalization after verification.
   - **Windows → Android:** `GET /api/files/download/{transferId}` with `X-Nexus-Device-Id` and `X-Nexus-Transfer-Token`. Streams via Android `MediaStore.Downloads` (`IS_PENDING = 1` until SHA-256 matches) or `Downloads/Nexus` on API 26–28.
 
+## Phone Storage Browser (`phone.storage.v1`)
+
+- **Capability & Transport:** Android advertises `phone.storage.v1`. The control messages below use the authenticated WSS session; file contents use the existing peer-authenticated, pinned HTTPS file-transfer pipeline. This works over the existing local Nexus connection without a cloud service or internet access.
+- **Message types and payloads** use camelCase JSON:
+  - `phone.storage.access.request` *(Windows → Android)*: `{ action: "request_access" }`.
+  - `phone.storage.access.status` *(Android → Windows)*: `{ granted, rootName?, message? }`.
+  - `phone.storage.list.request` *(Windows → Android)*: `{ path, requestId }`.
+  - `phone.storage.list.response` *(Android → Windows)*: `{ path, parentPath?, entries, success, error?, requestId, chunkIndex, totalChunks }`. Each entry includes `{ name, path, isDirectory, sizeBytes, lastModified, mimeType?, canRead, canWrite }`; multiple bounded chunks share the request ID and path.
+  - `phone.storage.download.request` *(Windows → Android)*: `{ path, paths, batchId }`.
+  - `phone.storage.download.response` *(Android → Windows)*: `{ path, accepted, message?, batchId, queuedCount }`.
+- **Bounds:** Each envelope is at most 16 KiB; paths are at most 512 characters; each listing chunk contains at most 30 entries and 12 KiB of listing payload; listings are capped at 1,024 chunks; one download request selects at most 128 paths, and recursive folder transfers are capped at 256 items.
+- **Authorization & Android storage scope:** Capability negotiation is not authorization. Android requires the user to enable the `MANAGE_EXTERNAL_STORAGE` all-files access setting before listing or download requests are served. Paths are confined to shared storage, and symbolic links are rejected. Android continues to protect other apps' private data and restricts locations such as `Android/data` and `Android/obb`; this permission may be restricted by app-store policy.
+
+## PC Storage Browser (`pc.storage.v1`)
+
+- **Capability & Transport:** Android advertises `pc.storage.v1`; Windows advertises the same capability in `welcome`. Requests and listings use the authenticated local WSS session. File bytes use the existing peer-authenticated, pinned HTTPS transfer pipeline, so this feature works without internet or cloud services.
+- **Message types and payloads** use camelCase JSON and reuse the phone-storage payload DTOs:
+  - `pc.storage.list.request` *(Android → Windows)*: `{ path, requestId }`; an empty `path` requests the available drive roots.
+  - `pc.storage.list.response` *(Windows → Android)*: `{ path, parentPath?, entries, success, error?, requestId, chunkIndex, totalChunks }`.
+  - `pc.storage.download.request` *(Android → Windows)*: `{ path, paths, batchId }`.
+  - `pc.storage.download.response` *(Windows → Android)*: `{ path, accepted, message?, batchId, queuedCount }`.
+  - Listing entries use `{ name, path, isDirectory, sizeBytes, lastModified, mimeType?, canRead, canWrite }`; `lastModified` is Unix epoch milliseconds. Directory responses may arrive as bounded chunks sharing `requestId` and `path`.
+- **Bounds & authorization:** Paths are at most 512 characters; each listing chunk contains at most 30 entries and 12 KiB of payload; listings are capped at 1,024 chunks; one request selects at most 128 paths, and recursive downloads are capped at 256 items. Windows accepts requests only from authenticated paired sessions that negotiated `pc.storage.v1`; capability advertisement is not authorization.
+- **Windows path scope:** The root listing includes only ready local fixed and removable drives accessible to the normal Windows process. Mapped network drives are excluded. Windows ACLs continue to apply; reparse points, symbolic links, junctions, paths outside the listed roots, and alternate data streams are rejected or skipped. Android can browse and download only; it cannot modify PC files.
+- **Transfer behavior:** Android pre-approves the unique requested transfer batch for the existing incoming-file pipeline. The existing Transfers UI provides progress, speed, status, cancellation, and large-file streaming; folder downloads retain their relative directory structure.
+
 ## Smart Clipboard 0.6.1
 
 - Negotiated peers use the existing authenticated WebSocket for `clipboard.sync` and `clipboard.ack`. `clipboard.sync.v1` requires an explicit, increasing per-session `sequenceNumber`. Peers advertising only `clipboard.v1` can omit the sequence and still undergo sync-ID replay checks.

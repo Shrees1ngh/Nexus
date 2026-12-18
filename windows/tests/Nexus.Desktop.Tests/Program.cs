@@ -19,6 +19,9 @@ using Nexus.Host.Security;
 using Nexus.Host.Storage;
 using Nexus.Host.Transport;
 using Nexus.Runtime;
+using Nexus.Runtime.PcStorage;
+using Nexus.Runtime.PhoneStorage;
+using Nexus.Host.Transfers;
 
 if (!OperatingSystem.IsWindows())
 {
@@ -1361,6 +1364,7 @@ try
     await DeviceTelemetryEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     await MediaControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     await DeviceControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
+    await PcStorageEngineTests.RunAllAsync(tempRoot, Pass, Assert);
     VirtualCameraServiceTests.RunAll(Pass, Assert);
     WebcamPipelineTests.RunAll(Pass, Assert);
     await QuickActionsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
@@ -1450,6 +1454,85 @@ try
             "Removing last SMS must prune SMS branch and reset selection to root Messages");
     }
     Pass("Unified Messages hub merges Alerts + Messages and dynamically builds SMS / WhatsApp / Telegram / App tree");
+
+    // Phone Storage directory responses and downloads stay correlated to the requesting peer and batch.
+    {
+        var sentMessages = new List<(string DeviceId, string SessionId, string Type, object Payload)>();
+        using var phoneStorage = new PhoneStorageEngine((deviceId, sessionId, type, payload) =>
+        {
+            sentMessages.Add((deviceId, sessionId, type, payload));
+            return true;
+        });
+
+        phoneStorage.OnPeerConnected("phone-1", [Capabilities.PhoneStorageV1], "session-1");
+        Assert(sentMessages.Any(message => message.Type == MessageTypes.PhoneStorageAccessRequest),
+            "Supported phone must receive an access-status request");
+
+        var accessStatus = JsonSerializer.SerializeToElement(
+            new PhoneStorageAccessStatusPayload(true, "Internal storage"),
+            ProtocolJson.Options);
+        phoneStorage.HandleIncomingControlMessage(
+            "phone-1",
+            "session-1",
+            MessageTypes.PhoneStorageAccessStatus,
+            accessStatus);
+
+        var listRequest = sentMessages.Last(message => message.Type == MessageTypes.PhoneStorageListRequest)
+            .Payload as PhoneStorageListRequestPayload;
+        Assert(listRequest is not null, "Granted access must trigger a root directory listing");
+
+        var listing = JsonSerializer.SerializeToElement(
+            new PhoneStorageListResponsePayload(
+                string.Empty,
+                null,
+                [new PhoneStorageEntryPayload("Documents", "Documents", true)],
+                RequestId: listRequest!.RequestId),
+            ProtocolJson.Options);
+        phoneStorage.HandleIncomingControlMessage(
+            "phone-1",
+            "session-1",
+            MessageTypes.PhoneStorageListResponse,
+            listing);
+
+        var snapshot = phoneStorage.GetSnapshot("phone-1");
+        Assert(snapshot.AccessGranted && !snapshot.IsLoading &&
+               snapshot.Entries.Count == 1 && snapshot.Entries[0].Name == "Documents",
+            "Matching directory response must populate the phone-storage snapshot");
+
+        var requestResult = phoneStorage.RequestDownload(
+            "phone-1",
+            ["Documents/report.pdf"],
+            Path.Combine(tempRoot, "phone-downloads"));
+        Assert(requestResult.Sent, "Phone storage download request must be sent");
+        var downloadRequest = sentMessages.Last(message => message.Type == MessageTypes.PhoneStorageDownloadRequest)
+            .Payload as PhoneStorageDownloadRequestPayload;
+        Assert(!string.IsNullOrWhiteSpace(downloadRequest?.BatchId),
+            "Phone storage download request must carry a batch identifier");
+
+        var unrelatedOffer = new FileTransferSnapshot(
+            "transfer-unrelated",
+            "phone-1",
+            FileTransferDirection.AndroidToWindows,
+            "other.pdf",
+            12,
+            0,
+            0,
+            null,
+            FileTransferState.Offered,
+            BatchId: "unrelated-batch");
+        Assert(!phoneStorage.TryBindIncomingTransferDestination(unrelatedOffer, out _),
+            "Unrelated incoming transfer must not be routed into the phone-storage destination");
+
+        var matchingOffer = unrelatedOffer with
+        {
+            TransferId = "transfer-requested",
+            BatchId = downloadRequest!.BatchId
+        };
+        Assert(phoneStorage.TryBindIncomingTransferDestination(matchingOffer, out var destination) &&
+               destination == Path.Combine(tempRoot, "phone-downloads"),
+            "Requested transfer batch must bind to its selected download destination");
+    }
+    Pass("Phone Storage listing and download routing stay correlated to the requested peer and batch");
 
     // 27. Notification Direct Reply (protocol, sync engine, ACK/timeout/redaction, MainViewModel composer & long text collapse)
     {
@@ -1559,6 +1642,78 @@ try
         Assert(vmUi.Notifications.All(n => !n.CanReply && !n.HasSentReplies), "HideNotificationContent must hide reply button and sent bubbles alongside content");
     }
     Pass("Notification Direct Reply works end-to-end across protocol, sync engine, draft preservation, and long-text collapse");
+
+    // Windows Toast XML layout (NectarLink-inspired clean layout + inline reply)
+    {
+        var standardXml = WindowsToastNotificationService.BuildToastXmlString(
+            notificationId: "dev1::key1",
+            appName: "Google",
+            deviceName: "motorola edge 50 fusion",
+            title: "14° in New Delhi",
+            body: "Partly cloudy · See full forecast\u0007",
+            logoUri: "file:///C:/Users/test/badge.png",
+            canReply: false,
+            replyPlaceholder: null);
+        Assert(standardXml.Contains("<text hint-maxLines=\"1\">14° in New Delhi</text>", StringComparison.Ordinal),
+            "Toast title must use hint-maxLines=1");
+        Assert(standardXml.Contains("<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"file:///C:/Users/test/badge.png\"/>", StringComparison.Ordinal),
+            "Toast must include circular appLogoOverride");
+        Assert(standardXml.Contains("<text placement=\"attribution\">Google · motorola edge 50 fusion</text>", StringComparison.Ordinal),
+            "Toast attribution must include app and device");
+        Assert(!standardXml.Contains("content=\"Dismiss\"", StringComparison.Ordinal),
+            "Standard toast must not render a giant Dismiss button");
+        Assert(!standardXml.Contains('\u0007'), "Toast XML must strip invalid XML control chars");
+        var doc1 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc1.LoadXml(standardXml);
+
+        var replyXml = WindowsToastNotificationService.BuildToastXmlString(
+            notificationId: "dev1::msg1",
+            appName: "WhatsApp",
+            deviceName: "Pixel",
+            title: "Sam & <Alex>",
+            body: "Lunch today?",
+            logoUri: "file:///C:/Users/test/wa.png",
+            canReply: true,
+            replyPlaceholder: "Reply to Sam...",
+            canDismiss: true);
+        Assert(replyXml.Contains("<input id=\"reply\" type=\"text\" placeHolderContent=\"Reply to Sam...\"/>", StringComparison.Ordinal),
+            "Replyable toast must include inline reply input");
+        Assert(replyXml.Contains("<action content=\"Send\" arguments=\"reply|dev1::msg1\" hint-inputId=\"reply\"/>", StringComparison.Ordinal),
+            "Replyable toast must include Send action bound to reply input");
+        Assert(replyXml.Contains("<action content=\"Mark as read\" arguments=\"dismiss|dev1::msg1\"/>", StringComparison.Ordinal),
+            "Replyable dismissible toast must include Mark as read action");
+        var doc2 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc2.LoadXml(replyXml);
+
+        var msgNoReplyXml = WindowsToastNotificationService.BuildToastXmlString(
+            notificationId: "dev1::msg2",
+            appName: "WhatsApp",
+            deviceName: "moto",
+            title: "WE HAVE TO GO",
+            body: "Line 1\nLine 2",
+            logoUri: "file:///C:/Users/test/wa.png",
+            canReply: false,
+            replyPlaceholder: null,
+            canDismiss: true);
+        Assert(msgNoReplyXml.Contains("<action content=\"Mark as read\" arguments=\"dismiss|dev1::msg2\"/>", StringComparison.Ordinal),
+            "Messaging app toast with canDismiss must include Mark as read even when canReply is false");
+        var doc3 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc3.LoadXml(msgNoReplyXml);
+
+        var localNoticeXml = WindowsToastNotificationService.BuildLocalNoticeXmlString(
+            title: "File Received",
+            body: "IMG_20261218.jpg (3.4 MB)",
+            logoUri: "file:///C:/Users/test/nexus_toast.png",
+            heroImageUri: "file:///C:/Users/test/IMG_20261218.jpg",
+            launchArg: "open_files");
+        Assert(localNoticeXml.Contains("launch=\"open_files\"", StringComparison.Ordinal),
+            "Local file notice must launch Files section");
+        Assert(localNoticeXml.Contains("<image src=\"file:///C:/Users/test/IMG_20261218.jpg\"/>", StringComparison.Ordinal),
+            "Local image notice must include hero image preview");
+        var doc4 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc4.LoadXml(localNoticeXml);
+    }
+    Pass("WindowsToastNotificationService renders clean Toast XML with circular badge, inline reply, and no Dismiss bloat");
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;

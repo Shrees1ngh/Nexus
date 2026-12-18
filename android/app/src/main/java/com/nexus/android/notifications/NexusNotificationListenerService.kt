@@ -7,13 +7,18 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.util.Base64
 import androidx.core.app.NotificationManagerCompat
 import com.nexus.android.protocol.NotificationRemoveReasons
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -31,6 +36,7 @@ class NexusNotificationListenerService : NotificationListenerService() {
     }
 
     private val labelCache = ConcurrentHashMap<String, String>()
+    private val iconCache = ConcurrentHashMap<String, String>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -104,6 +110,39 @@ class NexusNotificationListenerService : NotificationListenerService() {
             return resolved
         }
         return packageName
+    }
+
+    private fun resolveAppIconBase64(packageName: String): String? {
+        if (packageName.isBlank()) return null
+        iconCache[packageName]?.let { return it }
+        val encoded = runCatching {
+            val drawable = packageManager.getApplicationIcon(packageName)
+            for (side in intArrayOf(48, 36)) {
+                val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+                try {
+                    val canvas = Canvas(bmp)
+                    drawable.setBounds(0, 0, side, side)
+                    drawable.draw(canvas)
+                    val bytes = ByteArrayOutputStream().use { out ->
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                        out.toByteArray()
+                    }
+                    if (bytes.size <= 4096) {
+                        return@runCatching Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    }
+                } finally {
+                    if (drawable !is BitmapDrawable || drawable.bitmap !== bmp) {
+                        bmp.recycle()
+                    }
+                }
+            }
+            null
+        }.getOrNull()
+        if (!encoded.isNullOrEmpty()) {
+            if (iconCache.size >= 64) iconCache.clear()
+            iconCache.putIfAbsent(packageName, encoded)
+        }
+        return encoded
     }
 
     fun readActiveSnapshot(): List<NotificationRecord>? {
@@ -247,6 +286,9 @@ class NexusNotificationListenerService : NotificationListenerService() {
         @Volatile
         private var mediaListenerRef: MediaListenerObserver? = null
         private val isBoundFlag = AtomicBoolean(false)
+
+        internal fun getAppIconBase64(packageName: String): String? =
+            instanceRef.get()?.resolveAppIconBase64(packageName)
 
         internal fun evaluateCancelPrecheck(
             liveArrayPresent: Boolean,
@@ -392,6 +434,15 @@ class NexusNotificationListenerService : NotificationListenerService() {
             }
             for ((index, action) in actions.withIndex()) {
                 if (action.hasIntent && !action.isActivityIntent && action.hasFreeFormRemoteInput) {
+                    return index
+                }
+            }
+            for ((index, action) in actions.withIndex()) {
+                if (!action.hasIntent || !action.hasFreeFormRemoteInput) continue
+                val normalized = action.title?.trim()?.lowercase(Locale.ROOT)
+                if (action.semanticAction == SEMANTIC_ACTION_REPLY ||
+                    (normalized != null && (normalized == "reply" || normalized.contains("reply")))
+                ) {
                     return index
                 }
             }

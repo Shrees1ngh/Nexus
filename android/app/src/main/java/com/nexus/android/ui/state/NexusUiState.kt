@@ -97,6 +97,7 @@ data class NexusUiState(
     val startupState: StartupState = StartupState.READY,
     val isOnboardingDismissed: Boolean = false,
     val peerSupportsClipboard: Boolean = false,
+    val peerSupportsPcStorage: Boolean = false,
     val trustedHosts: List<TrustedHostUiItem> = emptyList(),
     val discoveredHosts: List<DiscoveredHostUiItem> = emptyList(),
     val diagnosticMessages: List<DiagnosticMessageItem> = emptyList(),
@@ -144,6 +145,8 @@ data class NexusUiState(
     val callsState: com.nexus.android.calls.CallsUiState = com.nexus.android.calls.CallsUiState(),
     val callsEnabledForActiveHost: Boolean = false,
     val callsEnabledByHostId: Map<String, Boolean> = emptyMap(),
+    val phoneStorageState: com.nexus.android.phonestorage.PhoneStorageUiState = com.nexus.android.phonestorage.PhoneStorageUiState(),
+    val pcStorageState: com.nexus.android.pcstorage.PcStorageUiState = com.nexus.android.pcstorage.PcStorageUiState(),
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )
