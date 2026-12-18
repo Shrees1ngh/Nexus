@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,7 +28,9 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalDensity
 import com.nexus.android.ui.components.SignatureStartupTimeline.BG_HEX
+import com.nexus.android.ui.components.SignatureStartupTimeline.CORE_START
 import com.nexus.android.ui.components.SignatureStartupTimeline.DOT_RADIUS
 import com.nexus.android.ui.components.SignatureStartupTimeline.GREEN_HEX
 import com.nexus.android.ui.components.SignatureStartupTimeline.Vec2
@@ -37,12 +40,16 @@ import com.nexus.android.ui.components.SignatureStartupTimeline.WHITE_HEX
 import com.nexus.android.ui.components.SignatureStartupTimeline.alignedSources
 import com.nexus.android.ui.components.SignatureStartupTimeline.bez
 import com.nexus.android.ui.components.SignatureStartupTimeline.clamp
+import com.nexus.android.ui.components.SignatureStartupTimeline.computeAndroidScale
+import com.nexus.android.ui.components.SignatureStartupTimeline.coreProgress
 import com.nexus.android.ui.components.SignatureStartupTimeline.dotDeform
 import com.nexus.android.ui.components.SignatureStartupTimeline.dotLandingOffsetY
 import com.nexus.android.ui.components.SignatureStartupTimeline.dotTarget
 import com.nexus.android.ui.components.SignatureStartupTimeline.logoPoints
 import com.nexus.android.ui.components.SignatureStartupTimeline.mix
 import com.nexus.android.ui.components.SignatureStartupTimeline.parts
+import com.nexus.android.ui.components.SignatureStartupTimeline.preludeAlpha
+import com.nexus.android.ui.components.SignatureStartupTimeline.preludeScale
 import com.nexus.android.ui.components.SignatureStartupTimeline.soft
 import com.nexus.android.ui.components.SignatureStartupTimeline.springOut
 import com.nexus.android.ui.components.SignatureStartupTimeline.vaultFlex
@@ -61,7 +68,7 @@ private val DotHighlightColor = Color(0xFFF3F6CE)
 private val DotEdgeColor = Color(0xFFB3BC70)
 private val AmbientSoftColor = Color(0xFFA5AE99)
 
-private const val HOLD_AFTER_FINISH_MS = 320f
+private const val HOLD_AFTER_FINISH_MS = 340f
 private const val FADE_OUT_MS = 260f
 
 // Precomputed reusable brushes & paths for smooth, zero-churn 60/120fps rendering.
@@ -181,7 +188,6 @@ private val GreenTileStroke = Stroke(width = 1.15f)
 private val PhoneOutlineStroke = Stroke(width = 0.55f)
 private val DotCameraStroke = Stroke(width = 0.5f)
 private val EmptyTileStroke = Stroke(width = 0.65f)
-private val BatteryStroke = Stroke(width = 0.6f)
 private val WinCtrlStroke = Stroke(width = 0.75f)
 private val PhotoGlyphStroke = Stroke(width = 1.1f)
 
@@ -237,18 +243,21 @@ fun SignatureStartupOverlay(
         }
     }
 
+    val density = LocalDensity.current.density
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(BgColor.copy(alpha = overlayAlpha))
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+        ) {
             val a = overlayAlpha
             if (a <= 0f || size.width <= 0f || size.height <= 0f) return@Canvas
-            val s = min(
-                min((size.width * 0.78f) / VIEWPORT_WIDTH, (size.height * 0.56f) / VIEWPORT_HEIGHT),
-                1.95f
-            )
+            val s = computeAndroidScale(size.width, size.height, density)
             val offsetX = (size.width - VIEWPORT_WIDTH * s) * 0.5f
             val offsetY = (size.height - VIEWPORT_HEIGHT * s) * 0.5f
             val progress = clamp(elapsedMs / effectiveDuration)
@@ -257,10 +266,26 @@ fun SignatureStartupOverlay(
                 scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
                     if (progress >= 1f) {
                         drawFinalMark(a)
-                    } else if (progress < 0.49f) {
-                        drawSwapWorkspace(progress, a, scratchPath, clipScratchPath)
                     } else {
-                        drawFusionScene(progress, a, scratchPath, clipScratchPath)
+                        val preAlpha = preludeAlpha(progress) * a
+                        if (preAlpha > 0.001f) {
+                            val preScale = preludeScale(progress)
+                            scale(
+                                scaleX = preScale,
+                                scaleY = preScale,
+                                pivot = Offset(VIEWPORT_WIDTH * 0.5f, VIEWPORT_HEIGHT * 0.5f)
+                            ) {
+                                drawFinalMark(preAlpha)
+                            }
+                        }
+                        if (progress >= CORE_START) {
+                            val coreT = coreProgress(progress)
+                            if (coreT < 0.49f) {
+                                drawSwapWorkspace(coreT, a, scratchPath, clipScratchPath)
+                            } else {
+                                drawFusionScene(coreT, a, scratchPath, clipScratchPath)
+                            }
+                        }
                     }
                 }
             }
@@ -563,19 +588,14 @@ private fun DrawScope.drawPhone(
     withTransform({ translate(x + 4.8f, y + 4.7f) }) {
         drawRoundRect(brush = PhoneScreenBrush, topLeft = Offset.Zero, size = Size(w - 9.6f, h - 9.4f), cornerRadius = CornerRadius(9f, 9f), alpha = alpha)
     }
-    drawCircle(color = Color(0xFF0A0D0D).copy(alpha = alpha), radius = 2.15f, center = Offset(x + w * 0.5f, y + 10f))
+    // Neutral Android-style top-center camera cutout (no status bar clutter or OS marks)
+    drawCircle(color = Color(0xFF0A0D0D).copy(alpha = alpha), radius = 2.35f, center = Offset(x + w * 0.5f, y + 10.5f))
     drawCircle(
         color = Color(0xFF404847).copy(alpha = alpha),
-        radius = 2.15f,
-        center = Offset(x + w * 0.5f, y + 10f),
+        radius = 2.35f,
+        center = Offset(x + w * 0.5f, y + 10.5f),
         style = DotCameraStroke
     )
-    drawLineSeg(x + 11f, y + 10f, x + 18f, y + 10f, Color(0xFF86918A), 0.8f, alpha)
-    for (i in 0 until 3) {
-        drawRound(x + w - 24f + i * 2.5f, y + 11f - i * 0.75f, 1.3f, 1.2f + i * 0.75f, 0.4f, fill = Color(0xFF9AA39A), alpha = alpha)
-    }
-    drawRound(x + w - 14f, y + 8.7f, 5.4f, 2.8f, 0.6f, stroke = Color(0xFF9AA39A), strokeStyle = BatteryStroke, alpha = alpha)
-    drawRound(x + w - 13.2f, y + 9.3f, 3.4f, 1.6f, 0.3f, fill = Color(0xFF9AA39A), alpha = alpha)
     drawRound(x + 12f, y + 31f, w - 24f, h - 51f, 6f, fill = Color(0xFF24292A), alpha = alpha)
     drawEmptyTile(x + 16f, y + 37f, w - 32f, 45f, sent * alpha)
     drawTile(path, x + 16f, y + 37f, w - 32f, 45f, isGreen = true, alpha = (1f - sent) * alpha)

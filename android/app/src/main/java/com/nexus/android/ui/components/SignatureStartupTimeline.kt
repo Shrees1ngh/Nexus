@@ -18,7 +18,11 @@ internal object SignatureStartupTimeline {
 
     const val VIEWPORT_WIDTH = 480f
     const val VIEWPORT_HEIGHT = 320f
-    const val DEFAULT_DURATION_MS = 3800L
+    const val DEVICE_PAIR_WIDTH = 390f
+    const val DEFAULT_DURATION_MS = 4000L
+    const val PRELUDE_HOLD_END = 0.08f
+    const val PRELUDE_END = 0.14f
+    const val CORE_START = 0.10f
     const val COMPACT_PLAYBACK_RATE = 1.25f
     const val MORPH_VERTEX_COUNT = 112
 
@@ -170,6 +174,40 @@ internal object SignatureStartupTimeline {
 
     fun soft(t: Float, a: Float, b: Float): Float = smoother((t - a) / (b - a))
 
+    /** Opacity of the opening logo prelude (holds, then softens into device reveal). */
+    fun preludeAlpha(progress: Float): Float {
+        if (progress <= PRELUDE_HOLD_END) return 1f
+        if (progress >= PRELUDE_END) return 0f
+        return 1f - soft(progress, PRELUDE_HOLD_END, PRELUDE_END)
+    }
+
+    /** Subtle settle scale for the opening logo prelude as it hands off to the devices. */
+    fun preludeScale(progress: Float): Float {
+        if (progress <= PRELUDE_HOLD_END) return 1f
+        if (progress >= PRELUDE_END) return 0.94f
+        return mix(1f, 0.94f, soft(progress, PRELUDE_HOLD_END, PRELUDE_END))
+    }
+
+    /** Maps master progress [CORE_START..1] onto the core device-swap and fusion timeline [0..1]. */
+    fun coreProgress(progress: Float): Float = clamp((progress - CORE_START) / (1f - CORE_START))
+
+    /**
+     * Uniform responsive scale for Android viewports.
+     * Portrait targets ~72% of usable width (68-76% range) capped at 350dp for the device pair.
+     * Landscape fits comfortably inside usable height and stays capped at 350dp.
+     */
+    fun computeAndroidScale(widthPx: Float, heightPx: Float, density: Float): Float {
+        if (widthPx <= 0f || heightPx <= 0f || density <= 0f) return 1f
+        val isPortrait = widthPx <= heightPx
+        val capPairWidthPx = 350f * density
+        val widthFraction = if (isPortrait) 0.72f else 0.48f
+        val heightFraction = if (isPortrait) 0.56f else 0.62f
+        val targetPairWidthPx = min(widthPx * widthFraction, capPairWidthPx)
+        val scaleW = targetPairWidthPx / DEVICE_PAIR_WIDTH
+        val scaleH = (heightPx * heightFraction) / VIEWPORT_HEIGHT
+        return max(0.1f, min(scaleW, scaleH))
+    }
+
     fun gauss(x: Float, c: Float, w: Float): Float {
         val d = (x - c) / w
         return exp(-d * d)
@@ -217,7 +255,7 @@ internal object SignatureStartupTimeline {
     fun vaultFlex(t: Float, p: Vec2): Vec2 {
         val archLift = -6.5f * sin(PI.toFloat() * soft(t, 0.68f, 0.77f)) * gauss(p.x, 199f, 55f)
         val dip = 23.0f * sin(PI.toFloat() * soft(t, 0.758f, 0.858f))
-        val kick = 24.5f * spring((t - 0.822f) / 0.178f, d = 3.1f, f = 17.5f)
+        val kick = 24.5f * spring((t - 0.822f) / 0.178f, d = 4.0f, f = 12.0f)
         val tilt = 0.036f * sin(PI.toFloat() * soft(t, 0.65f, 0.78f)) -
             0.058f * sin(PI.toFloat() * soft(t, 0.80f, 0.93f)) +
             0.022f * sin(PI.toFloat() * soft(t, 0.905f, 0.99f))
@@ -263,7 +301,7 @@ internal object SignatureStartupTimeline {
     /** Subtle damped landing bounce on the dot right as it settles into its final spot. */
     fun dotLandingOffsetY(t: Float): Float {
         if (t < 0.925f || t >= 1f) return 0f
-        return -6.5f * spring((t - 0.925f) / 0.075f, d = 3.4f, f = 15.5f)
+        return -5.5f * spring((t - 0.925f) / 0.075f, d = 4.2f, f = 10.5f)
     }
 
     fun dotDeform(t: Float, v: Vec2): Pair<Float, Float> {

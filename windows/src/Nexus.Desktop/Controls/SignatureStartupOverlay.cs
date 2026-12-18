@@ -22,8 +22,8 @@ namespace Nexus.Desktop.Controls;
 /// </summary>
 public sealed class SignatureStartupOverlay : Grid
 {
-    private const double HoldAfterFinishMs = 380.0;
-    private const double FadeOutMs = 280.0;
+    private const double HoldAfterFinishMs = 340.0;
+    private const double FadeOutMs = 260.0;
 
     private readonly SignatureStartupCanvas _canvas;
     private readonly Button _skipButton;
@@ -285,9 +285,7 @@ public sealed class SignatureStartupOverlay : Grid
 
             dc.DrawRectangle(BrushCache.Get(BgColor, _alpha), null, new Rect(0, 0, w, h));
 
-            var scale = Math.Min(
-                Math.Min((w * 0.62) / ViewportWidth, (h * 0.62) / ViewportHeight),
-                1.25);
+            var scale = ComputeDesktopScale(w, h);
             var ox = (w - ViewportWidth * scale) * 0.5;
             var oy = (h - ViewportHeight * scale) * 0.5;
 
@@ -299,13 +297,29 @@ public sealed class SignatureStartupOverlay : Grid
                 {
                     DrawFinalMark(dc, _alpha);
                 }
-                else if (_progress < 0.49)
-                {
-                    DrawSwapWorkspace(dc, _progress, _alpha);
-                }
                 else
                 {
-                    DrawFusionScene(dc, _progress, _alpha);
+                    var preludeAlpha = PreludeAlpha(_progress) * _alpha;
+                    if (preludeAlpha > 0.001)
+                    {
+                        var preludeScale = PreludeScale(_progress);
+                        dc.PushTransform(new ScaleTransform(preludeScale, preludeScale, ViewportWidth * 0.5, ViewportHeight * 0.5));
+                        DrawFinalMark(dc, preludeAlpha);
+                        dc.Pop();
+                    }
+
+                    if (_progress >= CoreStart)
+                    {
+                        var coreT = CoreProgress(_progress);
+                        if (coreT < 0.49)
+                        {
+                            DrawSwapWorkspace(dc, coreT, _alpha);
+                        }
+                        else
+                        {
+                            DrawFusionScene(dc, coreT, _alpha);
+                        }
+                    }
                 }
             }
             finally
@@ -546,14 +560,8 @@ public sealed class SignatureStartupOverlay : Grid
             DrawRound(dc, x + 2.2, y + 2.2, w - 4.4, h - 4.4, 11.0, BrushCache.Get(Color.FromRgb(0x0C, 0x10, 0x10), alpha));
             DrawRound(dc, x + 4.8, y + 4.7, w - 9.6, h - 9.4, 9.0, PhoneScreenBrush, null, alpha);
 
-            dc.DrawEllipse(BrushCache.Get(Color.FromRgb(0x0A, 0x0D, 0x0D), alpha), BrushCache.Pen(Color.FromRgb(0x40, 0x48, 0x47), 0.5, alpha), new Point(x + w * 0.5, y + 10.0), 2.15, 2.15);
-            DrawLineSeg(dc, x + 11.0, y + 10.0, x + 18.0, y + 10.0, Color.FromRgb(0x86, 0x91, 0x8A), 0.8, alpha);
-            for (var i = 0; i < 3; i++)
-            {
-                DrawRound(dc, x + w - 24.0 + i * 2.5, y + 11.0 - i * 0.75, 1.3, 1.2 + i * 0.75, 0.4, BrushCache.Get(Color.FromRgb(0x9A, 0xA3, 0x9A), alpha));
-            }
-            DrawRound(dc, x + w - 14.0, y + 8.7, 5.4, 2.8, 0.6, null, BrushCache.Pen(Color.FromRgb(0x9A, 0xA3, 0x9A), 0.6, alpha));
-            DrawRound(dc, x + w - 13.2, y + 9.3, 3.4, 1.6, 0.3, BrushCache.Get(Color.FromRgb(0x9A, 0xA3, 0x9A), alpha));
+            // Neutral Android-style top-center camera cutout (no status bar clutter or OS marks)
+            dc.DrawEllipse(BrushCache.Get(Color.FromRgb(0x0A, 0x0D, 0x0D), alpha), BrushCache.Pen(Color.FromRgb(0x40, 0x48, 0x47), 0.5, alpha), new Point(x + w * 0.5, y + 10.5), 2.35, 2.35);
             DrawRound(dc, x + 12.0, y + 31.0, w - 24.0, h - 51.0, 6.0, BrushCache.Get(Color.FromRgb(0x24, 0x29, 0x2A), alpha));
 
             DrawEmptyTile(dc, x + 16.0, y + 37.0, w - 32.0, 45.0, sent * alpha);

@@ -13,7 +13,11 @@ public static class SignatureStartupTimeline
 {
     public const double ViewportWidth = 480.0;
     public const double ViewportHeight = 320.0;
-    public const double DefaultDurationMs = 3800.0;
+    public const double DevicePairWidth = 390.0;
+    public const double DefaultDurationMs = 4000.0;
+    public const double PreludeEnd = 0.14;
+    public const double PreludeHoldEnd = 0.08;
+    public const double CoreStart = 0.10;
     public const double CompactPlaybackRate = 1.25;
     public const int MorphVertexCount = 112;
 
@@ -159,6 +163,35 @@ public static class SignatureStartupTimeline
 
     public static double Soft(double t, double a, double b) => Smoother((t - a) / (b - a));
 
+    /// <summary>Opacity of the opening logo prelude (holds, then softens into device reveal).</summary>
+    public static double PreludeAlpha(double progress)
+    {
+        if (progress <= PreludeHoldEnd) return 1.0;
+        if (progress >= PreludeEnd) return 0.0;
+        return 1.0 - Soft(progress, PreludeHoldEnd, PreludeEnd);
+    }
+
+    /// <summary>Subtle settle scale for the opening logo prelude as it hands off to the devices.</summary>
+    public static double PreludeScale(double progress)
+    {
+        if (progress <= PreludeHoldEnd) return 1.0;
+        if (progress >= PreludeEnd) return 0.94;
+        return Mix(1.0, 0.94, Soft(progress, PreludeHoldEnd, PreludeEnd));
+    }
+
+    /// <summary>Maps master progress [CoreStart..1] onto the core device-swap and fusion timeline [0..1].</summary>
+    public static double CoreProgress(double progress) => Clamp((progress - CoreStart) / (1.0 - CoreStart));
+
+    /// <summary>Uniform responsive scale for Windows desktop client areas (38-45% width, capped at 520 DIP).</summary>
+    public static double ComputeDesktopScale(double width, double height)
+    {
+        if (width <= 0.0 || height <= 0.0) return 1.0;
+        var targetPairWidth = Math.Min(width * 0.42, 520.0);
+        var scaleW = targetPairWidth / DevicePairWidth;
+        var scaleH = (height * 0.56) / ViewportHeight;
+        return Math.Max(0.1, Math.Min(scaleW, scaleH));
+    }
+
     public static double Gauss(double x, double c, double w)
     {
         var d = (x - c) / w;
@@ -203,7 +236,7 @@ public static class SignatureStartupTimeline
     {
         var archLift = -6.5 * Math.Sin(Math.PI * Soft(t, 0.68, 0.77)) * Gauss(p.X, 199.0, 55.0);
         var dip = 23.0 * Math.Sin(Math.PI * Soft(t, 0.758, 0.858));
-        var kick = 24.5 * Spring((t - 0.822) / 0.178, d: 3.1, f: 17.5);
+        var kick = 24.5 * Spring((t - 0.822) / 0.178, d: 4.0, f: 12.0);
         var tilt = 0.036 * Math.Sin(Math.PI * Soft(t, 0.65, 0.78)) -
             0.058 * Math.Sin(Math.PI * Soft(t, 0.80, 0.93)) +
             0.022 * Math.Sin(Math.PI * Soft(t, 0.905, 0.99));
@@ -252,7 +285,7 @@ public static class SignatureStartupTimeline
     public static double DotLandingOffsetY(double t)
     {
         if (t < 0.925 || t >= 1.0) return 0.0;
-        return -6.5 * Spring((t - 0.925) / 0.075, d: 3.4, f: 15.5);
+        return -5.5 * Spring((t - 0.925) / 0.075, d: 4.2, f: 10.5);
     }
 
     public static (double Deform, double TurnRad) DotDeform(double t, Vector v)
