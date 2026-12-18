@@ -728,6 +728,7 @@ class NexusNotificationListenerService : NotificationListenerService() {
             var usedChars = 0
             for (line in nonBlank) {
                 if (selected.size >= MAX_RICH_STYLE_LINES) break
+                if (selected.lastOrNull() == line) continue
                 val extraLen = if (selected.isEmpty()) line.length else line.length + 1
                 if (selected.isNotEmpty() && usedChars + extraLen > MAX_RICH_STYLE_CHARS) break
                 selected.add(line)

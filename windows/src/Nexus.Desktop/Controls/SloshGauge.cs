@@ -25,7 +25,7 @@ public sealed class SloshGauge : FrameworkElement
             typeof(double),
             typeof(SloshGauge),
             new FrameworkPropertyMetadata(
-                60.0,
+                0.0,
                 FrameworkPropertyMetadataOptions.BindsTwoWayByDefault | FrameworkPropertyMetadataOptions.AffectsRender,
                 OnValueChanged));
 

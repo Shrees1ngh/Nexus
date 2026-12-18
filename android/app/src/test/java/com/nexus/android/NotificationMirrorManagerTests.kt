@@ -1100,4 +1100,14 @@ class NotificationMirrorManagerTests {
         assertTrue(post.canReply)
         assertEquals("Reply", post.replyActionLabel)
     }
+
+    @Test
+    fun inboxStyleCollapsesConsecutiveDuplicateLines() {
+        val extracted = NexusNotificationListenerService.selectNotificationContent(
+            rawTitle = "Bhagya Sir",
+            rawText = "sent you a Snap",
+            inboxLines = listOf("sent you a Snap", "sent you a Snap")
+        )
+        assertEquals("sent you a Snap", extracted.text)
+    }
 }
