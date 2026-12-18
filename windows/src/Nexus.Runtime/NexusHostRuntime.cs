@@ -103,6 +103,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action? MediaStateChanged;
     public event Action? DeviceControlsChanged;
     public event Action? FindPhoneStateChanged;
+    public event Action? CallsChanged;
     public event Action? PcRemoteChanged;
     public event Action<string>? PcFindRequested;
     public event Action? CrossControlStateChanged;
@@ -129,6 +130,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private MediaControlsEngine? _mediaControlsEngine;
     private DeviceControlsEngine? _deviceControlsEngine;
     private FindPhoneEngine? _findPhoneEngine;
+    private Calls.CallsEngine? _callsEngine;
     private PcRemoteEngine? _pcRemoteEngine;
     private CrossControlService? _crossControlService;
     private ScreenMirrorService? _screenMirrorService;
@@ -220,6 +222,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _mediaControlsEngine?.OnPeerDisconnected(id);
                         _deviceControlsEngine?.OnPeerDisconnected(id);
                         _findPhoneEngine?.OnDeviceDisconnected(id);
+                        _callsEngine?.OnPeerDisconnected(id);
                         _pcRemoteEngine?.OnDeviceDisconnected(id);
                         _screenMirrorService?.OnPeerDisconnected(id);
                         _pcDisplayCastService?.OnPeerDisconnected(id);
@@ -239,6 +242,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _mediaControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _deviceControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _findPhoneEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
+                        _callsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _pcRemoteEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
                         _pcDisplayCastService?.OnDeviceSessionConnected(session.DeviceId, session.Capabilities ?? []);
                     }
@@ -337,6 +341,15 @@ public sealed class NexusHostRuntime : INexusHostController
                 _wsHandler.FindPhoneMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _findPhoneEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
 
+                _callsEngine = new Calls.CallsEngine(
+                    sendRawEnvelope: (devId, sessionId, rawJson) =>
+                        _wsHandler is { } handler && handler.WithCurrentCallsSession(devId, sessionId,
+                            () => handler.SendCallsEnvelopeToDevice(devId, rawJson, sessionId)),
+                    log: EmitLog);
+                _callsEngine.CallsChanged += () => RaiseSafe(CallsChanged);
+                _wsHandler.CallsMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
+                    _callsEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
+
                 _pcRemoteEngine = new PcRemoteEngine(
                     sendRawEnvelope: (devId, sessionId, rawJson) =>
                         _wsHandler is { } handler && handler.WithCurrentPcRemoteSession(devId, sessionId,
@@ -372,6 +385,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     _mediaControlsEngine?.RevokePeer(devId);
                     _deviceControlsEngine?.RevokePeer(devId);
                     _findPhoneEngine?.RevokePeer(devId);
+                    _callsEngine?.RevokePeer(devId);
                     _pcRemoteEngine?.RevokePeer(devId);
                     _screenMirrorService?.OnDeviceRevoked(devId);
                     _pcDisplayCastService?.OnDeviceRevoked(devId);
@@ -757,6 +771,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _deviceControlsEngine = null;
         _findPhoneEngine?.Dispose();
         _findPhoneEngine = null;
+        _callsEngine?.Dispose();
+        _callsEngine = null;
         _pcRemoteEngine?.Dispose();
         _pcRemoteEngine = null;
         try { _screenMirrorService?.Dispose(); } catch { }
@@ -1023,6 +1039,28 @@ public sealed class NexusHostRuntime : INexusHostController
     public (bool Sent, string Message) StopFindPhoneRing(string deviceId) =>
         _findPhoneEngine?.RingOrStop(deviceId, startRinging: false)
         ?? (false, "Host runtime is not running.");
+
+    public Calls.DeviceCallsSnapshot GetCallsSnapshot(string? deviceId) =>
+        _callsEngine?.GetSnapshot(deviceId)
+        ?? new Calls.DeviceCallsSnapshot(deviceId ?? string.Empty, false, false, false, null, [], [], null, false, "Host runtime is not running.", false);
+
+    public bool IsCallsEnabledForDevice(string deviceId) =>
+        _callsEngine?.IsEnabledForDevice(deviceId) ?? false;
+
+    public void SetCallsEnabledForDevice(string deviceId, bool enabled) =>
+        _callsEngine?.SetEnabledForDevice(deviceId, enabled);
+
+    public (bool Sent, string? ErrorMessage) DialPhoneNumber(string deviceId, string phoneNumber) =>
+        _callsEngine?.SendDial(deviceId, phoneNumber) ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? ErrorMessage) AnswerPhoneCall(string deviceId) =>
+        _callsEngine?.SendAnswer(deviceId) ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? ErrorMessage) EndPhoneCall(string deviceId) =>
+        _callsEngine?.SendEnd(deviceId) ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? Message) RequestCallsRefresh(string deviceId) =>
+        _callsEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");
 
     public PcRemoteDeviceSnapshot GetPcRemoteSnapshot(string? deviceId) =>
         _pcRemoteEngine?.GetSnapshot(deviceId)

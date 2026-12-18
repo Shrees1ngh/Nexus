@@ -104,6 +104,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action? MediaStateChanged;
     event Action? DeviceControlsChanged;
     event Action? FindPhoneStateChanged { add { } remove { } }
+    event Action? CallsChanged { add { } remove { } }
     event Action? PcRemoteChanged { add { } remove { } }
     event Action<string>? PcFindRequested { add { } remove { } }
     event Action<ScreenMirrorStatusSnapshot>? ScreenMirrorStatusChanged { add { } remove { } }
@@ -223,6 +224,19 @@ public interface INexusHostController : IAsyncDisposable
     (bool Sent, string Message) TriggerFindPhoneRing(string deviceId, int durationSeconds = 60, bool flashTorch = false) =>
         (false, "Not supported.");
     (bool Sent, string Message) StopFindPhoneRing(string deviceId) =>
+        (false, "Not supported.");
+
+    Nexus.Runtime.Calls.DeviceCallsSnapshot GetCallsSnapshot(string? deviceId) =>
+        new(deviceId ?? string.Empty, false, false, false, null, [], [], null, false, "Not supported.", false);
+    bool IsCallsEnabledForDevice(string deviceId) => false;
+    void SetCallsEnabledForDevice(string deviceId, bool enabled) { }
+    (bool Sent, string? ErrorMessage) DialPhoneNumber(string deviceId, string phoneNumber) =>
+        (false, "Not supported.");
+    (bool Sent, string? ErrorMessage) AnswerPhoneCall(string deviceId) =>
+        (false, "Not supported.");
+    (bool Sent, string? ErrorMessage) EndPhoneCall(string deviceId) =>
+        (false, "Not supported.");
+    (bool Sent, string? Message) RequestCallsRefresh(string deviceId) =>
         (false, "Not supported.");
 
     PcRemoteDeviceSnapshot GetPcRemoteSnapshot(string? deviceId) =>

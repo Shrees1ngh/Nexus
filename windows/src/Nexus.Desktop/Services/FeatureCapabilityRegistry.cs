@@ -125,8 +125,9 @@ public sealed class FeatureCapabilityRegistry
                 string.Empty),
             [FeatureCapabilityId.PhoneCalls] = new(
                 FeatureCapabilityId.PhoneCalls, "Phone calls & contacts", "Calls",
-                false, false, true, string.Empty,
-                "Call history, contacts, and dialer integration are planned."),
+                true, false, true,
+                "View recent calls, search phone contacts, place calls from Windows, and answer/end calls over LAN (calls.v1).",
+                string.Empty),
             [FeatureCapabilityId.SmsMessages] = new(
                 FeatureCapabilityId.SmsMessages, "Two-way SMS replies", "Messages",
                 false, false, true, string.Empty,

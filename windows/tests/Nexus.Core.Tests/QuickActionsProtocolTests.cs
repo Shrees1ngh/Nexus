@@ -90,5 +90,24 @@ static class QuickActionsProtocolTests
             encoded[4] = 99;
             assert(!PcDisplayBinaryProtocol.TryDecode(encoded, out _, out _), "Unsupported NXDP version must fail");
         });
+
+        runTest("CallsProtocolValidator enforces dial number sanitization, bounds, and chunk invariants", () =>
+        {
+            assert(CallsProtocolValidator.SanitizeDialableNumber("+91 98765-43210") == "+91 98765-43210", "E.164 formatting must pass");
+            assert(CallsProtocolValidator.SanitizeDialableNumber("tel://123") is null, "Scheme injection must fail");
+            assert(CallsProtocolValidator.SanitizeDialableNumber("123;pause") is null, "Command delimiter must fail");
+            assert(CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c1", CallsActions.Dial, "+1 555 0100"), 256).IsValid,
+                "Valid dial command must pass");
+            assert(!CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c2", CallsActions.Dial, "bad!"), 256).IsValid,
+                "Invalid dial characters must fail");
+            assert(CallsProtocolValidator.ValidateSnapshot(
+                new CallsSnapshotPayload(
+                    1, "sync-1", CallsSnapshotKinds.Contacts, 0, 1, 1,
+                    Contacts: [new ContactEntryDto("ct-1", "Asha", "+919999900000", "Mobile")]),
+                512).IsValid, "Valid contacts snapshot must pass");
+            assert(!CallsProtocolValidator.ValidateSnapshot(
+                new CallsSnapshotPayload(1, "sync-1", CallsSnapshotKinds.Recents, 1, 1, 0), 256).IsValid,
+                "Out-of-range ChunkIndex must fail");
+        });
     }
 }

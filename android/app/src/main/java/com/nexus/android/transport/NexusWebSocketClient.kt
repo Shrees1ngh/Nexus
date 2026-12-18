@@ -4,6 +4,7 @@ import android.os.Build
 import com.nexus.android.clipboard.ClipboardPeer
 import com.nexus.android.clipboard.ClipboardProtocol
 import com.nexus.android.controls.DeviceControlsPeer
+import com.nexus.android.protocol.CallsPeer
 import com.nexus.android.protocol.FindPhonePeer
 import com.nexus.android.protocol.PcRemotePeer
 import com.nexus.android.deviceinfo.DeviceTelemetryPeer
@@ -99,6 +100,7 @@ class NexusWebSocketClient(
     private val onMediaMessage: (MediaPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onDeviceControlsMessage: (DeviceControlsPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onFindPhoneMessage: (FindPhonePeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
+    private val onCallsMessage: (CallsPeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onCrossControlMessage: (com.nexus.android.crosscontrol.CrossControlPeer, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _ -> },
     private val onPcRemoteMessage: (PcRemotePeer, String, String, kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _, _ -> },
     private val onScreenMirrorMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
@@ -266,6 +268,18 @@ class NexusWebSocketClient(
 
     fun <T> withFindPhonePeer(peer: FindPhonePeer, operation: () -> T): T? = synchronized(stateLock) {
         if (activeFindPhonePeer() != peer) return null
+        operation()
+    }
+
+    fun activeCallsPeer(): CallsPeer? = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady || activeWebSocket == null) return null
+        val host = targetPairedHost ?: return null
+        val supported = Capabilities.CALLS_V1 in activePeerCapabilities
+        CallsPeer(host.hostDeviceId, sessionGeneration.get(), supported)
+    }
+
+    fun <T> withCallsPeer(peer: CallsPeer, operation: () -> T): T? = synchronized(stateLock) {
+        if (activeCallsPeer() != peer) return null
         operation()
     }
 
@@ -1059,7 +1073,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1, Capabilities.DEVICE_FIND_V1, Capabilities.PC_REMOTE_V1, Capabilities.SCREEN_MIRROR_V1, Capabilities.PC_DISPLAY_V1, com.nexus.android.crosscontrol.CrossControlProtocol.CAPABILITY)
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1, Capabilities.DEVICE_FIND_V1, Capabilities.PC_REMOTE_V1, Capabilities.SCREEN_MIRROR_V1, Capabilities.PC_DISPLAY_V1, Capabilities.CALLS_V1, com.nexus.android.crosscontrol.CrossControlProtocol.CAPABILITY)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -1185,6 +1199,13 @@ class NexusWebSocketClient(
                     if (activeWebSocket === ws && gen == sessionGeneration.get()) activeFindPhonePeer() else null
                 }
                 if (peer != null) onFindPhoneMessage(peer, env.type, env.id, env.payload)
+            }
+            MessageTypes.CALLS_COMMAND,
+            MessageTypes.CALLS_REQUEST -> {
+                val peer = synchronized(stateLock) {
+                    if (activeWebSocket === ws && gen == sessionGeneration.get()) activeCallsPeer() else null
+                }
+                if (peer != null) onCallsMessage(peer, env.type, env.id, env.payload)
             }
             com.nexus.android.crosscontrol.CrossControlProtocol.SESSION_REQUEST,
             com.nexus.android.crosscontrol.CrossControlProtocol.SESSION_STOP,

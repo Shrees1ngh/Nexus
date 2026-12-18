@@ -723,6 +723,23 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         TriggerFindPhoneCommand = new RelayCommand(TriggerFindPhone, () => CanTriggerFindPhone);
         DialDigitCommand = new RelayCommand<string>(d => { if (!string.IsNullOrEmpty(d)) DialPadInput += d; });
         DialBackspaceCommand = new RelayCommand(() => { if (DialPadInput.Length > 0) DialPadInput = DialPadInput[..^1]; });
+        ClearDialPadCommand = new RelayCommand(() => DialPadInput = string.Empty, () => HasDialPadInput);
+        DialNumberCommand = new RelayCommand(() => DialPhoneNumberInternal(DialPadInput), () => CanDialNow);
+        DialEntryCommand = new RelayCommand<string>(num =>
+        {
+            if (string.IsNullOrWhiteSpace(num)) return;
+            DialPadInput = num;
+            DialPhoneNumberInternal(num);
+        });
+        SelectCallNumberCommand = new RelayCommand<string>(num =>
+        {
+            if (!string.IsNullOrWhiteSpace(num)) DialPadInput = num;
+        });
+        AnswerCallCommand = new RelayCommand(AnswerLiveCall, () => CanAnswerLiveCall);
+        EndCallCommand = new RelayCommand(EndLiveCall, () => CanEndLiveCall);
+        RefreshCallsCommand = new RelayCommand(RefreshCalls, () => CanOperateCalls);
+        ClearCallsSearchCommand = new RelayCommand(() => CallsSearchQuery = string.Empty, () => HasCallsSearchQuery);
+        OpenBluetoothSettingsCommand = new RelayCommand(OpenWindowsBluetoothSettings);
         PairPhoneCommand = new AsyncRelayCommand(PairPhoneAsync);
         QuickSendFilesHomeCommand = new RelayCommand(QuickSendFilesHome, () => _selectedDevice is { IsAuthenticatedOnline: true });
         DismissHomeFeedbackCommand = new RelayCommand(() => { HomeFeedbackMessage = null; HomeFeedbackIsError = false; });
@@ -1044,6 +1061,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.MediaStateChanged += OnMediaStateChanged;
         _controller.DeviceControlsChanged += OnDeviceControlsChanged;
         _controller.FindPhoneStateChanged += OnFindPhoneStateChanged;
+        _controller.CallsChanged += OnCallsChanged;
         _controller.PcRemoteChanged += OnPcRemoteChanged;
         _controller.PcFindRequested += OnPcFindRequested;
         _controller.CrossControlStateChanged += OnCrossControlStateChanged;
@@ -1070,6 +1088,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshMediaPresentation();
         RefreshDeviceControlsPresentation();
         RefreshFindPhonePresentation();
+        RefreshCallsPresentation();
         RefreshPcRemotePresentation();
         RefreshCrossControlPresentation();
         ApplyScreenMirrorStatus(_controller.GetScreenMirrorStatus());
@@ -1188,6 +1207,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenWorkspaceCommand { get; }
     public RelayCommand<string> DialDigitCommand { get; }
     public RelayCommand DialBackspaceCommand { get; }
+    public RelayCommand ClearDialPadCommand { get; }
+    public RelayCommand DialNumberCommand { get; }
+    public RelayCommand<string> DialEntryCommand { get; }
+    public RelayCommand<string> SelectCallNumberCommand { get; }
+    public RelayCommand AnswerCallCommand { get; }
+    public RelayCommand EndCallCommand { get; }
+    public RelayCommand RefreshCallsCommand { get; }
+    public RelayCommand ClearCallsSearchCommand { get; }
+    public RelayCommand OpenBluetoothSettingsCommand { get; }
     public AsyncRelayCommand PairPhoneCommand { get; }
     public RelayCommand QuickSendFilesHomeCommand { get; }
     public RelayCommand DismissHomeFeedbackCommand { get; }
@@ -2720,6 +2748,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             {
                 OnPropertyChanged(nameof(IsCallsRecentsSelected));
                 OnPropertyChanged(nameof(IsCallsContactsSelected));
+                OnPropertyChanged(nameof(ShowCallRecentsList));
+                OnPropertyChanged(nameof(ShowCallContactsList));
+                OnPropertyChanged(nameof(IsCallsEmptyStateVisible));
+                OnPropertyChanged(nameof(CallsEmptyHeadline));
+                OnPropertyChanged(nameof(CallsEmptyDetail));
             }
         }
     }
@@ -2727,7 +2760,376 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool IsCallsRecentsSelected { get => _selectedCallsTab == CallsTab.Recents; set { if (value) SelectedCallsTab = CallsTab.Recents; } }
     public bool IsCallsContactsSelected { get => _selectedCallsTab == CallsTab.Contacts; set { if (value) SelectedCallsTab = CallsTab.Contacts; } }
 
-    public string DialPadInput { get => _dialPadInput; set => SetProperty(ref _dialPadInput, value); }
+    public string DialPadInput
+    {
+        get => _dialPadInput;
+        set
+        {
+            if (SetProperty(ref _dialPadInput, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasDialPadInput));
+                OnPropertyChanged(nameof(CanDialNow));
+                OnPropertyChanged(nameof(DialMatchedContactLabel));
+                OnPropertyChanged(nameof(HasDialMatchedContact));
+                ClearDialPadCommand.RaiseCanExecuteChanged();
+                DialNumberCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    private string _callsSearchQuery = string.Empty;
+    private string? _callsLocalFeedback;
+    private Nexus.Runtime.Calls.DeviceCallsSnapshot _callsSnapshot = new(string.Empty, false, false, false, null, [], [], null, false, null, false);
+
+    public ObservableCollection<CallRecentViewItem> FilteredCallRecents { get; } = [];
+    public ObservableCollection<CallContactViewItem> FilteredCallContacts { get; } = [];
+
+    public string CallsSearchQuery
+    {
+        get => _callsSearchQuery;
+        set
+        {
+            if (SetProperty(ref _callsSearchQuery, value ?? string.Empty))
+            {
+                OnPropertyChanged(nameof(HasCallsSearchQuery));
+                ClearCallsSearchCommand.RaiseCanExecuteChanged();
+                RebuildFilteredCallsLists();
+            }
+        }
+    }
+
+    public bool HasCallsSearchQuery => !string.IsNullOrWhiteSpace(_callsSearchQuery);
+    public bool HasDialPadInput => !string.IsNullOrEmpty(_dialPadInput);
+
+    public bool CallsEnabledForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return false;
+            return _desktopSettings.CallsDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var list = (_desktopSettings.CallsDeviceIds ?? []).ToList();
+            if (value)
+            {
+                if (!list.Contains(dev.DeviceId, StringComparer.Ordinal)) list.Add(dev.DeviceId);
+            }
+            else
+            {
+                list.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            _desktopSettings = _desktopSettings with { CallsDeviceIds = list };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetCallsEnabledForDevice(dev.DeviceId, value);
+            OnPropertyChanged();
+            RefreshCallsPresentation();
+        }
+    }
+
+    public bool CanOperateCalls =>
+        _selectedDevice is { IsAuthenticatedOnline: true } &&
+        _callsSnapshot.IsConnected &&
+        _callsSnapshot.IsSupportedByPeer &&
+        CallsEnabledForSelectedDevice &&
+        _callsSnapshot.AndroidStatus?.EnabledForHost == true;
+
+    public bool CallsIsReady => CanOperateCalls && (_callsSnapshot.AndroidStatus?.HasCallPhonePermission == true);
+
+    public bool CanDialNow =>
+        CanOperateCalls &&
+        CallsProtocolValidator.SanitizeDialableNumber(_dialPadInput) is not null;
+
+    public string CallsStatusPillText
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true }) return "Offline";
+            if (!_callsSnapshot.IsSupportedByPeer) return "Update phone app";
+            if (!CallsEnabledForSelectedDevice) return "Access off";
+            var android = _callsSnapshot.AndroidStatus;
+            if (android is null) return "Syncing";
+            if (!android.EnabledForHost) return "Off on phone";
+            if (!android.HasCallPhonePermission) return "Permission needed";
+            return "Ready";
+        }
+    }
+
+    public string CallsHeaderSubtitle =>
+        _selectedDevice is { IsAuthenticatedOnline: true } dev
+            ? $"{dev.DeviceName} · {_callsSnapshot.Recents.Count} recents, {_callsSnapshot.Contacts.Count} contacts"
+            : "Connect your paired Android phone on Wi-Fi to browse calls and place calls";
+
+    public bool HasCallsSetupBanner
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true }) return false;
+            if (!CallsEnabledForSelectedDevice) return true;
+            var android = _callsSnapshot.AndroidStatus;
+            if (android is null) return false;
+            return !android.EnabledForHost || !android.HasCallLogPermission || !android.HasContactsPermission || !android.HasCallPhonePermission;
+        }
+    }
+
+    public string CallsSetupBannerText
+    {
+        get
+        {
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return string.Empty;
+            if (!CallsEnabledForSelectedDevice)
+                return $"Turn on the Phone calls toggle above to access {dev.DeviceName}'s recent calls, contacts, and dialer.";
+            var android = _callsSnapshot.AndroidStatus;
+            if (android is null) return string.Empty;
+            if (!android.EnabledForHost)
+                return $"Enable 'Phone Calls & Contacts' in Nexus Settings > Permissions & notifications on {dev.DeviceName}.";
+            var missing = new List<string>();
+            if (!android.HasCallLogPermission) missing.Add("Call log");
+            if (!android.HasContactsPermission) missing.Add("Contacts");
+            if (!android.HasCallPhonePermission) missing.Add("Make calls (Phone)");
+            return missing.Count > 0
+                ? $"Grant {string.Join(", ", missing)} permission in Nexus Settings > Permissions on {dev.DeviceName} for full call access."
+                : string.Empty;
+        }
+    }
+
+    public string CallsRecentsTabLabel => $"Recents ({FilteredCallRecents.Count})";
+    public string CallsContactsTabLabel => $"Contacts ({FilteredCallContacts.Count})";
+
+    public bool ShowCallRecentsList => IsCallsRecentsSelected && FilteredCallRecents.Count > 0;
+    public bool ShowCallContactsList => IsCallsContactsSelected && FilteredCallContacts.Count > 0;
+    public bool IsCallsEmptyStateVisible =>
+        (IsCallsRecentsSelected && FilteredCallRecents.Count == 0) ||
+        (IsCallsContactsSelected && FilteredCallContacts.Count == 0);
+
+    public string CallsEmptyHeadline => IsCallsRecentsSelected
+        ? (HasCallsSearchQuery ? "No matching calls" : "No call history yet")
+        : (HasCallsSearchQuery ? "No matching contacts" : "No contacts synced");
+
+    public string CallsEmptyDetail
+    {
+        get
+        {
+            if (HasCallsSearchQuery) return "Try another name or phone number.";
+            if (_selectedDevice is not { IsAuthenticatedOnline: true })
+                return "Connect your paired phone to sync call history and contacts.";
+            if (!CallsEnabledForSelectedDevice)
+                return "Turn on the Phone calls switch in the header above to load call history and contacts.";
+            if (_callsSnapshot.AndroidStatus is { EnabledForHost: false })
+                return "Turn on 'Share recent calls & place calls from PC' on your phone under Nexus Settings > Permissions.";
+            return IsCallsRecentsSelected
+                ? "Grant Call log permission on your phone and click Refresh."
+                : "Grant Contacts permission on your phone and click Refresh.";
+        }
+    }
+
+    public bool HasLiveCallBanner =>
+        CanOperateCalls &&
+        _callsSnapshot.LiveCall is { CallState: CallsLiveStates.Ringing or CallsLiveStates.Offhook };
+
+    public string LiveCallHeadline => _callsSnapshot.LiveCall is { } live
+        ? (live.CallState == CallsLiveStates.Ringing
+            ? $"Incoming call: {live.DisplayName ?? live.PhoneNumber ?? "Unknown caller"}"
+            : $"Active call: {live.DisplayName ?? live.PhoneNumber ?? "On call"}")
+        : string.Empty;
+
+    public string LiveCallSubline => _callsSnapshot.LiveCall is { } live
+        ? (live.PhoneNumber is not null && !string.Equals(live.PhoneNumber, live.DisplayName, StringComparison.Ordinal)
+            ? live.PhoneNumber
+            : (_selectedDevice?.DeviceName ?? "Connected phone"))
+        : string.Empty;
+
+    public bool CanAnswerLiveCall => _callsSnapshot.LiveCall is { CallState: CallsLiveStates.Ringing, CanAnswer: true };
+    public bool CanEndLiveCall => _callsSnapshot.LiveCall is { CallState: not CallsLiveStates.Idle, CanEnd: true };
+
+    public string? DialMatchedContactLabel
+    {
+        get
+        {
+            var digits = NormalizeDigits(_dialPadInput);
+            if (digits.Length < 3) return null;
+            var match = _callsSnapshot.Contacts.FirstOrDefault(c =>
+                NormalizeDigits(c.Number).Contains(digits, StringComparison.Ordinal));
+            return match is not null ? $"Matches: {match.DisplayName} ({match.NumberType})" : null;
+        }
+    }
+
+    public bool HasDialMatchedContact => !string.IsNullOrEmpty(DialMatchedContactLabel);
+
+    public string? CallsFeedbackText => !string.IsNullOrWhiteSpace(_callsLocalFeedback)
+        ? _callsLocalFeedback
+        : _callsSnapshot.LastFeedback;
+
+    public bool HasCallsFeedback => !string.IsNullOrWhiteSpace(CallsFeedbackText);
+
+    private void OnCallsChanged() => _dispatcher.Invoke(RefreshCallsPresentation);
+
+    private void RefreshCallsPresentation()
+    {
+        var devId = _selectedDevice?.DeviceId;
+        _callsSnapshot = _controller.GetCallsSnapshot(devId);
+        RebuildFilteredCallsLists();
+
+        OnPropertyChanged(nameof(CallsEnabledForSelectedDevice));
+        OnPropertyChanged(nameof(CanOperateCalls));
+        OnPropertyChanged(nameof(CallsIsReady));
+        OnPropertyChanged(nameof(CanDialNow));
+        OnPropertyChanged(nameof(CallsStatusPillText));
+        OnPropertyChanged(nameof(CallsHeaderSubtitle));
+        OnPropertyChanged(nameof(HasCallsSetupBanner));
+        OnPropertyChanged(nameof(CallsSetupBannerText));
+        OnPropertyChanged(nameof(HasLiveCallBanner));
+        OnPropertyChanged(nameof(LiveCallHeadline));
+        OnPropertyChanged(nameof(LiveCallSubline));
+        OnPropertyChanged(nameof(CanAnswerLiveCall));
+        OnPropertyChanged(nameof(CanEndLiveCall));
+        OnPropertyChanged(nameof(DialMatchedContactLabel));
+        OnPropertyChanged(nameof(HasDialMatchedContact));
+        OnPropertyChanged(nameof(CallsFeedbackText));
+        OnPropertyChanged(nameof(HasCallsFeedback));
+        OnPropertyChanged(nameof(CallsCapability));
+        DialNumberCommand.RaiseCanExecuteChanged();
+        AnswerCallCommand.RaiseCanExecuteChanged();
+        EndCallCommand.RaiseCanExecuteChanged();
+        RefreshCallsCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RebuildFilteredCallsLists()
+    {
+        var q = _callsSearchQuery.Trim();
+        var qDigits = NormalizeDigits(q);
+
+        FilteredCallRecents.Clear();
+        foreach (var r in _callsSnapshot.Recents)
+        {
+            if (q.Length > 0)
+            {
+                var nameMatch = r.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase);
+                var numMatch = r.Number.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                               (qDigits.Length > 0 && NormalizeDigits(r.Number).Contains(qDigits, StringComparison.Ordinal));
+                if (!nameMatch && !numMatch) continue;
+            }
+            FilteredCallRecents.Add(ToCallRecentViewItem(r));
+        }
+
+        FilteredCallContacts.Clear();
+        foreach (var c in _callsSnapshot.Contacts)
+        {
+            if (q.Length > 0)
+            {
+                var nameMatch = c.DisplayName.Contains(q, StringComparison.OrdinalIgnoreCase);
+                var numMatch = c.Number.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                               (qDigits.Length > 0 && NormalizeDigits(c.Number).Contains(qDigits, StringComparison.Ordinal));
+                if (!nameMatch && !numMatch) continue;
+            }
+            FilteredCallContacts.Add(ToCallContactViewItem(c));
+        }
+
+        OnPropertyChanged(nameof(CallsRecentsTabLabel));
+        OnPropertyChanged(nameof(CallsContactsTabLabel));
+        OnPropertyChanged(nameof(ShowCallRecentsList));
+        OnPropertyChanged(nameof(ShowCallContactsList));
+        OnPropertyChanged(nameof(IsCallsEmptyStateVisible));
+        OnPropertyChanged(nameof(CallsEmptyHeadline));
+        OnPropertyChanged(nameof(CallsEmptyDetail));
+    }
+
+    private void DialPhoneNumberInternal(string rawNumber)
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        _callsLocalFeedback = null;
+        var (sent, err) = _controller.DialPhoneNumber(dev.DeviceId, rawNumber);
+        if (!sent)
+        {
+            _callsLocalFeedback = err ?? "Unable to dial phone number.";
+            OnPropertyChanged(nameof(CallsFeedbackText));
+            OnPropertyChanged(nameof(HasCallsFeedback));
+        }
+    }
+
+    private void AnswerLiveCall()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        var (_, err) = _controller.AnswerPhoneCall(dev.DeviceId);
+        if (!string.IsNullOrWhiteSpace(err))
+        {
+            _callsLocalFeedback = err;
+            OnPropertyChanged(nameof(CallsFeedbackText));
+            OnPropertyChanged(nameof(HasCallsFeedback));
+        }
+    }
+
+    private void EndLiveCall()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        var (_, err) = _controller.EndPhoneCall(dev.DeviceId);
+        if (!string.IsNullOrWhiteSpace(err))
+        {
+            _callsLocalFeedback = err;
+            OnPropertyChanged(nameof(CallsFeedbackText));
+            OnPropertyChanged(nameof(HasCallsFeedback));
+        }
+    }
+
+    private void RefreshCalls()
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        var (_, msg) = _controller.RequestCallsRefresh(dev.DeviceId);
+        _callsLocalFeedback = msg;
+        OnPropertyChanged(nameof(CallsFeedbackText));
+        OnPropertyChanged(nameof(HasCallsFeedback));
+    }
+
+    private void OpenWindowsBluetoothSettings()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private static string NormalizeDigits(string raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return string.Empty;
+        var sb = new System.Text.StringBuilder(raw.Length);
+        foreach (var ch in raw)
+        {
+            if (char.IsDigit(ch)) sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    private static CallRecentViewItem ToCallRecentViewItem(CallEntryDto r)
+    {
+        var isMissed = string.Equals(r.CallType, CallEntryTypes.Missed, StringComparison.Ordinal) ||
+                       string.Equals(r.CallType, CallEntryTypes.Rejected, StringComparison.Ordinal) ||
+                       string.Equals(r.CallType, CallEntryTypes.Blocked, StringComparison.Ordinal);
+        var isOutgoing = string.Equals(r.CallType, CallEntryTypes.Outgoing, StringComparison.Ordinal);
+        var timeLabel = DateTimeOffset.TryParse(r.TimestampUtc, out var dto)
+            ? dto.ToLocalTime().ToString("dd MMM HH:mm")
+            : string.Empty;
+        var durLabel = isMissed
+            ? (r.CallType == CallEntryTypes.Rejected ? "Declined" : "Missed")
+            : (r.DurationSeconds >= 60 ? $"{r.DurationSeconds / 60}m {r.DurationSeconds % 60}s" : $"{r.DurationSeconds}s");
+        var sub = string.IsNullOrEmpty(timeLabel) ? durLabel : $"{durLabel} · {timeLabel}";
+        var numDisplay = string.IsNullOrWhiteSpace(r.Number) ? "Private" : r.Number;
+        var hasCallable = CallsProtocolValidator.SanitizeDialableNumber(r.Number) is not null;
+        return new CallRecentViewItem(r.Id, r.DisplayName, r.Number, numDisplay, sub, isOutgoing, isMissed, hasCallable);
+    }
+
+    private static CallContactViewItem ToCallContactViewItem(ContactEntryDto c)
+    {
+        var trimmed = c.DisplayName.Trim();
+        var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var initials = parts.Length >= 2
+            ? $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[^1][0])}"
+            : (trimmed.Length > 0 ? $"{char.ToUpperInvariant(trimmed[0])}" : "#");
+        return new CallContactViewItem(c.Id, c.DisplayName, c.Number, c.NumberType, initials);
+    }
 
     public bool BackgroundPatternEnabled
     {
@@ -2875,6 +3277,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(DeviceControlsForSelectedDevice));
                 RefreshDeviceControlsPresentation();
                 RefreshFindPhonePresentation();
+                RefreshCallsPresentation();
                 RefreshPcRemotePresentation();
                 RefreshCrossControlPresentation();
                 OnPropertyChanged(nameof(NotificationsCapability));
@@ -4814,6 +5217,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _desktopSettings = _desktopSettings with { PcRemotePowerDisabledDeviceIds = pcRemotePowerDisabled };
             settingsChanged = true;
         }
+        var callsList = _desktopSettings.CallsDeviceIds?.ToList();
+        if (callsList is not null && callsList.RemoveAll(id => string.Equals(id, item.DeviceId, StringComparison.Ordinal)) > 0)
+        {
+            _desktopSettings = _desktopSettings with { CallsDeviceIds = callsList };
+            settingsChanged = true;
+        }
         if (settingsChanged)
         {
             _settingsStore.Save(_desktopSettings);
@@ -4824,6 +5233,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshMediaPresentation();
         RefreshDeviceControlsPresentation();
         RefreshFindPhonePresentation();
+        RefreshCallsPresentation();
     }
 
     private void SendPing()
@@ -5057,6 +5467,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.MediaStateChanged -= OnMediaStateChanged;
         _controller.DeviceControlsChanged -= OnDeviceControlsChanged;
         _controller.FindPhoneStateChanged -= OnFindPhoneStateChanged;
+        _controller.CallsChanged -= OnCallsChanged;
         _controller.PcRemoteChanged -= OnPcRemoteChanged;
         _controller.PcFindRequested -= OnPcFindRequested;
         _controller.ScreenMirrorStatusChanged -= OnScreenMirrorStatusChanged;
@@ -5160,6 +5571,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _controller.SetPcRemoteEnabledForDevice(dev.DeviceId, pcRemoteEnabled);
             var pcPowerEnabled = _desktopSettings.PcRemotePowerDisabledDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) != true;
             _controller.SetPcRemotePowerActionsEnabledForDevice(dev.DeviceId, pcPowerEnabled);
+
+            var callsEnabled = _desktopSettings.CallsDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
+            _controller.SetCallsEnabledForDevice(dev.DeviceId, callsEnabled);
         }
         _controller.SetMediaDisplayPausedLocally(_desktopSettings.IsMediaDisplayPausedLocally);
         _controller.SetHideMediaMetadata(_desktopSettings.HideMediaMetadata);
@@ -5168,6 +5582,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshMediaPresentation();
         RefreshDeviceControlsPresentation();
         RefreshFindPhonePresentation();
+        RefreshCallsPresentation();
         RefreshPcRemotePresentation();
         RefreshCrossControlPresentation();
     }
@@ -7038,3 +7453,20 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
     }
 }
+
+public sealed record CallRecentViewItem(
+    string Id,
+    string DisplayName,
+    string Number,
+    string NumberDisplay,
+    string SubtitleText,
+    bool IsOutgoing,
+    bool IsMissed,
+    bool HasCallableNumber);
+
+public sealed record CallContactViewItem(
+    string Id,
+    string DisplayName,
+    string Number,
+    string NumberType,
+    string Initials);

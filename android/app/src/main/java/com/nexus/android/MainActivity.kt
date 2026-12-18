@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
         container.refreshNotificationMirrorPermission()
         container.refreshMediaControlsPermission()
         container.refreshDeviceControlsPermission()
+        container.refreshCallsPermission()
     }
 
     override fun onResume() {
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
         container.refreshNotificationMirrorPermission()
         container.refreshMediaControlsPermission()
         container.refreshDeviceControlsPermission()
+        container.refreshCallsPermission()
         updateAutoPipParams()
     }
 
@@ -327,6 +329,8 @@ class MainActivity : ComponentActivity() {
                     onRefreshDeviceControlsPermission = viewModel::refreshDeviceControlsPermission,
                     onFindPhoneForHostChanged = viewModel::setFindPhoneForHost,
                     onStopFindPhoneAlert = viewModel::stopFindPhoneAlert,
+                    onCallsForActiveHostChanged = viewModel::setCallsForActiveHost,
+                    onRefreshCallsPermission = viewModel::refreshCallsPermission,
                     pcRemoteController = viewModel.pcRemoteController(),
                     pcDisplayController = viewModel.pcDisplayController()
                 )

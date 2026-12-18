@@ -102,6 +102,13 @@ object MessageTypes {
     const val PC_DISPLAY_SESSION_STOP = "pc.display.session.stop"
     const val PC_DISPLAY_STATE = "pc.display.state"
     const val PC_DISPLAY_INPUT = "pc.display.input"
+
+    const val CALLS_STATUS = "calls.status"
+    const val CALLS_SNAPSHOT = "calls.snapshot"
+    const val CALLS_LIVE_STATE = "calls.live_state"
+    const val CALLS_COMMAND = "calls.command"
+    const val CALLS_COMMAND_ACK = "calls.command.ack"
+    const val CALLS_REQUEST = "calls.request"
 }
 
 object Capabilities {
@@ -119,6 +126,7 @@ object Capabilities {
     const val PC_REMOTE_V1 = "pc.remote.v1"
     const val SCREEN_MIRROR_V1 = "screen.mirror.v1"
     const val PC_DISPLAY_V1 = "pc.display.v1"
+    const val CALLS_V1 = "calls.v1"
 }
 
 object ProtocolErrorCodes {

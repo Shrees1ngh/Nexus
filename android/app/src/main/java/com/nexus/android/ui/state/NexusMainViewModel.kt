@@ -165,6 +165,7 @@ class NexusMainViewModel(
 
     private data class UtilitiesUiBundle(
         val findPhone: com.nexus.android.findphone.FindPhoneUiState,
+        val calls: com.nexus.android.calls.CallsUiState,
         val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
         val audioBridge: com.nexus.android.audio.AudioBridgeUiState,
         val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
@@ -172,13 +173,13 @@ class NexusMainViewModel(
     )
 
     private val utilitiesBundleFlow = combine(
-        gateway.findPhoneStatus,
+        combine(gateway.findPhoneStatus, gateway.callsStatus) { fp, cs -> fp to cs },
         gateway.pcRemoteState,
         gateway.audioBridgeState,
         gateway.screenMirrorState,
         gateway.pcDisplayState
-    ) { fp, pcr, audio, sm, pcd ->
-        UtilitiesUiBundle(fp, pcr, audio, sm, pcd)
+    ) { fpAndCs, pcr, audio, sm, pcd ->
+        UtilitiesUiBundle(fpAndCs.first, fpAndCs.second, pcr, audio, sm, pcd)
     }
 
     val uiState: StateFlow<NexusUiState> = combine(
@@ -430,6 +431,15 @@ class NexusMainViewModel(
             audioBridgeState = utilities.audioBridge,
             screenMirrorState = utilities.screenMirror,
             pcDisplayState = utilities.pcDisplay,
+            callsState = utilities.calls,
+            callsEnabledForActiveHost = (snap.activeHostDeviceId
+                ?: prefs.selectedHostId
+                ?: prefs.preferredHostId
+                ?: paired.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId)
+                ?.let { gateway.isCallsEnabledForHost(it) } ?: false,
+            callsEnabledByHostId = paired.associate { host ->
+                host.hostDeviceId to gateway.isCallsEnabledForHost(host.hostDeviceId)
+            },
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -830,6 +840,23 @@ class NexusMainViewModel(
 
     fun stopFindPhoneAlert() {
         gateway.stopFindPhoneAlert()
+    }
+
+    fun setCallsForHost(hostDeviceId: String, enabled: Boolean) {
+        gateway.setCallsEnabledForHost(hostDeviceId, enabled)
+        _autoAcceptVersion.update { it + 1 }
+    }
+
+    fun setCallsForActiveHost(enabled: Boolean) {
+        val hostId = resolveTargetHostIdForSettings()
+            ?: _pairedHosts.value.firstOrNull { it.revokedAtUtc == null }?.hostDeviceId
+            ?: return
+        setCallsForHost(hostId, enabled)
+    }
+
+    fun refreshCallsPermission() {
+        gateway.refreshCallsPermission()
+        _autoAcceptVersion.update { it + 1 }
     }
 
     fun pcRemoteController() = gateway.pcRemoteController()

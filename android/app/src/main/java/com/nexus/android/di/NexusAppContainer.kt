@@ -27,6 +27,7 @@ import com.nexus.android.discovery.NsdDiscoveryManager
 import com.nexus.android.findphone.AndroidFindPhoneAlarmGateway
 import com.nexus.android.findphone.FindPhoneManager
 import com.nexus.android.findphone.FindPhoneUiState
+import com.nexus.android.protocol.CallsPeer
 import com.nexus.android.media.AndroidMediaSessionGateway
 import com.nexus.android.media.MediaControlsManager
 import com.nexus.android.media.MediaControlsUiState
@@ -128,6 +129,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         },
         onFindPhoneMessage = { peer, type, envelopeId, payload ->
             findPhoneManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
+        },
+        onCallsMessage = { peer, type, envelopeId, payload ->
+            callsManager.handleIncomingControlMessage(peer, type, envelopeId, payload)
         },
         onCrossControlMessage = { peer, type, payload ->
             when (type) {
@@ -285,6 +289,26 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override val findPhoneStatus: StateFlow<FindPhoneUiState>
         get() = findPhoneManager.uiState
+
+    private fun activeTrustedCallsPeer(): com.nexus.android.protocol.CallsPeer? =
+        wsClient.activeCallsPeer()?.takeIf { peer ->
+            hostStore.listHosts().any { it.hostDeviceId == peer.id && it.revokedAtUtc == null }
+        }
+
+    private val callsManager: com.nexus.android.calls.CallsManager = com.nexus.android.calls.CallsManager(
+        gateway = com.nexus.android.calls.AndroidCallsPlatformGateway(context),
+        activePeer = ::activeTrustedCallsPeer,
+        sendSerializedEnvelope = { peer, rawJson ->
+            wsClient.withCallsPeer(peer) {
+                wsClient.sendSerializedEnvelope(peer.id, peer.session, rawJson)
+            } == true
+        },
+        isEnabledForHost = { hostId -> autoConnectPrefs.isCallsEnabledForHost(hostId) },
+        onDiagnosticLog = ::appendDiagnosticLog
+    )
+
+    override val callsStatus: StateFlow<com.nexus.android.calls.CallsUiState>
+        get() = callsManager.uiState
 
     private val crossControlAuthStore = com.nexus.android.crosscontrol.CrossControlAuthorizationStore(appContext)
 
@@ -613,6 +637,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 mediaControlsManager.onSessionChanged(activeTrustedMediaPeer())
                 deviceControlsManager.onSessionChanged(activeTrustedDeviceControlsPeer())
                 findPhoneManager.onSessionChanged(activeTrustedFindPhonePeer())
+                callsManager.onSessionChanged(activeTrustedCallsPeer())
                 pcRemoteController.onSessionChanged(activeTrustedPcRemotePeer())
                 val connected = snap.state == ConnectionState.PairedReady
                 if (!connected) {
@@ -1304,6 +1329,18 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun stopFindPhoneAlert() {
         findPhoneManager.stopFromLocalUser()
+    }
+
+    override fun isCallsEnabledForHost(hostId: String): Boolean =
+        autoConnectPrefs.isCallsEnabledForHost(hostId)
+
+    override fun setCallsEnabledForHost(hostId: String, enabled: Boolean) {
+        autoConnectPrefs.setCallsEnabledForHost(hostId, enabled)
+        callsManager.refreshEnvironmentAndSettings(forceSync = true)
+    }
+
+    override fun refreshCallsPermission() {
+        callsManager.refreshEnvironmentAndSettings(forceSync = true)
     }
 
     override fun appendDiagnosticLog(entry: String) {

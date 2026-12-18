@@ -125,6 +125,14 @@ public static class MessageTypes
     public const string PcDisplaySessionStop = "pc.display.session.stop";
     public const string PcDisplayState = "pc.display.state";
     public const string PcDisplayInput = "pc.display.input";
+
+    // Phone calls & contacts
+    public const string CallsStatus = "calls.status";
+    public const string CallsSnapshot = "calls.snapshot";
+    public const string CallsLiveState = "calls.live_state";
+    public const string CallsCommand = "calls.command";
+    public const string CallsCommandAck = "calls.command.ack";
+    public const string CallsRequest = "calls.request";
 }
 
 public static class Capabilities
@@ -143,6 +151,7 @@ public static class Capabilities
     public const string PcRemoteV1 = "pc.remote.v1";
     public const string ScreenMirrorV1 = "screen.mirror.v1";
     public const string PcDisplayV1 = "pc.display.v1";
+    public const string CallsV1 = "calls.v1";
 }
 
 /// <summary>

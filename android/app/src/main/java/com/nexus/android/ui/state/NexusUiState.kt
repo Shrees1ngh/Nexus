@@ -141,6 +141,9 @@ data class NexusUiState(
     val audioBridgeState: com.nexus.android.audio.AudioBridgeUiState = com.nexus.android.audio.AudioBridgeUiState(),
     val screenMirrorState: com.nexus.android.screen.ScreenMirrorUiState = com.nexus.android.screen.ScreenMirrorUiState(),
     val pcDisplayState: com.nexus.android.pcdisplay.PcDisplayUiState = com.nexus.android.pcdisplay.PcDisplayUiState(),
+    val callsState: com.nexus.android.calls.CallsUiState = com.nexus.android.calls.CallsUiState(),
+    val callsEnabledForActiveHost: Boolean = false,
+    val callsEnabledByHostId: Map<String, Boolean> = emptyMap(),
     val storageError: String? = null,
     val pairingFeedback: String? = null
 )

@@ -215,6 +215,12 @@ interface NexusRuntimeGateway {
         get() = MutableStateFlow(PcDisplayUiState())
     fun pcDisplayController(): PcDisplayController? = null
 
+    val callsStatus: StateFlow<com.nexus.android.calls.CallsUiState>
+        get() = MutableStateFlow(com.nexus.android.calls.CallsUiState())
+    fun isCallsEnabledForHost(hostId: String): Boolean = false
+    fun setCallsEnabledForHost(hostId: String, enabled: Boolean) {}
+    fun refreshCallsPermission() {}
+
     fun appendDiagnosticLog(entry: String)
     fun clearDiagnosticLogs()
 }

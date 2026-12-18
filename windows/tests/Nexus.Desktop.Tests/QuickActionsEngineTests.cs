@@ -204,8 +204,69 @@ static class QuickActionsEngineTests
                 AudioBridgeProtocolConstants.MsgClientRequest,
                 JsonSerializer.SerializeToElement(new { action = "stop", mode = AudioBridgeProtocolConstants.ModeMicToPc }, ProtocolJson.Options));
             assert(!audioSvc.GetStatusSnapshot().IsActive &&
+                   audioSvc.GetStatusSnapshot().Mode == AudioBridgeProtocolConstants.ModeMicToPc == false &&
                    audioSent.Any(a => a.Type == AudioBridgeProtocolConstants.MsgSessionStop),
                 "Client audio stop request must stop session and notify peer");
+
+            // CallsEngine chunked snapshot assembly, live call state, dial command ack, and revocation purge
+            var callsSent = new List<ProtocolEnvelope>();
+            using var callsEngine = new Nexus.Runtime.Calls.CallsEngine(
+                sendRawEnvelope: (_, _, raw) =>
+                {
+                    callsSent.Add(JsonSerializer.Deserialize<ProtocolEnvelope>(raw, ProtocolJson.Options)!);
+                    return true;
+                });
+
+            callsEngine.OnPeerConnected("dev-call-1", [Capabilities.CallsV1], "sess-call-1");
+            assert(!callsEngine.IsEnabledForDevice("dev-call-1"), "Calls must default to disabled opt-in");
+
+            var (dialBlocked, _) = callsEngine.SendDial("dev-call-1", "+15551234567");
+            assert(!dialBlocked, "Dial must be blocked when Calls opt-in is disabled");
+
+            callsEngine.SetEnabledForDevice("dev-call-1", true);
+            assert(callsSent.Any(e => e.Type == MessageTypes.CallsRequest), "Enabling Calls must request snapshot");
+
+            var statusJson = JsonSerializer.SerializeToElement(
+                new CallsStatusPayload(1, DateTimeOffset.UtcNow.ToString("O"), true, true, true, true, true, true, true, "session_start"),
+                ProtocolJson.Options);
+            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsStatus, "s1", null, statusJson, 256);
+
+            // Chunk 0 of 2 contacts must NOT commit partially before chunk 1 arrives
+            var cChunk0 = JsonSerializer.SerializeToElement(
+                new CallsSnapshotPayload(2, "sync-c1", CallsSnapshotKinds.Contacts, 0, 2, 2,
+                    Contacts: [new ContactEntryDto("ct1", "Asha", "+919800011122", "Mobile")]),
+                ProtocolJson.Options);
+            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsSnapshot, "s2", null, cChunk0, 300);
+            assert(callsEngine.GetSnapshot("dev-call-1").Contacts.Count == 0, "Partial chunked contacts snapshot must not commit early");
+
+            var cChunk1 = JsonSerializer.SerializeToElement(
+                new CallsSnapshotPayload(3, "sync-c1", CallsSnapshotKinds.Contacts, 1, 2, 2,
+                    Contacts: [new ContactEntryDto("ct2", "Ravi", "+919800033344", "Work")]),
+                ProtocolJson.Options);
+            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsSnapshot, "s3", null, cChunk1, 300);
+            assert(callsEngine.GetSnapshot("dev-call-1").Contacts.Count == 2, "Complete multi-chunk contacts snapshot must commit atomically");
+
+            var liveRinging = JsonSerializer.SerializeToElement(
+                new CallsLiveStatePayload(4, DateTimeOffset.UtcNow.ToString("O"), CallsLiveStates.Ringing, "+919800011122", "Asha", DateTimeOffset.UtcNow.ToString("O"), true, true),
+                ProtocolJson.Options);
+            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsLiveState, "s4", null, liveRinging, 256);
+            assert(callsEngine.GetSnapshot("dev-call-1").LiveCall?.CallState == CallsLiveStates.Ringing, "Live ringing call state must reflect");
+
+            var (dialSent, dialErr) = callsEngine.SendDial("dev-call-1", "+919800011122");
+            assert(dialSent && dialErr is null, "Enabled Dial with valid number must send");
+            var dialEnv = callsSent.Last();
+            var dialCmd = dialEnv.Payload!.Value.Deserialize<CallsCommandPayload>(ProtocolJson.Options)!;
+            var ackEl = JsonSerializer.SerializeToElement(
+                new CallsCommandAckPayload(dialCmd.CommandId, CallsActions.Dial, CallsAckStatuses.Executed, "Calling +919800011122..."),
+                ProtocolJson.Options);
+            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsCommandAck, "ack1", dialEnv.Id, ackEl, 200);
+            assert(!callsEngine.GetSnapshot("dev-call-1").IsCommandPending &&
+                   callsEngine.GetSnapshot("dev-call-1").LastFeedback == "Calling +919800011122...",
+                "Command ack correlated by ReplyTo must clear pending flag");
+
+            callsEngine.RevokePeer("dev-call-1");
+            assert(!callsEngine.IsEnabledForDevice("dev-call-1") && callsEngine.GetSnapshot("dev-call-1").Contacts.Count == 0,
+                "Revoking peer must purge opt-in, contacts, and live call data");
         }
         pass("PcRemoteEngine System/Power safety + AudioBridgeService phone-initiated mic_to_pc verified");
 
@@ -256,6 +317,7 @@ static class QuickActionsEngineTests
         // FeatureCapabilityRegistry + MainViewModel Quick Actions routing & settings persistence
         {
             var reg = new FeatureCapabilityRegistry();
+            assert(reg.Resolve(FeatureCapabilityId.PhoneCalls, true, true).IsImplemented, "PhoneCalls must be implemented");
             assert(reg.Resolve(FeatureCapabilityId.FindMyDevice, true, true).IsImplemented, "FindMyDevice must be implemented");
             assert(reg.Resolve(FeatureCapabilityId.ScreenMirroring, true, true).IsImplemented, "ScreenMirroring must be implemented");
             assert(reg.Resolve(FeatureCapabilityId.SecondScreen, true, true).IsImplemented, "SecondScreen must be implemented");
@@ -285,6 +347,10 @@ static class QuickActionsEngineTests
             assert(settingsStore.Load().Settings.PcRemotePowerDisabledDeviceIds?.Contains("dev-qa-1", StringComparer.Ordinal) == true,
                 "PcRemotePowerActionsEnabledForSelectedDevice=false must persist cleanly");
             vm.PcRemotePowerActionsEnabledForSelectedDevice = true;
+
+            vm.CallsEnabledForSelectedDevice = true;
+            assert(settingsStore.Load().Settings.CallsDeviceIds?.Contains("dev-qa-1", StringComparer.Ordinal) == true,
+                "CallsEnabledForSelectedDevice must persist cleanly");
 
             vm.OpenPhoneControlsCommand.Execute(null);
             assert(vm.IsHomeSelected && !vm.ShowPcRemoteWorkspace, "Control phone quick action must return to Home and highlight Phone controls");
@@ -338,6 +404,7 @@ static class QuickActionsEngineTests
                     msgVm.DisposeAsync().AsTask().GetAwaiter().GetResult();
                     _ = new HomeView();
                     _ = new ToolsView();
+                    _ = new CallsView();
                 }
                 catch (Exception ex)
                 {

@@ -230,6 +230,8 @@ fun NexusAppShell(
     onRefreshDeviceControlsPermission: () -> Unit = {},
     onFindPhoneForHostChanged: (String, Boolean) -> Unit = { _, _ -> },
     onStopFindPhoneAlert: () -> Unit = {},
+    onCallsForActiveHostChanged: (Boolean) -> Unit = {},
+    onRefreshCallsPermission: () -> Unit = {},
     pcRemoteController: com.nexus.android.pcremote.PcRemoteController? = null,
     pcDisplayController: com.nexus.android.pcdisplay.PcDisplayController? = null
 ) {
@@ -336,6 +338,8 @@ fun NexusAppShell(
                     onRefreshDeviceControlsPermission = onRefreshDeviceControlsPermission,
                     onFindPhoneForHostChanged = onFindPhoneForHostChanged,
                     onStopFindPhoneAlert = onStopFindPhoneAlert,
+                    onCallsForActiveHostChanged = onCallsForActiveHostChanged,
+                    onRefreshCallsPermission = onRefreshCallsPermission,
                     pcRemoteController = pcRemoteController,
                     pcDisplayController = pcDisplayController
                 )
@@ -515,6 +519,8 @@ private fun NexusMainScaffold(
     onRefreshDeviceControlsPermission: () -> Unit,
     onFindPhoneForHostChanged: (String, Boolean) -> Unit,
     onStopFindPhoneAlert: () -> Unit,
+    onCallsForActiveHostChanged: (Boolean) -> Unit,
+    onRefreshCallsPermission: () -> Unit,
     pcRemoteController: com.nexus.android.pcremote.PcRemoteController?,
     pcDisplayController: com.nexus.android.pcdisplay.PcDisplayController?
 ) {
@@ -859,7 +865,9 @@ private fun NexusMainScaffold(
                                 onMediaSharingPausedChanged = onMediaSharingPausedChanged,
                                 onMediaHideMetadataChanged = onMediaHideMetadataChanged,
                                 onDeviceControlsForActiveHostChanged = onDeviceControlsForActiveHostChanged,
-                                onRefreshDeviceControlsPermission = onRefreshDeviceControlsPermission
+                                onRefreshDeviceControlsPermission = onRefreshDeviceControlsPermission,
+                                onCallsEnabledForActiveHostChanged = onCallsForActiveHostChanged,
+                                onRefreshCallsPermission = onRefreshCallsPermission
                             )
                         }
                         composable(NexusRoutes.SETTINGS_FILES_SYNC) {

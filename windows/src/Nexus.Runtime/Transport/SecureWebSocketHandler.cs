@@ -75,6 +75,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, string?, string?, JsonElement?, int>? MediaMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? DeviceControlsMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? FindPhoneMessageReceived;
+    public event Action<string, string, string, string?, string?, JsonElement?, int>? CallsMessageReceived;
     public event Action<string, string, string, string?, string?, JsonElement?, int>? PcRemoteMessageReceived;
     public event Action<string, string, string, JsonElement>? CrossControlMessageReceived;
     public event Action<string>? CrossControlDisconnected;
@@ -255,6 +256,48 @@ public sealed class SecureWebSocketHandler
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.FindPhoneClosing &&
                 s.PeerCapabilities.Contains(Capabilities.DeviceFindV1, StringComparer.Ordinal) &&
+                (sessionId == null || s.SessionId == sessionId));
+        }
+
+        return target is not null && target.TryEnqueue(rawJson);
+    }
+
+    public bool WithCurrentCallsSession(string deviceId, string sessionId, Func<bool> operation)
+    {
+        lock (_authRevokeLock)
+        {
+            var trusted = _deviceStore.GetDevice(deviceId);
+            if (trusted is null || trusted.RevokedAtUtc is not null) return false;
+            var session = _activeSessions.Values
+                .Where(s => s.State == ConnectionState.PairedReady && s.AuthenticatedDeviceId == deviceId)
+                .OrderByDescending(s => s.AuthenticatedAtUtc)
+                .ThenBy(s => s.SessionId, StringComparer.Ordinal)
+                .FirstOrDefault();
+            return session?.SessionId == sessionId &&
+                   !session.CallsClosing &&
+                   session.PeerCapabilities.Contains(Capabilities.CallsV1, StringComparer.Ordinal) &&
+                   operation();
+        }
+    }
+
+    public bool SendCallsEnvelopeToDevice(string deviceId, string rawJson, string? sessionId = null)
+    {
+        if (string.IsNullOrEmpty(rawJson) ||
+            Encoding.UTF8.GetByteCount(rawJson) > CallsProtocolBounds.MaxEnvelopeBytes)
+        {
+            return false;
+        }
+
+        SessionClient? target;
+        lock (_authRevokeLock)
+        {
+            var record = _deviceStore.GetDevice(deviceId);
+            if (record is null || record.RevokedAtUtc is not null) return false;
+            target = _activeSessions.Values.FirstOrDefault(s =>
+                s.State == ConnectionState.PairedReady &&
+                s.AuthenticatedDeviceId == deviceId &&
+                !s.CallsClosing &&
+                s.PeerCapabilities.Contains(Capabilities.CallsV1, StringComparer.Ordinal) &&
                 (sessionId == null || s.SessionId == sessionId));
         }
 
@@ -649,6 +692,7 @@ public sealed class SecureWebSocketHandler
                 client.MediaClosing = true;
                 client.DeviceControlsClosing = true;
                 client.FindPhoneClosing = true;
+                client.CallsClosing = true;
                 client.PcRemoteClosing = true;
                 client.CrossControlClosing = true;
             }
@@ -980,7 +1024,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1, Capabilities.DeviceFindV1, Capabilities.PcRemoteV1, Capabilities.ScreenMirrorV1, Capabilities.PcDisplayV1, CrossControlProtocol.Capability]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1, Capabilities.DeviceFindV1, Capabilities.PcRemoteV1, Capabilities.ScreenMirrorV1, Capabilities.PcDisplayV1, Capabilities.CallsV1, CrossControlProtocol.Capability]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -1175,6 +1219,15 @@ public sealed class SecureWebSocketHandler
                     HandleCapabilityControlMessage(
                         client, env, Capabilities.DeviceFindV1, Encoding.UTF8.GetByteCount(outcome.Text),
                         FindPhoneMessageReceived);
+                    break;
+
+                case MessageTypes.CallsStatus:
+                case MessageTypes.CallsSnapshot:
+                case MessageTypes.CallsLiveState:
+                case MessageTypes.CallsCommandAck:
+                    HandleCapabilityControlMessage(
+                        client, env, Capabilities.CallsV1, Encoding.UTF8.GetByteCount(outcome.Text),
+                        CallsMessageReceived);
                     break;
 
                 case MessageTypes.PcRemoteCommand:
@@ -1947,6 +2000,7 @@ public sealed class SecureWebSocketHandler
         public bool MediaClosing { get; set; }
         public bool DeviceControlsClosing { get; set; }
         public bool FindPhoneClosing { get; set; }
+        public bool CallsClosing { get; set; }
         public bool PcRemoteClosing { get; set; }
         public bool CrossControlClosing { get; set; }
 

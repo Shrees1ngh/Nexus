@@ -388,6 +388,13 @@ class AutoConnectPrefs internal constructor(
         prefs.edit().putBoolean("find_phone_$hostDeviceId", enabled).commit()
     }
 
+    fun isCallsEnabledForHost(hostDeviceId: String): Boolean =
+        prefs.getBoolean("calls_enabled_$hostDeviceId", false)
+
+    fun setCallsEnabledForHost(hostDeviceId: String, enabled: Boolean) {
+        prefs.edit().putBoolean("calls_enabled_$hostDeviceId", enabled).commit()
+    }
+
     var isDoodlePatternEnabled: Boolean
         get() = prefs.getBoolean("ui_doodle_pattern_enabled", true)
         set(value) { prefs.edit().putBoolean("ui_doodle_pattern_enabled", value).apply() }

@@ -373,6 +373,8 @@ fun PermissionsNotificationsSettingsScreen(
     onMediaHideMetadataChanged: (Boolean) -> Unit = {},
     onDeviceControlsForActiveHostChanged: (Boolean) -> Unit = {},
     onRefreshDeviceControlsPermission: () -> Unit = {},
+    onCallsEnabledForActiveHostChanged: (Boolean) -> Unit = {},
+    onRefreshCallsPermission: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -392,6 +394,7 @@ fun PermissionsNotificationsSettingsScreen(
                 hasListenerAccess = NexusNotificationListenerService.isPermissionGranted(context)
                 onRefreshNotificationMirrorPermission()
                 onRefreshDeviceControlsPermission()
+                onRefreshCallsPermission()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -408,6 +411,12 @@ fun PermissionsNotificationsSettingsScreen(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) onBackgroundConnectivityChanged(true)
+    }
+
+    val callsPermissionsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        onRefreshCallsPermission()
     }
 
     val mirrorState = state.notificationMirrorState
@@ -723,6 +732,60 @@ fun PermissionsNotificationsSettingsScreen(
                             val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             runCatching { context.startActivity(intent) }
+                        }
+                    )
+                }
+            )
+        }
+
+        NexusCard {
+            val callsState = state.callsState
+            val perms = callsState.permissions
+            Text("6. Phone Calls & Contacts for $targetHostName", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            NexusSettingsRow(
+                title = "Share recent calls & place calls from PC",
+                subtitle = when {
+                    !hasTargetHost -> "Pair or select a PC to enable Phone Calls & Contacts."
+                    !state.callsEnabledForActiveHost -> "Off by default. Allow $targetHostName to view recent calls, contacts, and start/answer calls on this phone."
+                    else -> "Enabled for $targetHostName (${callsState.recentCount} recents, ${callsState.contactCount} contacts)."
+                },
+                trailingContent = {
+                    NexusSwitch(
+                        checked = state.callsEnabledForActiveHost,
+                        enabled = hasTargetHost,
+                        onCheckedChange = onCallsEnabledForActiveHostChanged
+                    )
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            val missingList = buildList {
+                if (!perms.hasCallLog) add("Call log")
+                if (!perms.hasContacts) add("Contacts")
+                if (!perms.hasCallPhone) add("Make calls")
+                if (!perms.hasPhoneState) add("Call status")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !perms.hasAnswerCalls) add("Answer/End")
+            }
+            NexusSettingsRow(
+                title = "Phone, Contacts & Call Log permissions",
+                subtitle = if (missingList.isEmpty()) {
+                    "All call permissions granted. Note: voice audio plays through your phone speaker or paired Bluetooth headset."
+                } else {
+                    "Missing: ${missingList.joinToString(", ")}"
+                },
+                trailingContent = {
+                    NexusSecondaryButton(
+                        text = if (missingList.isEmpty()) "Granted" else "Grant",
+                        onClick = {
+                            val req = buildList {
+                                add(Manifest.permission.READ_CALL_LOG)
+                                add(Manifest.permission.READ_CONTACTS)
+                                add(Manifest.permission.CALL_PHONE)
+                                add(Manifest.permission.READ_PHONE_STATE)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    add(Manifest.permission.ANSWER_PHONE_CALLS)
+                                }
+                            }.toTypedArray()
+                            callsPermissionsLauncher.launch(req)
                         }
                     )
                 }
