@@ -58,6 +58,8 @@ object MessageTypes {
     const val NOTIFICATION_DISMISS_ACK = "notification.dismiss.ack"
     const val NOTIFICATION_MARK_READ = "notification.mark_read"
     const val NOTIFICATION_MARK_READ_ACK = "notification.mark_read.ack"
+    const val NOTIFICATION_REPLY = "notification.reply"
+    const val NOTIFICATION_REPLY_ACK = "notification.reply.ack"
 
     const val DEVICE_INFO_SNAPSHOT = "device.info.snapshot"
     const val DEVICE_INFO_UPDATE = "device.info.update"
@@ -442,6 +444,17 @@ object NotificationDismissAckStatuses {
     const val FAILED = "failed"
 }
 
+object NotificationReplyAckStatuses {
+    const val SENT = "sent"
+    const val NOT_FOUND = "not_found"
+    const val NOT_REPLYABLE = "not_replyable"
+    const val LISTENER_DISCONNECTED = "listener_disconnected"
+    const val PERMISSION_DENIED = "permission_denied"
+    const val SYNC_DISABLED = "sync_disabled"
+    const val PAUSED = "paused"
+    const val FAILED = "failed"
+}
+
 object NotificationSyncActions {
     const val REQUEST_SNAPSHOT = "request_snapshot"
     const val REQUEST_ENABLE = "request_enable"
@@ -480,7 +493,9 @@ data class NotificationPostPayload(
     val contentHash: String,
     val sequenceNumber: Long,
     val isSnapshot: Boolean = false,
-    val syncId: String? = null
+    val syncId: String? = null,
+    val canReply: Boolean = false,
+    val replyActionLabel: String? = null
 )
 
 @Serializable
@@ -528,4 +543,18 @@ data class NotificationDismissResultPayload(
 data class NotificationDismissAckPayload(
     val results: List<NotificationDismissResultPayload>,
     val sequenceNumber: Long
+)
+
+@Serializable
+data class NotificationReplyPayload(
+    val notificationKey: String,
+    val replyText: String
+)
+
+@Serializable
+data class NotificationReplyAckPayload(
+    val notificationKey: String,
+    val status: String,
+    val sequenceNumber: Long,
+    val reason: String? = null
 )

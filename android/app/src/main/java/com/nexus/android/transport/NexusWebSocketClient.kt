@@ -1144,7 +1144,8 @@ class NexusWebSocketClient(
             MessageTypes.NOTIFICATION_SYNC,
             MessageTypes.NOTIFICATION_DISMISS,
             MessageTypes.NOTIFICATION_DISMISS_ALL,
-            MessageTypes.NOTIFICATION_MARK_READ -> {
+            MessageTypes.NOTIFICATION_MARK_READ,
+            MessageTypes.NOTIFICATION_REPLY -> {
                 val peer = synchronized(stateLock) {
                     if (activeWebSocket === ws && gen == sessionGeneration.get()) activeNotificationPeer() else null
                 }

@@ -904,6 +904,9 @@ public sealed class NexusHostRuntime : INexusHostController
     public (bool Sent, string? ErrorMessage) MarkNotificationAsRead(string notificationId) =>
         _notificationSyncEngine?.MarkNotificationAsRead(notificationId) ?? (false, "Host runtime is not running.");
 
+    public (bool Sent, string? ErrorMessage) ReplyToNotification(string notificationId, string replyText) =>
+        _notificationSyncEngine?.ReplyToNotification(notificationId, replyText) ?? (false, "Host runtime is not running.");
+
     public (int QueuedCount, int ChunkCount, string? ErrorMessage) DismissAllNotifications(string deviceId) =>
         _notificationSyncEngine?.DismissAll(deviceId) ?? (0, 0, "Host runtime is not running.");
 

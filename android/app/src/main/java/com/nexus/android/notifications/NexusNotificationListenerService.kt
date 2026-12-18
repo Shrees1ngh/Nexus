@@ -144,26 +144,10 @@ class NexusNotificationListenerService : NotificationListenerService() {
             return MarkReadResult.NOT_FOUND
         }
 
-        val actions = liveMatch?.notification?.actions
-        if (!actions.isNullOrEmpty()) {
-            val descriptors = actions.map { action ->
-                val intent = action.actionIntent
-                val isActivity = intent != null &&
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                    runCatching { intent.isActivity }.getOrDefault(true)
-                val semantic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    runCatching { action.semanticAction }.getOrDefault(Notification.Action.SEMANTIC_ACTION_NONE)
-                } else {
-                    0
-                }
-                ActionDescriptor(
-                    hasIntent = intent != null,
-                    isActivityIntent = isActivity,
-                    hasRemoteInputs = !action.remoteInputs.isNullOrEmpty(),
-                    semanticAction = semantic,
-                    title = action.title?.toString()
-                )
-            }
+        val liveNotif = liveMatch?.notification
+        val actions = if (liveNotif != null) collectNotificationActions(liveNotif) else emptyList()
+        if (actions.isNotEmpty()) {
+            val descriptors = buildActionDescriptors(actions)
             val matchIndex = selectMarkAsReadActionIndex(descriptors)
             if (matchIndex >= 0) {
                 val sent = runCatching {
@@ -187,6 +171,43 @@ class NexusNotificationListenerService : NotificationListenerService() {
         return MarkReadResult.WATERMARK_ONLY
     }
 
+    fun replyByKey(key: String, replyText: String): ReplyResult {
+        if (!isBoundFlag.get()) return ReplyResult.LISTENER_DISCONNECTED
+        if (replyText.isBlank()) return ReplyResult.FAILED
+
+        val liveArray = runCatching { activeNotifications }.getOrNull()
+        val liveMatch = liveArray?.firstOrNull { it.key == key }
+        if (liveArray != null && liveMatch == null) {
+            return ReplyResult.NOT_FOUND
+        }
+        val liveNotif = liveMatch?.notification ?: return ReplyResult.NOT_REPLYABLE
+        val actions = collectNotificationActions(liveNotif)
+        if (actions.isEmpty()) return ReplyResult.NOT_REPLYABLE
+        val descriptors = buildActionDescriptors(actions)
+        val replyIdx = selectReplyActionIndex(descriptors)
+        if (replyIdx < 0) return ReplyResult.NOT_REPLYABLE
+
+        val targetAction = actions[replyIdx]
+        val remoteInputs = targetAction.remoteInputs ?: return ReplyResult.NOT_REPLYABLE
+        val freeFormInputs = remoteInputs.filter { it.allowFreeFormInput }
+        if (freeFormInputs.isEmpty()) return ReplyResult.NOT_REPLYABLE
+
+        val resultsBundle = Bundle()
+        for (ri in freeFormInputs) {
+            resultsBundle.putCharSequence(ri.resultKey, replyText)
+        }
+        val fillInIntent = Intent()
+        android.app.RemoteInput.addResultsToIntent(remoteInputs, fillInIntent, resultsBundle)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            android.app.RemoteInput.setResultsSource(fillInIntent, android.app.RemoteInput.SOURCE_FREE_FORM_INPUT)
+        }
+
+        return runCatching {
+            targetAction.actionIntent.send(this, 0, fillInIntent)
+            ReplyResult.SENT
+        }.getOrDefault(ReplyResult.FAILED)
+    }
+
     internal data class MessagingEntry(
         val sender: String?,
         val text: String? = null,
@@ -206,7 +227,8 @@ class NexusNotificationListenerService : NotificationListenerService() {
         val isActivityIntent: Boolean,
         val hasRemoteInputs: Boolean,
         val semanticAction: Int,
-        val title: String?
+        val title: String?,
+        val hasFreeFormRemoteInput: Boolean = false
     )
 
     internal data class ExtractedNotificationText(
@@ -292,6 +314,8 @@ class NexusNotificationListenerService : NotificationListenerService() {
                     instanceRef.get()?.cancelByKey(key, activeRecord) ?: CancelResult.LISTENER_DISCONNECTED
                 override fun requestMarkAsRead(key: String, activeRecord: NotificationRecord?): MarkReadResult =
                     instanceRef.get()?.markAsReadByKey(key, activeRecord) ?: MarkReadResult.LISTENER_DISCONNECTED
+                override fun requestReply(key: String, replyText: String): ReplyResult =
+                    instanceRef.get()?.replyByKey(key, replyText) ?: ReplyResult.LISTENER_DISCONNECTED
                 override fun requestRebind() {
                     requestRebind(appCtx)
                 }
@@ -309,7 +333,70 @@ class NexusNotificationListenerService : NotificationListenerService() {
 
         private const val MAX_RICH_STYLE_LINES = 6
         private const val MAX_RICH_STYLE_CHARS = 1200
+        private const val SEMANTIC_ACTION_REPLY = 1
         private const val SEMANTIC_ACTION_MARK_AS_READ = 2
+
+        private fun collectNotificationActions(notif: Notification): List<Notification.Action> {
+            val merged = ArrayList<Notification.Action>(notif.actions?.size ?: 0)
+            notif.actions?.let { merged.addAll(it) }
+            val wearableActions = runCatching { Notification.WearableExtender(notif).actions }.getOrNull()
+            if (!wearableActions.isNullOrEmpty()) {
+                for (wa in wearableActions) {
+                    if (merged.none { it === wa }) {
+                        merged.add(wa)
+                    }
+                }
+            }
+            return merged
+        }
+
+        private fun buildActionDescriptors(actions: List<Notification.Action>): List<ActionDescriptor> =
+            actions.map { action ->
+                val intent = action.actionIntent
+                val isActivity = intent != null &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    runCatching { intent.isActivity }.getOrDefault(true)
+                val semantic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runCatching { action.semanticAction }.getOrDefault(Notification.Action.SEMANTIC_ACTION_NONE)
+                } else {
+                    0
+                }
+                val inputs = action.remoteInputs
+                val hasFreeForm = !inputs.isNullOrEmpty() && inputs.any { it.allowFreeFormInput }
+                ActionDescriptor(
+                    hasIntent = intent != null,
+                    isActivityIntent = isActivity,
+                    hasRemoteInputs = !inputs.isNullOrEmpty(),
+                    semanticAction = semantic,
+                    title = action.title?.toString(),
+                    hasFreeFormRemoteInput = hasFreeForm
+                )
+            }
+
+        internal fun selectReplyActionIndex(actions: List<ActionDescriptor>): Int {
+            for ((index, action) in actions.withIndex()) {
+                if (action.hasIntent &&
+                    !action.isActivityIntent &&
+                    action.hasFreeFormRemoteInput &&
+                    action.semanticAction == SEMANTIC_ACTION_REPLY
+                ) {
+                    return index
+                }
+            }
+            for ((index, action) in actions.withIndex()) {
+                if (!action.hasIntent || action.isActivityIntent || !action.hasFreeFormRemoteInput) continue
+                val normalized = action.title?.trim()?.lowercase(Locale.ROOT) ?: continue
+                if (normalized == "reply" || normalized.contains("reply")) {
+                    return index
+                }
+            }
+            for ((index, action) in actions.withIndex()) {
+                if (action.hasIntent && !action.isActivityIntent && action.hasFreeFormRemoteInput) {
+                    return index
+                }
+            }
+            return -1
+        }
 
         internal fun selectMarkAsReadActionIndex(actions: List<ActionDescriptor>): Int {
             for ((index, action) in actions.withIndex()) {
@@ -392,6 +479,18 @@ class NexusNotificationListenerService : NotificationListenerService() {
             val progMax = extras?.getInt(Notification.EXTRA_PROGRESS_MAX, 0) ?: 0
             val progIndet = extras?.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false) == true
             val isProgress = progMax > 0 || progIndet
+            val actions = collectNotificationActions(notif)
+            val replyMeta = if (actions.isNotEmpty()) {
+                val descriptors = buildActionDescriptors(actions)
+                val idx = selectReplyActionIndex(descriptors)
+                if (idx >= 0) {
+                    true to descriptors[idx].title?.trim()?.takeIf { it.isNotBlank() }?.take(48)
+                } else {
+                    false to null
+                }
+            } else {
+                false to null
+            }
             val appName = appLabelResolver(pkg)
             return NotificationRecord(
                 key = key,
@@ -412,7 +511,9 @@ class NexusNotificationListenerService : NotificationListenerService() {
                 category = category,
                 isMediaSession = isMediaSession,
                 isProgress = isProgress,
-                isLocalOnly = isLocalOnly
+                isLocalOnly = isLocalOnly,
+                canReply = replyMeta.first,
+                replyActionLabel = replyMeta.second
             )
         }
 

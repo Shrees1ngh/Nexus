@@ -74,6 +74,8 @@ public static class MessageTypes
     public const string NotificationDismissAck = "notification.dismiss.ack";
     public const string NotificationMarkRead = "notification.mark_read";
     public const string NotificationMarkReadAck = "notification.mark_read.ack";
+    public const string NotificationReply = "notification.reply";
+    public const string NotificationReplyAck = "notification.reply.ack";
 
     // Feature 10 device information and battery telemetry
     public const string DeviceInfoSnapshot = "device.info.snapshot";
@@ -445,6 +447,18 @@ public static class NotificationDismissAckStatuses
     public const string Failed = "failed";
 }
 
+public static class NotificationReplyAckStatuses
+{
+    public const string Sent = "sent";
+    public const string NotFound = "not_found";
+    public const string NotReplyable = "not_replyable";
+    public const string ListenerDisconnected = "listener_disconnected";
+    public const string PermissionDenied = "permission_denied";
+    public const string SyncDisabled = "sync_disabled";
+    public const string Paused = "paused";
+    public const string Failed = "failed";
+}
+
 public static class NotificationSyncActions
 {
     public const string RequestSnapshot = "request_snapshot";
@@ -482,7 +496,9 @@ public sealed record NotificationPostPayload(
     string ContentHash,
     long SequenceNumber,
     bool IsSnapshot = false,
-    string? SyncId = null);
+    string? SyncId = null,
+    bool CanReply = false,
+    string? ReplyActionLabel = null);
 
 public sealed record NotificationRemovePayload(
     IReadOnlyList<string> NotificationKeys,
@@ -518,3 +534,13 @@ public sealed record NotificationDismissResultPayload(
 public sealed record NotificationDismissAckPayload(
     IReadOnlyList<NotificationDismissResultPayload> Results,
     long SequenceNumber);
+
+public sealed record NotificationReplyPayload(
+    string NotificationKey,
+    string ReplyText);
+
+public sealed record NotificationReplyAckPayload(
+    string NotificationKey,
+    string Status,
+    long SequenceNumber,
+    string? Reason = null);

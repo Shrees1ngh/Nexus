@@ -47,34 +47,255 @@ public enum NavSection
     Settings
 }
 
-public sealed record NotificationItemView(
-    string Id,
-    string DeviceId,
-    string NotificationKey,
-    string DeviceName,
-    string AppName,
-    string TitleDisplay,
-    string TextDisplay,
-    string? SubTextDisplay,
-    string TimestampDisplay,
-    bool CanDismiss,
-    bool IsDismissPending,
-    bool IsDismissFailed,
-    string? DismissStateText,
-    NotificationDismissState DismissState,
-    string PackageName = "",
-    string ChannelKey = "other",
-    string ChannelDisplay = "Other alerts",
-    string ChannelBadgeGlyph = "A",
-    int ChannelSortOrder = 100,
-    bool IsOtherChannel = true)
+public sealed record SentNotificationReplyView(
+    string Text,
+    string SentAtDisplay);
+
+public sealed class NotificationItemView : BaseViewModel
 {
+    private bool _isExpanded;
+    private bool _isReplyComposerOpen;
+    private string _replyDraftText;
+    private readonly Action<string, bool>? _onExpandedChanged;
+    private readonly Action<string, bool>? _onReplyComposerChanged;
+    private readonly Action<string, string>? _onReplyDraftChanged;
+
+    public NotificationItemView(
+        string Id,
+        string DeviceId,
+        string NotificationKey,
+        string DeviceName,
+        string AppName,
+        string TitleDisplay,
+        string TextDisplay,
+        string? SubTextDisplay,
+        string TimestampDisplay,
+        bool CanDismiss,
+        bool IsDismissPending,
+        bool IsDismissFailed,
+        string? DismissStateText,
+        NotificationDismissState DismissState,
+        string PackageName = "",
+        string ChannelKey = "other",
+        string ChannelDisplay = "Other alerts",
+        string ChannelBadgeGlyph = "A",
+        int ChannelSortOrder = 100,
+        bool IsOtherChannel = true,
+        bool CanReply = false,
+        string? ReplyActionLabel = null,
+        bool IsReplyPending = false,
+        bool IsReplyFailed = false,
+        string? ReplyStatusText = null,
+        bool IsExpanded = false,
+        bool IsReplyComposerOpen = false,
+        string ReplyDraftText = "",
+        IReadOnlyList<SentNotificationReplyView>? SentReplies = null,
+        Action<string, bool>? onExpandedChanged = null,
+        Action<string, bool>? onReplyComposerChanged = null,
+        Action<string, string>? onReplyDraftChanged = null)
+    {
+        this.Id = Id;
+        this.DeviceId = DeviceId;
+        this.NotificationKey = NotificationKey;
+        this.DeviceName = DeviceName;
+        this.AppName = AppName;
+        this.TitleDisplay = TitleDisplay;
+        this.TextDisplay = TextDisplay;
+        this.SubTextDisplay = SubTextDisplay;
+        this.TimestampDisplay = TimestampDisplay;
+        this.CanDismiss = CanDismiss;
+        this.IsDismissPending = IsDismissPending;
+        this.IsDismissFailed = IsDismissFailed;
+        this.DismissStateText = DismissStateText;
+        this.DismissState = DismissState;
+        this.PackageName = PackageName;
+        this.ChannelKey = ChannelKey;
+        this.ChannelDisplay = ChannelDisplay;
+        this.ChannelBadgeGlyph = ChannelBadgeGlyph;
+        this.ChannelSortOrder = ChannelSortOrder;
+        this.IsOtherChannel = IsOtherChannel;
+        this.CanReply = CanReply;
+        this.ReplyActionLabel = ReplyActionLabel;
+        this.IsReplyPending = IsReplyPending;
+        this.IsReplyFailed = IsReplyFailed;
+        this.ReplyStatusText = ReplyStatusText;
+        this.SentReplies = SentReplies ?? [];
+        _isExpanded = IsExpanded;
+        _isReplyComposerOpen = IsReplyComposerOpen;
+        _replyDraftText = ReplyDraftText ?? string.Empty;
+        _onExpandedChanged = onExpandedChanged;
+        _onReplyComposerChanged = onReplyComposerChanged;
+        _onReplyDraftChanged = onReplyDraftChanged;
+    }
+
+    public string Id { get; }
+    public string DeviceId { get; }
+    public string NotificationKey { get; }
+    public string DeviceName { get; }
+    public string AppName { get; }
+    public string TitleDisplay { get; }
+    public string TextDisplay { get; }
+    public string? SubTextDisplay { get; }
+    public string TimestampDisplay { get; }
+    public bool CanDismiss { get; }
+    public bool IsDismissPending { get; }
+    public bool IsDismissFailed { get; }
+    public string? DismissStateText { get; }
+    public NotificationDismissState DismissState { get; }
+    public string PackageName { get; }
+    public string ChannelKey { get; }
+    public string ChannelDisplay { get; }
+    public string ChannelBadgeGlyph { get; }
+    public int ChannelSortOrder { get; }
+    public bool IsOtherChannel { get; }
+    public bool CanReply { get; }
+    public string? ReplyActionLabel { get; }
+    public bool IsReplyPending { get; }
+    public bool IsReplyFailed { get; }
+    public string? ReplyStatusText { get; }
+    public IReadOnlyList<SentNotificationReplyView> SentReplies { get; }
+    public bool HasSentReplies => SentReplies.Count > 0;
+    public bool CannotReply => !CanReply;
+
+    public bool IsExpanded
+    {
+        get => _isExpanded;
+        set
+        {
+            if (SetProperty(ref _isExpanded, value))
+            {
+                _onExpandedChanged?.Invoke(Id, value);
+                OnPropertyChanged(nameof(VisibleBodyText));
+                OnPropertyChanged(nameof(ExpandToggleLabel));
+            }
+        }
+    }
+
+    public bool IsReplyComposerOpen
+    {
+        get => _isReplyComposerOpen;
+        set
+        {
+            if (SetProperty(ref _isReplyComposerOpen, value))
+            {
+                _onReplyComposerChanged?.Invoke(Id, value);
+            }
+        }
+    }
+
+    public string ReplyDraftText
+    {
+        get => _replyDraftText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (SetProperty(ref _replyDraftText, next))
+            {
+                _onReplyDraftChanged?.Invoke(Id, next);
+                OnPropertyChanged(nameof(CanSendReply));
+            }
+        }
+    }
+
     public bool CanClickDismiss => CanDismiss && !IsDismissPending;
     public bool CanClickMarkRead => !IsDismissPending;
+    public bool CanClickReply => CanReply && !IsReplyPending && !IsDismissPending;
+    public bool CanSendReply => CanClickReply && !string.IsNullOrWhiteSpace(_replyDraftText);
     public bool HasSubText => !string.IsNullOrWhiteSpace(SubTextDisplay);
+    public bool HasReplyStatus => !string.IsNullOrWhiteSpace(ReplyStatusText);
+    public bool HasLongText => ComputeHasLongText(TextDisplay);
+    public string VisibleBodyText => (!HasLongText || _isExpanded) ? TextDisplay : BuildCollapsedPreview(TextDisplay);
+    public string ListPreviewText => BuildListPreview(TextDisplay);
+    public string ExpandToggleLabel => _isExpanded ? "Show less" : "Show more";
+    public string ReplyButtonLabel => string.IsNullOrWhiteSpace(ReplyActionLabel) ? "Reply" : ReplyActionLabel!;
+    public string AvatarGlyph => ResolveAvatarGlyph();
+    public string ChannelTone => ResolveChannelTone();
+
     public string SenderBranchLabel => IsOtherChannel
         ? (string.IsNullOrWhiteSpace(AppName) ? "App" : AppName.Trim())
         : (string.IsNullOrWhiteSpace(TitleDisplay) ? AppName : TitleDisplay.Trim());
+
+    private string ResolveAvatarGlyph()
+    {
+        if (!IsOtherChannel && !string.IsNullOrWhiteSpace(ChannelBadgeGlyph))
+        {
+            return ChannelBadgeGlyph;
+        }
+        var label = string.IsNullOrWhiteSpace(AppName) ? TitleDisplay : AppName;
+        var clean = label?.Trim();
+        return string.IsNullOrEmpty(clean) ? "A" : clean[..1].ToUpperInvariant();
+    }
+
+    private string ResolveChannelTone()
+    {
+        if (!IsOtherChannel)
+        {
+            return ChannelKey;
+        }
+        if (PackageName.Contains("gm", StringComparison.OrdinalIgnoreCase) ||
+            PackageName.Contains("mail", StringComparison.OrdinalIgnoreCase) ||
+            PackageName.Contains("outlook", StringComparison.OrdinalIgnoreCase) ||
+            AppName.Contains("gmail", StringComparison.OrdinalIgnoreCase) ||
+            AppName.Contains("mail", StringComparison.OrdinalIgnoreCase))
+        {
+            return "mail";
+        }
+        if (PackageName.StartsWith("com.android.systemui", StringComparison.OrdinalIgnoreCase) ||
+            PackageName.Equals("android", StringComparison.OrdinalIgnoreCase) ||
+            AppName.Contains("system", StringComparison.OrdinalIgnoreCase))
+        {
+            return "system";
+        }
+        return "other";
+    }
+
+    private static bool ComputeHasLongText(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        if (text.Length > 210) return true;
+        var newlines = 0;
+        foreach (var ch in text)
+        {
+            if (ch == '\n' && ++newlines >= 4) return true;
+        }
+        return false;
+    }
+
+    private static string BuildCollapsedPreview(string text)
+    {
+        var lines = text.Split('\n');
+        var sb = new System.Text.StringBuilder();
+        var maxLines = Math.Min(4, lines.Length);
+        for (var i = 0; i < maxLines; i++)
+        {
+            if (i > 0) sb.Append('\n');
+            sb.Append(lines[i]);
+            if (sb.Length >= 210) break;
+        }
+        var slice = sb.ToString();
+        if (slice.Length > 210)
+        {
+            var cutoff = slice.LastIndexOf(' ', 210);
+            slice = (cutoff > 140 ? slice[..cutoff] : slice[..210]).TrimEnd();
+        }
+        else if (lines.Length > maxLines)
+        {
+            slice = slice.TrimEnd();
+        }
+        return slice + "…";
+    }
+
+    private static string BuildListPreview(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+        var compact = string.Join(" · ",
+            text.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .Where(l => l.Length > 0));
+        if (compact.Length <= 150) return compact;
+        var cutoff = compact.LastIndexOf(' ', 150);
+        return (cutoff > 90 ? compact[..cutoff] : compact[..150]).TrimEnd() + "…";
+    }
 }
 
 public sealed class MessageTreeNodeView : BaseViewModel
@@ -441,6 +662,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         CopyNotificationTextCommand = new RelayCommand<string>(CopyNotificationText);
         ToggleNotificationGroupCommand = new RelayCommand<NotificationAppGroupView>(g => { if (g is not null) g.IsExpanded = !g.IsExpanded; });
         MarkNotificationReadCommand = new RelayCommand<string>(MarkNotificationRead);
+        OpenNotificationDetailCommand = new RelayCommand<string>(OpenNotificationDetail);
+        CloseNotificationDetailCommand = new RelayCommand(CloseNotificationDetail);
+        ToggleExpandNotificationCommand = new RelayCommand<string>(ToggleExpandNotification);
+        ToggleNotificationReplyCommand = new RelayCommand<string>(ToggleNotificationReply);
+        SendNotificationReplyCommand = new RelayCommand<string>(SendNotificationReply);
+        CancelNotificationReplyCommand = new RelayCommand<string>(CancelNotificationReply);
         DismissNotificationCommand = new RelayCommand<string>(DismissNotification);
         DismissAllNotificationsCommand = new RelayCommand(DismissAllNotifications, () => _selectedDevice is not null && Notifications.Any(n => n.DeviceId == _selectedDevice.DeviceId && n.CanDismiss && !n.IsDismissPending));
         ClearNotificationFeedCommand = new RelayCommand(ClearNotificationFeed, () => Notifications.Count > 0);
@@ -878,6 +1105,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<string> CopyNotificationTextCommand { get; }
     public RelayCommand<NotificationAppGroupView> ToggleNotificationGroupCommand { get; }
     public RelayCommand<string> MarkNotificationReadCommand { get; }
+    public RelayCommand<string> OpenNotificationDetailCommand { get; }
+    public RelayCommand CloseNotificationDetailCommand { get; }
+    public RelayCommand<string> ToggleExpandNotificationCommand { get; }
+    public RelayCommand<string> ToggleNotificationReplyCommand { get; }
+    public RelayCommand<string> SendNotificationReplyCommand { get; }
+    public RelayCommand<string> CancelNotificationReplyCommand { get; }
     public RelayCommand<string> DismissNotificationCommand { get; }
     public RelayCommand DismissAllNotificationsCommand { get; }
     public RelayCommand ClearNotificationFeedCommand { get; }
@@ -5033,6 +5266,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     private string _selectedMessageBranchTitle = "Messages";
     private int _selectedMessageBranchCount;
     private readonly HashSet<string> _activeToastIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _expandedNotificationIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _activeReplyNotificationIds = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _replyDraftsByNotificationId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _pendingReplyTextsByNotificationId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<SentNotificationReplyView>> _sentRepliesByNotificationId = new(StringComparer.Ordinal);
+    private string? _selectedNotificationDetailId;
 
     public void SetNotificationNoticeAction(Action<string, string> showNotice)
     {
@@ -5149,6 +5388,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool HasNotificationGroups => NotificationGroups.Count > 0;
     public bool HasFilteredNotificationGroups => FilteredNotificationGroups.Count > 0;
     public bool ShowNoNotificationSearchMatches => HasNotifications && !HasNotificationGroups && !string.IsNullOrWhiteSpace(_notificationSearchQuery);
+    public NotificationItemView? SelectedNotificationDetail =>
+        _selectedNotificationDetailId is null
+            ? null
+            : Notifications.FirstOrDefault(n => string.Equals(n.Id, _selectedNotificationDetailId, StringComparison.Ordinal));
+    public bool IsNotificationDetailOpen => SelectedNotificationDetail is not null;
+    public bool ShowNotificationListPane => !IsNotificationDetailOpen;
     public string SelectedMessageTreeNodeId => _selectedMessageTreeNodeId;
     public string SelectedMessageBranchTitle { get => _selectedMessageBranchTitle; private set => SetProperty(ref _selectedMessageBranchTitle, value); }
     public int SelectedMessageBranchCount { get => _selectedMessageBranchCount; private set => SetProperty(ref _selectedMessageBranchCount, value); }
@@ -5293,6 +5538,101 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         NotificationActionStatusText = err ?? "Marking notification as read on phone...";
     }
 
+    private void OpenNotificationDetail(string? notificationId)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return;
+        if (!Notifications.Any(n => string.Equals(n.Id, notificationId, StringComparison.Ordinal))) return;
+        _selectedNotificationDetailId = notificationId;
+        RaiseNotificationDetailChanged();
+    }
+
+    private void CloseNotificationDetail()
+    {
+        if (_selectedNotificationDetailId is null) return;
+        _selectedNotificationDetailId = null;
+        RaiseNotificationDetailChanged();
+    }
+
+    private void RaiseNotificationDetailChanged()
+    {
+        OnPropertyChanged(nameof(SelectedNotificationDetail));
+        OnPropertyChanged(nameof(IsNotificationDetailOpen));
+        OnPropertyChanged(nameof(ShowNotificationListPane));
+    }
+
+    private void ToggleExpandNotification(string? notificationId)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return;
+        var item = Notifications.FirstOrDefault(n => string.Equals(n.Id, notificationId, StringComparison.Ordinal));
+        if (item is null) return;
+        item.IsExpanded = !item.IsExpanded;
+    }
+
+    private void ToggleNotificationReply(string? notificationId)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return;
+        var item = Notifications.FirstOrDefault(n => string.Equals(n.Id, notificationId, StringComparison.Ordinal));
+        if (item is null || !item.CanReply) return;
+        item.IsReplyComposerOpen = !item.IsReplyComposerOpen;
+    }
+
+    private void CancelNotificationReply(string? notificationId)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return;
+        _activeReplyNotificationIds.Remove(notificationId);
+        var item = Notifications.FirstOrDefault(n => string.Equals(n.Id, notificationId, StringComparison.Ordinal));
+        if (item is not null)
+        {
+            item.IsReplyComposerOpen = false;
+        }
+    }
+
+    private void SendNotificationReply(string? notificationId)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId)) return;
+        var item = Notifications.FirstOrDefault(n => string.Equals(n.Id, notificationId, StringComparison.Ordinal));
+        if (item is null) return;
+        var draft = item.ReplyDraftText;
+        if (string.IsNullOrWhiteSpace(draft))
+        {
+            NotificationActionStatusText = "Write a reply message first.";
+            return;
+        }
+        var trimmed = draft.Trim();
+        _pendingReplyTextsByNotificationId[notificationId] = trimmed;
+        var (sent, err) = _controller.ReplyToNotification(notificationId, trimmed);
+        if (!sent)
+        {
+            _pendingReplyTextsByNotificationId.Remove(notificationId);
+        }
+        if (err is not null)
+        {
+            NotificationActionStatusText = err;
+        }
+        else if (NotificationActionStatusText == "Write a reply message first.")
+        {
+            NotificationActionStatusText = string.Empty;
+        }
+    }
+
+    private void OnNotificationExpandedChanged(string id, bool expanded)
+    {
+        if (expanded) _expandedNotificationIds.Add(id);
+        else _expandedNotificationIds.Remove(id);
+    }
+
+    private void OnNotificationReplyComposerChanged(string id, bool isOpen)
+    {
+        if (isOpen) _activeReplyNotificationIds.Add(id);
+        else _activeReplyNotificationIds.Remove(id);
+    }
+
+    private void OnNotificationReplyDraftChanged(string id, string draft)
+    {
+        if (string.IsNullOrEmpty(draft)) _replyDraftsByNotificationId.Remove(id);
+        else _replyDraftsByNotificationId[id] = draft;
+    }
+
     private void DismissAllNotifications()
     {
         var dev = _selectedDevice;
@@ -5306,6 +5646,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.ClearNotificationFeed(null);
         _toastService?.ClearAllNotifications();
         _activeToastIds.Clear();
+        _expandedNotificationIds.Clear();
+        _activeReplyNotificationIds.Clear();
+        _replyDraftsByNotificationId.Clear();
+        _pendingReplyTextsByNotificationId.Clear();
+        _sentRepliesByNotificationId.Clear();
+        _selectedNotificationDetailId = null;
+        RaiseNotificationDetailChanged();
         NotificationActionStatusText = string.Empty;
     }
 
@@ -5389,6 +5736,26 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         var deviceNames = Devices.ToDictionary(d => d.DeviceId, d => d.DeviceName, StringComparer.Ordinal);
         var hideLocal = _desktopSettings.HideNotificationContent;
 
+        var activeItemIds = new HashSet<string>(feed.Items.Select(i => i.Id), StringComparer.Ordinal);
+        _expandedNotificationIds.RemoveWhere(id => !activeItemIds.Contains(id));
+        _activeReplyNotificationIds.RemoveWhere(id => !activeItemIds.Contains(id));
+        foreach (var staleDraftId in _replyDraftsByNotificationId.Keys.Where(id => !activeItemIds.Contains(id)).ToList())
+        {
+            _replyDraftsByNotificationId.Remove(staleDraftId);
+        }
+        foreach (var stalePendingId in _pendingReplyTextsByNotificationId.Keys.Where(id => !activeItemIds.Contains(id)).ToList())
+        {
+            _pendingReplyTextsByNotificationId.Remove(stalePendingId);
+        }
+        foreach (var staleHistoryId in _sentRepliesByNotificationId.Keys.Where(id => !activeItemIds.Contains(id)).ToList())
+        {
+            _sentRepliesByNotificationId.Remove(staleHistoryId);
+        }
+        if (_selectedNotificationDetailId is not null && !activeItemIds.Contains(_selectedNotificationDetailId))
+        {
+            _selectedNotificationDetailId = null;
+        }
+
         Notifications.Clear();
         foreach (var item in feed.Items)
         {
@@ -5416,6 +5783,34 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 _ => null
             };
 
+            var canReply = !redacted && item.CanReply;
+            if (!canReply || (!item.IsReplyPending && !item.IsReplyFailed && string.Equals(item.ReplyStatusText, "Reply sent", StringComparison.Ordinal)))
+            {
+                if (!item.IsReplyPending && !item.IsReplyFailed &&
+                    string.Equals(item.ReplyStatusText, "Reply sent", StringComparison.Ordinal) &&
+                    _pendingReplyTextsByNotificationId.Remove(item.Id, out var confirmedReply))
+                {
+                    if (!_sentRepliesByNotificationId.TryGetValue(item.Id, out var list))
+                    {
+                        list = [];
+                        _sentRepliesByNotificationId[item.Id] = list;
+                    }
+                    list.Add(new SentNotificationReplyView(confirmedReply, DateTimeOffset.Now.ToString("t")));
+                }
+                _activeReplyNotificationIds.Remove(item.Id);
+                _replyDraftsByNotificationId.Remove(item.Id);
+            }
+            else if (item.IsReplyFailed)
+            {
+                _pendingReplyTextsByNotificationId.Remove(item.Id);
+            }
+
+            IReadOnlyList<SentNotificationReplyView>? sentReplies = null;
+            if (!redacted && _sentRepliesByNotificationId.TryGetValue(item.Id, out var history))
+            {
+                sentReplies = history.ToList();
+            }
+
             var channel = MessageChannelClassifier.Classify(item.PackageName, item.AppName);
             Notifications.Add(new NotificationItemView(
                 Id: item.Id,
@@ -5437,7 +5832,19 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 ChannelDisplay: channel.DisplayName,
                 ChannelBadgeGlyph: channel.BadgeGlyph,
                 ChannelSortOrder: channel.SortOrder,
-                IsOtherChannel: channel.IsOtherBucket));
+                IsOtherChannel: channel.IsOtherBucket,
+                CanReply: canReply,
+                ReplyActionLabel: item.ReplyActionLabel,
+                IsReplyPending: item.IsReplyPending,
+                IsReplyFailed: item.IsReplyFailed,
+                ReplyStatusText: redacted ? null : item.ReplyStatusText,
+                IsExpanded: _expandedNotificationIds.Contains(item.Id),
+                IsReplyComposerOpen: canReply && _activeReplyNotificationIds.Contains(item.Id),
+                ReplyDraftText: canReply && _replyDraftsByNotificationId.TryGetValue(item.Id, out var savedDraft) ? savedDraft : string.Empty,
+                SentReplies: sentReplies,
+                onExpandedChanged: OnNotificationExpandedChanged,
+                onReplyComposerChanged: OnNotificationReplyComposerChanged,
+                onReplyDraftChanged: OnNotificationReplyDraftChanged));
         }
 
         var currentIds = new HashSet<string>(feed.Items.Select(i => i.Id), StringComparer.Ordinal);
@@ -5470,6 +5877,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
 
         RebuildNotificationGroups();
+        RaiseNotificationDetailChanged();
         OnPropertyChanged(nameof(HasNotifications));
         OnPropertyChanged(nameof(NotificationsCountDisplay));
         OnPropertyChanged(nameof(NotificationsEmptyMessage));
@@ -5487,6 +5895,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(nodeId)) return;
         if (!MessageTreeNodes.Any(n => string.Equals(n.NodeId, nodeId, StringComparison.Ordinal))) return;
+        if (_selectedNotificationDetailId is not null)
+        {
+            _selectedNotificationDetailId = null;
+            RaiseNotificationDetailChanged();
+        }
         if (string.Equals(_selectedMessageTreeNodeId, nodeId, StringComparison.Ordinal)) return;
         _selectedMessageTreeNodeId = nodeId;
         OnPropertyChanged(nameof(SelectedMessageTreeNodeId));

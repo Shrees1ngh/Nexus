@@ -1022,6 +1022,7 @@ public sealed class SecureWebSocketHandler
                 case MessageTypes.NotificationSync:
                 case MessageTypes.NotificationDismissAck:
                 case MessageTypes.NotificationMarkReadAck:
+                case MessageTypes.NotificationReplyAck:
                     HandleNotificationControlMessage(client, env, Encoding.UTF8.GetByteCount(outcome.Text));
                     break;
 

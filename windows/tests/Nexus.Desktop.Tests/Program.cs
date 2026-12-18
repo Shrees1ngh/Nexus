@@ -1451,6 +1451,115 @@ try
     }
     Pass("Unified Messages hub merges Alerts + Messages and dynamically builds SMS / WhatsApp / Telegram / App tree");
 
+    // 27. Notification Direct Reply (protocol, sync engine, ACK/timeout/redaction, MainViewModel composer & long text collapse)
+    {
+        var validReply = new NotificationReplyPayload("0|com.whatsapp|50", "Be there soon");
+        Assert(NotificationProtocolValidator.ValidateReply(validReply, "rep-env-1").IsValid, "Valid notification.reply must pass");
+        Assert(!NotificationProtocolValidator.ValidateReply(validReply with { ReplyText = "  " }, "rep-env-1").IsValid, "Blank reply must fail validation");
+        Assert(NotificationProtocolValidator.ValidateReplyAck(new NotificationReplyAckPayload("0|com.whatsapp|50", NotificationReplyAckStatuses.Sent, 2), "rep-env-1").IsValid,
+            "Valid notification.reply.ack must pass");
+        Assert(!NotificationProtocolValidator.ValidateReplyAck(new NotificationReplyAckPayload("0|com.whatsapp|50", NotificationReplyAckStatuses.Sent, 2), null).IsValid,
+            "Reply ack without replyTo must fail validation");
+
+        var sentEnvs = new List<ProtocolEnvelope>();
+        var nowUtc = DateTimeOffset.UtcNow;
+        using var replyEngine = new NotificationSyncEngine(
+            (_, _, raw) => { sentEnvs.Add(JsonSerializer.Deserialize<ProtocolEnvelope>(raw, ProtocolJson.Options)!); return true; },
+            utcNow: () => nowUtc,
+            startBackgroundTimer: false);
+        replyEngine.SetNotificationMirrorEnabledForDevice("dev-rep-1", true);
+        replyEngine.OnPeerConnected("dev-rep-1", [Capabilities.NotificationsV1], "rep-sess-1");
+        replyEngine.HandleIncomingControlMessage("dev-rep-1", "rep-sess-1", MessageTypes.NotificationStatus, "rs-0", null,
+            JsonSerializer.SerializeToElement(new NotificationStatusPayload(NotificationMirrorStatuses.Connected, true, true, true, false, false, 1,
+                NotificationProtocolValidator.FormatCanonicalUtcTimestamp(nowUtc)), ProtocolJson.Options), 200);
+
+        var postReplyable = new NotificationPostPayload("k-chat", "com.whatsapp", "WhatsApp", "Akash", "Coming?", null,
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(nowUtc), true,
+            NotificationProtocolValidator.ComputeCanonicalContentHash("k-chat", "com.whatsapp", "WhatsApp", "Akash", "Coming?", null, nowUtc, true),
+            2, false, null, CanReply: true, ReplyActionLabel: "Reply");
+        var postAlertOnly = new NotificationPostPayload("k-sys", "com.android.systemui", "System UI", "Charging", "50%", null,
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(nowUtc), false,
+            NotificationProtocolValidator.ComputeCanonicalContentHash("k-sys", "com.android.systemui", "System UI", "Charging", "50%", null, nowUtc, false),
+            3, false, null, CanReply: false);
+        replyEngine.HandleIncomingControlMessage("dev-rep-1", "rep-sess-1", MessageTypes.NotificationPost, "rp-1", null,
+            JsonSerializer.SerializeToElement(postReplyable, ProtocolJson.Options), 400);
+        replyEngine.HandleIncomingControlMessage("dev-rep-1", "rep-sess-1", MessageTypes.NotificationPost, "rp-2", null,
+            JsonSerializer.SerializeToElement(postAlertOnly, ProtocolJson.Options), 400);
+
+        var (badSysReply, _) = replyEngine.ReplyToNotification("dev-rep-1::k-sys", "Test");
+        Assert(!badSysReply, "Non-replyable notification must reject reply");
+
+        sentEnvs.Clear();
+        var (okReply, replyErr) = replyEngine.ReplyToNotification("dev-rep-1::k-chat", "Omw!");
+        Assert(okReply && replyErr is null && sentEnvs.Count == 1 && sentEnvs[0].Type == MessageTypes.NotificationReply,
+            "ReplyToNotification must send notification.reply envelope");
+        var reqEnvId = sentEnvs[0].Id!;
+        Assert(replyEngine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "k-chat").IsReplyPending,
+            "Reply item must be IsReplyPending until ACK arrives");
+
+        // Stale / wrong replyTo ACK must be ignored without settling pending reply
+        var staleAck = new NotificationReplyAckPayload("k-chat", NotificationReplyAckStatuses.Failed, 4, "Wrong");
+        replyEngine.HandleIncomingControlMessage("dev-rep-1", "rep-sess-1", MessageTypes.NotificationReplyAck, "ra-stale", "wrong-env-id",
+            JsonSerializer.SerializeToElement(staleAck, ProtocolJson.Options), 200);
+        Assert(replyEngine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "k-chat").IsReplyPending,
+            "Mismatched replyTo ACK must not mutate pending reply state");
+
+        var goodAck = new NotificationReplyAckPayload("k-chat", NotificationReplyAckStatuses.Sent, 5);
+        replyEngine.HandleIncomingControlMessage("dev-rep-1", "rep-sess-1", MessageTypes.NotificationReplyAck, "ra-ok", reqEnvId,
+            JsonSerializer.SerializeToElement(goodAck, ProtocolJson.Options), 200);
+        var settledItem = replyEngine.CurrentSnapshot.Items.Single(i => i.NotificationKey == "k-chat");
+        Assert(!settledItem.IsReplyPending && !settledItem.IsReplyFailed && settledItem.ReplyStatusText == "Reply sent",
+            "Matching notification.reply.ack must settle reply cleanly with Reply sent");
+
+        // MainViewModel UI state: draft preservation, inline reply open/send, long text collapse, hide content disables CanReply
+        var uiCtrl = new FakeMessagesTreeController("dev-ui-r", "Galaxy");
+        var uiStore = new DesktopSettingsStore(Path.Combine(tempRoot, "reply-ui-test"));
+        uiStore.Save(new DesktopSettings(NotificationMirrorDeviceIds: ["dev-ui-r"]));
+        await using var vmUi = new MainViewModel(uiCtrl, dispatcher, qrRenderer: _ => null, settingsStore: uiStore);
+        var longEmail = string.Join("\n", Enumerable.Range(1, 10).Select(idx => $"Line {idx}: Important internship assessment schedule update details"));
+        uiCtrl.EmitPost("k-long", "com.google.android.gm", "Gmail", "Internshala", longEmail, 2, nowUtc, canReply: false);
+        uiCtrl.EmitPost("k-wa-r", "com.whatsapp", "WhatsApp", "Akash", "Yo", 3, nowUtc.AddSeconds(1), canReply: true, replyLabel: "Reply");
+
+        var emailView = vmUi.Notifications.Single(n => n.NotificationKey == "k-long");
+        Assert(emailView.HasLongText && !emailView.IsExpanded && emailView.VisibleBodyText.EndsWith("…") && emailView.ListPreviewText.EndsWith("…"),
+            "Long notifications must show compact collapsed summary and list preview");
+        vmUi.ToggleExpandNotificationCommand.Execute(emailView.Id);
+        Assert(emailView.IsExpanded && emailView.VisibleBodyText == emailView.TextDisplay,
+            "ToggleExpandNotificationCommand must expand full message body");
+
+        var chatView = vmUi.Notifications.Single(n => n.NotificationKey == "k-wa-r");
+        Assert(chatView.CanReply && chatView.ChannelTone == "whatsapp", "WhatsApp replyable card must expose CanReply and tone");
+        vmUi.ToggleNotificationReplyCommand.Execute(chatView.Id);
+        chatView.ReplyDraftText = "Draft kept across updates";
+        uiCtrl.EmitPost("k-other-up", "org.telegram.messenger", "Telegram", "Team", "Ping", 4, nowUtc.AddSeconds(2), canReply: true);
+        var reloadedChat = vmUi.Notifications.Single(n => n.NotificationKey == "k-wa-r");
+        Assert(reloadedChat.IsReplyComposerOpen && reloadedChat.ReplyDraftText == "Draft kept across updates",
+            "Draft text and open composer must survive concurrent live notifications");
+
+        vmUi.OpenNotificationDetailCommand.Execute(reloadedChat.Id);
+        Assert(vmUi.IsNotificationDetailOpen && !vmUi.ShowNotificationListPane && vmUi.SelectedNotificationDetail?.Id == reloadedChat.Id,
+            "OpenNotificationDetailCommand must switch right pane into Detail/Conversation view");
+
+        vmUi.SendNotificationReplyCommand.Execute(reloadedChat.Id);
+        var replySentEnv = uiCtrl.SentEnvelopes.Last();
+        Assert(replySentEnv.Type == MessageTypes.NotificationReply, "SendNotificationReplyCommand must dispatch notification.reply");
+        uiCtrl.EmitReplyAck("k-wa-r", replySentEnv.Id!, NotificationReplyAckStatuses.Sent, 5);
+        var finishedChat = vmUi.Notifications.Single(n => n.NotificationKey == "k-wa-r");
+        Assert(!finishedChat.IsReplyComposerOpen && string.IsNullOrEmpty(finishedChat.ReplyDraftText) && finishedChat.ReplyStatusText == "Reply sent",
+            "Successful reply ACK must close composer, clear draft, and display Reply sent");
+        Assert(vmUi.IsNotificationDetailOpen && vmUi.SelectedNotificationDetail?.SentReplies.Count == 1 &&
+               vmUi.SelectedNotificationDetail.SentReplies[0].Text == "Draft kept across updates",
+            "Detail view must remain open and append confirmed reply bubble");
+
+        vmUi.CloseNotificationDetailCommand.Execute(null);
+        Assert(!vmUi.IsNotificationDetailOpen && vmUi.ShowNotificationListPane,
+            "CloseNotificationDetailCommand must return to the message list");
+
+        vmUi.HideNotificationContent = true;
+        Assert(vmUi.Notifications.All(n => !n.CanReply && !n.HasSentReplies), "HideNotificationContent must hide reply button and sent bubbles alongside content");
+    }
+    Pass("Notification Direct Reply works end-to-end across protocol, sync engine, draft preservation, and long-text collapse");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }
@@ -1610,12 +1719,17 @@ sealed class FakeMessagesTreeController : INexusHostController
     private readonly string _deviceName;
     private readonly NotificationSyncEngine _notifEngine;
     private const string SessionId = "tree-sess-1";
+    public List<ProtocolEnvelope> SentEnvelopes { get; } = [];
 
     public FakeMessagesTreeController(string deviceId, string deviceName)
     {
         _deviceId = deviceId;
         _deviceName = deviceName;
-        _notifEngine = new NotificationSyncEngine((_, _, _) => true);
+        _notifEngine = new NotificationSyncEngine((_, _, raw) =>
+        {
+            SentEnvelopes.Add(JsonSerializer.Deserialize<ProtocolEnvelope>(raw, ProtocolJson.Options)!);
+            return true;
+        });
         _notifEngine.NotificationsUpdated += snap => NotificationsUpdated?.Invoke(snap);
         CurrentStatus = new HostStatusSnapshot(HostLifecycleState.Running, "host-1", "PC", "pin", Path.GetTempPath(), 5443, ["https://127.0.0.1:5443"], false, [], null);
         _notifEngine.SetNotificationMirrorEnabledForDevice(_deviceId, true);
@@ -1653,13 +1767,20 @@ sealed class FakeMessagesTreeController : INexusHostController
     public event Action<string>? WebcamPhoneSessionStarted;
 #pragma warning restore CS0067
 
-    public void EmitPost(string key, string pkg, string appName, string title, string text, long seq, DateTimeOffset ts)
+    public void EmitPost(string key, string pkg, string appName, string title, string text, long seq, DateTimeOffset ts, bool canReply = false, string? replyLabel = null)
     {
         var hash = NotificationProtocolValidator.ComputeCanonicalContentHash(key, pkg, appName, title, text, null, ts, true);
         var post = new NotificationPostPayload(key, pkg, appName, title, text, null,
-            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(ts), true, hash, seq, false, null);
+            NotificationProtocolValidator.FormatCanonicalUtcTimestamp(ts), true, hash, seq, false, null, canReply, replyLabel);
         _notifEngine.HandleIncomingControlMessage(_deviceId, SessionId, MessageTypes.NotificationPost, $"post-{seq}", null,
             JsonSerializer.SerializeToElement(post, ProtocolJson.Options), 512);
+    }
+
+    public void EmitReplyAck(string key, string replyTo, string status, long seq, string? reason = null)
+    {
+        var ack = new NotificationReplyAckPayload(key, status, seq, reason);
+        _notifEngine.HandleIncomingControlMessage(_deviceId, SessionId, MessageTypes.NotificationReplyAck, $"rack-{seq}", replyTo,
+            JsonSerializer.SerializeToElement(ack, ProtocolJson.Options), 256);
     }
 
     public void EmitRemove(string key, long seq)
@@ -1685,6 +1806,8 @@ sealed class FakeMessagesTreeController : INexusHostController
     public SendMessageOutcome SendChatMessage(string deviceId, string text) => new(false);
     public bool SendPing(string deviceId) => false;
     public NotificationFeedSnapshot GetNotificationFeed() => _notifEngine.CurrentSnapshot;
+    public (bool Sent, string? ErrorMessage) ReplyToNotification(string notificationId, string replyText) =>
+        _notifEngine.ReplyToNotification(notificationId, replyText);
     public void SetNotificationMirrorForDevice(string deviceId, bool enabled) => _notifEngine.SetNotificationMirrorEnabledForDevice(deviceId, enabled);
     public bool IsNotificationMirrorEnabledForDevice(string deviceId) => _notifEngine.IsNotificationMirrorEnabledForDevice(deviceId);
     public bool IsNotificationsPaused => _notifEngine.IsWindowsPaused;
