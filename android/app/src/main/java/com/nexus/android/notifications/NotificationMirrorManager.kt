@@ -12,6 +12,9 @@ import com.nexus.android.protocol.NotificationProtocolBounds
 import com.nexus.android.protocol.NotificationProtocolValidator
 import com.nexus.android.protocol.NotificationRemovePayload
 import com.nexus.android.protocol.NotificationRemoveReasons
+import com.nexus.android.protocol.NotificationReplyAckPayload
+import com.nexus.android.protocol.NotificationReplyAckStatuses
+import com.nexus.android.protocol.NotificationReplyPayload
 import com.nexus.android.protocol.NotificationStatusPayload
 import com.nexus.android.protocol.NotificationSyncActions
 import com.nexus.android.protocol.NotificationSyncPayload
@@ -63,7 +66,9 @@ data class NotificationRecord(
     val category: String? = null,
     val isMediaSession: Boolean = false,
     val isProgress: Boolean = false,
-    val isLocalOnly: Boolean = false
+    val isLocalOnly: Boolean = false,
+    val canReply: Boolean = false,
+    val replyActionLabel: String? = null
 )
 
 enum class CancelResult {
@@ -83,12 +88,21 @@ enum class MarkReadResult {
     FAILED
 }
 
+enum class ReplyResult {
+    SENT,
+    NOT_FOUND,
+    NOT_REPLYABLE,
+    LISTENER_DISCONNECTED,
+    FAILED
+}
+
 interface NotificationOsGateway {
     fun isPermissionGranted(): Boolean
     fun isListenerBound(): Boolean
     fun getActiveNotificationsSnapshot(): List<NotificationRecord>?
     fun requestCancelNotification(key: String, activeRecord: NotificationRecord?): CancelResult
     fun requestMarkAsRead(key: String, activeRecord: NotificationRecord?): MarkReadResult = MarkReadResult.WATERMARK_ONLY
+    fun requestReply(key: String, replyText: String): ReplyResult = ReplyResult.NOT_REPLYABLE
     fun requestRebind()
 }
 
@@ -163,7 +177,9 @@ class NotificationMirrorManager(
         val subText: String?,
         val postedAtIso: String,
         val canDismiss: Boolean,
-        val contentHash: String
+        val contentHash: String,
+        val canReply: Boolean,
+        val replyActionLabel: String?
     )
 
     private data class StatusSnapshot(
@@ -408,8 +424,9 @@ class NotificationMirrorManager(
             }
 
             val normalized = normalizePost(unread, status.hideContent)
-            val prevHash = session.fingerprints[unread.key]
-            if (prevHash == normalized.contentHash) {
+            val signature = postSignature(normalized)
+            val prevSignature = session.fingerprints[unread.key]
+            if (prevSignature == signature) {
                 session.managedRecords[unread.key] = unread
                 publishUiStateOutsideLock()
                 return@enqueue
@@ -417,7 +434,7 @@ class NotificationMirrorManager(
 
             val now = nowMs()
             val lastProgAt = session.lastProgressSentMs[unread.key]
-            if (unread.isProgress && prevHash != null && lastProgAt != null && (now - lastProgAt) < PROGRESS_COALESCE_WINDOW_MS) {
+            if (unread.isProgress && prevSignature != null && lastProgAt != null && (now - lastProgAt) < PROGRESS_COALESCE_WINDOW_MS) {
                 // Coalesce rapid intermediate progress updates without dropping final state
                 session.managedRecords[unread.key] = unread
                 publishUiStateOutsideLock()
@@ -452,7 +469,9 @@ class NotificationMirrorManager(
                             contentHash = normalized.contentHash,
                             sequenceNumber = seq,
                             isSnapshot = false,
-                            syncId = null
+                            syncId = null,
+                            canReply = normalized.canReply,
+                            replyActionLabel = normalized.replyActionLabel
                         )
                     )
                 )
@@ -460,7 +479,7 @@ class NotificationMirrorManager(
             if (sent) {
                 sentLivePostCount++
                 session.managedRecords[unread.key] = unread
-                session.fingerprints[unread.key] = normalized.contentHash
+                session.fingerprints[unread.key] = signature
                 if (unread.isProgress) session.lastProgressSentMs[unread.key] = now
                 lastFailureReason = null
                 emitLogOutsideLock("[Notifications] Sent live post (managed=${session.managedRecords.size}, totalSent=$sentLivePostCount).")
@@ -522,6 +541,7 @@ class NotificationMirrorManager(
                 MessageTypes.NOTIFICATION_DISMISS -> handleDismissLocked(session, envelopeId, payload)
                 MessageTypes.NOTIFICATION_DISMISS_ALL -> handleDismissAllLocked(session, envelopeId, payload)
                 MessageTypes.NOTIFICATION_MARK_READ -> handleMarkReadLocked(session, envelopeId, payload)
+                MessageTypes.NOTIFICATION_REPLY -> handleReplyLocked(session, envelopeId, payload)
             }
             publishUiStateOutsideLock()
         }
@@ -714,8 +734,9 @@ class NotificationMirrorManager(
         // 3. Emit posts for newly added, updated, unblocked, or promoted entries in ranked order.
         for (record in targetManaged) {
             val normalized = normalizePost(record, status.hideContent)
-            val prevHash = session.fingerprints[record.key]
-            if (prevHash == normalized.contentHash) {
+            val signature = postSignature(normalized)
+            val prevSignature = session.fingerprints[record.key]
+            if (prevSignature == signature) {
                 session.managedRecords[record.key] = record
                 continue
             }
@@ -739,7 +760,9 @@ class NotificationMirrorManager(
                             contentHash = normalized.contentHash,
                             sequenceNumber = seq,
                             isSnapshot = false,
-                            syncId = null
+                            syncId = null,
+                            canReply = normalized.canReply,
+                            replyActionLabel = normalized.replyActionLabel
                         )
                     )
                 )
@@ -749,7 +772,7 @@ class NotificationMirrorManager(
                 return
             }
             session.managedRecords[record.key] = record
-            session.fingerprints[record.key] = normalized.contentHash
+            session.fingerprints[record.key] = signature
             emitLogOutsideLock("[Notifications] Sent live post (managed=${session.managedRecords.size}, osRaw=$lastOsActiveCount).")
         }
     }
@@ -927,7 +950,9 @@ class NotificationMirrorManager(
                             contentHash = normalized.contentHash,
                             sequenceNumber = seq,
                             isSnapshot = true,
-                            syncId = syncId
+                            syncId = syncId,
+                            canReply = normalized.canReply,
+                            replyActionLabel = normalized.replyActionLabel
                         )
                     )
                 )
@@ -967,7 +992,7 @@ class NotificationMirrorManager(
             session.fingerprints.clear()
             for ((rec, normalized) in normalizedPosts) {
                 session.managedRecords[rec.key] = rec
-                session.fingerprints[rec.key] = normalized.contentHash
+                session.fingerprints[rec.key] = postSignature(normalized)
             }
             session.excludedByCapKeys.clear()
             session.excludedByCapKeys.addAll(capturedExcludedKeys)
@@ -1058,6 +1083,67 @@ class NotificationMirrorManager(
                 }
                 emitLogOutsideLock("[Notifications] Marked notification as read ($markResult).")
             }
+        }
+    }
+
+    private fun handleReplyLocked(session: SessionRuntime, envelopeId: String, payload: JsonElement?) {
+        val req = payload?.let { runCatching { ProtocolJson.json.decodeFromJsonElement<NotificationReplyPayload>(it) }.getOrNull() }
+        val validation = NotificationProtocolValidator.validateReply(req, envelopeId)
+        if (!validation.isValid || req == null) {
+            lastError = validation.errorMessage
+            return
+        }
+
+        val key = req.notificationKey
+        val status = computeStatusSnapshotLocked(session.peer.id)
+        val failureStatus = when (status.status) {
+            NotificationMirrorStatuses.DISABLED -> NotificationReplyAckStatuses.SYNC_DISABLED
+            NotificationMirrorStatuses.PERMISSION_DENIED -> NotificationReplyAckStatuses.PERMISSION_DENIED
+            NotificationMirrorStatuses.PAUSED -> NotificationReplyAckStatuses.PAUSED
+            NotificationMirrorStatuses.LISTENER_DISCONNECTED -> NotificationReplyAckStatuses.LISTENER_DISCONNECTED
+            else -> null
+        }
+        if (failureStatus != null) {
+            sendReplyAckFrame(session, envelopeId, key, failureStatus, null)
+            return
+        }
+
+        val osKey = session.wireKeyToOsKey[key] ?: key
+        val result = gateway.requestReply(osKey, req.replyText)
+        val (ackStatus, reason) = when (result) {
+            ReplyResult.SENT -> NotificationReplyAckStatuses.SENT to null
+            ReplyResult.NOT_FOUND -> NotificationReplyAckStatuses.NOT_FOUND to "Notification is no longer active on phone."
+            ReplyResult.NOT_REPLYABLE -> NotificationReplyAckStatuses.NOT_REPLYABLE to "This notification does not support quick reply."
+            ReplyResult.LISTENER_DISCONNECTED -> NotificationReplyAckStatuses.LISTENER_DISCONNECTED to "Notification access is disconnected on phone."
+            ReplyResult.FAILED -> NotificationReplyAckStatuses.FAILED to "Phone failed to send notification reply."
+        }
+        sendReplyAckFrame(session, envelopeId, key, ackStatus, reason)
+        emitLogOutsideLock("[Notifications] Handled notification reply ($result).")
+    }
+
+    private fun sendReplyAckFrame(
+        session: SessionRuntime,
+        requestEnvelopeId: String,
+        notificationKey: String,
+        status: String,
+        reason: String?
+    ) {
+        sendSequencedFrame(session) { seq ->
+            ProtocolEnvelope(
+                v = ProtocolNegotiator.CURRENT_PROTOCOL_VERSION,
+                type = MessageTypes.NOTIFICATION_REPLY_ACK,
+                id = UUID.randomUUID().toString(),
+                timestampUtc = Instant.ofEpochMilli(nowMs()).toString(),
+                replyTo = requestEnvelopeId,
+                payload = ProtocolJson.json.encodeToJsonElement(
+                    NotificationReplyAckPayload(
+                        notificationKey = notificationKey,
+                        status = status,
+                        sequenceNumber = seq,
+                        reason = reason
+                    )
+                )
+            )
         }
     }
 
@@ -1282,7 +1368,7 @@ class NotificationMirrorManager(
         session.fingerprints.clear()
         for (rec in eligibleRanked.take(NotificationProtocolBounds.MAX_MANAGED_NOTIFICATIONS_PER_DEVICE)) {
             session.managedRecords[rec.key] = rec
-            session.fingerprints[rec.key] = normalizePost(rec, status.hideContent).contentHash
+            session.fingerprints[rec.key] = postSignature(normalizePost(rec, status.hideContent))
         }
         session.excludedByCapKeys.clear()
         eligibleRanked.drop(NotificationProtocolBounds.MAX_MANAGED_NOTIFICATIONS_PER_DEVICE)
@@ -1532,9 +1618,22 @@ class NotificationMirrorManager(
             subText = cleanSubText,
             postedAtIso = postedIso,
             canDismiss = record.isClearable,
-            contentHash = hash
+            contentHash = hash,
+            canReply = !hideContent && record.canReply,
+            replyActionLabel = if (!hideContent && record.canReply) {
+                record.replyActionLabel?.let {
+                    NotificationProtocolValidator.sanitizeSingleLineLabel(it)
+                        .takeIf { s -> s.isNotEmpty() }
+                        ?.take(NotificationProtocolBounds.MAX_REPLY_ACTION_LABEL_LENGTH)
+                }
+            } else {
+                null
+            }
         )
     }
+
+    private fun postSignature(post: NormalizedPost): String =
+        "${post.contentHash}|${if (post.canReply) 1 else 0}|${post.replyActionLabel ?: ""}"
 
     private fun publishUiStateOutsideLock() {
         val peer = activeSession?.peer

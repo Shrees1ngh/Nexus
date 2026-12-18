@@ -7,6 +7,7 @@ import com.nexus.android.notifications.NotificationMirrorManager
 import com.nexus.android.notifications.NotificationOsGateway
 import com.nexus.android.notifications.NotificationPeer
 import com.nexus.android.notifications.NotificationRecord
+import com.nexus.android.notifications.ReplyResult
 import com.nexus.android.protocol.MessageTypes
 import com.nexus.android.protocol.NotificationDismissAckPayload
 import com.nexus.android.protocol.NotificationDismissAckStatuses
@@ -16,6 +17,9 @@ import com.nexus.android.protocol.NotificationMirrorStatuses
 import com.nexus.android.protocol.NotificationPostPayload
 import com.nexus.android.protocol.NotificationRemovePayload
 import com.nexus.android.protocol.NotificationRemoveReasons
+import com.nexus.android.protocol.NotificationReplyAckPayload
+import com.nexus.android.protocol.NotificationReplyAckStatuses
+import com.nexus.android.protocol.NotificationReplyPayload
 import com.nexus.android.protocol.NotificationStatusPayload
 import com.nexus.android.protocol.NotificationSyncActions
 import com.nexus.android.protocol.NotificationSyncPayload
@@ -120,6 +124,10 @@ class NotificationMirrorManagerTests {
         var markReadBehavior: (String, NotificationRecord?) -> MarkReadResult = { _, _ ->
             MarkReadResult.NATIVE_ACTION_SENT
         }
+        var replyBehavior: (String, String) -> ReplyResult = { _, _ ->
+            ReplyResult.NOT_REPLYABLE
+        }
+        val recordedReplies = mutableListOf<Pair<String, String>>()
 
         val gateway = object : NotificationOsGateway {
             override fun isPermissionGranted(): Boolean = permissionGranted
@@ -132,6 +140,12 @@ class NotificationMirrorManagerTests {
 
             override fun requestMarkAsRead(key: String, activeRecord: NotificationRecord?): MarkReadResult =
                 if (!listenerBound) MarkReadResult.LISTENER_DISCONNECTED else markReadBehavior(key, activeRecord)
+
+            override fun requestReply(key: String, replyText: String): ReplyResult {
+                if (!listenerBound) return ReplyResult.LISTENER_DISCONNECTED
+                recordedReplies.add(key to replyText)
+                return replyBehavior(key, replyText)
+            }
 
             override fun requestRebind() {
                 rebindCalls++
@@ -921,5 +935,101 @@ class NotificationMirrorManagerTests {
         assertEquals(2, f.sentPosts().size)
         assertEquals("10%", f.sentPosts()[0].text)
         assertEquals("50%", f.sentPosts()[1].text)
+    }
+
+    @Test
+    fun notificationReplyDispatchesRemoteInputWithoutLoggingTextAndEnforcesStatus() {
+        val f = Fixture()
+        f.replyBehavior = { _, _ -> ReplyResult.SENT }
+        f.manager.onSessionChanged(f.peer)
+        f.sentEnvelopes.clear()
+        f.diagnosticLogs.clear()
+
+        val msg = NotificationRecord(
+            key = "0|com.whatsapp|99",
+            packageName = "com.whatsapp",
+            appName = "WhatsApp",
+            title = "Akash",
+            text = "Coming?",
+            subText = null,
+            postTimeMs = f.now,
+            isClearable = true,
+            canReply = true,
+            replyActionLabel = "Reply"
+        )
+        f.osNotifications.add(msg)
+        f.manager.onNotificationPosted(msg)
+        val firstPost = f.sentPosts().single()
+        assertTrue(firstPost.canReply)
+        assertEquals("Reply", firstPost.replyActionLabel)
+
+        f.sentEnvelopes.clear()
+        val secretReply = "Yes reaching in 5 mins secretXYZ"
+        f.manager.handleIncomingControlMessage(
+            peer = f.peer!!,
+            type = MessageTypes.NOTIFICATION_REPLY,
+            envelopeId = "env-reply-1",
+            replyTo = null,
+            payload = ProtocolJson.json.encodeToJsonElement(
+                NotificationReplyPayload("0|com.whatsapp|99", secretReply)
+            )
+        )
+
+        assertEquals(listOf("0|com.whatsapp|99" to secretReply), f.recordedReplies)
+        val ackEnv = f.sentEnvelopes.single { it.type == MessageTypes.NOTIFICATION_REPLY_ACK }
+        assertEquals("env-reply-1", ackEnv.replyTo)
+        val ack = ProtocolJson.json.decodeFromJsonElement<NotificationReplyAckPayload>(ackEnv.payload!!)
+        assertEquals(NotificationReplyAckStatuses.SENT, ack.status)
+        assertEquals("0|com.whatsapp|99", ack.notificationKey)
+        assertFalse(f.diagnosticLogs.any { it.contains(secretReply) })
+
+        // While paused, reply returns PAUSED ack and does not invoke gateway.requestReply
+        f.sentEnvelopes.clear()
+        f.recordedReplies.clear()
+        f.paused = true
+        f.manager.handleIncomingControlMessage(
+            peer = f.peer!!,
+            type = MessageTypes.NOTIFICATION_REPLY,
+            envelopeId = "env-reply-2",
+            replyTo = null,
+            payload = ProtocolJson.json.encodeToJsonElement(
+                NotificationReplyPayload("0|com.whatsapp|99", "Second reply")
+            )
+        )
+        assertTrue(f.recordedReplies.isEmpty())
+        val pausedAckEnv = f.sentEnvelopes.single { it.type == MessageTypes.NOTIFICATION_REPLY_ACK }
+        val pausedAck = ProtocolJson.json.decodeFromJsonElement<NotificationReplyAckPayload>(pausedAckEnv.payload!!)
+        assertEquals(NotificationReplyAckStatuses.PAUSED, pausedAck.status)
+    }
+
+    @Test
+    fun selectReplyActionIndexPrefersSemanticFreeFormRemoteInput() {
+        val actions = listOf(
+            NexusNotificationListenerService.ActionDescriptor(
+                hasIntent = true,
+                isActivityIntent = false,
+                hasRemoteInputs = false,
+                semanticAction = 2,
+                title = "Mark as read",
+                hasFreeFormRemoteInput = false
+            ),
+            NexusNotificationListenerService.ActionDescriptor(
+                hasIntent = true,
+                isActivityIntent = true,
+                hasRemoteInputs = true,
+                semanticAction = 1,
+                title = "Reply Activity",
+                hasFreeFormRemoteInput = true
+            ),
+            NexusNotificationListenerService.ActionDescriptor(
+                hasIntent = true,
+                isActivityIntent = false,
+                hasRemoteInputs = true,
+                semanticAction = 1,
+                title = "Reply",
+                hasFreeFormRemoteInput = true
+            )
+        )
+        assertEquals(2, NexusNotificationListenerService.selectReplyActionIndex(actions))
     }
 }

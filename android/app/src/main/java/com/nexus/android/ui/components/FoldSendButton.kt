@@ -34,12 +34,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -87,6 +89,7 @@ fun FoldSendButton(
     onError: ((Throwable) -> Unit)? = null,
     onStageChanged: ((FoldSendStage) -> Unit)? = null,
     onFlightProgress: ((Float) -> Unit)? = null,
+    onPlaneCenterChanged: ((Offset) -> Unit)? = null,
     flightState: androidx.compose.runtime.State<Float>? = null,
     externalFlightOverlay: Boolean = false,
     label: String = "Send",
@@ -143,7 +146,7 @@ fun FoldSendButton(
         label = "foldSendTapScale"
     )
 
-    val weightMs = minOf(foldDurationMs, 300).coerceAtLeast(140)
+    val weightMs = minOf(foldDurationMs, 300).coerceAtLeast(120)
     val labelAlpha by animateFloatAsState(
         targetValue = if (pending) 0f else 1f,
         animationSpec = tween(
@@ -243,7 +246,7 @@ fun FoldSendButton(
                     targetValue = 1f,
                     animationSpec = tween(
                         durationMillis = flightDurationMs,
-                        easing = CubicBezierEasing(0.32f, 0.0f, 0.22f, 1.0f)
+                        easing = CubicBezierEasing(0.20f, 0.82f, 0.24f, 1.0f)
                     )
                 ) {
                     onFlightProgress?.invoke(value)
@@ -256,7 +259,7 @@ fun FoldSendButton(
             launch {
                 checkProgress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = 280, easing = FoldEase)
+                    animationSpec = tween(durationMillis = if (flightDurationMs <= 0) 0 else 280, easing = FoldEase)
                 )
             }
             onSuccess?.invoke()
@@ -276,6 +279,27 @@ fun FoldSendButton(
         failed -> retryLabel
         pending -> pendingLabel
         else -> label
+    }
+
+    val localDensity = LocalDensity.current
+    val pullBackPx = with(localDensity) { -12.dp.toPx() }
+    val waitBobPx = with(localDensity) { -2.dp.toPx() }
+
+    LaunchedEffect(onPlaneCenterChanged, pullBackPx, waitBobPx) {
+        if (onPlaneCenterChanged == null) return@LaunchedEffect
+        snapshotFlow {
+            val center = tileCenterInRoot ?: return@snapshotFlow null
+            if (stage == FoldSendStage.Fly) return@snapshotFlow null
+            val cx = when (stage) {
+                FoldSendStage.Fold -> pullBackPx * foldProgress.value
+                FoldSendStage.Wait -> pullBackPx
+                else -> 0f
+            }
+            val cy = if (stage == FoldSendStage.Wait) waitBobPx * waitBob else 0f
+            center + Offset(cx, cy)
+        }.collect { offset ->
+            if (offset != null) onPlaneCenterChanged(offset)
+        }
     }
 
     val glyphSize = (height.value * 0.48f).dp
@@ -343,8 +367,8 @@ fun FoldSendButton(
             ) {
                 when {
                     done -> {
-                        val p = checkProgress.value
                         Canvas(modifier = Modifier.fillMaxSize()) {
+                            val p = checkProgress.value
                             val sx = size.width / 32f
                             val sy = size.height / 32f
                             val checkPath = Path().apply {
@@ -395,43 +419,42 @@ fun FoldSendButton(
                     }
 
                     else -> {
-                        val fp = if (pending) foldProgress.value else 0f
-                        val flyT = if (flying && !externalFlightOverlay) flightProgress.value else 0f
-                        val localDensity = LocalDensity.current
-                        val startX = with(localDensity) { -24.dp.toPx() }
                         val endX = with(localDensity) { fullWidth.toPx() * 0.42f }
-
-                        val curX = if (flying && !externalFlightOverlay) {
-                            startX + (endX - startX) * flyT
-                        } else if (stage == FoldSendStage.Fold) {
-                            startX * fp
-                        } else if (stage == FoldSendStage.Wait) {
-                            startX
-                        } else 0f
-                        val curY = if (stage == FoldSendStage.Wait) {
-                            with(localDensity) { -2.dp.toPx() * waitBob }
-                        } else 0f
-
-                        val tiltAngle = when (stage) {
-                            FoldSendStage.Fold -> -10f * fp
-                            FoldSendStage.Wait -> -10f - 4f * waitBob
-                            FoldSendStage.Fly -> -10f + 10f * flyT
-                            else -> 0f
-                        }
-
-                        val planeScale = if (flying && !externalFlightOverlay) {
-                            evalKeyframes(flyT, floatArrayOf(0f, 0.3f, 0.8f, 1f), floatArrayOf(1.0f, 1.15f, 1.0f, 0.65f))
-                        } else 1f
-                        val planeAlpha = when {
-                            flying && externalFlightOverlay -> 0f
-                            flying -> if (flyT > 0.78f) ((1f - flyT) / 0.22f).coerceIn(0f, 1f) else 1f
-                            else -> 1f
-                        }
 
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .graphicsLayer {
+                                    val fp = if (pending) foldProgress.value else 0f
+                                    val flyT = if (flying && !externalFlightOverlay) flightProgress.value else 0f
+                                    val curX = if (flying && !externalFlightOverlay) {
+                                        pullBackPx + (endX - pullBackPx) * flyT
+                                    } else if (stage == FoldSendStage.Fold) {
+                                        pullBackPx * fp
+                                    } else if (stage == FoldSendStage.Wait || (flying && externalFlightOverlay)) {
+                                        pullBackPx
+                                    } else 0f
+                                    val curY = if (stage == FoldSendStage.Wait) {
+                                        waitBobPx * waitBob
+                                    } else 0f
+                                    val tiltAngle = when (stage) {
+                                        FoldSendStage.Fold -> -14f * fp
+                                        FoldSendStage.Wait -> -14f - 4f * waitBob
+                                        FoldSendStage.Fly -> -14f + 14f * flyT
+                                        else -> 0f
+                                    }
+                                    val planeScale = when {
+                                        flying && !externalFlightOverlay -> evalKeyframes(flyT, floatArrayOf(0f, 0.3f, 0.8f, 1f), floatArrayOf(1.0f, 1.15f, 1.0f, 0.65f))
+                                        stage == FoldSendStage.Fold -> 1.0f - 0.05f * fp
+                                        stage == FoldSendStage.Wait -> 0.95f
+                                        else -> 1f
+                                    }
+                                    val planeAlpha = when {
+                                        flying && externalFlightOverlay -> 0f
+                                        flying -> if (flyT > 0.78f) ((1f - flyT) / 0.22f).coerceIn(0f, 1f) else 1f
+                                        else -> 1f
+                                    }
+
                                     translationX = curX
                                     translationY = curY
                                     rotationZ = tiltAngle
@@ -472,7 +495,7 @@ fun FoldSendButton(
                 }
             }
 
-            if (!pending && labelAlpha > 0.01f) {
+            if (pending || labelAlpha > 0.01f) {
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (done) successLabel else if (failed) retryLabel else label,

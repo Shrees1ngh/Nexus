@@ -29,7 +29,12 @@ public sealed record MirroredNotificationItem(
     NotificationDismissState DismissState = NotificationDismissState.None,
     string? DismissFailureReason = null,
     DateTimeOffset? AwaitingRemovalDeadlineUtc = null,
-    string? PendingAction = null);
+    string? PendingAction = null,
+    bool CanReply = false,
+    string? ReplyActionLabel = null,
+    bool IsReplyPending = false,
+    string? ReplyStatusText = null,
+    bool IsReplyFailed = false);
 
 public sealed record NotificationDeviceStatus(
     string DeviceId,
@@ -69,6 +74,7 @@ public sealed record NotificationFeedSnapshot(
 public sealed class NotificationSyncEngine : IDisposable
 {
     public static readonly TimeSpan DismissAckTimeout = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan ReplyAckTimeout = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan DismissRemovalTimeout = TimeSpan.FromSeconds(8);
     public static readonly TimeSpan NotificationTtl = TimeSpan.FromHours(24);
     public static readonly TimeSpan OfflineRetentionGrace = TimeSpan.FromMinutes(15);
@@ -169,6 +175,14 @@ public sealed class NotificationSyncEngine : IDisposable
         }
     }
 
+    private sealed record PendingReplyRequest(
+        string EnvelopeId,
+        string DeviceId,
+        string SessionId,
+        string NotificationId,
+        string NotificationKey,
+        DateTimeOffset AckDeadlineUtc);
+
     private readonly Func<string, string, string, bool> _sendRawEnvelope;
     private readonly Func<DateTimeOffset> _now;
     private readonly Action<string>? _log;
@@ -177,6 +191,7 @@ public sealed class NotificationSyncEngine : IDisposable
     private readonly HashSet<string> _enabledDevices = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MirroredNotificationItem> _feedById = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingDismissChunk> _pendingDismissChunks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PendingReplyRequest> _pendingReplies = new(StringComparer.Ordinal);
     private readonly Timer _maintenanceTimer;
     private bool _windowsPaused;
     private string? _lastError;
@@ -246,6 +261,7 @@ public sealed class NotificationSyncEngine : IDisposable
                 }
                 RemoveDeviceNotificationsLocked(deviceId);
                 CancelPendingDismissChunksForDeviceLocked(deviceId, markCardsFailed: false);
+                CancelPendingRepliesForDeviceLocked(deviceId, markCardsFailed: false);
             }
             else if (_peers.TryGetValue(deviceId, out var enabledPeer) && enabledPeer.IsConnected && enabledPeer.Supported)
             {
@@ -389,6 +405,10 @@ public sealed class NotificationSyncEngine : IDisposable
                 deviceId,
                 markCardsFailed: true,
                 failureReason: reason ?? "Disconnected before phone confirmed dismissal.");
+            CancelPendingRepliesForDeviceLocked(
+                deviceId,
+                markCardsFailed: true,
+                failureReason: reason ?? "Disconnected before phone confirmed reply.");
             snapshot = BuildSnapshotLocked();
         }
 
@@ -410,6 +430,7 @@ public sealed class NotificationSyncEngine : IDisposable
                 _peers.Remove(deviceId);
             }
             CancelPendingDismissChunksForDeviceLocked(deviceId, markCardsFailed: false);
+            CancelPendingRepliesForDeviceLocked(deviceId, markCardsFailed: false);
             RemoveDeviceNotificationsLocked(deviceId);
             snapshot = BuildSnapshotLocked();
         }
@@ -463,11 +484,13 @@ public sealed class NotificationSyncEngine : IDisposable
             {
                 _feedById.Clear();
                 _pendingDismissChunks.Clear();
+                _pendingReplies.Clear();
             }
             else
             {
                 RemoveDeviceNotificationsLocked(deviceId);
                 CancelPendingDismissChunksForDeviceLocked(deviceId, markCardsFailed: false);
+                CancelPendingRepliesForDeviceLocked(deviceId, markCardsFailed: false);
             }
             snapshot = BuildSnapshotLocked();
         }
@@ -480,6 +503,117 @@ public sealed class NotificationSyncEngine : IDisposable
 
     public (bool Sent, string? ErrorMessage) MarkNotificationAsRead(string notificationId) =>
         SendSingleKeyAction(notificationId, isMarkRead: true);
+
+    public (bool Sent, string? ErrorMessage) ReplyToNotification(string notificationId, string replyText)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId))
+        {
+            return (false, "Notification identifier is required.");
+        }
+        if (string.IsNullOrWhiteSpace(replyText))
+        {
+            return (false, "Reply message cannot be empty.");
+        }
+        var trimmed = replyText.Trim();
+        if (trimmed.Length > NotificationProtocolBounds.MaxReplyTextLength ||
+            Encoding.UTF8.GetByteCount(trimmed) > NotificationProtocolBounds.MaxReplyTextUtf8Bytes ||
+            NotificationProtocolValidator.ContainsDisallowedTextControlCharacters(trimmed))
+        {
+            return (false, $"Reply must be <= {NotificationProtocolBounds.MaxReplyTextLength} characters and contain no invalid control characters.");
+        }
+
+        string deviceId;
+        string sessionId;
+        string envelopeId = Guid.NewGuid().ToString("N");
+        string rawJson;
+        NotificationFeedSnapshot snapshotAfterQueue;
+
+        lock (_gate)
+        {
+            if (_disposed) return (false, "Host runtime is stopping.");
+            if (!_feedById.TryGetValue(notificationId, out var item))
+            {
+                return (false, "Notification is no longer active.");
+            }
+            if (!item.CanReply)
+            {
+                return (false, "This notification does not support quick reply.");
+            }
+            if (item.IsReplyPending)
+            {
+                return (false, "A reply is already being sent for this notification.");
+            }
+            if (!_enabledDevices.Contains(item.DeviceId))
+            {
+                return (false, "Notification mirroring is disabled for this device.");
+            }
+            if (!_peers.TryGetValue(item.DeviceId, out var peer) || !peer.IsConnected || !peer.Supported)
+            {
+                return (false, "Phone is not currently connected with notifications support.");
+            }
+
+            deviceId = item.DeviceId;
+            sessionId = peer.SessionId;
+
+            var env = new ProtocolEnvelope(
+                V: ProtocolNegotiator.CurrentProtocolVersion,
+                Type: MessageTypes.NotificationReply,
+                Id: envelopeId,
+                TimestampUtc: _now(),
+                Payload: JsonSerializer.SerializeToElement(
+                    new NotificationReplyPayload(item.NotificationKey, trimmed),
+                    ProtocolJson.Options));
+
+            var serialized = ProtocolEnvelopeSerializer.SerializeAndValidate(env);
+            if (!serialized.IsValid || serialized.RawJson is null)
+            {
+                return (false, serialized.ErrorMessage ?? "Failed to serialize notification reply.");
+            }
+
+            rawJson = serialized.RawJson;
+            _pendingReplies[envelopeId] = new PendingReplyRequest(
+                envelopeId,
+                deviceId,
+                sessionId,
+                notificationId,
+                item.NotificationKey,
+                _now().Add(ReplyAckTimeout));
+
+            _feedById[notificationId] = item with
+            {
+                IsReplyPending = true,
+                IsReplyFailed = false,
+                ReplyStatusText = "Sending reply..."
+            };
+            snapshotAfterQueue = BuildSnapshotLocked();
+        }
+
+        RaiseNotificationsUpdated(snapshotAfterQueue);
+
+        if (TrySendSerializedEnvelope(deviceId, sessionId, rawJson))
+        {
+            return (true, null);
+        }
+
+        NotificationFeedSnapshot? snapshotOnFail = null;
+        lock (_gate)
+        {
+            _pendingReplies.Remove(envelopeId);
+            if (_feedById.TryGetValue(notificationId, out var current) && current.IsReplyPending)
+            {
+                _feedById[notificationId] = current with
+                {
+                    IsReplyPending = false,
+                    IsReplyFailed = true,
+                    ReplyStatusText = "Failed to send reply to phone."
+                };
+                snapshotOnFail = BuildSnapshotLocked();
+            }
+        }
+
+        if (snapshotOnFail is not null) RaiseNotificationsUpdated(snapshotOnFail);
+        return (false, "Failed to send reply to phone.");
+    }
 
     private (bool Sent, string? ErrorMessage) SendSingleKeyAction(string notificationId, bool isMarkRead)
     {
@@ -765,6 +899,9 @@ public sealed class NotificationSyncEngine : IDisposable
                 case MessageTypes.NotificationMarkReadAck:
                     accepted = HandleKeyActionAckLocked(deviceId, peer, replyTo, payload, isMarkRead: true, out snapshotToPublish);
                     break;
+                case MessageTypes.NotificationReplyAck:
+                    accepted = HandleReplyAckLocked(deviceId, peer, replyTo, payload, out snapshotToPublish);
+                    break;
                 default:
                     return false;
             }
@@ -820,6 +957,27 @@ public sealed class NotificationSyncEngine : IDisposable
                         };
                         changed = true;
                     }
+                }
+            }
+
+            // 1b. Ack timeout (10s) for pending replies.
+            var expiredReplyIds = _pendingReplies.Values
+                .Where(r => now >= r.AckDeadlineUtc)
+                .Select(r => r.EnvelopeId)
+                .ToList();
+            foreach (var reqId in expiredReplyIds)
+            {
+                if (!_pendingReplies.Remove(reqId, out var pendingReply)) continue;
+                if (_feedById.TryGetValue(pendingReply.NotificationId, out var existing) &&
+                    existing.IsReplyPending)
+                {
+                    _feedById[pendingReply.NotificationId] = existing with
+                    {
+                        IsReplyPending = false,
+                        IsReplyFailed = true,
+                        ReplyStatusText = "Timed out waiting for phone reply confirmation."
+                    };
+                    changed = true;
                 }
             }
 
@@ -1049,7 +1207,9 @@ public sealed class NotificationSyncEngine : IDisposable
                 ReceivedAtUtc: _now(),
                 CanDismiss: post.CanDismiss,
                 ContentHash: post.ContentHash,
-                SequenceNumber: post.SequenceNumber);
+                SequenceNumber: post.SequenceNumber,
+                CanReply: post.CanReply,
+                ReplyActionLabel: post.ReplyActionLabel);
 
             pending.BufferedItems[post.NotificationKey] = item;
             peer.LastSequence = post.SequenceNumber;
@@ -1420,6 +1580,67 @@ public sealed class NotificationSyncEngine : IDisposable
         return true;
     }
 
+    private bool HandleReplyAckLocked(
+        string deviceId,
+        PeerSession peer,
+        string? replyTo,
+        JsonElement? payload,
+        out NotificationFeedSnapshot? snapshot)
+    {
+        snapshot = null;
+
+        NotificationReplyAckPayload? ack;
+        try
+        {
+            ack = payload?.Deserialize<NotificationReplyAckPayload>(ProtocolJson.Options);
+        }
+        catch (JsonException)
+        {
+            _lastError = "Malformed notification.reply.ack JSON.";
+            return false;
+        }
+
+        var check = NotificationProtocolValidator.ValidateReplyAck(ack, replyTo);
+        if (!check.IsValid || ack is null || replyTo is null)
+        {
+            _lastError = check.ErrorMessage;
+            return false;
+        }
+
+        if (!TryValidateSequence(peer, ack.SequenceNumber, MessageTypes.NotificationReplyAck, deviceId))
+        {
+            return false;
+        }
+
+        if (!_pendingReplies.TryGetValue(replyTo, out var pending) ||
+            !string.Equals(pending.DeviceId, deviceId, StringComparison.Ordinal) ||
+            !string.Equals(pending.SessionId, peer.SessionId, StringComparison.Ordinal) ||
+            !string.Equals(pending.NotificationKey, ack.NotificationKey, StringComparison.Ordinal))
+        {
+            peer.LastSequence = ack.SequenceNumber;
+            _log?.Invoke($"[Notifications] Ignored stale/cross-session notification.reply.ack replyTo={ProtocolValidator.SanitizeForLog(replyTo, 16)}.");
+            return true;
+        }
+
+        _pendingReplies.Remove(replyTo);
+        peer.LastSequence = ack.SequenceNumber;
+
+        if (_feedById.TryGetValue(pending.NotificationId, out var existing) && existing.IsReplyPending)
+        {
+            var sentOk = string.Equals(ack.Status, NotificationReplyAckStatuses.Sent, StringComparison.Ordinal);
+            _feedById[pending.NotificationId] = existing with
+            {
+                CanReply = sentOk ? existing.CanReply : (ack.Status != NotificationReplyAckStatuses.NotReplyable && existing.CanReply),
+                IsReplyPending = false,
+                IsReplyFailed = !sentOk,
+                ReplyStatusText = sentOk ? "Reply sent" : (ack.Reason ?? FormatReplyAckFailureReason(ack.Status))
+            };
+            snapshot = BuildSnapshotLocked();
+        }
+
+        return true;
+    }
+
     private static bool ValidateCompleteSnapshotBuffer(PendingSnapshotBuffer pending, NotificationSyncPayload end)
     {
         if (end.TotalSnapshotKeys != pending.TotalSnapshotKeys ||
@@ -1470,16 +1691,33 @@ public sealed class NotificationSyncEngine : IDisposable
         foreach (var (key, item) in pending.BufferedItems)
         {
             var id = item.Id;
-            if (oldItemsByKey.TryGetValue(key, out var previous) &&
-                item.CanDismiss &&
-                previous.DismissState is NotificationDismissState.PendingAck or NotificationDismissState.AwaitingRemoval or NotificationDismissState.Failed)
+            if (oldItemsByKey.TryGetValue(key, out var previous))
             {
-                _feedById[id] = item with
+                var updated = item;
+                if (item.CanDismiss &&
+                    previous.DismissState is NotificationDismissState.PendingAck or NotificationDismissState.AwaitingRemoval or NotificationDismissState.Failed)
                 {
-                    DismissState = previous.DismissState,
-                    DismissFailureReason = previous.DismissFailureReason,
-                    AwaitingRemovalDeadlineUtc = previous.AwaitingRemovalDeadlineUtc
-                };
+                    updated = updated with
+                    {
+                        DismissState = previous.DismissState,
+                        DismissFailureReason = previous.DismissFailureReason,
+                        AwaitingRemovalDeadlineUtc = previous.AwaitingRemovalDeadlineUtc
+                    };
+                }
+                else if (!item.CanDismiss)
+                {
+                    RemoveKeyFromPendingChunksLocked(deviceId, key);
+                }
+                if (item.CanReply && previous.IsReplyPending)
+                {
+                    updated = updated with
+                    {
+                        IsReplyPending = true,
+                        IsReplyFailed = false,
+                        ReplyStatusText = previous.ReplyStatusText
+                    };
+                }
+                _feedById[id] = updated;
             }
             else
             {
@@ -1566,7 +1804,15 @@ public sealed class NotificationSyncEngine : IDisposable
             SequenceNumber: post.SequenceNumber,
             DismissState: preserveDismissState ? existing!.DismissState : NotificationDismissState.None,
             DismissFailureReason: preserveDismissState ? existing!.DismissFailureReason : null,
-            AwaitingRemovalDeadlineUtc: preserveDismissState ? existing!.AwaitingRemovalDeadlineUtc : null);
+            AwaitingRemovalDeadlineUtc: preserveDismissState ? existing!.AwaitingRemovalDeadlineUtc : null,
+            PendingAction: preserveDismissState ? existing!.PendingAction : null,
+            CanReply: post.CanReply,
+            ReplyActionLabel: post.ReplyActionLabel,
+            IsReplyPending: hadExisting && post.CanReply && existing!.IsReplyPending,
+            IsReplyFailed: hadExisting && post.CanReply && existing!.IsReplyPending ? false : (!isNewOrContentChanged && hadExisting && existing!.IsReplyFailed),
+            ReplyStatusText: (hadExisting && post.CanReply && existing!.IsReplyPending)
+                ? existing.ReplyStatusText
+                : (!isNewOrContentChanged && hadExisting ? existing!.ReplyStatusText : null));
         if (!post.CanDismiss)
         {
             RemoveKeyFromPendingChunksLocked(deviceId, post.NotificationKey);
@@ -1613,6 +1859,40 @@ public sealed class NotificationSyncEngine : IDisposable
                 chunk.RemainingKeys.Count == 0)
             {
                 _pendingDismissChunks.Remove(chunk.EnvelopeId);
+            }
+        }
+        foreach (var reply in _pendingReplies.Values.Where(r =>
+                     string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal) &&
+                     string.Equals(r.NotificationKey, notificationKey, StringComparison.Ordinal)).ToList())
+        {
+            _pendingReplies.Remove(reply.EnvelopeId);
+        }
+    }
+
+    private void CancelPendingRepliesForDeviceLocked(
+        string deviceId,
+        bool markCardsFailed,
+        string? failureReason = null)
+    {
+        foreach (var reply in _pendingReplies.Values
+                     .Where(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal))
+                     .ToList())
+        {
+            _pendingReplies.Remove(reply.EnvelopeId);
+        }
+
+        if (!markCardsFailed) return;
+
+        foreach (var (id, item) in _feedById.ToList())
+        {
+            if (string.Equals(item.DeviceId, deviceId, StringComparison.Ordinal) && item.IsReplyPending)
+            {
+                _feedById[id] = item with
+                {
+                    IsReplyPending = false,
+                    IsReplyFailed = true,
+                    ReplyStatusText = failureReason ?? "Disconnected before phone confirmed reply."
+                };
             }
         }
     }
@@ -1820,6 +2100,17 @@ public sealed class NotificationSyncEngine : IDisposable
         _ => isMarkRead ? "Phone failed to mark notification as read." : "Phone failed to dismiss notification."
     };
 
+    private static string FormatReplyAckFailureReason(string status) => status switch
+    {
+        NotificationReplyAckStatuses.ListenerDisconnected => "Notification listener disconnected on phone.",
+        NotificationReplyAckStatuses.PermissionDenied => "Notification access permission revoked on phone.",
+        NotificationReplyAckStatuses.SyncDisabled => "Notification mirroring is disabled on phone.",
+        NotificationReplyAckStatuses.Paused => "Notification mirroring is paused on phone.",
+        NotificationReplyAckStatuses.NotFound => "Notification is no longer active on phone.",
+        NotificationReplyAckStatuses.NotReplyable => "This notification does not support quick reply.",
+        _ => "Phone failed to send reply."
+    };
+
     public void Dispose()
     {
         NotificationFeedSnapshot? snapshot = null;
@@ -1829,6 +2120,7 @@ public sealed class NotificationSyncEngine : IDisposable
             _disposed = true;
             _feedById.Clear();
             _pendingDismissChunks.Clear();
+            _pendingReplies.Clear();
             _peers.Clear();
             snapshot = BuildSnapshotLocked();
         }

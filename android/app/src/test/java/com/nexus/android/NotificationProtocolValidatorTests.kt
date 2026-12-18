@@ -12,6 +12,9 @@ import com.nexus.android.protocol.NotificationProtocolBounds
 import com.nexus.android.protocol.NotificationProtocolValidator
 import com.nexus.android.protocol.NotificationRemovePayload
 import com.nexus.android.protocol.NotificationRemoveReasons
+import com.nexus.android.protocol.NotificationReplyAckPayload
+import com.nexus.android.protocol.NotificationReplyAckStatuses
+import com.nexus.android.protocol.NotificationReplyPayload
 import com.nexus.android.protocol.NotificationStatusPayload
 import com.nexus.android.protocol.NotificationSyncActions
 import com.nexus.android.protocol.NotificationSyncPayload
@@ -271,5 +274,32 @@ class NotificationProtocolValidatorTests {
         }
         assertNull(badPack)
         assertNotNull(badPackErr)
+    }
+
+    @Test
+    fun `validateReply and validateReplyAck enforce bounds and replyTo`() {
+        val validReply = NotificationReplyPayload(
+            notificationKey = "0|com.whatsapp|1",
+            replyText = "On my way 👍"
+        )
+        assertTrue(NotificationProtocolValidator.validateReply(validReply, envelopeId = "rep-1").isValid)
+        assertFalse(NotificationProtocolValidator.validateReply(validReply, envelopeId = null).isValid)
+        assertFalse(NotificationProtocolValidator.validateReply(validReply.copy(replyText = "   "), envelopeId = "rep-1").isValid)
+        assertFalse(
+            NotificationProtocolValidator.validateReply(
+                validReply.copy(replyText = "a".repeat(NotificationProtocolBounds.MAX_REPLY_TEXT_LENGTH + 1)),
+                envelopeId = "rep-1"
+            ).isValid
+        )
+
+        val validAck = NotificationReplyAckPayload(
+            notificationKey = "0|com.whatsapp|1",
+            status = NotificationReplyAckStatuses.SENT,
+            sequenceNumber = 1L
+        )
+        assertTrue(NotificationProtocolValidator.validateReplyAck(validAck, replyTo = "rep-1").isValid)
+        assertFalse(NotificationProtocolValidator.validateReplyAck(validAck, replyTo = null).isValid)
+        assertFalse(NotificationProtocolValidator.validateReplyAck(validAck.copy(sequenceNumber = 0L), replyTo = "rep-1").isValid)
+        assertFalse(NotificationProtocolValidator.validateReplyAck(validAck.copy(status = "unknown"), replyTo = "rep-1").isValid)
     }
 }

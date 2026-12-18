@@ -27,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +81,7 @@ fun HomeDashboardScreen(
 ) {
     val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
+    val ccDiag by com.nexus.android.crosscontrol.CrossControlAccessibilityService.diagnostics.collectAsState()
     var overflowExpanded by remember { mutableStateOf(false) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -541,6 +543,30 @@ fun HomeDashboardScreen(
                 modifier = Modifier.weight(1f)
             )
         }
+
+        val ccSubtitle = when {
+            ccDiag.armed -> "Controlling"
+            !ccDiag.serviceAvailable -> "Permission required"
+            !ccDiag.authorized -> "Disabled"
+            !isConnected -> "Disconnected"
+            else -> "Ready"
+        }
+        NexusActionTile(
+            title = "Cross Control",
+            subtitle = ccSubtitle,
+            icon = NexusIcons.Tools,
+            enabled = true,
+            accentIcon = ccDiag.armed || (isConnected && ccDiag.serviceAvailable && ccDiag.authorized),
+            onClick = {
+                context.startActivity(
+                    Intent(
+                        context,
+                        com.nexus.android.crosscontrol.CrossControlConsentActivity::class.java
+                    )
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
 
         // Compact PC Controls group (honestly reflecting planned status)
         NexusCard {

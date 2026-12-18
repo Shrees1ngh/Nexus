@@ -19,6 +19,9 @@ public static class NotificationProtocolBounds
     public const int MaxTextLength = 1500;
     public const int MaxSubTextLength = 200;
     public const int MaxReasonLength = 128;
+    public const int MaxReplyActionLabelLength = 48;
+    public const int MaxReplyTextLength = 1000;
+    public const int MaxReplyTextUtf8Bytes = 4096;
     public const int MaxCombinedFieldsUtf8Bytes = 12 * 1024;
 }
 
@@ -165,6 +168,18 @@ public static class NotificationProtocolValidator
         NotificationDismissAckStatuses.SyncDisabled,
         NotificationDismissAckStatuses.Paused,
         NotificationDismissAckStatuses.Failed
+    };
+
+    private static readonly HashSet<string> AllowedReplyAckStatuses = new(StringComparer.Ordinal)
+    {
+        NotificationReplyAckStatuses.Sent,
+        NotificationReplyAckStatuses.NotFound,
+        NotificationReplyAckStatuses.NotReplyable,
+        NotificationReplyAckStatuses.ListenerDisconnected,
+        NotificationReplyAckStatuses.PermissionDenied,
+        NotificationReplyAckStatuses.SyncDisabled,
+        NotificationReplyAckStatuses.Paused,
+        NotificationReplyAckStatuses.Failed
     };
 
     public static string ResolveExpectedStatus(bool mirroringEnabled, bool permissionGranted, bool paused, bool listenerBound)
@@ -397,6 +412,11 @@ public static class NotificationProtocolValidator
             (post.SubText.Length > NotificationProtocolBounds.MaxSubTextLength || ContainsDisallowedTextControlCharacters(post.SubText)))
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid notification subText.");
+        }
+        if (post.ReplyActionLabel is not null &&
+            (post.ReplyActionLabel.Length > NotificationProtocolBounds.MaxReplyActionLabelLength || ContainsStrictControlCharacters(post.ReplyActionLabel)))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid replyActionLabel.");
         }
 
         var combinedUtf8 =
@@ -749,6 +769,66 @@ public static class NotificationProtocolValidator
             }
         }
 
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateReply(
+        NotificationReplyPayload? reply,
+        string? envelopeId,
+        int? serializedEnvelopeBytes = null)
+    {
+        var sizeCheck = ValidateEnvelopeByteSize(serializedEnvelopeBytes);
+        if (!sizeCheck.IsValid) return sizeCheck;
+        if (!ProtocolValidator.ValidateTransferId(envelopeId).IsValid)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "notification.reply requires valid envelope id.");
+        }
+        if (reply is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Payload for notification.reply is required.");
+        }
+        var keyCheck = ValidateNotificationKey(reply.NotificationKey);
+        if (!keyCheck.IsValid) return keyCheck;
+        if (string.IsNullOrWhiteSpace(reply.ReplyText) ||
+            reply.ReplyText.Length > NotificationProtocolBounds.MaxReplyTextLength ||
+            Encoding.UTF8.GetByteCount(reply.ReplyText) > NotificationProtocolBounds.MaxReplyTextUtf8Bytes ||
+            ContainsDisallowedTextControlCharacters(reply.ReplyText))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid replyText.");
+        }
+        return ValidationResult.Ok();
+    }
+
+    public static ValidationResult ValidateReplyAck(
+        NotificationReplyAckPayload? ack,
+        string? replyTo,
+        int? serializedEnvelopeBytes = null)
+    {
+        var sizeCheck = ValidateEnvelopeByteSize(serializedEnvelopeBytes);
+        if (!sizeCheck.IsValid) return sizeCheck;
+        if (!ProtocolValidator.ValidateTransferId(replyTo).IsValid)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "notification.reply.ack requires envelope replyTo.");
+        }
+        if (ack is null)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Payload for notification.reply.ack is required.");
+        }
+        var keyCheck = ValidateNotificationKey(ack.NotificationKey);
+        if (!keyCheck.IsValid) return keyCheck;
+        if (ack.SequenceNumber < 1)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "sequenceNumber must be >= 1.");
+        }
+        if (!AllowedReplyAckStatuses.Contains(ack.Status))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, $"Invalid reply ack status '{ack.Status}'.");
+        }
+        if (ack.Reason is not null &&
+            (ack.Reason.Length > NotificationProtocolBounds.MaxReasonLength || ContainsStrictControlCharacters(ack.Reason)))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid reply ack reason.");
+        }
         return ValidationResult.Ok();
     }
 }

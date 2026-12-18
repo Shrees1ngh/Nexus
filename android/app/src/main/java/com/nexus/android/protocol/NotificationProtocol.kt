@@ -22,6 +22,9 @@ object NotificationProtocolBounds {
     const val MAX_TEXT_LENGTH = 1500
     const val MAX_SUB_TEXT_LENGTH = 200
     const val MAX_REASON_LENGTH = 128
+    const val MAX_REPLY_ACTION_LABEL_LENGTH = 48
+    const val MAX_REPLY_TEXT_LENGTH = 1000
+    const val MAX_REPLY_TEXT_UTF8_BYTES = 4096
     const val MAX_COMBINED_FIELDS_UTF8_BYTES = 12 * 1024
 }
 
@@ -153,6 +156,17 @@ object NotificationProtocolValidator {
         NotificationDismissAckStatuses.SYNC_DISABLED,
         NotificationDismissAckStatuses.PAUSED,
         NotificationDismissAckStatuses.FAILED
+    )
+
+    private val allowedReplyAckStatuses = setOf(
+        NotificationReplyAckStatuses.SENT,
+        NotificationReplyAckStatuses.NOT_FOUND,
+        NotificationReplyAckStatuses.NOT_REPLYABLE,
+        NotificationReplyAckStatuses.LISTENER_DISCONNECTED,
+        NotificationReplyAckStatuses.PERMISSION_DENIED,
+        NotificationReplyAckStatuses.SYNC_DISABLED,
+        NotificationReplyAckStatuses.PAUSED,
+        NotificationReplyAckStatuses.FAILED
     )
 
     fun resolveExpectedStatus(
@@ -363,6 +377,11 @@ object NotificationProtocolValidator {
             (post.subText.length > NotificationProtocolBounds.MAX_SUB_TEXT_LENGTH || containsDisallowedTextControlCharacters(post.subText))
         ) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid notification subText.")
+        }
+        if (post.replyActionLabel != null &&
+            (post.replyActionLabel.length > NotificationProtocolBounds.MAX_REPLY_ACTION_LABEL_LENGTH || containsStrictControlCharacters(post.replyActionLabel))
+        ) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid replyActionLabel.")
         }
 
         val combinedUtf8 =
@@ -654,6 +673,59 @@ object NotificationProtocolValidator {
             if (reason != null && (reason.length > NotificationProtocolBounds.MAX_REASON_LENGTH || containsStrictControlCharacters(reason))) {
                 return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid ack reason.")
             }
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateReply(
+        reply: NotificationReplyPayload?,
+        envelopeId: String?,
+        serializedEnvelopeBytes: Int? = null
+    ): ValidationResult {
+        val sizeCheck = validateEnvelopeByteSize(serializedEnvelopeBytes)
+        if (!sizeCheck.isValid) return sizeCheck
+        if (!ProtocolValidator.validateTransferId(envelopeId).isValid) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "notification.reply requires valid envelope id.")
+        }
+        if (reply == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Payload for notification.reply is required.")
+        }
+        val keyCheck = validateNotificationKey(reply.notificationKey)
+        if (!keyCheck.isValid) return keyCheck
+        if (reply.replyText.isBlank() ||
+            reply.replyText.length > NotificationProtocolBounds.MAX_REPLY_TEXT_LENGTH ||
+            reply.replyText.toByteArray(Charsets.UTF_8).size > NotificationProtocolBounds.MAX_REPLY_TEXT_UTF8_BYTES ||
+            containsDisallowedTextControlCharacters(reply.replyText)
+        ) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid replyText.")
+        }
+        return ValidationResult.ok()
+    }
+
+    fun validateReplyAck(
+        ack: NotificationReplyAckPayload?,
+        replyTo: String?,
+        serializedEnvelopeBytes: Int? = null
+    ): ValidationResult {
+        val sizeCheck = validateEnvelopeByteSize(serializedEnvelopeBytes)
+        if (!sizeCheck.isValid) return sizeCheck
+        if (!ProtocolValidator.validateTransferId(replyTo).isValid) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "notification.reply.ack requires envelope replyTo.")
+        }
+        if (ack == null) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Payload for notification.reply.ack is required.")
+        }
+        val keyCheck = validateNotificationKey(ack.notificationKey)
+        if (!keyCheck.isValid) return keyCheck
+        if (ack.sequenceNumber < 1L) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "sequenceNumber must be >= 1.")
+        }
+        if (ack.status !in allowedReplyAckStatuses) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid reply ack status '${ack.status}'.")
+        }
+        val reason = ack.reason
+        if (reason != null && (reason.length > NotificationProtocolBounds.MAX_REASON_LENGTH || containsStrictControlCharacters(reason))) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid reply ack reason.")
         }
         return ValidationResult.ok()
     }

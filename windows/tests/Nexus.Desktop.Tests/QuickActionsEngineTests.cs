@@ -191,23 +191,40 @@ static class QuickActionsEngineTests
                 {
                     if (System.Windows.Application.Current is null)
                     {
-                        var app = new System.Windows.Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-                        var rd = new ResourceDictionary();
-                        foreach (var rel in new[]
-                        {
-                            "pack://application:,,,/Nexus.Desktop;component/Themes/DesignTokens.xaml",
-                            "pack://application:,,,/Nexus.Desktop;component/Themes/Icons.xaml",
-                            "pack://application:,,,/Nexus.Desktop;component/Themes/DarkTheme.xaml",
-                            "pack://application:,,,/Nexus.Desktop;component/Themes/NexusTheme.xaml"
-                        })
-                        {
-                            rd.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri(rel, UriKind.Absolute) });
-                        }
-                        app.Resources = rd;
+                        var app = new Nexus.Desktop.App { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+                        app.InitializeComponent();
                     }
                     _ = new ScreenMirrorView();
                     _ = new PcDisplayView();
                     _ = new PcRemoteView();
+                    var msgCtrl = new FakeMessagesTreeController("dev-msg-ui", "Pixel");
+                    var msgStore = new DesktopSettingsStore(Path.Combine(tempRoot, "msg-xaml-test"));
+                    msgStore.Save(new DesktopSettings(NotificationMirrorDeviceIds: ["dev-msg-ui"]));
+                    var msgVm = new MainViewModel(msgCtrl, dispatcher, qrRenderer: _ => null, settingsStore: msgStore);
+                    msgCtrl.EmitPost("k-ui-1", "com.whatsapp", "WhatsApp", "Akash", "Hello!", 2, DateTimeOffset.UtcNow, canReply: true, replyLabel: "Reply");
+                    var msgView = new MessagesView { DataContext = msgVm };
+                    msgView.Measure(new System.Windows.Size(1024, 720));
+                    msgView.Arrange(new System.Windows.Rect(0, 0, 1024, 720));
+                    msgView.UpdateLayout();
+                    var listRoot = (UIElement)msgView.FindName("ListPaneRoot")!;
+                    var detailRoot = (UIElement)msgView.FindName("DetailPaneRoot")!;
+                    if (listRoot.Visibility != Visibility.Visible || detailRoot.Visibility != Visibility.Collapsed)
+                    {
+                        throw new InvalidOperationException($"MessagesView initial visibility wrong: list={listRoot.Visibility}, detail={detailRoot.Visibility}");
+                    }
+                    msgVm.OpenNotificationDetailCommand.Execute("dev-msg-ui::k-ui-1");
+                    msgView.UpdateLayout();
+                    if (listRoot.Visibility != Visibility.Collapsed || detailRoot.Visibility != Visibility.Visible)
+                    {
+                        throw new InvalidOperationException($"MessagesView detail-open visibility wrong: list={listRoot.Visibility}, detail={detailRoot.Visibility}");
+                    }
+                    msgVm.CloseNotificationDetailCommand.Execute(null);
+                    msgView.UpdateLayout();
+                    if (listRoot.Visibility != Visibility.Visible || detailRoot.Visibility != Visibility.Collapsed)
+                    {
+                        throw new InvalidOperationException($"MessagesView detail-close visibility wrong: list={listRoot.Visibility}, detail={detailRoot.Visibility}");
+                    }
+                    msgVm.DisposeAsync().AsTask().GetAwaiter().GetResult();
                     _ = new HomeView();
                     _ = new ToolsView();
                 }

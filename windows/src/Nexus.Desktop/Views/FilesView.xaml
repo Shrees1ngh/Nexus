@@ -476,7 +476,7 @@
                               KeyDown="OnPhoneStorageKeyDown">
                         <ListView.ItemsPanel>
                             <ItemsPanelTemplate>
-                                <WrapPanel Orientation="Horizontal" />
+                                <WrapPanel Orientation="Horizontal" ItemWidth="146" />
                             </ItemsPanelTemplate>
                         </ListView.ItemsPanel>
                         <ListView.ItemContainerStyle>
@@ -500,7 +500,7 @@
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Border Width="154" Height="112"
+                                <Border HorizontalAlignment="Stretch" Height="112"
                                         Background="{DynamicResource SecondarySurfaceBrush}"
                                         BorderBrush="{DynamicResource BorderSubtleBrush}"
                                         BorderThickness="1"

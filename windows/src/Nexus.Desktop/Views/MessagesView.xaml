@@ -165,6 +165,56 @@
                 </Setter.Value>
             </Setter>
         </Style>
+
+        <!-- Reusable Channel / App Avatar Styles -->
+        <Style x:Key="ChannelAvatarBorderStyle" TargetType="Border">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="whatsapp">
+                    <Setter Property="Background" Value="{DynamicResource SuccessSurfaceBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="telegram">
+                    <Setter Property="Background" Value="{DynamicResource InfoSurfaceBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource InfoBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="sms">
+                    <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="mail">
+                    <Setter Property="Background" Value="{DynamicResource ErrorSurfaceBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="ChannelAvatarGlyphStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="HorizontalAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="whatsapp">
+                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="telegram">
+                    <Setter Property="Foreground" Value="{DynamicResource InfoBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="sms">
+                    <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ChannelTone}" Value="mail">
+                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
     <StackPanel MaxWidth="1060" HorizontalAlignment="Stretch" Margin="0,4,0,24">
@@ -420,9 +470,10 @@
                 </TreeView>
             </Border>
 
-            <!-- Right Pane: Filtered Messages -->
+            <!-- Right Pane: Filtered Messages List OR Conversation/Detail Page -->
             <Border Grid.Column="2" Style="{DynamicResource CardBorderStyle}" Padding="16" VerticalAlignment="Stretch">
-                <StackPanel>
+                <Grid>
+                    <StackPanel x:Name="ListPaneRoot" Visibility="{Binding ShowNotificationListPane, Converter={StaticResource BoolToVis}}">
                     <DockPanel Margin="0,0,0,12">
                         <Border DockPanel.Dock="Right"
                                 Background="{DynamicResource SecondarySurfaceBrush}"
@@ -520,70 +571,111 @@
                                     <ItemsControl ItemsSource="{Binding Items}" Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
-                                                <Border Background="{DynamicResource SecondarySurfaceBrush}"
-                                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                <Border CornerRadius="12"
+                                                        Padding="14,11"
+                                                        Margin="0,0,0,6"
                                                         BorderThickness="1"
-                                                        CornerRadius="10"
-                                                        Padding="12,10"
-                                                        Margin="0,0,0,6">
-                                                    <DockPanel>
-                                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                                            <Button Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding Id}"
-                                                                    IsEnabled="{Binding CanClickMarkRead}"
-                                                                    ToolTip="Mark as read"
-                                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                                    Padding="10,5"
-                                                                    Margin="0,0,6,0">
-                                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                                    <Viewbox Width="12" Height="12" Margin="0,0,5,0">
-                                                                        <Canvas Width="24" Height="24">
-                                                                            <Path Data="{StaticResource IconCheck}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                                        </Canvas>
-                                                                    </Viewbox>
-                                                                    <TextBlock Text="Mark read" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource PrimaryTextBrush}" />
-                                                                </StackPanel>
-                                                            </Button>
-                                                            <Button Command="{Binding DataContext.CopyNotificationTextCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding Id}"
-                                                                    ToolTip="Copy"
-                                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                                    Padding="7,5"
-                                                                    Margin="0,0,6,0">
-                                                                <Viewbox Width="14" Height="14">
-                                                                    <Canvas Width="24" Height="24">
-                                                                        <Path Data="{StaticResource IconClipboard}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                                    </Canvas>
-                                                                </Viewbox>
-                                                            </Button>
-                                                            <Button Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                                                    CommandParameter="{Binding Id}"
-                                                                    IsEnabled="{Binding CanClickDismiss}"
-                                                                    Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"
-                                                                    ToolTip="Dismiss on phone"
-                                                                    Style="{StaticResource SecondaryButtonStyle}"
-                                                                    Padding="7,5">
-                                                                <Viewbox Width="14" Height="14">
-                                                                    <Canvas Width="24" Height="24">
-                                                                        <Path Data="{StaticResource IconClose}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                                                    </Canvas>
-                                                                </Viewbox>
-                                                            </Button>
-                                                        </StackPanel>
+                                                        Cursor="Hand"
+                                                        Tag="{Binding Id}"
+                                                        MouseLeftButtonUp="OnMessageCardMouseLeftButtonUp">
+                                                    <Border.Style>
+                                                        <Style TargetType="Border">
+                                                            <Setter Property="Background" Value="{DynamicResource SecondarySurfaceBrush}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                                            <Style.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter Property="Background" Value="{DynamicResource HoverSurfaceBrush}" />
+                                                                    <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                                </Trigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Border.Style>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
 
-                                                        <StackPanel>
-                                                            <DockPanel Margin="0,0,0,2">
-                                                                <TextBlock DockPanel.Dock="Right" Text="{Binding TimestampDisplay}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                                                                <TextBlock Text="{Binding TitleDisplay}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" TextWrapping="Wrap" />
-                                                            </DockPanel>
-                                                            <TextBlock Text="{Binding TextDisplay}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" />
-                                                            <TextBlock Text="{Binding SubTextDisplay}"
-                                                                       Style="{StaticResource CaptionTextStyle}"
-                                                                       Foreground="{DynamicResource MutedTextBrush}"
+                                                        <!-- Left Channel / App Avatar Badge -->
+                                                        <Border Grid.Column="0"
+                                                                Style="{StaticResource ChannelAvatarBorderStyle}"
+                                                                VerticalAlignment="Top"
+                                                                Margin="0,1,12,0">
+                                                            <TextBlock Text="{Binding AvatarGlyph}"
+                                                                       Style="{StaticResource ChannelAvatarGlyphStyle}" />
+                                                        </Border>
+
+                                                        <!-- Center Conversation Row Summary -->
+                                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,3">
+                                                                <TextBlock Text="{Binding TitleDisplay}"
+                                                                           FontWeight="SemiBold"
+                                                                           FontSize="{StaticResource FontSizeBody}"
+                                                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                                                           TextWrapping="Wrap"
+                                                                           Margin="0,0,8,0"
+                                                                           VerticalAlignment="Center" />
+                                                                <Border Background="{DynamicResource PrimarySurfaceBrush}"
+                                                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="6"
+                                                                        Padding="6,1"
+                                                                        Margin="0,0,6,0"
+                                                                        VerticalAlignment="Center">
+                                                                    <TextBlock Text="{Binding AppName}"
+                                                                               FontSize="{StaticResource FontSizeMicro}"
+                                                                               Foreground="{DynamicResource SecondaryTextBrush}" />
+                                                                </Border>
+                                                                <Border Background="{DynamicResource SelectedBackgroundBrush}"
+                                                                        BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                                                                        BorderThickness="1"
+                                                                        CornerRadius="6"
+                                                                        Padding="6,1"
+                                                                        VerticalAlignment="Center"
+                                                                        Visibility="{Binding CanReply, Converter={StaticResource BoolToVis}}">
+                                                                    <TextBlock Text="{Binding ReplyButtonLabel}"
+                                                                               FontSize="{StaticResource FontSizeMicro}"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                                                </Border>
+                                                            </WrapPanel>
+
+                                                            <TextBlock Text="{Binding ListPreviewText}"
+                                                                       FontSize="{StaticResource FontSizeSecondary}"
+                                                                       Foreground="{DynamicResource SecondaryTextBrush}"
                                                                        TextWrapping="Wrap"
+                                                                       LineHeight="18" />
+
+                                                            <TextBlock Text="{Binding SubTextDisplay}"
+                                                                       FontSize="{StaticResource FontSizeMicro}"
+                                                                       Foreground="{DynamicResource MutedTextBrush}"
+                                                                       TextTrimming="CharacterEllipsis"
                                                                        Visibility="{Binding HasSubText, Converter={StaticResource BoolToVis}}"
-                                                                       Margin="0,3,0,0" />
-                                                            <TextBlock Text="{Binding DismissStateText}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,4,0,0">
+                                                                       Margin="0,2,0,0" />
+
+                                                            <TextBlock Text="{Binding ReplyStatusText}"
+                                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                                       Visibility="{Binding HasReplyStatus, Converter={StaticResource BoolToVis}}"
+                                                                       Margin="0,4,0,0">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsReplyPending}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding IsReplyFailed}" Value="True">
+                                                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+
+                                                            <TextBlock Text="{Binding DismissStateText}"
+                                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                                       Margin="0,2,0,0">
                                                                 <TextBlock.Style>
                                                                     <Style TargetType="TextBlock">
                                                                         <Setter Property="Visibility" Value="Visible" />
@@ -603,7 +695,64 @@
                                                                 </TextBlock.Style>
                                                             </TextBlock>
                                                         </StackPanel>
-                                                    </DockPanel>
+
+                                                        <!-- Right Timestamp + Compact Quick Actions -->
+                                                        <StackPanel Grid.Column="2" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12,0,0,0">
+                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,8">
+                                                                <TextBlock Text="{Binding TimestampDisplay}"
+                                                                           FontSize="{StaticResource FontSizeMicro}"
+                                                                           Foreground="{DynamicResource MutedTextBrush}"
+                                                                           VerticalAlignment="Center"
+                                                                           Margin="0,0,6,0" />
+                                                                <Viewbox Width="10" Height="10" VerticalAlignment="Center">
+                                                                    <Canvas Width="24" Height="24">
+                                                                        <Path Data="{StaticResource IconChevronRight}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                    </Canvas>
+                                                                </Viewbox>
+                                                            </StackPanel>
+
+                                                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                                                <Button Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        CommandParameter="{Binding Id}"
+                                                                        IsEnabled="{Binding CanClickMarkRead}"
+                                                                        ToolTip="Mark as read"
+                                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                                        Padding="7,5"
+                                                                        Margin="0,0,5,0">
+                                                                    <Viewbox Width="12" Height="12">
+                                                                        <Canvas Width="24" Height="24">
+                                                                            <Path Data="{StaticResource IconCheck}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                        </Canvas>
+                                                                    </Viewbox>
+                                                                </Button>
+                                                                <Button Command="{Binding DataContext.CopyNotificationTextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        CommandParameter="{Binding Id}"
+                                                                        ToolTip="Copy message"
+                                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                                        Padding="7,5"
+                                                                        Margin="0,0,5,0">
+                                                                    <Viewbox Width="12" Height="12">
+                                                                        <Canvas Width="24" Height="24">
+                                                                            <Path Data="{StaticResource IconClipboard}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                        </Canvas>
+                                                                    </Viewbox>
+                                                                </Button>
+                                                                <Button Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        CommandParameter="{Binding Id}"
+                                                                        IsEnabled="{Binding CanClickDismiss}"
+                                                                        Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"
+                                                                        ToolTip="Dismiss on phone"
+                                                                        Style="{StaticResource SecondaryButtonStyle}"
+                                                                        Padding="7,5">
+                                                                    <Viewbox Width="12" Height="12">
+                                                                        <Canvas Width="24" Height="24">
+                                                                            <Path Data="{StaticResource IconClose}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                                        </Canvas>
+                                                                    </Viewbox>
+                                                                </Button>
+                                                            </StackPanel>
+                                                        </StackPanel>
+                                                    </Grid>
                                                 </Border>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -613,6 +762,274 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </StackPanel>
+
+                <!-- Dedicated Conversation / Detail Page (Visibility evaluated on MainViewModel BEFORE inner DataContext switch) -->
+                <Grid x:Name="DetailPaneRoot" Visibility="{Binding IsNotificationDetailOpen, Converter={StaticResource BoolToVis}}">
+                    <Grid DataContext="{Binding SelectedNotificationDetail}" MinHeight="430">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Detail Header: Back button, Avatar, Sender/Subject, App, Actions -->
+                        <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                            <Button DockPanel.Dock="Left"
+                                    Command="{Binding DataContext.CloseNotificationDetailCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    Padding="10,6"
+                                    Margin="0,0,12,0"
+                                    ToolTip="Back to messages">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="12" Height="12" Margin="0,0,5,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconChevronLeft}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Text="Back" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" />
+                                </StackPanel>
+                            </Button>
+
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                <Button Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding Id}"
+                                        IsEnabled="{Binding CanClickMarkRead}"
+                                        ToolTip="Mark as read"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="10,6"
+                                        Margin="0,0,6,0">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Viewbox Width="12" Height="12" Margin="0,0,5,0">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconCheck}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock Text="Mark read" FontSize="{StaticResource FontSizeCaption}" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Command="{Binding DataContext.CopyNotificationTextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding Id}"
+                                        ToolTip="Copy message"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="7,6"
+                                        Margin="0,0,6,0">
+                                    <Viewbox Width="14" Height="14">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconClipboard}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Button>
+                                <Button Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                        CommandParameter="{Binding Id}"
+                                        IsEnabled="{Binding CanClickDismiss}"
+                                        Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"
+                                        ToolTip="Dismiss on phone"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="7,6">
+                                    <Viewbox Width="14" Height="14">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconClose}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                </Button>
+                            </StackPanel>
+
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Border Style="{StaticResource ChannelAvatarBorderStyle}"
+                                        Margin="0,0,10,0">
+                                    <TextBlock Text="{Binding AvatarGlyph}"
+                                               Style="{StaticResource ChannelAvatarGlyphStyle}" />
+                                </Border>
+
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding TitleDisplay}"
+                                               FontWeight="SemiBold"
+                                               FontSize="{StaticResource FontSizeSubtitle}"
+                                               Foreground="{DynamicResource PrimaryTextBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                        <TextBlock Text="{Binding AppName}" FontSize="{StaticResource FontSizeMicro}" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                        <TextBlock Text=" · " FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" />
+                                        <TextBlock Text="{Binding TimestampDisplay}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource MutedTextBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Grid.Row="1" Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,0,0,14" />
+
+                        <!-- Scrollable Message / Conversation Thread Content -->
+                        <ScrollViewer Grid.Row="2"
+                                      VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      MaxHeight="420">
+                            <StackPanel VerticalAlignment="Top">
+                                <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="4,14,14,14"
+                                        Padding="16,14"
+                                        HorizontalAlignment="Stretch">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding TextDisplay}"
+                                                   FontSize="{StaticResource FontSizeBody}"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}"
+                                                   LineHeight="22"
+                                                   TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding SubTextDisplay}"
+                                                   Style="{StaticResource CaptionTextStyle}"
+                                                   Foreground="{DynamicResource MutedTextBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Visibility="{Binding HasSubText, Converter={StaticResource BoolToVis}}"
+                                                   Margin="0,8,0,0" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Confirmed Replies Sent from PC During This Session -->
+                                <ItemsControl ItemsSource="{Binding SentReplies}"
+                                              Visibility="{Binding HasSentReplies, Converter={StaticResource BoolToVis}}"
+                                              Margin="0,12,0,0">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Background="{DynamicResource SelectedBackgroundBrush}"
+                                                    BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="14,14,4,14"
+                                                    Padding="14,10"
+                                                    Margin="48,0,0,8"
+                                                    HorizontalAlignment="Right">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Text}"
+                                                               FontSize="{StaticResource FontSizeBody}"
+                                                               Foreground="{DynamicResource PrimaryTextBrush}"
+                                                               LineHeight="20"
+                                                               TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding SentAtDisplay, StringFormat='You · {0}'}"
+                                                               FontSize="{StaticResource FontSizeMicro}"
+                                                               Foreground="{DynamicResource PrimaryAccentBrush}"
+                                                               HorizontalAlignment="Right"
+                                                               Margin="0,4,0,0" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- Bottom Docked Respond / Reply Bar -->
+                        <StackPanel Grid.Row="3" Margin="0,14,0,0">
+                            <TextBlock Text="{Binding ReplyStatusText}"
+                                       FontSize="{StaticResource FontSizeCaption}"
+                                       Visibility="{Binding HasReplyStatus, Converter={StaticResource BoolToVis}}"
+                                       Margin="2,0,0,6">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsReplyPending}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsReplyFailed}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                                    BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="12,9"
+                                    Visibility="{Binding CanReply, Converter={StaticResource BoolToVis}}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <TextBox Grid.Column="0"
+                                             Text="{Binding ReplyDraftText, UpdateSourceTrigger=PropertyChanged, Mode=TwoWay}"
+                                             Tag="{Binding Id}"
+                                             IsEnabled="{Binding CanClickReply}"
+                                             KeyDown="OnReplyInputKeyDown"
+                                             IsVisibleChanged="OnReplyInputVisibleChanged"
+                                             Background="Transparent"
+                                             BorderThickness="0"
+                                             Foreground="{DynamicResource PrimaryTextBrush}"
+                                             CaretBrush="{DynamicResource PrimaryAccentBrush}"
+                                             FontSize="{StaticResource FontSizeBody}"
+                                             VerticalContentAlignment="Center"
+                                             AcceptsReturn="False"
+                                             MaxLength="1000" />
+
+                                    <TextBlock Grid.Column="0"
+                                               Text="Write a reply..."
+                                               Foreground="{DynamicResource MutedTextBrush}"
+                                               FontSize="{StaticResource FontSizeBody}"
+                                               VerticalAlignment="Center"
+                                               IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding ReplyDraftText}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding ReplyDraftText}" Value="{x:Null}">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+
+                                    <Button Grid.Column="1"
+                                            Command="{Binding DataContext.SendNotificationReplyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            CommandParameter="{Binding Id}"
+                                            IsEnabled="{Binding CanSendReply}"
+                                            Padding="14,7"
+                                            Margin="10,0,0,0">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="13" Height="13" Margin="0,0,6,0">
+                                                <Canvas Width="24" Height="24">
+                                                    <Path Data="{StaticResource IconSend}" Stroke="{DynamicResource PrimaryAccentForegroundBrush}" StrokeThickness="1.9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                                </Canvas>
+                                            </Viewbox>
+                                            <TextBlock Text="Send" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+                            </Border>
+
+                            <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="12"
+                                    Padding="12,10"
+                                    Visibility="{Binding CannotReply, Converter={StaticResource BoolToVis}}">
+                                <DockPanel>
+                                    <Button DockPanel.Dock="Right"
+                                            Command="{Binding DataContext.OpenScreenMirrorWorkspaceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Padding="10,5"
+                                            Margin="12,0,0,0">
+                                        <TextBlock Text="Mirror phone" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" />
+                                    </Button>
+                                    <TextBlock Text="Direct quick reply isn't exposed by this app's notification. Open Mirror phone to respond in the app."
+                                               Style="{StaticResource CaptionTextStyle}"
+                                               Foreground="{DynamicResource SecondaryTextBrush}"
+                                               TextWrapping="Wrap"
+                                               VerticalAlignment="Center" />
+                                </DockPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+                </Grid>
             </Border>
         </Grid>
     </StackPanel>
