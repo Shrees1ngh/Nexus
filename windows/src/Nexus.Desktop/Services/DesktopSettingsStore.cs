@@ -38,7 +38,8 @@ public sealed record DesktopSettings(
     bool IsMediaDisplayPausedLocally = false,
     bool HideMediaMetadata = false,
     IReadOnlyList<string>? DeviceControlsDeviceIds = null,
-    IReadOnlyList<string>? PcRemoteDeviceIds = null
+    IReadOnlyList<string>? PcRemoteDeviceIds = null,
+    IReadOnlyList<string>? PcRemotePowerDisabledDeviceIds = null
 )
 {
     public const int CurrentSettingsVersion = 3;

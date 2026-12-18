@@ -34,6 +34,7 @@ public partial class MainWindow : Window
         _viewModel.SetHideToTrayAction(Hide);
         _viewModel.SetTransferNoticeAction(_showTrayNotice);
         _viewModel.TroubleshootingRequested += OnTroubleshootingRequested;
+        _viewModel.PcFindAttentionRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
         WindowsClipboardAdapter.CleanupTempClipboardCache();
         _clipboard = new WindowsClipboardAdapter(() => _viewModel.NotifyLocalClipboardChanged());
         _viewModel.SetClipboardHandlers(_clipboard.ReadRich, _clipboard.Write, _clipboard.WriteFiles, _clipboard.SetMonitoring, v => _clipboard.IncludeReceivedInHistory = v);

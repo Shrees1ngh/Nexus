@@ -985,6 +985,49 @@
                             </DockPanel>
                         </Border>
 
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="14" Padding="14,10" Margin="0,0,0,10">
+                            <DockPanel>
+                                <ToggleButton DockPanel.Dock="Right"
+                                              IsChecked="{Binding AudioPhoneMicActive, Mode=OneWay}"
+                                              Command="{Binding TogglePhoneMicOnPcCommand}"
+                                              IsEnabled="{Binding CanToggleAudioBridge}"
+                                              VerticalAlignment="Center"
+                                              Cursor="Hand"
+                                              FocusVisualStyle="{x:Null}">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="Track" Width="44" Height="24" CornerRadius="12" Background="#1D2123" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1">
+                                                <Ellipse x:Name="Thumb" Width="16" Height="16" Fill="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Left" Margin="3,0,0,0" />
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter TargetName="Track" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                    <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                    <Setter TargetName="Thumb" Property="Fill" Value="#141617" />
+                                                    <Setter TargetName="Thumb" Property="HorizontalAlignment" Value="Right" />
+                                                    <Setter TargetName="Thumb" Property="Margin" Value="0,0,3,0" />
+                                                </Trigger>
+                                                <Trigger Property="IsEnabled" Value="False">
+                                                    <Setter Property="Opacity" Value="0.45" />
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                </ToggleButton>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="16" Height="16" Margin="0,0,10,0">
+                                        <Canvas Width="24" Height="24">
+                                            <Path Data="{StaticResource IconMicrophone}" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" />
+                                        </Canvas>
+                                    </Viewbox>
+                                    <StackPanel>
+                                        <TextBlock Text="Phone microphone" FontSize="{StaticResource FontSizeSecondary}" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                        <TextBlock Text="Stream phone mic to PC speakers" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <!-- Media Volume & Display Brightness Liquid SloshGauges -->
                         <UniformGrid Columns="2" Margin="0,0,0,8">
                             <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="16" Padding="12,10" Margin="0,0,5,0">

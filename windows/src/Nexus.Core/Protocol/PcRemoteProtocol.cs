@@ -26,6 +26,13 @@ public static class PcRemoteActions
     public const string SetVolume = "set_volume";
     public const string ToggleMute = "toggle_mute";
     public const string LockPc = "lock_pc";
+    public const string FindPc = "find_pc";
+    public const string RingPc = "ring_pc";
+    public const string StopRingPc = "stop_ring_pc";
+    public const string SleepPc = "sleep_pc";
+    public const string HibernatePc = "hibernate_pc";
+    public const string RestartPc = "restart_pc";
+    public const string ShutdownPc = "shutdown_pc";
 }
 
 public static class PcRemoteButtons
@@ -68,7 +75,11 @@ public sealed record PcRemoteStatePayload(
     int VolumePercent,
     bool IsMuted,
     bool CanControlInput,
-    string HostName);
+    string HostName,
+    bool AllowPowerActions = true,
+    bool IsRinging = false,
+    bool CanHibernate = false,
+    string? EndpointHint = null);
 
 public sealed record PcRemoteCommandPayload(
     string SessionId,
@@ -202,6 +213,13 @@ public static class PcRemoteProtocolValidator
 
             case PcRemoteActions.ToggleMute:
             case PcRemoteActions.LockPc:
+            case PcRemoteActions.FindPc:
+            case PcRemoteActions.RingPc:
+            case PcRemoteActions.StopRingPc:
+            case PcRemoteActions.SleepPc:
+            case PcRemoteActions.HibernatePc:
+            case PcRemoteActions.RestartPc:
+            case PcRemoteActions.ShutdownPc:
                 return ValidationResult.Ok();
 
             default:
@@ -232,6 +250,7 @@ public static class PcRemoteProtocolValidator
         if (payload is null || payload.SequenceNumber < 1 ||
             payload.VolumePercent < 0 || payload.VolumePercent > 100 ||
             string.IsNullOrWhiteSpace(payload.HostName) || payload.HostName.Length > PcRemoteProtocolBounds.MaxHostNameLength ||
+            (payload.EndpointHint is not null && payload.EndpointHint.Length > PcRemoteProtocolBounds.MaxHostNameLength) ||
             !DateTimeOffset.TryParse(payload.CapturedAtUtc, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out _))
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid PC remote state payload.");

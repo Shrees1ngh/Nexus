@@ -14,6 +14,7 @@ import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.AudioTrack
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -35,6 +36,7 @@ class AudioBridgeService : Service() {
     companion object {
         const val ACTION_START_PC_TO_PHONE = "com.nexus.android.audio.START_PC_TO_PHONE"
         const val ACTION_START_PHONE_TO_PC = "com.nexus.android.audio.START_PHONE_TO_PC"
+        const val ACTION_START_MIC_TO_PC = "com.nexus.android.audio.START_MIC_TO_PC"
         const val ACTION_STOP = "com.nexus.android.audio.STOP"
 
         const val EXTRA_SESSION_ID = "sessionId"
@@ -98,6 +100,22 @@ class AudioBridgeService : Service() {
                     fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0
                 )
                 startPhoneToPc(sid, tok, url, resultCode, resultData)
+            }
+
+            ACTION_START_MIC_TO_PC -> {
+                val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: return START_NOT_STICKY
+                val tok = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
+                val url = intent.getStringExtra(EXTRA_WS_URL) ?: return START_NOT_STICKY
+                val micType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                } else {
+                    0
+                }
+                startForegroundWithType(
+                    mode = AudioBridgeProtocol.MODE_MIC_TO_PC,
+                    fgType = micType
+                )
+                startMicToPc(sid, tok, url)
             }
         }
         return START_NOT_STICKY
@@ -243,6 +261,76 @@ class AudioBridgeService : Service() {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun startMicToPc(sessionId: String, token: String, wsUrl: String) {
+        stopBridge(notifyPeer = false, error = null)
+        activeSessionId = sessionId
+        activeMode = AudioBridgeProtocol.MODE_MIC_TO_PC
+        running.set(true)
+
+        val minBuf = AudioRecord.getMinBufferSize(
+            AudioBridgeProtocol.SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(AudioBridgeProtocol.MONO_PCM_BYTES_PER_FRAME * 4)
+
+        val record = runCatching {
+            AudioRecord.Builder()
+                .setAudioSource(MediaRecorder.AudioSource.MIC)
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(AudioBridgeProtocol.SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBuf)
+                .build()
+        }.getOrNull()
+
+        if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { record?.release() }
+            stopBridge(notifyPeer = true, error = "Unable to access phone microphone.")
+            stopSelf()
+            return
+        }
+
+        audioRecord = record
+        connectWebSocket(sessionId, token, wsUrl, AudioBridgeProtocol.MODE_MIC_TO_PC)
+
+        val seq = AtomicInteger(0)
+        record.startRecording()
+        captureThread = Thread({
+            val monoBuf = ByteArray(AudioBridgeProtocol.MONO_PCM_BYTES_PER_FRAME)
+            val stereoBuf = ByteArray(AudioBridgeProtocol.PCM_BYTES_PER_FRAME)
+            while (running.get()) {
+                var offset = 0
+                while (offset < monoBuf.size && running.get()) {
+                    val read = record.read(monoBuf, offset, monoBuf.size - offset, AudioRecord.READ_BLOCKING)
+                    if (read <= 0) break
+                    offset += read
+                }
+                if (offset == monoBuf.size) {
+                    val ws = webSocket ?: continue
+                    if (ws.queueSize() > 131_072L) continue
+                    val stereoLen = AudioBridgeProtocol.monoToStereoPcm16(monoBuf, monoBuf.size, stereoBuf)
+                    if (stereoLen > 0) {
+                        val packet = AudioBridgeProtocol.encodePacket(
+                            direction = AudioBridgeProtocol.DIRECTION_MIC_TO_PC,
+                            sequence = seq.incrementAndGet(),
+                            pcmPayload = stereoBuf,
+                            payloadLength = stereoLen
+                        )
+                        ws.send(packet.toByteString())
+                    }
+                }
+            }
+        }, "NexusMicCapture").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     private fun connectWebSocket(sessionId: String, token: String, wsUrl: String, mode: String) {
         val baseClient = AudioBridgeController.activePinnedOkHttpClient()
         if (baseClient == null) {
@@ -263,11 +351,12 @@ class AudioBridgeService : Service() {
 
         webSocket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (this@AudioBridgeService.webSocket !== webSocket || !running.get()) return
                 AudioBridgeController.sendAccept(sessionId, mode)
             }
 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-                if (!running.get() || mode != AudioBridgeProtocol.MODE_PC_TO_PHONE) return
+                if (this@AudioBridgeService.webSocket !== webSocket || !running.get() || mode != AudioBridgeProtocol.MODE_PC_TO_PHONE) return
                 val parsed = AudioBridgeProtocol.tryParsePacket(bytes.toByteArray()) ?: return
                 if (parsed.first.direction != AudioBridgeProtocol.DIRECTION_PC_TO_PHONE) return
                 while (playbackQueue.remainingCapacity() == 0) {
@@ -277,6 +366,7 @@ class AudioBridgeService : Service() {
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (this@AudioBridgeService.webSocket !== webSocket) return
                 if (running.get()) {
                     stopBridge(notifyPeer = false, error = null)
                     stopSelf()
@@ -284,6 +374,7 @@ class AudioBridgeService : Service() {
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (this@AudioBridgeService.webSocket !== webSocket) return
                 if (running.get()) {
                     stopBridge(notifyPeer = true, error = t.message ?: "Audio stream failed.")
                     stopSelf()
@@ -343,15 +434,15 @@ class AudioBridgeService : Service() {
             stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = if (mode == AudioBridgeProtocol.MODE_PC_TO_PHONE) {
-            "Phone as speaker"
-        } else {
-            "Phone sound on PC"
+        val title = when (mode) {
+            AudioBridgeProtocol.MODE_PC_TO_PHONE -> "Phone as speaker"
+            AudioBridgeProtocol.MODE_MIC_TO_PC -> "Phone microphone"
+            else -> "Phone sound on PC"
         }
-        val text = if (mode == AudioBridgeProtocol.MODE_PC_TO_PHONE) {
-            "Playing PC audio on this phone"
-        } else {
-            "Streaming phone audio to PC"
+        val text = when (mode) {
+            AudioBridgeProtocol.MODE_PC_TO_PHONE -> "Playing PC audio on this phone"
+            AudioBridgeProtocol.MODE_MIC_TO_PC -> "Streaming phone mic to PC speaker"
+            else -> "Streaming phone audio to PC"
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)

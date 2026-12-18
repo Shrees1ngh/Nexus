@@ -1,6 +1,9 @@
 <UserControl x:Class="Nexus.Desktop.Views.PcRemoteView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
     <StackPanel>
         <!-- Compact Header -->
         <DockPanel Margin="0,0,0,18">
@@ -286,5 +289,43 @@
                 </StackPanel>
             </Border>
         </UniformGrid>
+
+        <!-- Power & Locate Guardrail Card -->
+        <Border Style="{DynamicResource CardBorderStyle}" Padding="18" Margin="0,14,0,0">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Stop ringing"
+                            Command="{Binding StopPcRingCommand}"
+                            Visibility="{Binding PcIsRinging, Converter={StaticResource BoolToVis}}"
+                            Style="{StaticResource DangerButtonStyle}"
+                            Margin="0,0,12,0" />
+                    <CheckBox Style="{StaticResource ToggleSwitchStyle}"
+                              IsChecked="{Binding PcRemotePowerActionsEnabledForSelectedDevice}" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="42" Height="42" CornerRadius="11" Margin="0,0,14,0"
+                            Background="{DynamicResource DeviceFeatureSurfaceBrush}">
+                        <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconPower}"
+                                      Stroke="{DynamicResource PrimaryAccentBrush}"
+                                      StrokeThickness="1.8"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="Allow Sleep, Hibernate, Restart &amp; Shut down"
+                                   FontWeight="SemiBold"
+                                   FontSize="{StaticResource FontSizeBody}" />
+                        <TextBlock Text="{Binding PcRemotePowerSupportText}"
+                                   Style="{StaticResource CaptionTextStyle}"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
     </StackPanel>
 </UserControl>

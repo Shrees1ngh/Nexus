@@ -74,7 +74,7 @@ public sealed class AudioBridgeService : IDisposable
             return false;
         }
 
-        if (mode is not (AudioBridgeProtocolConstants.ModePcToPhone or AudioBridgeProtocolConstants.ModePhoneToPc))
+        if (!AudioBridgeProtocolConstants.IsSupportedMode(mode))
         {
             error = "Unsupported audio mode.";
             return false;
@@ -158,6 +158,12 @@ public sealed class AudioBridgeService : IDisposable
 
     public void HandleControlMessage(string deviceId, string messageType, JsonElement payload)
     {
+        if (messageType == AudioBridgeProtocolConstants.MsgClientRequest)
+        {
+            HandleClientRequest(deviceId, payload);
+            return;
+        }
+
         var changed = false;
         lock (_gate)
         {
@@ -172,6 +178,7 @@ public sealed class AudioBridgeService : IDisposable
             {
                 case AudioBridgeProtocolConstants.MsgSessionAccept:
                     _log?.Invoke($"[Audio] Phone accepted {_mode} session {_sessionId[..8]}");
+                    SendPeerState(deviceId, "streaming", _mode, _sessionId, null);
                     break;
 
                 case AudioBridgeProtocolConstants.MsgSessionStop:
@@ -197,6 +204,54 @@ public sealed class AudioBridgeService : IDisposable
             }
         }
         if (changed) NotifyStatusChanged();
+    }
+
+    private void HandleClientRequest(string deviceId, JsonElement payload)
+    {
+        if (!_isDeviceAuthorized(deviceId)) return;
+
+        var action = payload.TryGetProperty("action", out var actEl) ? actEl.GetString() : null;
+        var mode = payload.TryGetProperty("mode", out var modeEl) ? modeEl.GetString() : null;
+
+        if (string.Equals(action, "stop", StringComparison.Ordinal))
+        {
+            lock (_gate)
+            {
+                if (!string.Equals(_deviceId, deviceId, StringComparison.Ordinal) || _sessionId is null)
+                {
+                    SendPeerState(deviceId, "stopped", mode, null, null);
+                    return;
+                }
+            }
+            StopSession(sendStopToPeer: true, reason: "phone_requested_stop");
+            return;
+        }
+
+        if (string.Equals(action, "start", StringComparison.Ordinal))
+        {
+            if (!AudioBridgeProtocolConstants.IsSupportedMode(mode))
+            {
+                SendPeerState(deviceId, "error", mode, null, "Unsupported audio mode.");
+                return;
+            }
+            if (!StartSession(deviceId, mode!, out var err))
+            {
+                SendPeerState(deviceId, "error", mode, null, err ?? "Failed to start audio session.");
+            }
+        }
+    }
+
+    private void SendPeerState(string deviceId, string state, string? mode, string? sessionId, string? error)
+    {
+        try
+        {
+            _sendControlMessage(
+                deviceId,
+                AudioBridgeProtocolConstants.MsgState,
+                new { sessionId = sessionId ?? "", mode, state, error },
+                null);
+        }
+        catch { }
     }
 
     public async Task HandleWebSocketAsync(HttpContext context, CancellationToken stoppingToken)
@@ -275,7 +330,7 @@ public sealed class AudioBridgeService : IDisposable
 
                 lock (_gate) { _capturer = capturer; }
             }
-            else if (activeMode == AudioBridgeProtocolConstants.ModePhoneToPc)
+            else if (activeMode is AudioBridgeProtocolConstants.ModePhoneToPc or AudioBridgeProtocolConstants.ModeMicToPc)
             {
                 player = new WasapiAudioBridge.PcmPlayer(_log);
                 lock (_gate) { _player = player; }
@@ -362,11 +417,14 @@ public sealed class AudioBridgeService : IDisposable
                     total += result.Count;
                 } while (!result.EndOfMessage);
 
+                var expectedDirection = mode == AudioBridgeProtocolConstants.ModeMicToPc
+                    ? AudioBridgeProtocolConstants.DirectionMicToPc
+                    : AudioBridgeProtocolConstants.DirectionPhoneToPc;
                 if (result.MessageType == WebSocketMessageType.Binary &&
-                    mode == AudioBridgeProtocolConstants.ModePhoneToPc &&
+                    mode is AudioBridgeProtocolConstants.ModePhoneToPc or AudioBridgeProtocolConstants.ModeMicToPc &&
                     player is not null &&
                     AudioBridgeCodec.TryParsePacket(buffer.AsSpan(0, total), out var header, out var payload) &&
-                    header.Direction == AudioBridgeProtocolConstants.DirectionPhoneToPc &&
+                    header.Direction == expectedDirection &&
                     header.SampleRate == AudioBridgeProtocolConstants.SampleRate &&
                     header.Channels == AudioBridgeProtocolConstants.Channels)
                 {

@@ -166,6 +166,7 @@ class NexusMainViewModel(
     private data class UtilitiesUiBundle(
         val findPhone: com.nexus.android.findphone.FindPhoneUiState,
         val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
+        val audioBridge: com.nexus.android.audio.AudioBridgeUiState,
         val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
         val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState
     )
@@ -173,10 +174,11 @@ class NexusMainViewModel(
     private val utilitiesBundleFlow = combine(
         gateway.findPhoneStatus,
         gateway.pcRemoteState,
+        gateway.audioBridgeState,
         gateway.screenMirrorState,
         gateway.pcDisplayState
-    ) { fp, pcr, sm, pcd ->
-        UtilitiesUiBundle(fp, pcr, sm, pcd)
+    ) { fp, pcr, audio, sm, pcd ->
+        UtilitiesUiBundle(fp, pcr, audio, sm, pcd)
     }
 
     val uiState: StateFlow<NexusUiState> = combine(
@@ -425,6 +427,7 @@ class NexusMainViewModel(
                 host.hostDeviceId to gateway.isFindPhoneEnabledForHost(host.hostDeviceId)
             },
             pcRemoteState = utilities.pcRemote,
+            audioBridgeState = utilities.audioBridge,
             screenMirrorState = utilities.screenMirror,
             pcDisplayState = utilities.pcDisplay,
             storageError = prefs.storageError,

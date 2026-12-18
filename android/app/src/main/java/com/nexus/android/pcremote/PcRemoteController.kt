@@ -32,6 +32,10 @@ data class PcRemoteUiState(
     val hostName: String? = null,
     val volumePercent: Int = 0,
     val isMuted: Boolean = false,
+    val allowPowerActions: Boolean = true,
+    val isRingingPc: Boolean = false,
+    val canHibernate: Boolean = false,
+    val endpointHint: String? = null,
     val lastFeedback: String? = null,
     val lastFeedbackIsError: Boolean = false
 )
@@ -137,7 +141,11 @@ class PcRemoteController(
                         isEnabledOnPc = state.canControlInput,
                         hostName = state.hostName,
                         volumePercent = state.volumePercent,
-                        isMuted = state.isMuted
+                        isMuted = state.isMuted,
+                        allowPowerActions = state.allowPowerActions,
+                        isRingingPc = state.isRinging,
+                        canHibernate = state.canHibernate,
+                        endpointHint = state.endpointHint ?: current.endpointHint
                     )
                 }
             }
@@ -148,7 +156,27 @@ class PcRemoteController(
                 } ?: return
                 _uiState.update { current ->
                     current.copy(
-                        isEnabledOnPc = if (ack.status == PcRemoteAckStatuses.DISABLED) false else current.isEnabledOnPc,
+                        isEnabledOnPc = if (ack.status == PcRemoteAckStatuses.DISABLED &&
+                            ack.action !in setOf(
+                                PcRemoteActions.SLEEP_PC,
+                                PcRemoteActions.HIBERNATE_PC,
+                                PcRemoteActions.RESTART_PC,
+                                PcRemoteActions.SHUTDOWN_PC
+                            )
+                        ) false else current.isEnabledOnPc,
+                        allowPowerActions = if (ack.status == PcRemoteAckStatuses.DISABLED &&
+                            ack.action in setOf(
+                                PcRemoteActions.SLEEP_PC,
+                                PcRemoteActions.HIBERNATE_PC,
+                                PcRemoteActions.RESTART_PC,
+                                PcRemoteActions.SHUTDOWN_PC
+                            )
+                        ) false else current.allowPowerActions,
+                        isRingingPc = when {
+                            ack.action == PcRemoteActions.RING_PC && ack.status == PcRemoteAckStatuses.EXECUTED -> true
+                            ack.action == PcRemoteActions.STOP_RING_PC && ack.status == PcRemoteAckStatuses.EXECUTED -> false
+                            else -> current.isRingingPc
+                        },
                         volumePercent = ack.volumePercent ?: current.volumePercent,
                         isMuted = ack.isMuted ?: current.isMuted,
                         lastFeedback = if (ack.status != PcRemoteAckStatuses.EXECUTED || !ack.detail.isNullOrBlank()) {
@@ -201,6 +229,20 @@ class PcRemoteController(
     fun toggleMute(): Boolean = sendCommand(PcRemoteActions.TOGGLE_MUTE)
 
     fun lockWorkstationConfirmed(): Boolean = sendCommand(PcRemoteActions.LOCK_PC, confirmed = true)
+
+    fun findPc(): Boolean = sendCommand(PcRemoteActions.FIND_PC)
+
+    fun ringPc(): Boolean = sendCommand(PcRemoteActions.RING_PC)
+
+    fun stopRingPc(): Boolean = sendCommand(PcRemoteActions.STOP_RING_PC)
+
+    fun sleepPcConfirmed(): Boolean = sendCommand(PcRemoteActions.SLEEP_PC, confirmed = true)
+
+    fun hibernatePcConfirmed(): Boolean = sendCommand(PcRemoteActions.HIBERNATE_PC, confirmed = true)
+
+    fun restartPcConfirmed(): Boolean = sendCommand(PcRemoteActions.RESTART_PC, confirmed = true)
+
+    fun shutdownPcConfirmed(): Boolean = sendCommand(PcRemoteActions.SHUTDOWN_PC, confirmed = true)
 
     private fun sendCommand(
         action: String,

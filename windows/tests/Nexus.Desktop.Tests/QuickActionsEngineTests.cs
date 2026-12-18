@@ -103,6 +103,112 @@ static class QuickActionsEngineTests
         }
         pass("PcRemoteEngine enforces default-off opt-in, lock confirmation, key whitelist, and revocation");
 
+        // PcRemoteEngine System & Power + Find/Ring + AudioBridgeService Mic/ClientRequest (strictly mocked!)
+        {
+            var sent = new List<ProtocolEnvelope>();
+            var powerExecuted = new List<string>();
+            bool ringActive = false;
+            bool hibernateSupported = false;
+            string? findTriggeredFor = null;
+            using var sysEngine = new PcRemoteEngine(
+                sendRawEnvelope: (_, _, raw) =>
+                {
+                    sent.Add(JsonSerializer.Deserialize<ProtocolEnvelope>(raw, ProtocolJson.Options)!);
+                    return true;
+                },
+                hostName: "PWR-TEST-PC",
+                readVolumeState: () => (60, false, true),
+                isSleepSupported: () => true,
+                isHibernateSupported: () => hibernateSupported,
+                ringExecutor: start =>
+                {
+                    ringActive = start;
+                    return (true, start ? "Ringing" : "Stopped");
+                },
+                powerActionExecutor: action => powerExecuted.Add(action),
+                endpointHintProvider: () => "192.168.1.44:5443");
+            sysEngine.FindPcRequested += dev => findTriggeredFor = dev;
+
+            void SendSysCmd(PcRemoteCommandPayload cmd) => sysEngine.HandleIncomingControlMessage(
+                "dev-sys-1", "sess-sys", MessageTypes.PcRemoteCommand, Guid.NewGuid().ToString(), null,
+                JsonSerializer.SerializeToElement(cmd, ProtocolJson.Options), 256);
+
+            sysEngine.OnDeviceSessionConnected("dev-sys-1", "sess-sys", [Capabilities.PcRemoteV1]);
+            sysEngine.SetEnabledForDevice("dev-sys-1", true);
+
+            // Find PC & Ring PC
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.FindPc));
+            assert(findTriggeredFor == "dev-sys-1" && sysEngine.GetSnapshot("dev-sys-1").IsFindAlertActive,
+                "FindPc must raise FindPcRequested and activate Find alert");
+
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.RingPc));
+            assert(ringActive && sysEngine.GetSnapshot("dev-sys-1").IsRinging,
+                "RingPc must activate ringing state");
+
+            sysEngine.StopRingingFromPc();
+            assert(!ringActive && !sysEngine.GetSnapshot("dev-sys-1").IsRinging,
+                "StopRingingFromPc must stop ring and clear IsRinging");
+
+            // Unconfirmed power actions must require confirmation and NEVER execute
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.SleepPc, Confirmed: false));
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.RestartPc, Confirmed: false));
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.ShutdownPc, Confirmed: false));
+            assert(powerExecuted.Count == 0, "Unconfirmed power commands must never invoke power executor");
+
+            // Disabled power toggle must block Sleep/Restart/Shutdown while keeping Lock/Find working
+            sysEngine.SetPowerActionsEnabledForDevice("dev-sys-1", false);
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.SleepPc, Confirmed: true));
+            var ackPowerDisabled = sent.Last().Payload!.Value.Deserialize<PcRemoteCommandAckPayload>(ProtocolJson.Options)!;
+            assert(ackPowerDisabled.Status == PcRemoteAckStatuses.Disabled && powerExecuted.Count == 0,
+                "Disabled power setting must block SleepPc");
+
+            sysEngine.SetPowerActionsEnabledForDevice("dev-sys-1", true);
+
+            // Unsupported hibernate returns Unsupported
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.HibernatePc, Confirmed: true));
+            var ackHibUnsupported = sent.Last().Payload!.Value.Deserialize<PcRemoteCommandAckPayload>(ProtocolJson.Options)!;
+            assert(ackHibUnsupported.Status == PcRemoteAckStatuses.Unsupported && powerExecuted.Count == 0,
+                "HibernatePc must report Unsupported when IsHibernateSupported is false");
+
+            hibernateSupported = true;
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.SleepPc, Confirmed: true));
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.HibernatePc, Confirmed: true));
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.RestartPc, Confirmed: true));
+            SendSysCmd(new PcRemoteCommandPayload("sess-sys", PcRemoteActions.ShutdownPc, Confirmed: true));
+            assert(powerExecuted.SequenceEqual([PcRemoteActions.SleepPc, PcRemoteActions.HibernatePc, PcRemoteActions.RestartPc, PcRemoteActions.ShutdownPc]),
+                "Confirmed power actions must send Executed ack and invoke mocked power executor in order");
+
+            // AudioBridgeService phone-initiated MicToPc + client stop
+            var audioSent = new List<(string Type, string? Mode)>();
+            using var audioSvc = new Nexus.Runtime.Audio.AudioBridgeService(
+                sendControlMessage: (_, type, payload, _) =>
+                {
+                    var el = JsonSerializer.SerializeToElement(payload, ProtocolJson.Options);
+                    var mode = el.TryGetProperty("mode", out var m) ? m.GetString() : null;
+                    audioSent.Add((type, mode));
+                    return true;
+                },
+                isDeviceAuthorized: id => id == "dev-aud-1");
+
+            audioSvc.HandleControlMessage(
+                "dev-aud-1",
+                AudioBridgeProtocolConstants.MsgClientRequest,
+                JsonSerializer.SerializeToElement(new { action = "start", mode = AudioBridgeProtocolConstants.ModeMicToPc }, ProtocolJson.Options));
+            assert(audioSvc.GetStatusSnapshot().IsActive &&
+                   audioSvc.GetStatusSnapshot().Mode == AudioBridgeProtocolConstants.ModeMicToPc &&
+                   audioSent.Any(a => a.Type == AudioBridgeProtocolConstants.MsgSessionRequest && a.Mode == AudioBridgeProtocolConstants.ModeMicToPc),
+                "Client audio start request for mic_to_pc must initiate session");
+
+            audioSvc.HandleControlMessage(
+                "dev-aud-1",
+                AudioBridgeProtocolConstants.MsgClientRequest,
+                JsonSerializer.SerializeToElement(new { action = "stop", mode = AudioBridgeProtocolConstants.ModeMicToPc }, ProtocolJson.Options));
+            assert(!audioSvc.GetStatusSnapshot().IsActive &&
+                   audioSent.Any(a => a.Type == AudioBridgeProtocolConstants.MsgSessionStop),
+                "Client audio stop request must stop session and notify peer");
+        }
+        pass("PcRemoteEngine System/Power safety + AudioBridgeService phone-initiated mic_to_pc verified");
+
         // ScreenMirrorService + PcDisplayCastService control & session isolation
         {
             var sentTypes = new List<string>();
@@ -174,6 +280,11 @@ static class QuickActionsEngineTests
             vm.PcRemoteEnabledForSelectedDevice = true;
             assert(settingsStore.Load().Settings.PcRemoteDeviceIds?.Contains("dev-qa-1", StringComparer.Ordinal) == true,
                 "PcRemoteEnabledForSelectedDevice must persist cleanly");
+
+            vm.PcRemotePowerActionsEnabledForSelectedDevice = false;
+            assert(settingsStore.Load().Settings.PcRemotePowerDisabledDeviceIds?.Contains("dev-qa-1", StringComparer.Ordinal) == true,
+                "PcRemotePowerActionsEnabledForSelectedDevice=false must persist cleanly");
+            vm.PcRemotePowerActionsEnabledForSelectedDevice = true;
 
             vm.OpenPhoneControlsCommand.Execute(null);
             assert(vm.IsHomeSelected && !vm.ShowPcRemoteWorkspace, "Control phone quick action must return to Home and highlight Phone controls");

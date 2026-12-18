@@ -1,5 +1,6 @@
 package com.nexus.android.protocol
 
+import com.nexus.android.audio.AudioBridgeProtocol
 import com.nexus.android.pcdisplay.PcDisplayViewportMath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -159,5 +160,68 @@ class QuickActionsProtocolTests {
         val (p2x, p2y) = PcDisplayViewportMath.clampPan(999f, 999f, 1000f, 1600f, 1280, 720, zoom = 2f)
         assertEquals(500f, p2x, 0.5f)
         assertEquals(0f, p2y, 0.01f)
+    }
+
+    @Test
+    fun `pc remote validator accepts find ring and power actions plus extended state fields`() {
+        val actions = listOf(
+            PcRemoteActions.FIND_PC,
+            PcRemoteActions.RING_PC,
+            PcRemoteActions.STOP_RING_PC,
+            PcRemoteActions.SLEEP_PC,
+            PcRemoteActions.HIBERNATE_PC,
+            PcRemoteActions.RESTART_PC,
+            PcRemoteActions.SHUTDOWN_PC
+        )
+        for (action in actions) {
+            assertTrue(
+                PcRemoteProtocolValidator.validateCommand(
+                    PcRemoteCommandPayload("s1", action, confirmed = true),
+                    256
+                ).isValid
+            )
+        }
+        assertTrue(
+            PcRemoteProtocolValidator.validateState(
+                PcRemoteStatePayload(
+                    sequenceNumber = 2L,
+                    capturedAtUtc = "2026-12-18T00:00:00Z",
+                    volumePercent = 50,
+                    isMuted = false,
+                    canControlInput = true,
+                    hostName = "WIN-PC",
+                    allowPowerActions = true,
+                    isRinging = true,
+                    canHibernate = true,
+                    endpointHint = "192.168.1.10:5443"
+                )
+            ).isValid
+        )
+    }
+
+    @Test
+    fun `audio bridge monoToStereoPcm16 and mic packet framing round trip cleanly`() {
+        val mono = byteArrayOf(0x12, 0x34, 0x56.toByte(), 0x78.toByte())
+        val stereo = ByteArray(8)
+        val outLen = AudioBridgeProtocol.monoToStereoPcm16(mono, mono.size, stereo)
+        assertEquals(8, outLen)
+        assertEquals(0x12.toByte(), stereo[0])
+        assertEquals(0x34.toByte(), stereo[1])
+        assertEquals(0x12.toByte(), stereo[2])
+        assertEquals(0x34.toByte(), stereo[3])
+        assertEquals(0x56.toByte(), stereo[4])
+        assertEquals(0x78.toByte(), stereo[5])
+
+        val packet = AudioBridgeProtocol.encodePacket(
+            direction = AudioBridgeProtocol.DIRECTION_MIC_TO_PC,
+            sequence = 42,
+            pcmPayload = stereo,
+            payloadLength = outLen
+        )
+        val parsed = AudioBridgeProtocol.tryParsePacket(packet)
+        assertNotNull(parsed)
+        assertEquals(AudioBridgeProtocol.DIRECTION_MIC_TO_PC, parsed!!.first.direction)
+        assertEquals(42L, parsed.first.sequence)
+        assertEquals(8, parsed.second.size)
     }
 }

@@ -64,6 +64,8 @@
     <Geometry x:Key="IconBackspace">M21,4 H8 L1,12 L8,20 H21 A2,2 0 0,0 23,18 V6 A2,2 0 0,0 21,4 Z M18,9 L12,15 M12,9 L18,15</Geometry>
     <Geometry x:Key="IconMoon">M21,12.79 A9,9 0 1,1 11.21,3 A7,7 0 0,0 21,12.79 Z</Geometry>
     <Geometry x:Key="IconFlashlight">M18,2 H6 V6 L9,9 V22 H15 V9 L18,6 V2 Z M12,13 V15</Geometry>
+    <Geometry x:Key="IconMicrophone">M9,4 A3,3 0 0,1 15,4 V11 A3,3 0 0,1 9,11 Z M6,11 A6,6 0 0,0 18,11 M12,17 V21 M9,21 H15</Geometry>
+    <Geometry x:Key="IconPower">M12,3 V11 M17.66,6.34 A8,8 0 1,1 6.34,6.34</Geometry>
     <Geometry x:Key="IconQr">M3,3 H9 V9 H3 Z M15,3 H21 V9 H15 Z M3,15 H9 V21 H3 Z M15,15 H18 V18 H15 Z M18,18 H21 V21 H18 Z</Geometry>
 
 </ResourceDictionary>

@@ -296,6 +296,40 @@
                     </ScrollViewer.Style>
                     <StackPanel HorizontalAlignment="Stretch">
 
+                        <!-- Global Find / Ring PC Alert Banner -->
+                        <Border Style="{DynamicResource CardBorderStyle}"
+                                BorderBrush="{DynamicResource PrimaryAccentBrush}"
+                                Visibility="{Binding HasFindPcBanner, Converter={StaticResource BoolToVis}}"
+                                Margin="0,0,0,14">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="Stop ringing"
+                                            Command="{Binding StopPcRingCommand}"
+                                            Visibility="{Binding PcIsRinging, Converter={StaticResource BoolToVis}}"
+                                            Style="{StaticResource DangerButtonStyle}"
+                                            Margin="0,0,8,0" />
+                                    <Button Content="Dismiss"
+                                            Command="{Binding DismissFindPcAlertCommand}"
+                                            Style="{StaticResource SecondaryButtonStyle}" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Width="38" Height="38" CornerRadius="10"
+                                            Background="{DynamicResource SelectedBackgroundBrush}"
+                                            Margin="0,0,12,0">
+                                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="{StaticResource IconBell}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Border>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding FindPcBannerTitle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                        <TextBlock Text="{Binding FindPcBannerSubtitle}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+
                         <!-- Global Incoming File Offer Banner -->
                         <Border Style="{DynamicResource CardBorderStyle}" Visibility="{Binding HasPendingIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                             <DockPanel>
