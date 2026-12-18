@@ -192,6 +192,81 @@ public sealed class SignatureStartupOverlay : Grid
         private static readonly Color DotHighlightColor = Color.FromRgb(0xF3, 0xF6, 0xCE);
         private static readonly Color DotEdgeColor = Color.FromRgb(0xB3, 0xBC, 0x70);
 
+        private static readonly StreamGeometry FinalLogoGeometry = BuildFinalLogoGeometry();
+        private static readonly RadialGradientBrush DotOrbBrush = BuildDotOrbBrush();
+        private static readonly RadialGradientBrush ShadowUnitBrush = BuildShadowUnitBrush();
+        private static readonly RadialGradientBrush AmbientSoftBrush = BuildAmbientUnitBrush(Color.FromRgb(0xA5, 0xAE, 0x99));
+        private static readonly RadialGradientBrush AmbientGreenBrush = BuildAmbientUnitBrush(GreenColor);
+        private static readonly LinearGradientBrush GreenTileBrush = BrushCache.Linear(Color.FromRgb(0xE7, 0xEB, 0xBB), Color.FromRgb(0xC5, 0xCC, 0x83));
+        private static readonly LinearGradientBrush WhiteTileBrush = BrushCache.Linear(Color.FromRgb(0xF6, 0xF7, 0xEF), Color.FromRgb(0xC6, 0xCE, 0xCA));
+        private static readonly LinearGradientBrush PcShellBrush = BrushCache.Linear(
+            (0.0, Color.FromRgb(0x85, 0x8D, 0x84)),
+            (0.20, Color.FromRgb(0x42, 0x49, 0x49)),
+            (0.68, Color.FromRgb(0x23, 0x28, 0x28)),
+            (1.0, Color.FromRgb(0x6D, 0x76, 0x6C)));
+        private static readonly LinearGradientBrush PcScreenBrush = BrushCache.Linear(Color.FromRgb(0x30, 0x36, 0x37), Color.FromRgb(0x15, 0x18, 0x19));
+        private static readonly LinearGradientBrush PcBaseBrush = BrushCache.Vertical(
+            (0.0, Color.FromRgb(0x81, 0x8A, 0x81)),
+            (0.26, Color.FromRgb(0x7A, 0x82, 0x7A)),
+            (0.82, Color.FromRgb(0x59, 0x63, 0x5E)),
+            (1.0, Color.FromRgb(0x4F, 0x58, 0x54)));
+        private static readonly LinearGradientBrush PhoneShellBrush = BrushCache.Linear(
+            (0.0, Color.FromRgb(0x85, 0x8D, 0x82)),
+            (0.30, Color.FromRgb(0x3B, 0x42, 0x41)),
+            (0.70, Color.FromRgb(0x25, 0x2A, 0x2B)),
+            (1.0, Color.FromRgb(0x77, 0x80, 0x77)));
+        private static readonly LinearGradientBrush PhoneScreenBrush = BrushCache.Linear(Color.FromRgb(0x30, 0x36, 0x37), Color.FromRgb(0x14, 0x18, 0x19));
+
+        private static StreamGeometry BuildFinalLogoGeometry()
+        {
+            var geom = new StreamGeometry();
+            using (var ctx = geom.Open())
+            {
+                ctx.BeginFigure(LogoPoints[0], isFilled: true, isClosed: true);
+                for (var i = 1; i < LogoPoints.Length; i++)
+                    ctx.LineTo(LogoPoints[i], isStroked: false, isSmoothJoin: false);
+            }
+            geom.Freeze();
+            return geom;
+        }
+
+        private static RadialGradientBrush BuildDotOrbBrush()
+        {
+            var b = new RadialGradientBrush(new GradientStopCollection
+            {
+                new(DotHighlightColor, 0.0),
+                new(GreenColor, 0.55),
+                new(DotEdgeColor, 1.0)
+            })
+            {
+                Center = new Point(0.36, 0.35),
+                GradientOrigin = new Point(0.32, 0.30),
+                RadiusX = 0.72,
+                RadiusY = 0.72
+            };
+            b.Freeze();
+            return b;
+        }
+
+        private static RadialGradientBrush BuildShadowUnitBrush()
+        {
+            var b = new RadialGradientBrush(Color.FromArgb(140, 0, 0, 0), Color.FromArgb(0, 0, 0, 0));
+            b.Freeze();
+            return b;
+        }
+
+        private static RadialGradientBrush BuildAmbientUnitBrush(Color rgb)
+        {
+            var b = new RadialGradientBrush(new GradientStopCollection
+            {
+                new(Color.FromArgb(255, rgb.R, rgb.G, rgb.B), 0.0),
+                new(Color.FromArgb(61, rgb.R, rgb.G, rgb.B), 0.42),
+                new(Color.FromArgb(0, rgb.R, rgb.G, rgb.B), 1.0)
+            });
+            b.Freeze();
+            return b;
+        }
+
         private double _progress;
         private double _alpha = 1.0;
 
@@ -242,7 +317,7 @@ public sealed class SignatureStartupOverlay : Grid
 
         private static void DrawFinalMark(DrawingContext dc, double alpha)
         {
-            DrawGlyph(dc, WhiteColor, alpha, null);
+            dc.DrawGeometry(BrushCache.Get(WhiteColor, alpha), null, FinalLogoGeometry);
             DrawPolishedDot(dc, DotTarget, DotRadius, 1.0, 1.0, 0.0, alpha);
         }
 
@@ -271,21 +346,9 @@ public sealed class SignatureStartupOverlay : Grid
             dc.PushTransform(new RotateTransform(angleRad * (180.0 / Math.PI)));
             dc.PushTransform(new ScaleTransform(sx, sy));
 
-            var orbBrush = new RadialGradientBrush(new GradientStopCollection
-            {
-                new(Color.FromArgb((byte)(Clamp(alpha) * 255), DotHighlightColor.R, DotHighlightColor.G, DotHighlightColor.B), 0.0),
-                new(Color.FromArgb((byte)(Clamp(alpha) * 255), GreenColor.R, GreenColor.G, GreenColor.B), 0.55),
-                new(Color.FromArgb((byte)(Clamp(alpha) * 255), DotEdgeColor.R, DotEdgeColor.G, DotEdgeColor.B), 1.0)
-            })
-            {
-                Center = new Point(0.36, 0.35),
-                GradientOrigin = new Point(0.32, 0.30),
-                RadiusX = 0.72,
-                RadiusY = 0.72
-            };
-            orbBrush.Freeze();
-            dc.DrawEllipse(orbBrush, null, new Point(0, 0), radius, radius);
-            // Subtle glossy specular sheen
+            if (alpha < 0.999) dc.PushOpacity(alpha);
+            dc.DrawEllipse(DotOrbBrush, null, new Point(0, 0), radius, radius);
+            if (alpha < 0.999) dc.Pop();
             dc.DrawEllipse(
                 BrushCache.Get(Color.FromRgb(0xFF, 0xFF, 0xFF), 0.28 * alpha),
                 null,
@@ -325,24 +388,17 @@ public sealed class SignatureStartupOverlay : Grid
         private static void DrawShadowOval(DrawingContext dc, double x, double y, double rx, double ry, double alpha)
         {
             if (alpha <= 0 || rx <= 0 || ry <= 0) return;
-            var brush = new RadialGradientBrush(
-                Color.FromArgb((byte)(Clamp(0.55 * alpha) * 255), 0, 0, 0),
-                Color.FromArgb(0, 0, 0, 0));
-            brush.Freeze();
-            dc.DrawEllipse(brush, null, new Point(x, y), rx, ry);
+            dc.PushOpacity(alpha);
+            dc.DrawEllipse(ShadowUnitBrush, null, new Point(x, y), rx, ry);
+            dc.Pop();
         }
 
         private static void DrawAmbient(DrawingContext dc, double x, double y, double radius, Color rgb, double alpha)
         {
             if (alpha <= 0 || radius <= 0) return;
-            var brush = new RadialGradientBrush(new GradientStopCollection
-            {
-                new(Color.FromArgb((byte)(Clamp(alpha) * 255), rgb.R, rgb.G, rgb.B), 0.0),
-                new(Color.FromArgb((byte)(Clamp(alpha * 0.24) * 255), rgb.R, rgb.G, rgb.B), 0.42),
-                new(Color.FromArgb(0, rgb.R, rgb.G, rgb.B), 1.0)
-            });
-            brush.Freeze();
-            dc.DrawEllipse(brush, null, new Point(x, y), radius, radius);
+            dc.PushOpacity(alpha);
+            dc.DrawEllipse(rgb == GreenColor ? AmbientGreenBrush : AmbientSoftBrush, null, new Point(x, y), radius, radius);
+            dc.Pop();
         }
 
         private static void DrawTaperedTrail(DrawingContext dc, double u, Color color, double strength, double span, Func<double, Point> route)
@@ -361,10 +417,7 @@ public sealed class SignatureStartupOverlay : Grid
         private static void DrawTile(DrawingContext dc, double x, double y, double w, double h, bool isGreen, double alpha)
         {
             if (alpha <= 0) return;
-            var fill = isGreen
-                ? BrushCache.Linear(Color.FromRgb(0xE7, 0xEB, 0xBB), Color.FromRgb(0xC5, 0xCC, 0x83))
-                : BrushCache.Linear(Color.FromRgb(0xF6, 0xF7, 0xEF), Color.FromRgb(0xC6, 0xCE, 0xCA));
-            DrawRound(dc, x, y, w, h, Math.Min(8.0, h * 0.2), fill, null, alpha);
+            DrawRound(dc, x, y, w, h, Math.Min(8.0, h * 0.2), isGreen ? GreenTileBrush : WhiteTileBrush, null, alpha);
 
             var ix = x + w * 0.17;
             var iy = y + h * 0.19;
@@ -420,20 +473,14 @@ public sealed class SignatureStartupOverlay : Grid
         {
             if (alpha <= 0) return;
             DrawShadowOval(dc, x + w * 0.5, y + h + 15.0, w * 0.62, 17.0, 0.9 * alpha);
-            var shellBrush = BrushCache.Linear(
-                (0.0, Color.FromRgb(0x85, 0x8D, 0x84)),
-                (0.20, Color.FromRgb(0x42, 0x49, 0x49)),
-                (0.68, Color.FromRgb(0x23, 0x28, 0x28)),
-                (1.0, Color.FromRgb(0x6D, 0x76, 0x6C)));
-            DrawRound(dc, x, y, w, h, 11.0, shellBrush, BrushCache.Pen(Color.FromRgb(0x8C, 0x95, 0x8B), 0.55, alpha), alpha);
+            DrawRound(dc, x, y, w, h, 11.0, PcShellBrush, BrushCache.Pen(Color.FromRgb(0x8C, 0x95, 0x8B), 0.55, alpha), alpha);
             DrawRound(dc, x + 2.4, y + 2.5, w - 4.8, h - 5.0, 9.0, BrushCache.Get(Color.FromRgb(0x0F, 0x12, 0x12), alpha));
 
             var sx = x + 8.0;
             var sy = y + 9.0;
             var sw = w - 16.0;
             var sh = h - 19.0;
-            var screenBrush = BrushCache.Linear(Color.FromRgb(0x30, 0x36, 0x37), Color.FromRgb(0x15, 0x18, 0x19));
-            DrawRound(dc, sx, sy, sw, sh, 6.0, screenBrush, null, alpha);
+            DrawRound(dc, sx, sy, sw, sh, 6.0, PcScreenBrush, null, alpha);
 
             dc.PushClip(new RectangleGeometry(new Rect(sx, sy, sw, sh), 6.0, 6.0));
             DrawRound(dc, sx + 7.0, sy + 7.0, sw - 14.0, 10.0, 4.0, BrushCache.Get(Color.FromRgb(0x30, 0x36, 0x37), alpha));
@@ -485,13 +532,8 @@ public sealed class SignatureStartupOverlay : Grid
                 ctx.QuadraticBezierTo(new Point(x - 17.0, y + h + 9.0), new Point(x - 15.0, y + h + 6.0), false, false);
             }
             baseGeom.Freeze();
-            var baseBrush = BrushCache.Vertical(
-                (0.0, Color.FromRgb(0x81, 0x8A, 0x81)),
-                (0.26, Color.FromRgb(0x7A, 0x82, 0x7A)),
-                (0.82, Color.FromRgb(0x59, 0x63, 0x5E)),
-                (1.0, Color.FromRgb(0x4F, 0x58, 0x54)));
             if (alpha < 0.999) dc.PushOpacity(alpha);
-            dc.DrawGeometry(baseBrush, null, baseGeom);
+            dc.DrawGeometry(PcBaseBrush, null, baseGeom);
             if (alpha < 0.999) dc.Pop();
             DrawLineSeg(dc, x - 8.0, y + h + 8.7, x + w + 8.0, y + h + 8.7, Color.FromRgb(0x99, 0xA1, 0x98), 0.55, 0.45 * alpha);
         }
@@ -500,15 +542,9 @@ public sealed class SignatureStartupOverlay : Grid
         {
             if (alpha <= 0) return;
             DrawShadowOval(dc, x + w * 0.5, y + h + 10.0, w * 0.72, 11.0, 0.8 * alpha);
-            var shellBrush = BrushCache.Linear(
-                (0.0, Color.FromRgb(0x85, 0x8D, 0x82)),
-                (0.30, Color.FromRgb(0x3B, 0x42, 0x41)),
-                (0.70, Color.FromRgb(0x25, 0x2A, 0x2B)),
-                (1.0, Color.FromRgb(0x77, 0x80, 0x77)));
-            DrawRound(dc, x, y, w, h, 13.0, shellBrush, BrushCache.Pen(Color.FromRgb(0x9A, 0x9F, 0x96), 0.55, alpha), alpha);
+            DrawRound(dc, x, y, w, h, 13.0, PhoneShellBrush, BrushCache.Pen(Color.FromRgb(0x9A, 0x9F, 0x96), 0.55, alpha), alpha);
             DrawRound(dc, x + 2.2, y + 2.2, w - 4.4, h - 4.4, 11.0, BrushCache.Get(Color.FromRgb(0x0C, 0x10, 0x10), alpha));
-            var screenBrush = BrushCache.Linear(Color.FromRgb(0x30, 0x36, 0x37), Color.FromRgb(0x14, 0x18, 0x19));
-            DrawRound(dc, x + 4.8, y + 4.7, w - 9.6, h - 9.4, 9.0, screenBrush, null, alpha);
+            DrawRound(dc, x + 4.8, y + 4.7, w - 9.6, h - 9.4, 9.0, PhoneScreenBrush, null, alpha);
 
             dc.DrawEllipse(BrushCache.Get(Color.FromRgb(0x0A, 0x0D, 0x0D), alpha), BrushCache.Pen(Color.FromRgb(0x40, 0x48, 0x47), 0.5, alpha), new Point(x + w * 0.5, y + 10.0), 2.15, 2.15);
             DrawLineSeg(dc, x + 11.0, y + 10.0, x + 18.0, y + 10.0, Color.FromRgb(0x86, 0x91, 0x8A), 0.8, alpha);
@@ -704,31 +740,41 @@ public sealed class SignatureStartupOverlay : Grid
 
     private static class BrushCache
     {
+        private static readonly System.Collections.Generic.Dictionary<uint, SolidColorBrush> SolidCache = new();
+        private static readonly System.Collections.Generic.Dictionary<(uint Argb, int WidthKey), Pen> PenCache = new();
+
         public static SolidColorBrush Get(uint argb)
         {
+            if (SolidCache.TryGetValue(argb, out var cached)) return cached;
             var c = Color.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
             var b = new SolidColorBrush(c);
             b.Freeze();
+            SolidCache[argb] = b;
             return b;
         }
 
         public static SolidColorBrush Get(Color color, double alpha = 1.0)
         {
             var a = (byte)Math.Round(Clamp(alpha) * color.A);
-            var b = new SolidColorBrush(Color.FromArgb(a, color.R, color.G, color.B));
-            b.Freeze();
-            return b;
+            var argb = ((uint)a << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+            return Get(argb);
         }
 
         public static Pen Pen(Color color, double width, double alpha = 1.0)
         {
-            var p = new Pen(Get(color, alpha), width)
+            var a = (byte)Math.Round(Clamp(alpha) * color.A);
+            var argb = ((uint)a << 24) | ((uint)color.R << 16) | ((uint)color.G << 8) | color.B;
+            var widthKey = (int)Math.Round(width * 20.0);
+            var key = (argb, widthKey);
+            if (PenCache.TryGetValue(key, out var cached)) return cached;
+            var p = new Pen(Get(argb), width)
             {
                 StartLineCap = PenLineCap.Round,
                 EndLineCap = PenLineCap.Round,
                 LineJoin = PenLineJoin.Round
             };
             p.Freeze();
+            PenCache[key] = p;
             return p;
         }
 
