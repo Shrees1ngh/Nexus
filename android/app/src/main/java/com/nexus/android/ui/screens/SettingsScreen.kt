@@ -1,6 +1,7 @@
 package com.nexus.android.ui.screens
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -830,12 +831,42 @@ fun FilesSyncSettingsScreen(
     onClipboardSyncForActiveHostChanged: (Boolean) -> Unit,
     onClipboardAutoSendChanged: (Boolean) -> Unit,
     onClipboardAutoReceiveChanged: (Boolean) -> Unit,
+    onRefreshPhoneStorageAccess: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semantic = LocalNexusSemanticColors.current
+    val context = LocalContext.current
     val targetHostId = state.activeHostDeviceId ?: state.selectedHostDeviceId ?: state.preferredHostDeviceId
     val targetHostName = state.activeHostName ?: state.preferredHostName ?: "selected PC"
     val hasTargetHost = targetHostId != null
+    val phoneStorageSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { onRefreshPhoneStorageAccess() }
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { onRefreshPhoneStorageAccess() }
+    val openPhoneStorageAccessSettings = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val appSettingsIntent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            )
+            try {
+                phoneStorageSettingsLauncher.launch(appSettingsIntent)
+            } catch (_: ActivityNotFoundException) {
+                phoneStorageSettingsLauncher.launch(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else if (state.phoneStorageState.granted) {
+            phoneStorageSettingsLauncher.launch(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${context.packageName}")
+                )
+            )
+        } else {
+            legacyStoragePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -877,6 +908,31 @@ fun FilesSyncSettingsScreen(
                 title = "Received files destination",
                 subtitle = "Downloads/Nexus (scoped storage)",
                 icon = NexusIcons.FolderOpen
+            )
+        }
+
+        NexusCard {
+            Text("Phone storage", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            NexusSettingsRow(
+                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    "All-files access"
+                } else {
+                    "Shared-storage permission"
+                },
+                subtitle = state.phoneStorageState.statusMessage,
+                icon = NexusIcons.FolderOpen,
+                trailingText = if (state.phoneStorageState.granted) "Allowed" else "Required",
+                showChevron = true,
+                onClick = openPhoneStorageAccessSettings
+            )
+            Text(
+                text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    "Android still protects other apps' private data and some system folders."
+                } else {
+                    "Android 11 or later is required for full shared-storage access."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = semantic.textSecondary
             )
         }
 

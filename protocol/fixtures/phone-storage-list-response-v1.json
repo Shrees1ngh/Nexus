@@ -1,0 +1,35 @@
+{
+  "v": 1,
+  "type": "phone.storage.list.response",
+  "id": "phone-storage-list-1",
+  "timestampUtc": "2026-12-18T12:00:00Z",
+  "payload": {
+    "path": "DCIM",
+    "parentPath": "",
+    "entries": [
+      {
+        "name": "Camera",
+        "path": "DCIM/Camera",
+        "isDirectory": true,
+        "sizeBytes": 0,
+        "lastModified": 1735689600000,
+        "canRead": true,
+        "canWrite": false
+      },
+      {
+        "name": "photo.jpg",
+        "path": "DCIM/photo.jpg",
+        "isDirectory": false,
+        "sizeBytes": 123456,
+        "lastModified": 1735689601000,
+        "mimeType": "image/jpeg",
+        "canRead": true,
+        "canWrite": false
+      }
+    ],
+    "success": true,
+    "requestId": "list-1",
+    "chunkIndex": 0,
+    "totalChunks": 1
+  }
+}

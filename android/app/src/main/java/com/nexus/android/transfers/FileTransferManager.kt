@@ -143,6 +143,16 @@ class AndroidFileTransferEnvironment(
             return LocalFileMetadata(file.name, file.length(), java.net.URLConnection.guessContentTypeFromName(file.name))
         }
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File) ?: return null
+            if (!file.isFile || !file.canRead()) return null
+            return LocalFileMetadata(
+                FileNameSanitizer.SanitizeFallback(file.name),
+                file.length(),
+                java.net.URLConnection.guessContentTypeFromName(file.name),
+                file.lastModified().takeIf { it > 0L }
+            )
+        }
         runCatching {
             appContext.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
@@ -185,6 +195,10 @@ class AndroidFileTransferEnvironment(
     override fun openInputStream(uriString: String): InputStream? {
         if (ShareStaging.isStaged(uriString)) return ShareStaging.resolve(appContext, uriString)?.inputStream()
         val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        if (uri.scheme == "file") {
+            val file = uri.path?.let(::File) ?: return null
+            return runCatching { file.takeIf { it.isFile && it.canRead() }?.inputStream() }.getOrNull()
+        }
         return runCatching { appContext.contentResolver.openInputStream(uri) }.getOrNull()
     }
 
@@ -433,6 +447,7 @@ class FileTransferManager(
     private val lock = Any()
     private val transfers = LinkedHashMap<String, InternalTransfer>()
     private val rejectedBatchIds = HashSet<String>()
+    private val preapprovedBatchIds = LinkedHashMap<String, Long>()
     private var recoveryJob: Job? = null
     private val _transfersFlow = MutableStateFlow<List<FileTransferSnapshot>>(emptyList())
     val transfersFlow: StateFlow<List<FileTransferSnapshot>> = _transfersFlow.asStateFlow()
@@ -682,8 +697,16 @@ class FileTransferManager(
     fun enqueueOutgoingEntries(
         entries: List<OutgoingEntry>,
         expectedPeer: String? = null,
-        collisionPolicy: FileCollisionPolicy = FileCollisionPolicy.Rename
+        collisionPolicy: FileCollisionPolicy = FileCollisionPolicy.Rename,
+        requestedBatchId: String? = null
     ): Int {
+        if (requestedBatchId != null &&
+            (requestedBatchId.length !in 1..64 ||
+                requestedBatchId.any { !(it.isLetterOrDigit() || it == '-' || it == '_') })
+        ) {
+            onStatusLog("Rejected file batch with an invalid identifier.")
+            return 0
+        }
         val peer = activeConnectionInfo()?.third
         if (peer == null || (expectedPeer != null && peer != expectedPeer)) {
             onStatusLog("Connect to a Windows PC before sending files.")
@@ -722,11 +745,18 @@ class FileTransferManager(
         }
         if (metas.isEmpty() || (expectedPeer != null && metas.size != entries.size)) return 0
 
-        val batchId = UUID.randomUUID().toString().replace("-", "").take(12)
+        val batchId = requestedBatchId ?: UUID.randomUUID().toString().replace("-", "").take(12)
         val batchTotalBytes = metas.sumOf { it.sizeBytes }
         synchronized(lock) {
             if (expectedPeer != null && (activeConnectionInfo()?.third != expectedPeer ||
                 transfers.values.count { !isTerminal(it.state) } + metas.size > 256)) return 0
+            if (requestedBatchId != null && transfers.values.any {
+                    it.batchId == requestedBatchId && !isTerminal(it.state)
+                }
+            ) {
+                onStatusLog("Rejected duplicate active file batch.")
+                return 0
+            }
             metas.forEachIndexed { idx, entry ->
                 val transferId = UUID.randomUUID().toString().replace("-", "")
                 transfers[transferId] = InternalTransfer(
@@ -850,8 +880,25 @@ class FileTransferManager(
         ids.forEach { acceptIncoming(it) }
     }
 
+    fun preapproveBatch(batchId: String) {
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            preapprovedBatchIds.entries.removeAll { it.value <= now }
+            if (preapprovedBatchIds.size >= 128) {
+                preapprovedBatchIds.remove(preapprovedBatchIds.keys.first())
+            }
+            rejectedBatchIds.remove(batchId)
+            preapprovedBatchIds[batchId] = now + 10 * 60 * 1000L
+        }
+    }
+
+    fun clearBatchPreapproval(batchId: String) {
+        synchronized(lock) { preapprovedBatchIds.remove(batchId) }
+    }
+
     fun rejectBatch(batchId: String) {
         val ids = synchronized(lock) {
+            preapprovedBatchIds.remove(batchId)
             rejectedBatchIds.add(batchId)
             transfers.values
                 .filter {
@@ -1132,6 +1179,7 @@ class FileTransferManager(
         }
 
         var shouldRejectBatch = false
+        var shouldAutoAcceptBatch = false
         val snap = synchronized(lock) {
             val prev = transfers[offer.transferId]
             if (prev != null && prev !== item) {
@@ -1152,6 +1200,11 @@ class FileTransferManager(
             }
             if (offer.batchId != null && offer.batchId in rejectedBatchIds) {
                 shouldRejectBatch = true
+            }
+            if (offer.batchId != null) {
+                val now = System.currentTimeMillis()
+                preapprovedBatchIds.entries.removeAll { it.value <= now }
+                shouldAutoAcceptBatch = preapprovedBatchIds.containsKey(offer.batchId)
             }
             transfers[offer.transferId] = item
             publishLocked()
@@ -1176,7 +1229,7 @@ class FileTransferManager(
         }
         onStatusLog("Incoming file offer: '$sanitized' (${offer.fileSizeBytes} bytes).")
         onIncomingOffer(snap)
-        if (item.wasAccepted || autoAcceptTrustedFiles()) {
+        if (item.wasAccepted || shouldAutoAcceptBatch || autoAcceptTrustedFiles()) {
             acceptIncoming(offer.transferId)
         }
     }

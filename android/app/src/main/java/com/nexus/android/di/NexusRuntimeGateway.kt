@@ -137,6 +137,21 @@ interface NexusRuntimeGateway {
     fun isAutoAcceptEnabledForHost(hostId: String): Boolean = false
     fun setAutoAcceptForHost(hostId: String, enabled: Boolean) {}
 
+    val phoneStorageState: StateFlow<com.nexus.android.phonestorage.PhoneStorageUiState>
+        get() = MutableStateFlow(com.nexus.android.phonestorage.PhoneStorageUiState())
+    fun refreshPhoneStorageAccess() {}
+
+    val pcStorageState: StateFlow<com.nexus.android.pcstorage.PcStorageUiState>
+        get() = MutableStateFlow(com.nexus.android.pcstorage.PcStorageUiState())
+    fun ensurePcStorageLoaded() {}
+    fun navigatePcStorageTo(path: String) {}
+    fun navigatePcStorageBack() {}
+    fun navigatePcStorageForward() {}
+    fun navigatePcStorageUp() {}
+    fun refreshPcStorage() {}
+    fun downloadPcStoragePaths(paths: List<String>): Boolean = false
+    fun peerSupportsPcStorage(): Boolean = false
+
     val clipboardStatus: StateFlow<ClipboardSyncSnapshot>
         get() = kotlinx.coroutines.flow.MutableStateFlow(ClipboardSyncSnapshot())
     fun isClipboardSyncEnabledForHost(hostId: String): Boolean = false

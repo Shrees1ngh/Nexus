@@ -100,6 +100,19 @@ object MessageTypes {
     const val PC_DISPLAY_SESSION_STOP = "pc.display.session.stop"
     const val PC_DISPLAY_STATE = "pc.display.state"
     const val PC_DISPLAY_INPUT = "pc.display.input"
+
+    // Phone Storage
+    const val PHONE_STORAGE_ACCESS_REQUEST = "phone.storage.access.request"
+    const val PHONE_STORAGE_ACCESS_STATUS = "phone.storage.access.status"
+
+    const val PHONE_STORAGE_LIST_REQUEST = "phone.storage.list.request"
+    const val PHONE_STORAGE_LIST_RESPONSE = "phone.storage.list.response"
+    const val PHONE_STORAGE_DOWNLOAD_REQUEST = "phone.storage.download.request"
+    const val PHONE_STORAGE_DOWNLOAD_RESPONSE = "phone.storage.download.response"
+    const val PC_STORAGE_LIST_REQUEST = "pc.storage.list.request"
+    const val PC_STORAGE_LIST_RESPONSE = "pc.storage.list.response"
+    const val PC_STORAGE_DOWNLOAD_REQUEST = "pc.storage.download.request"
+    const val PC_STORAGE_DOWNLOAD_RESPONSE = "pc.storage.download.response"
 }
 
 object Capabilities {
@@ -117,6 +130,9 @@ object Capabilities {
     const val PC_REMOTE_V1 = "pc.remote.v1"
     const val SCREEN_MIRROR_V1 = "screen.mirror.v1"
     const val PC_DISPLAY_V1 = "pc.display.v1"
+
+    const val PHONE_STORAGE_V1 = "phone.storage.v1"
+    const val PC_STORAGE_V1 = "pc.storage.v1"
 }
 
 object ProtocolErrorCodes {
@@ -528,4 +544,77 @@ data class NotificationDismissResultPayload(
 data class NotificationDismissAckPayload(
     val results: List<NotificationDismissResultPayload>,
     val sequenceNumber: Long
+)
+
+
+// ----------------------------------------------------
+// PHONE STORAGE
+// ----------------------------------------------------
+
+object PhoneStorageProtocolBounds {
+    const val MAX_ENVELOPE_BYTES = 16 * 1024
+    const val MAX_PATH_LENGTH = 512
+    const val MAX_ENTRIES_PER_CHUNK = 30
+    const val MAX_LIST_RESPONSE_PAYLOAD_BYTES = 12 * 1024
+    const val MAX_DIRECTORY_CHUNKS = 1024
+    const val MAX_DOWNLOAD_PATHS_PER_REQUEST = 128
+    const val MAX_RECURSIVE_ITEMS = 256
+}
+
+@Serializable
+data class PhoneStorageAccessRequestPayload(
+    val action: String = "request_access"
+)
+
+@Serializable
+data class PhoneStorageAccessStatusPayload(
+    val granted: Boolean,
+    val rootName: String? = null,
+    val message: String? = null
+)
+
+@Serializable
+data class PhoneStorageListRequestPayload(
+    val path: String = "",
+    val requestId: String? = null
+)
+
+@Serializable
+data class PhoneStorageEntryPayload(
+    val name: String,
+    val path: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long = 0L,
+    val lastModified: Long = 0L,
+    val mimeType: String? = null,
+    val canRead: Boolean = true,
+    val canWrite: Boolean = false
+)
+
+@Serializable
+data class PhoneStorageListResponsePayload(
+    val path: String,
+    val parentPath: String? = null,
+    val entries: List<PhoneStorageEntryPayload>,
+    val success: Boolean = true,
+    val error: String? = null,
+    val requestId: String? = null,
+    val chunkIndex: Int = 0,
+    val totalChunks: Int = 1
+)
+
+@Serializable
+data class PhoneStorageDownloadRequestPayload(
+    val path: String = "",
+    val paths: List<String>? = null,
+    val batchId: String? = null
+)
+
+@Serializable
+data class PhoneStorageDownloadResponsePayload(
+    val path: String = "",
+    val accepted: Boolean = true,
+    val message: String? = null,
+    val batchId: String? = null,
+    val queuedCount: Int = 0
 )

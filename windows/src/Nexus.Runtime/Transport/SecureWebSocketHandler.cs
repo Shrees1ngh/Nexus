@@ -80,6 +80,8 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, JsonElement?>? PcDisplayMessageReceived;
     public event Action<string, string, string, JsonElement?>? WebcamMessageReceived;
     public event Action<string, string, JsonElement?>? AudioBridgeMessageReceived;
+    public event Action<string, string, string, JsonElement?>? PhoneStorageMessageReceived;
+    public event Action<string, string, string, JsonElement?>? PcStorageMessageReceived;
     public event Action<string>? DeviceRevoked;
 
     public int ActiveConnectionCount => Volatile.Read(ref _activeConnections);
@@ -891,7 +893,7 @@ public sealed class SecureWebSocketHandler
             DeviceName: _hostName,
             DeviceKind: "windows",
             OsVersion: Environment.OSVersion.VersionString,
-            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1, Capabilities.DeviceFindV1, Capabilities.PcRemoteV1, Capabilities.ScreenMirrorV1, Capabilities.PcDisplayV1]);
+            Capabilities: ["heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FileTransferV1, Capabilities.FileTransferV2, Capabilities.ClipboardSyncV1, Capabilities.ClipboardMediaV1, Capabilities.ClipboardV1, Capabilities.NotificationsV1, Capabilities.DeviceInfoV1, Capabilities.MediaControlsV1, Capabilities.DeviceControlsV1, Capabilities.DeviceFindV1, Capabilities.PcRemoteV1, Capabilities.ScreenMirrorV1, Capabilities.PcDisplayV1, Capabilities.PhoneStorageV1, Capabilities.PcStorageV1]);
 
         client.EnqueueReply(MessageTypes.Welcome, env.Id, welcome);
         return true;
@@ -1103,6 +1105,28 @@ public sealed class SecureWebSocketHandler
                         break;
                     }
                     AudioBridgeMessageReceived?.Invoke(client.AuthenticatedDeviceId, env.Type, env.Payload);
+                    break;
+
+                case MessageTypes.PhoneStorageAccessStatus:
+                case MessageTypes.PhoneStorageListResponse:
+                case MessageTypes.PhoneStorageDownloadResponse:
+                    if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
+                    {
+                        client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");
+                        break;
+                    }
+                    PhoneStorageMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
+                    break;
+
+                case MessageTypes.PcStorageListRequest:
+                case MessageTypes.PcStorageDownloadRequest:
+                    HandleCapabilityControlMessage(
+                        client,
+                        env,
+                        Capabilities.PcStorageV1,
+                        Encoding.UTF8.GetByteCount(outcome.Text),
+                        (deviceId, sessionId, messageType, _, _, payload, _) =>
+                            PcStorageMessageReceived?.Invoke(deviceId, sessionId, messageType, payload));
                     break;
 
                 case MessageTypes.SessionDisconnectAck:

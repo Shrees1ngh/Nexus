@@ -133,8 +133,9 @@ public sealed class FeatureCapabilityRegistry
                 "Two-way carrier SMS sending is planned in Feature 13. Incoming SMS and OTP notifications mirror live under Messages > SMS."),
             [FeatureCapabilityId.RemoteFileExplorer] = new(
                 FeatureCapabilityId.RemoteFileExplorer, "Phone storage explorer", "Files",
-                false, false, true, string.Empty,
-                "Remote browsing of phone storage is planned."),
+                true, false, true,
+                "Browse accessible Android folders, download files and folders offline, and copy items to Windows Explorer.",
+                string.Empty),
             [FeatureCapabilityId.PhoneGallery] = new(
                 FeatureCapabilityId.PhoneGallery, "Phone gallery", "Files",
                 false, false, true, string.Empty,

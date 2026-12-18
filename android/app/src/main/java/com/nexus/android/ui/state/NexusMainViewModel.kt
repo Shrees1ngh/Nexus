@@ -167,16 +167,34 @@ class NexusMainViewModel(
         val findPhone: com.nexus.android.findphone.FindPhoneUiState,
         val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
         val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
-        val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState
+        val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState,
+        val phoneStorage: com.nexus.android.phonestorage.PhoneStorageUiState,
+        val pcStorage: com.nexus.android.pcstorage.PcStorageUiState
     )
 
-    private val utilitiesBundleFlow = combine(
+    private data class UtilitiesCoreUiBundle(
+        val findPhone: com.nexus.android.findphone.FindPhoneUiState,
+        val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
+        val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
+        val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState,
+        val phoneStorage: com.nexus.android.phonestorage.PhoneStorageUiState
+    )
+
+    private val utilitiesCoreBundleFlow = combine(
         gateway.findPhoneStatus,
         gateway.pcRemoteState,
         gateway.screenMirrorState,
-        gateway.pcDisplayState
-    ) { fp, pcr, sm, pcd ->
-        UtilitiesUiBundle(fp, pcr, sm, pcd)
+        gateway.pcDisplayState,
+        gateway.phoneStorageState
+    ) { fp, pcr, sm, pcd, ps ->
+        UtilitiesCoreUiBundle(fp, pcr, sm, pcd, ps)
+    }
+
+    private val utilitiesBundleFlow = combine(
+        utilitiesCoreBundleFlow,
+        gateway.pcStorageState
+    ) { core, pcs ->
+        UtilitiesUiBundle(core.findPhone, core.pcRemote, core.screenMirror, core.pcDisplay, core.phoneStorage, pcs)
     }
 
     val uiState: StateFlow<NexusUiState> = combine(
@@ -348,6 +366,7 @@ class NexusMainViewModel(
             startupState = startupState,
             isOnboardingDismissed = prefs.onboardingDismissed,
             peerSupportsClipboard = gateway.clipboardStatus.value.peerSupportsClipboard,
+            peerSupportsPcStorage = gateway.peerSupportsPcStorage(),
             trustedHosts = trustedItems,
             discoveredHosts = discoveredItems,
             diagnosticMessages = messages,
@@ -427,6 +446,8 @@ class NexusMainViewModel(
             pcRemoteState = utilities.pcRemote,
             screenMirrorState = utilities.screenMirror,
             pcDisplayState = utilities.pcDisplay,
+            phoneStorageState = utilities.phoneStorage,
+            pcStorageState = utilities.pcStorage,
             storageError = prefs.storageError,
             pairingFeedback = prefs.pairingFeedback
         )
@@ -656,6 +677,14 @@ class NexusMainViewModel(
     fun acceptIncomingBatch(batchId: String) = gateway.acceptIncomingBatch(batchId)
     fun rejectIncomingBatch(batchId: String) = gateway.rejectIncomingBatch(batchId)
     fun clearTransferHistory() = gateway.clearTransferHistory()
+    fun refreshPhoneStorageAccess() = gateway.refreshPhoneStorageAccess()
+    fun ensurePcStorageLoaded() = gateway.ensurePcStorageLoaded()
+    fun navigatePcStorageTo(path: String) = gateway.navigatePcStorageTo(path)
+    fun navigatePcStorageBack() = gateway.navigatePcStorageBack()
+    fun navigatePcStorageForward() = gateway.navigatePcStorageForward()
+    fun navigatePcStorageUp() = gateway.navigatePcStorageUp()
+    fun refreshPcStorage() = gateway.refreshPcStorage()
+    fun downloadPcStoragePaths(paths: List<String>): Boolean = gateway.downloadPcStoragePaths(paths)
     fun setAutoAcceptForActiveHost(enabled: Boolean) {
         val hostId = gateway.sessionSnapshot.value.activeHostDeviceId ?: _selectedHostId.value ?: return
         gateway.setAutoAcceptForHost(hostId, enabled)

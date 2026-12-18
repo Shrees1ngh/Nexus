@@ -19,6 +19,9 @@ using Nexus.Host.Security;
 using Nexus.Host.Storage;
 using Nexus.Host.Transport;
 using Nexus.Runtime;
+using Nexus.Runtime.PcStorage;
+using Nexus.Runtime.PhoneStorage;
+using Nexus.Host.Transfers;
 
 if (!OperatingSystem.IsWindows())
 {
@@ -1361,6 +1364,7 @@ try
     await DeviceTelemetryEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     await MediaControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
     await DeviceControlsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
+    await PcStorageEngineTests.RunAllAsync(tempRoot, Pass, Assert);
     VirtualCameraServiceTests.RunAll(Pass, Assert);
     WebcamPipelineTests.RunAll(Pass, Assert);
     await QuickActionsEngineTests.RunAllAsync(tempRoot, dispatcher, Pass, Assert);
@@ -1450,6 +1454,85 @@ try
             "Removing last SMS must prune SMS branch and reset selection to root Messages");
     }
     Pass("Unified Messages hub merges Alerts + Messages and dynamically builds SMS / WhatsApp / Telegram / App tree");
+
+    // Phone Storage directory responses and downloads stay correlated to the requesting peer and batch.
+    {
+        var sentMessages = new List<(string DeviceId, string SessionId, string Type, object Payload)>();
+        using var phoneStorage = new PhoneStorageEngine((deviceId, sessionId, type, payload) =>
+        {
+            sentMessages.Add((deviceId, sessionId, type, payload));
+            return true;
+        });
+
+        phoneStorage.OnPeerConnected("phone-1", [Capabilities.PhoneStorageV1], "session-1");
+        Assert(sentMessages.Any(message => message.Type == MessageTypes.PhoneStorageAccessRequest),
+            "Supported phone must receive an access-status request");
+
+        var accessStatus = JsonSerializer.SerializeToElement(
+            new PhoneStorageAccessStatusPayload(true, "Internal storage"),
+            ProtocolJson.Options);
+        phoneStorage.HandleIncomingControlMessage(
+            "phone-1",
+            "session-1",
+            MessageTypes.PhoneStorageAccessStatus,
+            accessStatus);
+
+        var listRequest = sentMessages.Last(message => message.Type == MessageTypes.PhoneStorageListRequest)
+            .Payload as PhoneStorageListRequestPayload;
+        Assert(listRequest is not null, "Granted access must trigger a root directory listing");
+
+        var listing = JsonSerializer.SerializeToElement(
+            new PhoneStorageListResponsePayload(
+                string.Empty,
+                null,
+                [new PhoneStorageEntryPayload("Documents", "Documents", true)],
+                RequestId: listRequest!.RequestId),
+            ProtocolJson.Options);
+        phoneStorage.HandleIncomingControlMessage(
+            "phone-1",
+            "session-1",
+            MessageTypes.PhoneStorageListResponse,
+            listing);
+
+        var snapshot = phoneStorage.GetSnapshot("phone-1");
+        Assert(snapshot.AccessGranted && !snapshot.IsLoading &&
+               snapshot.Entries.Count == 1 && snapshot.Entries[0].Name == "Documents",
+            "Matching directory response must populate the phone-storage snapshot");
+
+        var requestResult = phoneStorage.RequestDownload(
+            "phone-1",
+            ["Documents/report.pdf"],
+            Path.Combine(tempRoot, "phone-downloads"));
+        Assert(requestResult.Sent, "Phone storage download request must be sent");
+        var downloadRequest = sentMessages.Last(message => message.Type == MessageTypes.PhoneStorageDownloadRequest)
+            .Payload as PhoneStorageDownloadRequestPayload;
+        Assert(!string.IsNullOrWhiteSpace(downloadRequest?.BatchId),
+            "Phone storage download request must carry a batch identifier");
+
+        var unrelatedOffer = new FileTransferSnapshot(
+            "transfer-unrelated",
+            "phone-1",
+            FileTransferDirection.AndroidToWindows,
+            "other.pdf",
+            12,
+            0,
+            0,
+            null,
+            FileTransferState.Offered,
+            BatchId: "unrelated-batch");
+        Assert(!phoneStorage.TryBindIncomingTransferDestination(unrelatedOffer, out _),
+            "Unrelated incoming transfer must not be routed into the phone-storage destination");
+
+        var matchingOffer = unrelatedOffer with
+        {
+            TransferId = "transfer-requested",
+            BatchId = downloadRequest!.BatchId
+        };
+        Assert(phoneStorage.TryBindIncomingTransferDestination(matchingOffer, out var destination) &&
+               destination == Path.Combine(tempRoot, "phone-downloads"),
+            "Requested transfer batch must bind to its selected download destination");
+    }
+    Pass("Phone Storage listing and download routing stay correlated to the requested peer and batch");
 
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;

@@ -10,6 +10,7 @@ using Nexus.Runtime.Audio;
 using Nexus.Runtime.Controls;
 using Nexus.Runtime.Media;
 using Nexus.Runtime.PcDisplay;
+using Nexus.Runtime.PhoneStorage;
 using Nexus.Runtime.Remote;
 using Nexus.Runtime.ScreenMirror;
 using Nexus.Runtime.Webcam;
@@ -100,6 +101,8 @@ public interface INexusHostController : IAsyncDisposable
     event Action<WebcamCommandAck>? WebcamCommandAckReceived;
     event Action<string>? WebcamPhoneSessionStarted;
     event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged { add { } remove { } }
+    event Action<string>? PhoneStorageStateChanged { add { } remove { } }
+    event Action<ClipboardCopyReadyEvent>? PhoneStorageClipboardCopyReady { add { } remove { } }
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -241,4 +244,14 @@ public interface INexusHostController : IAsyncDisposable
         return false;
     }
     void StopAudioBridgeSession(string reason = "Stopped on Windows.") { }
+
+    PhoneStorageDeviceSnapshot GetPhoneStorageSnapshot(string? deviceId) =>
+        new(deviceId ?? string.Empty, false, false, null, "Not supported.", string.Empty, null, [], false, null);
+    bool RequestPhoneStorageAccessStatus(string deviceId) => false;
+    bool ListPhoneStorageDirectory(string deviceId, string path) => false;
+    (bool Sent, string? ErrorMessage) DownloadFromPhoneStorage(
+        string deviceId,
+        IReadOnlyList<string> paths,
+        string destinationDirectory,
+        bool isClipboardCopy = false) => (false, "Not supported.");
 }

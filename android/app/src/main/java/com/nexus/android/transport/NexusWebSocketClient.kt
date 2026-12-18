@@ -103,7 +103,9 @@ class NexusWebSocketClient(
     private val onScreenMirrorMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
     private val onPcDisplayMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
     private val onWebcamMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
-    private val onAudioMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> }
+    private val onAudioMessage: (type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _ -> },
+    private val onPhoneStorageMessage: (peerId: String, type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _ -> },
+    private val onPcStorageMessage: (peerId: String, type: String, payload: kotlinx.serialization.json.JsonElement?) -> Unit = { _, _, _ -> }
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
@@ -290,6 +292,10 @@ class NexusWebSocketClient(
 
     fun activeHostName(): String? = synchronized(stateLock) {
         if (_state.value != ConnectionState.PairedReady) null else targetPairedHost?.hostName
+    }
+
+    fun activePeerCapabilities(): Set<String> = synchronized(stateLock) {
+        if (_state.value != ConnectionState.PairedReady) emptySet() else activePeerCapabilities.toSet()
     }
 
     fun sendWebcamControlMessage(type: String, payload: kotlinx.serialization.json.JsonElement): Boolean {
@@ -1050,7 +1056,7 @@ class NexusWebSocketClient(
             deviceName = localDeviceName.take(ProtocolValidator.MAX_DEVICE_NAME_LENGTH),
             deviceKind = "android",
             osVersion = "Android ${Build.VERSION.RELEASE}",
-            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1, Capabilities.DEVICE_FIND_V1, Capabilities.PC_REMOTE_V1, Capabilities.SCREEN_MIRROR_V1, Capabilities.PC_DISPLAY_V1)
+            capabilities = listOf("heartbeat.v1", "pair.v1", "auth.v1", "chat.v1", Capabilities.FILE_TRANSFER_V1, Capabilities.FILE_TRANSFER_V2, Capabilities.CLIPBOARD_SYNC_V1, Capabilities.CLIPBOARD_MEDIA_V1, Capabilities.CLIPBOARD_V1, Capabilities.NOTIFICATIONS_V1, Capabilities.DEVICE_INFO_V1, Capabilities.MEDIA_CONTROLS_V1, Capabilities.DEVICE_CONTROLS_V1, Capabilities.DEVICE_FIND_V1, Capabilities.PC_REMOTE_V1, Capabilities.SCREEN_MIRROR_V1, Capabilities.PC_DISPLAY_V1, Capabilities.PHONE_STORAGE_V1, Capabilities.PC_STORAGE_V1)
         )
         val env = ProtocolEnvelope(
             v = 1,
@@ -1217,6 +1223,25 @@ class NexusWebSocketClient(
             com.nexus.android.audio.AudioBridgeProtocol.MSG_SESSION_STOP -> {
                 val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
                 if (ok) onAudioMessage(env.type, env.payload)
+            }
+            MessageTypes.PHONE_STORAGE_ACCESS_REQUEST,
+            MessageTypes.PHONE_STORAGE_LIST_REQUEST,
+            MessageTypes.PHONE_STORAGE_DOWNLOAD_REQUEST -> {
+                val peerId = synchronized(stateLock) {
+                    if (_state.value == ConnectionState.PairedReady && activeWebSocket === ws && gen == sessionGeneration.get()) {
+                        targetPairedHost?.hostDeviceId
+                    } else null
+                }
+                if (peerId != null) onPhoneStorageMessage(peerId, env.type, env.payload)
+            }
+            MessageTypes.PC_STORAGE_LIST_RESPONSE,
+            MessageTypes.PC_STORAGE_DOWNLOAD_RESPONSE -> {
+                val peerId = synchronized(stateLock) {
+                    if (_state.value == ConnectionState.PairedReady && activeWebSocket === ws && gen == sessionGeneration.get()) {
+                        targetPairedHost?.hostDeviceId
+                    } else null
+                }
+                if (peerId != null) onPcStorageMessage(peerId, env.type, env.payload)
             }
             MessageTypes.SESSION_DISCONNECT -> handleSessionDisconnect(gen, ws, env)
             MessageTypes.HOST_STOPPING -> handleHostStopping(gen, ws, env)

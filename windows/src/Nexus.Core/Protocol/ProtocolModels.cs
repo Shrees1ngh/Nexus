@@ -123,6 +123,20 @@ public static class MessageTypes
     public const string PcDisplaySessionStop = "pc.display.session.stop";
     public const string PcDisplayState = "pc.display.state";
     public const string PcDisplayInput = "pc.display.input";
+
+    // Phone Storage
+    public const string PhoneStorageAccessRequest = "phone.storage.access.request";
+    public const string PhoneStorageAccessStatus = "phone.storage.access.status";
+    public const string PhoneStorageListRequest = "phone.storage.list.request";
+    public const string PhoneStorageListResponse = "phone.storage.list.response";
+    public const string PhoneStorageDownloadRequest = "phone.storage.download.request";
+    public const string PhoneStorageDownloadResponse = "phone.storage.download.response";
+
+    // Windows PC storage browser (Android -> Windows)
+    public const string PcStorageListRequest = "pc.storage.list.request";
+    public const string PcStorageListResponse = "pc.storage.list.response";
+    public const string PcStorageDownloadRequest = "pc.storage.download.request";
+    public const string PcStorageDownloadResponse = "pc.storage.download.response";
 }
 
 public static class Capabilities
@@ -141,6 +155,8 @@ public static class Capabilities
     public const string PcRemoteV1 = "pc.remote.v1";
     public const string ScreenMirrorV1 = "screen.mirror.v1";
     public const string PcDisplayV1 = "pc.display.v1";
+    public const string PhoneStorageV1 = "phone.storage.v1";
+    public const string PcStorageV1 = "pc.storage.v1";
 }
 
 /// <summary>
