@@ -233,7 +233,9 @@ public interface INexusHostController : IAsyncDisposable
         new(deviceId ?? string.Empty, false, false, false, null, [], [], null, false, "Not supported.", false);
     bool IsCallsEnabledForDevice(string deviceId) => false;
     void SetCallsEnabledForDevice(string deviceId, bool enabled) { }
-    (bool Sent, string? ErrorMessage) DialPhoneNumber(string deviceId, string phoneNumber) =>
+    (bool Sent, string? ErrorMessage) DialPhoneNumber(string deviceId, string phoneNumber, string? provider = null, string? simId = null) =>
+        (false, "Not supported.");
+    (bool Sent, string? ErrorMessage) OpenSmsForNumber(string deviceId, string phoneNumber, string? provider = null) =>
         (false, "Not supported.");
     (bool Sent, string? ErrorMessage) AnswerPhoneCall(string deviceId) =>
         (false, "Not supported.");

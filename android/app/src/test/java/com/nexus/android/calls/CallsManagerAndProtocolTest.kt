@@ -4,12 +4,14 @@ import com.nexus.android.protocol.CallEntryDto
 import com.nexus.android.protocol.CallEntryTypes
 import com.nexus.android.protocol.CallsAckStatuses
 import com.nexus.android.protocol.CallsActions
+import com.nexus.android.protocol.CallSimAccountDto
 import com.nexus.android.protocol.CallsCommandAckPayload
 import com.nexus.android.protocol.CallsCommandPayload
 import com.nexus.android.protocol.CallsLiveStates
 import com.nexus.android.protocol.CallsPeer
 import com.nexus.android.protocol.CallsProtocolBounds
 import com.nexus.android.protocol.CallsProtocolValidator
+import com.nexus.android.protocol.CallsProviders
 import com.nexus.android.protocol.CallsSnapshotPayload
 import com.nexus.android.protocol.ContactEntryDto
 import com.nexus.android.protocol.MessageTypes
@@ -36,19 +38,28 @@ private class FakeCallsGateway : CallsPlatformGateway {
     )
     var recents: List<CallEntryDto> = emptyList()
     var contacts: List<ContactEntryDto> = emptyList()
+    var simAccounts: List<CallSimAccountDto> = listOf(CallSimAccountDto("sim-1", "SIM 1 · Test Carrier", "Test Carrier", 1))
+    var hasWhatsApp: Boolean = true
     val placedCalls = mutableListOf<String>()
+    val openedSms = mutableListOf<Pair<String, String>>()
     var observersStoppedCount = 0
 
     override fun checkPermissions(): CallsPermissionSnapshot = perms
     override fun queryRecentCalls(limit: Int): List<CallEntryDto> = recents.take(limit)
     override fun queryContacts(limit: Int): List<ContactEntryDto> = contacts.take(limit)
+    override fun querySimAccounts(): List<CallSimAccountDto> = simAccounts
+    override fun hasWhatsAppInstalled(): Boolean = hasWhatsApp
     override fun lookupContactName(phoneNumber: String): String? =
         contacts.firstOrNull { it.number == phoneNumber }?.displayName
     override fun currentCallState(): Pair<String, String?> = CallsLiveStates.IDLE to null
-    override fun placeCall(sanitizedNumber: String): CallActionResult {
+    override fun placeCall(sanitizedNumber: String, provider: String, simId: String?): CallActionResult {
         if (!perms.hasCallPhone) return CallActionResult(CallsAckStatuses.PERMISSION_REQUIRED, "Missing CALL_PHONE")
         placedCalls.add(sanitizedNumber)
         return CallActionResult(CallsAckStatuses.EXECUTED, "Calling $sanitizedNumber")
+    }
+    override fun openSms(sanitizedNumber: String, provider: String): CallActionResult {
+        openedSms.add(sanitizedNumber to provider)
+        return CallActionResult(CallsAckStatuses.EXECUTED, "Opening chat for $sanitizedNumber")
     }
     override fun answerCall(): CallActionResult = CallActionResult(CallsAckStatuses.EXECUTED, "Answered")
     override fun endCall(): CallActionResult = CallActionResult(CallsAckStatuses.EXECUTED, "Ended")
@@ -72,13 +83,25 @@ class CallsManagerAndProtocolTest {
 
         assertTrue(
             CallsProtocolValidator.validateCommand(
-                CallsCommandPayload("cmd-1", CallsActions.DIAL, "+1 555 0100"),
+                CallsCommandPayload("cmd-1", CallsActions.DIAL, "+1 555 0100", provider = CallsProviders.SIM, simId = "sim-1"),
+                serializedEnvelopeBytes = 256
+            ).isValid
+        )
+        assertTrue(
+            CallsProtocolValidator.validateCommand(
+                CallsCommandPayload("cmd-1b", CallsActions.OPEN_SMS, "+1 555 0100", provider = CallsProviders.WHATSAPP),
                 serializedEnvelopeBytes = 256
             ).isValid
         )
         assertFalse(
             CallsProtocolValidator.validateCommand(
                 CallsCommandPayload("cmd-2", CallsActions.DIAL, "javascript:alert(1)"),
+                serializedEnvelopeBytes = 256
+            ).isValid
+        )
+        assertFalse(
+            CallsProtocolValidator.validateCommand(
+                CallsCommandPayload("cmd-2b", CallsActions.OPEN_SMS, "   "),
                 serializedEnvelopeBytes = 256
             ).isValid
         )
@@ -154,13 +177,13 @@ class CallsManagerAndProtocolTest {
         val permAck = ProtocolJson.json.decodeFromJsonElement<CallsCommandAckPayload>(sent.last().first.payload!!)
         assertEquals(CallsAckStatuses.PERMISSION_REQUIRED, permAck.status)
 
-        // Granted -> EXECUTED and places call
+        // Granted -> EXECUTED and places call with provider + SIM slot
         gateway.perms = gateway.perms.copy(hasCallPhone = true)
         manager.handleIncomingControlMessage(
             peer,
             MessageTypes.CALLS_COMMAND,
             "env-dial-3",
-            ProtocolJson.json.encodeToJsonElement(CallsCommandPayload("cmd-3", CallsActions.DIAL, "+919800011122"))
+            ProtocolJson.json.encodeToJsonElement(CallsCommandPayload("cmd-3", CallsActions.DIAL, "+919800011122", provider = CallsProviders.SIM, simId = "sim-1"))
         )
         Thread.sleep(150)
         val execAckEnv = sent.last().first
@@ -168,6 +191,20 @@ class CallsManagerAndProtocolTest {
         val execAck = ProtocolJson.json.decodeFromJsonElement<CallsCommandAckPayload>(execAckEnv.payload!!)
         assertEquals(CallsAckStatuses.EXECUTED, execAck.status)
         assertEquals(listOf("+919800011122"), gateway.placedCalls)
+
+        // OPEN_SMS returns EXECUTED
+        manager.handleIncomingControlMessage(
+            peer,
+            MessageTypes.CALLS_COMMAND,
+            "env-sms-1",
+            ProtocolJson.json.encodeToJsonElement(CallsCommandPayload("cmd-4", CallsActions.OPEN_SMS, "+919800011122", provider = CallsProviders.WHATSAPP))
+        )
+        Thread.sleep(150)
+        val smsAckEnv = sent.last().first
+        assertEquals("env-sms-1", smsAckEnv.replyTo)
+        val smsAck = ProtocolJson.json.decodeFromJsonElement<CallsCommandAckPayload>(smsAckEnv.payload!!)
+        assertEquals(CallsAckStatuses.EXECUTED, smsAck.status)
+        assertEquals(listOf("+919800011122" to CallsProviders.WHATSAPP), gateway.openedSms)
 
         manager.onSessionChanged(null)
         Thread.sleep(150)

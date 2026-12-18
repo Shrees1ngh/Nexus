@@ -291,6 +291,9 @@
                                 <DataTrigger Binding="{Binding IsSettingsSelected}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding IsCallsSelected}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </ScrollViewer.Style>
@@ -390,7 +393,6 @@
                         <Grid>
                             <views:HomeView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsHomeSelected, Converter={StaticResource BoolToVis}}" />
                             <views:MessagesView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsMessagesSelected, Converter={StaticResource BoolToVis}}" />
-                            <views:CallsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsCallsSelected, Converter={StaticResource BoolToVis}}" />
                             <views:FilesView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsFilesSelected, Converter={StaticResource BoolToVis}}" />
                             <views:ClipboardView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsClipboardSelected, Converter={StaticResource BoolToVis}}" />
                             <views:ToolsView IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding ShowToolsList, Converter={StaticResource BoolToVis}}" />
@@ -402,6 +404,9 @@
                         </Grid>
                     </StackPanel>
                 </ScrollViewer>
+
+                <!-- Calls Page (Full-Height 2-Column Split Rail + Centered Dialer Canvas) -->
+                <views:CallsView Grid.Row="1" IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsCallsSelected, Converter={StaticResource BoolToVis}}" />
 
                 <!-- Settings Page (Full-Height Docked Category Sidebar + Independent Scroll) -->
                 <views:SettingsView Grid.Row="1" IsVisibleChanged="OnPageVisibilityChanged" Visibility="{Binding IsSettingsSelected, Converter={StaticResource BoolToVis}}" />

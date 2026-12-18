@@ -96,10 +96,16 @@ static class QuickActionsProtocolTests
             assert(CallsProtocolValidator.SanitizeDialableNumber("+91 98765-43210") == "+91 98765-43210", "E.164 formatting must pass");
             assert(CallsProtocolValidator.SanitizeDialableNumber("tel://123") is null, "Scheme injection must fail");
             assert(CallsProtocolValidator.SanitizeDialableNumber("123;pause") is null, "Command delimiter must fail");
-            assert(CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c1", CallsActions.Dial, "+1 555 0100"), 256).IsValid,
-                "Valid dial command must pass");
+            assert(CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c1", CallsActions.Dial, "+1 555 0100", Provider: CallsProviders.Sim, SimId: "sim-1"), 256).IsValid,
+                "Valid dial command with SIM slot must pass");
+            assert(CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c1b", CallsActions.OpenSms, "+1 555 0100", Provider: CallsProviders.WhatsApp), 256).IsValid,
+                "Valid open_sms command with WhatsApp provider must pass");
+            assert(!CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c1c", CallsActions.Dial, "+1 555 0100", Provider: "telegram"), 256).IsValid,
+                "Unsupported provider must fail");
             assert(!CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c2", CallsActions.Dial, "bad!"), 256).IsValid,
                 "Invalid dial characters must fail");
+            assert(!CallsProtocolValidator.ValidateCommand(new CallsCommandPayload("c2b", CallsActions.OpenSms, "   "), 256).IsValid,
+                "open_sms without valid phone number must fail");
             assert(CallsProtocolValidator.ValidateSnapshot(
                 new CallsSnapshotPayload(
                     1, "sync-1", CallsSnapshotKinds.Contacts, 0, 1, 1,

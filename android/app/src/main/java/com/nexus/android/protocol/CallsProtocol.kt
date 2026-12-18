@@ -46,9 +46,15 @@ object CallsLiveStates {
 
 object CallsActions {
     const val DIAL = "dial"
+    const val OPEN_SMS = "open_sms"
     const val ANSWER = "answer"
     const val END = "end"
     const val REFRESH = "refresh"
+}
+
+object CallsProviders {
+    const val SIM = "sim"
+    const val WHATSAPP = "whatsapp"
 }
 
 object CallsAckStatuses {
@@ -80,6 +86,14 @@ data class ContactEntryDto(
 )
 
 @Serializable
+data class CallSimAccountDto(
+    val id: String,
+    val label: String,
+    val carrierName: String,
+    val slotIndex: Int
+)
+
+@Serializable
 data class CallsStatusPayload(
     val sequenceNumber: Long,
     val capturedAtUtc: String,
@@ -90,7 +104,9 @@ data class CallsStatusPayload(
     val hasPhoneStatePermission: Boolean,
     val hasAnswerCallsPermission: Boolean,
     val hasTelephony: Boolean,
-    val reason: String = "session_start"
+    val reason: String = "session_start",
+    val simAccounts: List<CallSimAccountDto>? = null,
+    val hasWhatsApp: Boolean = false
 )
 
 @Serializable
@@ -121,7 +137,9 @@ data class CallsLiveStatePayload(
 data class CallsCommandPayload(
     val commandId: String,
     val action: String,
-    val phoneNumber: String? = null
+    val phoneNumber: String? = null,
+    val provider: String? = null,
+    val simId: String? = null
 )
 
 @Serializable
@@ -148,8 +166,9 @@ object CallsProtocolValidator {
         CallsLiveStates.IDLE, CallsLiveStates.RINGING, CallsLiveStates.OFFHOOK
     )
     private val allowedActions = setOf(
-        CallsActions.DIAL, CallsActions.ANSWER, CallsActions.END, CallsActions.REFRESH
+        CallsActions.DIAL, CallsActions.OPEN_SMS, CallsActions.ANSWER, CallsActions.END, CallsActions.REFRESH
     )
+    private val allowedProviders = setOf(CallsProviders.SIM, CallsProviders.WHATSAPP)
     private val allowedAckStatuses = setOf(
         CallsAckStatuses.EXECUTED, CallsAckStatuses.DIALER_OPENED, CallsAckStatuses.DISABLED,
         CallsAckStatuses.PERMISSION_REQUIRED, CallsAckStatuses.INVALID_PARAMETER,
@@ -188,8 +207,16 @@ object CallsProtocolValidator {
         ) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid calls command payload.")
         }
-        if (payload.action == CallsActions.DIAL && sanitizeDialableNumber(payload.phoneNumber) == null) {
-            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Enter a valid phone number to dial.")
+        if ((payload.action == CallsActions.DIAL || payload.action == CallsActions.OPEN_SMS) &&
+            sanitizeDialableNumber(payload.phoneNumber) == null
+        ) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Enter a valid phone number.")
+        }
+        if (payload.provider != null && payload.provider !in allowedProviders) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Unsupported call provider.")
+        }
+        if (payload.simId != null && payload.simId.length > CallsProtocolBounds.MAX_ID_LENGTH) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid SIM identifier.")
         }
         return ValidationResult.ok()
     }

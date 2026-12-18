@@ -227,9 +227,15 @@ static class QuickActionsEngineTests
             assert(callsSent.Any(e => e.Type == MessageTypes.CallsRequest), "Enabling Calls must request snapshot");
 
             var statusJson = JsonSerializer.SerializeToElement(
-                new CallsStatusPayload(1, DateTimeOffset.UtcNow.ToString("O"), true, true, true, true, true, true, true, "session_start"),
+                new CallsStatusPayload(
+                    1, DateTimeOffset.UtcNow.ToString("O"), true, true, true, true, true, true, true, "session_start",
+                    SimAccounts: [new CallSimAccountDto("sim-1", "SIM 1 · Jio", "Jio", 1)],
+                    HasWhatsApp: true),
                 ProtocolJson.Options);
-            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsStatus, "s1", null, statusJson, 256);
+            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsStatus, "s1", null, statusJson, 512);
+            assert(callsEngine.GetSnapshot("dev-call-1").AndroidStatus?.SimAccounts?.Count == 1 &&
+                   callsEngine.GetSnapshot("dev-call-1").AndroidStatus?.HasWhatsApp == true,
+                "SIM accounts and WhatsApp capability must persist on CallsStatus");
 
             // Chunk 0 of 2 contacts must NOT commit partially before chunk 1 arrives
             var cChunk0 = JsonSerializer.SerializeToElement(
@@ -252,10 +258,11 @@ static class QuickActionsEngineTests
             callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsLiveState, "s4", null, liveRinging, 256);
             assert(callsEngine.GetSnapshot("dev-call-1").LiveCall?.CallState == CallsLiveStates.Ringing, "Live ringing call state must reflect");
 
-            var (dialSent, dialErr) = callsEngine.SendDial("dev-call-1", "+919800011122");
-            assert(dialSent && dialErr is null, "Enabled Dial with valid number must send");
+            var (dialSent, dialErr) = callsEngine.SendDial("dev-call-1", "+919800011122", CallsProviders.Sim, "sim-1");
+            assert(dialSent && dialErr is null, "Enabled Dial with valid number and SIM slot must send");
             var dialEnv = callsSent.Last();
             var dialCmd = dialEnv.Payload!.Value.Deserialize<CallsCommandPayload>(ProtocolJson.Options)!;
+            assert(dialCmd.Provider == CallsProviders.Sim && dialCmd.SimId == "sim-1", "SIM provider and slot ID must propagate");
             var ackEl = JsonSerializer.SerializeToElement(
                 new CallsCommandAckPayload(dialCmd.CommandId, CallsActions.Dial, CallsAckStatuses.Executed, "Calling +919800011122..."),
                 ProtocolJson.Options);
@@ -263,6 +270,15 @@ static class QuickActionsEngineTests
             assert(!callsEngine.GetSnapshot("dev-call-1").IsCommandPending &&
                    callsEngine.GetSnapshot("dev-call-1").LastFeedback == "Calling +919800011122...",
                 "Command ack correlated by ReplyTo must clear pending flag");
+
+            var (smsSent, smsErr) = callsEngine.SendText("dev-call-1", "+919800011122", CallsProviders.WhatsApp);
+            assert(smsSent && smsErr is null, "SendText with WhatsApp provider must send open_sms command");
+            var smsCmd = callsSent.Last().Payload!.Value.Deserialize<CallsCommandPayload>(ProtocolJson.Options)!;
+            assert(smsCmd.Action == CallsActions.OpenSms && smsCmd.Provider == CallsProviders.WhatsApp, "open_sms action and provider must match");
+            var smsAckEl = JsonSerializer.SerializeToElement(
+                new CallsCommandAckPayload(smsCmd.CommandId, CallsActions.OpenSms, CallsAckStatuses.Executed, "Opened chat"),
+                ProtocolJson.Options);
+            callsEngine.HandleIncomingControlMessage("dev-call-1", "sess-call-1", MessageTypes.CallsCommandAck, "ack2", callsSent.Last().Id, smsAckEl, 200);
 
             callsEngine.RevokePeer("dev-call-1");
             assert(!callsEngine.IsEnabledForDevice("dev-call-1") && callsEngine.GetSnapshot("dev-call-1").Contacts.Count == 0,
@@ -404,7 +420,8 @@ static class QuickActionsEngineTests
                     msgVm.DisposeAsync().AsTask().GetAwaiter().GetResult();
                     _ = new HomeView();
                     _ = new ToolsView();
-                    _ = new CallsView();
+                    var callsView = new CallsView { DataContext = msgVm };
+                    callsView.UpdateLayout();
                 }
                 catch (Exception ex)
                 {

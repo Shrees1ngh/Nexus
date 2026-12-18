@@ -3,6 +3,7 @@ package com.nexus.android.calls
 import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.net.Uri
@@ -12,13 +13,16 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.CallLog
 import android.provider.ContactsContract
+import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
 import com.nexus.android.protocol.CallEntryDto
 import com.nexus.android.protocol.CallEntryTypes
+import com.nexus.android.protocol.CallSimAccountDto
 import com.nexus.android.protocol.CallsAckStatuses
 import com.nexus.android.protocol.CallsActions
 import com.nexus.android.protocol.CallsCommandAckPayload
@@ -28,6 +32,7 @@ import com.nexus.android.protocol.CallsLiveStates
 import com.nexus.android.protocol.CallsPeer
 import com.nexus.android.protocol.CallsProtocolBounds
 import com.nexus.android.protocol.CallsProtocolValidator
+import com.nexus.android.protocol.CallsProviders
 import com.nexus.android.protocol.CallsRequestPayload
 import com.nexus.android.protocol.CallsSnapshotKinds
 import com.nexus.android.protocol.CallsSnapshotPayload
@@ -76,9 +81,13 @@ interface CallsPlatformGateway {
     fun checkPermissions(): CallsPermissionSnapshot
     fun queryRecentCalls(limit: Int = CallsProtocolBounds.MAX_RECENT_ITEMS): List<CallEntryDto>
     fun queryContacts(limit: Int = CallsProtocolBounds.MAX_CONTACT_ITEMS): List<ContactEntryDto>
+    fun querySimAccounts(): List<CallSimAccountDto> = emptyList()
+    fun hasWhatsAppInstalled(): Boolean = false
     fun lookupContactName(phoneNumber: String): String?
     fun currentCallState(): Pair<String, String?>
-    fun placeCall(sanitizedNumber: String): CallActionResult
+    fun placeCall(sanitizedNumber: String, provider: String = CallsProviders.SIM, simId: String? = null): CallActionResult
+    fun openSms(sanitizedNumber: String, provider: String = CallsProviders.SIM): CallActionResult =
+        CallActionResult(CallsAckStatuses.UNSUPPORTED, "SMS unavailable")
     fun answerCall(): CallActionResult
     fun endCall(): CallActionResult
     fun startObservers(
@@ -251,7 +260,39 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
         return mapTelephonyState(stateInt) to null
     }
 
-    override fun placeCall(sanitizedNumber: String): CallActionResult {
+    override fun querySimAccounts(): List<CallSimAccountDto> {
+        val perms = checkPermissions()
+        if (!perms.hasPhoneState || !perms.hasTelephony) return emptyList()
+        val sm = context.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
+        return runCatching {
+            @Suppress("MissingPermission")
+            val active = sm.activeSubscriptionInfoList.orEmpty()
+            active.sortedBy { it.simSlotIndex }
+                .map { info ->
+                    val slotNum = info.simSlotIndex + 1
+                    val carrier = info.carrierName?.toString()?.trim().takeUnless { it.isNullOrBlank() }
+                        ?: info.displayName?.toString()?.trim().orEmpty()
+                    val label = if (carrier.isNotEmpty()) "SIM $slotNum · $carrier" else "SIM $slotNum"
+                    CallSimAccountDto(
+                        id = info.subscriptionId.toString(),
+                        label = label.take(CallsProtocolBounds.MAX_DISPLAY_NAME_LENGTH),
+                        carrierName = carrier.take(64),
+                        slotIndex = info.simSlotIndex
+                    )
+                }
+        }.getOrDefault(emptyList())
+    }
+
+    override fun hasWhatsAppInstalled(): Boolean {
+        val pm = context.packageManager
+        return runCatching { pm.getPackageInfo("com.whatsapp", 0); true }.getOrDefault(false) ||
+            runCatching { pm.getPackageInfo("com.whatsapp.w4b", 0); true }.getOrDefault(false)
+    }
+
+    override fun placeCall(sanitizedNumber: String, provider: String, simId: String?): CallActionResult {
+        if (provider == CallsProviders.WHATSAPP) {
+            return openWhatsAppChatOrCall(sanitizedNumber, forCall = true)
+        }
         val perms = checkPermissions()
         if (!perms.hasTelephony) {
             return CallActionResult(CallsAckStatuses.UNSUPPORTED, "This Android device has no cellular calling radio.")
@@ -266,13 +307,77 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
             ?: return CallActionResult(CallsAckStatuses.UNSUPPORTED, "Telecom service unavailable.")
         return try {
             val uri = Uri.fromParts("tel", sanitizedNumber, null)
-            tm.placeCall(uri, Bundle())
+            val extras = Bundle()
+            if (!simId.isNullOrBlank()) {
+                findPhoneAccountHandle(tm, simId)?.let { handle ->
+                    extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, handle)
+                }
+            }
+            tm.placeCall(uri, extras)
             CallActionResult(CallsAckStatuses.EXECUTED, "Calling $sanitizedNumber on phone...")
         } catch (_: SecurityException) {
             CallActionResult(CallsAckStatuses.PERMISSION_REQUIRED, "Phone permission denied by Android.")
         } catch (ex: Exception) {
             CallActionResult(CallsAckStatuses.FAILED, ex.message ?: "Unable to place call.")
         }
+    }
+
+    override fun openSms(sanitizedNumber: String, provider: String): CallActionResult {
+        if (provider == CallsProviders.WHATSAPP) {
+            return openWhatsAppChatOrCall(sanitizedNumber, forCall = false)
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(sanitizedNumber)}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            CallActionResult(CallsAckStatuses.DIALER_OPENED, "Opened SMS app for $sanitizedNumber on phone.")
+        } catch (ex: Exception) {
+            CallActionResult(CallsAckStatuses.FAILED, ex.message ?: "Unable to open SMS app.")
+        }
+    }
+
+    private fun openWhatsAppChatOrCall(sanitizedNumber: String, forCall: Boolean): CallActionResult {
+        val pkg = when {
+            runCatching { context.packageManager.getPackageInfo("com.whatsapp", 0) }.isSuccess -> "com.whatsapp"
+            runCatching { context.packageManager.getPackageInfo("com.whatsapp.w4b", 0) }.isSuccess -> "com.whatsapp.w4b"
+            else -> return CallActionResult(CallsAckStatuses.UNSUPPORTED, "WhatsApp is not installed on your phone.")
+        }
+        val digitsOnly = sanitizedNumber.filter { it.isDigit() }
+        if (digitsOnly.isEmpty()) {
+            return CallActionResult(CallsAckStatuses.INVALID_PARAMETER, "WhatsApp requires a numeric phone number.")
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$digitsOnly")).apply {
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            CallActionResult(
+                CallsAckStatuses.DIALER_OPENED,
+                if (forCall) "Opened WhatsApp for $sanitizedNumber on phone — tap Call."
+                else "Opened WhatsApp chat for $sanitizedNumber on phone."
+            )
+        } catch (ex: Exception) {
+            CallActionResult(CallsAckStatuses.FAILED, ex.message ?: "Unable to open WhatsApp.")
+        }
+    }
+
+    @Suppress("MissingPermission", "DEPRECATION")
+    private fun findPhoneAccountHandle(tm: TelecomManager, simId: String): PhoneAccountHandle? {
+        val subIdInt = simId.toIntOrNull() ?: return null
+        val telephony = context.getSystemService(TelephonyManager::class.java)
+        val handles = runCatching { tm.callCapablePhoneAccounts }.getOrDefault(emptyList())
+        for (handle in handles) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && telephony != null) {
+                val mappedSubId = runCatching {
+                    telephony.createForPhoneAccountHandle(handle)?.subscriptionId
+                }.getOrNull()
+                if (mappedSubId == subIdInt) return handle
+            }
+            if (handle.id.contains(simId)) return handle
+        }
+        return null
     }
 
     @Suppress("DEPRECATION")
@@ -531,7 +636,19 @@ class CallsManager(
                                 CallActionResult(CallsAckStatuses.INVALID_PARAMETER, "Invalid phone number.")
                             } else {
                                 activeCallLastNumber = sanitized
-                                gateway.placeCall(sanitized)
+                                gateway.placeCall(
+                                    sanitized,
+                                    cmd.provider ?: CallsProviders.SIM,
+                                    cmd.simId
+                                )
+                            }
+                        }
+                        CallsActions.OPEN_SMS -> {
+                            val sanitized = CallsProtocolValidator.sanitizeDialableNumber(cmd.phoneNumber)
+                            if (sanitized == null) {
+                                CallActionResult(CallsAckStatuses.INVALID_PARAMETER, "Invalid phone number.")
+                            } else {
+                                gateway.openSms(sanitized, cmd.provider ?: CallsProviders.SIM)
                             }
                         }
                         CallsActions.ANSWER -> gateway.answerCall()
@@ -561,6 +678,8 @@ class CallsManager(
     private fun syncEverything(peer: CallsPeer, reason: String, sendData: Boolean) {
         val perms = gateway.checkPermissions()
         val enabled = isEnabledForHost(peer.id)
+        val sims = gateway.querySimAccounts()
+        val hasWa = gateway.hasWhatsAppInstalled()
 
         if (peer.supported) {
             sendEnvelope(
@@ -578,7 +697,9 @@ class CallsManager(
                         hasPhoneStatePermission = perms.hasPhoneState,
                         hasAnswerCallsPermission = perms.hasAnswerCalls,
                         hasTelephony = perms.hasTelephony,
-                        reason = reason
+                        reason = reason,
+                        simAccounts = sims,
+                        hasWhatsApp = hasWa
                     )
                 )
             )

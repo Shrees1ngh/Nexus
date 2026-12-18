@@ -773,15 +773,23 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OpenPhoneControlsCommand = new RelayCommand(OpenPhoneControls);
         TriggerFindPhoneCommand = new RelayCommand(TriggerFindPhone, () => CanTriggerFindPhone);
         DialDigitCommand = new RelayCommand<string>(d => { if (!string.IsNullOrEmpty(d)) DialPadInput += d; });
-        DialBackspaceCommand = new RelayCommand(() => { if (DialPadInput.Length > 0) DialPadInput = DialPadInput[..^1]; });
+        AppendPlusCommand = new RelayCommand(() => { DialPadInput += "+"; });
+        DialBackspaceCommand = new RelayCommand(() => { if (DialPadInput.Length > 0) DialPadInput = DialPadInput[..^1]; }, () => HasDialPadInput);
         ClearDialPadCommand = new RelayCommand(() => DialPadInput = string.Empty, () => HasDialPadInput);
         DialNumberCommand = new RelayCommand(() => DialPhoneNumberInternal(DialPadInput), () => CanDialNow);
+        TextNumberCommand = new RelayCommand(() => OpenSmsForNumberInternal(DialPadInput, SelectedCallWithProvider), () => CanDialNow);
         DialEntryCommand = new RelayCommand<string>(num =>
         {
             if (string.IsNullOrWhiteSpace(num)) return;
             DialPadInput = num;
             DialPhoneNumberInternal(num);
         });
+        TextEntryCommand = new RelayCommand<string>(num =>
+        {
+            if (string.IsNullOrWhiteSpace(num)) return;
+            OpenSmsForNumberInternal(num, CallsProviders.Sim);
+        });
+        SelectCallWithOptionCommand = new RelayCommand<CallProviderOption>(SelectCallWithOption);
         SelectCallNumberCommand = new RelayCommand<string>(num =>
         {
             if (!string.IsNullOrWhiteSpace(num)) DialPadInput = num;
@@ -1269,10 +1277,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenToolsCommand { get; }
     public RelayCommand OpenWorkspaceCommand { get; }
     public RelayCommand<string> DialDigitCommand { get; }
+    public RelayCommand AppendPlusCommand { get; }
     public RelayCommand DialBackspaceCommand { get; }
     public RelayCommand ClearDialPadCommand { get; }
     public RelayCommand DialNumberCommand { get; }
+    public RelayCommand TextNumberCommand { get; }
     public RelayCommand<string> DialEntryCommand { get; }
+    public RelayCommand<string> TextEntryCommand { get; }
+    public RelayCommand<CallProviderOption> SelectCallWithOptionCommand { get; }
     public RelayCommand<string> SelectCallNumberCommand { get; }
     public RelayCommand AnswerCallCommand { get; }
     public RelayCommand EndCallCommand { get; }
@@ -2838,18 +2850,23 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(CanDialNow));
                 OnPropertyChanged(nameof(DialMatchedContactLabel));
                 OnPropertyChanged(nameof(HasDialMatchedContact));
+                DialBackspaceCommand.RaiseCanExecuteChanged();
                 ClearDialPadCommand.RaiseCanExecuteChanged();
                 DialNumberCommand.RaiseCanExecuteChanged();
+                TextNumberCommand.RaiseCanExecuteChanged();
             }
         }
     }
 
     private string _callsSearchQuery = string.Empty;
     private string? _callsLocalFeedback;
+    private string _selectedCallWithKey = CallsProviders.Sim + ":default";
     private Nexus.Runtime.Calls.DeviceCallsSnapshot _callsSnapshot = new(string.Empty, false, false, false, null, [], [], null, false, null, false);
 
     public ObservableCollection<CallRecentViewItem> FilteredCallRecents { get; } = [];
+    public ObservableCollection<CallHistoryGroupView> GroupedCallRecents { get; } = [];
     public ObservableCollection<CallContactViewItem> FilteredCallContacts { get; } = [];
+    public ObservableCollection<CallProviderOption> CallWithOptions { get; } = [];
 
     public string CallsSearchQuery
     {
@@ -2963,8 +2980,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
-    public string CallsRecentsTabLabel => $"Recents ({FilteredCallRecents.Count})";
-    public string CallsContactsTabLabel => $"Contacts ({FilteredCallContacts.Count})";
+    public string CallsRecentsTabLabel => "Recent";
+    public string CallsContactsTabLabel => "Contacts";
+    public bool HasCallWithOptions => CallWithOptions.Count > 0;
+    public string SelectedCallWithProvider => CallWithOptions.FirstOrDefault(o => o.IsSelected)?.Provider ?? CallsProviders.Sim;
+    public string? SelectedCallWithSimId => CallWithOptions.FirstOrDefault(o => o.IsSelected)?.SimId;
 
     public bool ShowCallRecentsList => IsCallsRecentsSelected && FilteredCallRecents.Count > 0;
     public bool ShowCallContactsList => IsCallsContactsSelected && FilteredCallContacts.Count > 0;
@@ -3038,6 +3058,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         var devId = _selectedDevice?.DeviceId;
         _callsSnapshot = _controller.GetCallsSnapshot(devId);
+        RebuildCallWithOptions();
         RebuildFilteredCallsLists();
 
         OnPropertyChanged(nameof(CallsEnabledForSelectedDevice));
@@ -3058,18 +3079,78 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(CallsFeedbackText));
         OnPropertyChanged(nameof(HasCallsFeedback));
         OnPropertyChanged(nameof(CallsCapability));
+        OnPropertyChanged(nameof(HasCallWithOptions));
+        OnPropertyChanged(nameof(SelectedCallWithProvider));
+        OnPropertyChanged(nameof(SelectedCallWithSimId));
         DialNumberCommand.RaiseCanExecuteChanged();
+        TextNumberCommand.RaiseCanExecuteChanged();
+        DialBackspaceCommand.RaiseCanExecuteChanged();
+        ClearDialPadCommand.RaiseCanExecuteChanged();
         AnswerCallCommand.RaiseCanExecuteChanged();
         EndCallCommand.RaiseCanExecuteChanged();
         RefreshCallsCommand.RaiseCanExecuteChanged();
+    }
+
+    private void RebuildCallWithOptions()
+    {
+        var options = new List<CallProviderOption>();
+        var android = _callsSnapshot.AndroidStatus;
+        if (android?.SimAccounts is { Count: > 0 } sims)
+        {
+            foreach (var sim in sims)
+            {
+                var key = $"{CallsProviders.Sim}:{sim.Id}";
+                options.Add(new CallProviderOption(key, CallsProviders.Sim, sim.Id, sim.Label, false));
+            }
+        }
+        else
+        {
+            options.Add(new CallProviderOption($"{CallsProviders.Sim}:default", CallsProviders.Sim, null, "SIM 1", false));
+        }
+
+        if (android?.HasWhatsApp == true)
+        {
+            options.Add(new CallProviderOption(CallsProviders.WhatsApp, CallsProviders.WhatsApp, null, "WhatsApp", false));
+        }
+
+        var matchedKey = options.Any(o => string.Equals(o.Key, _selectedCallWithKey, StringComparison.Ordinal))
+            ? _selectedCallWithKey
+            : options[0].Key;
+        _selectedCallWithKey = matchedKey;
+
+        CallWithOptions.Clear();
+        foreach (var opt in options)
+        {
+            CallWithOptions.Add(opt with { IsSelected = string.Equals(opt.Key, matchedKey, StringComparison.Ordinal) });
+        }
+    }
+
+    private void SelectCallWithOption(CallProviderOption? option)
+    {
+        if (option is null) return;
+        _selectedCallWithKey = option.Key;
+        for (var i = 0; i < CallWithOptions.Count; i++)
+        {
+            var item = CallWithOptions[i];
+            var selected = string.Equals(item.Key, _selectedCallWithKey, StringComparison.Ordinal);
+            if (item.IsSelected != selected)
+            {
+                CallWithOptions[i] = item with { IsSelected = selected };
+            }
+        }
+        OnPropertyChanged(nameof(SelectedCallWithProvider));
+        OnPropertyChanged(nameof(SelectedCallWithSimId));
     }
 
     private void RebuildFilteredCallsLists()
     {
         var q = _callsSearchQuery.Trim();
         var qDigits = NormalizeDigits(q);
+        var nowLocalDate = DateTimeOffset.Now.LocalDateTime.Date;
 
         FilteredCallRecents.Clear();
+        GroupedCallRecents.Clear();
+        CallHistoryGroupView? activeGroup = null;
         foreach (var r in _callsSnapshot.Recents)
         {
             if (q.Length > 0)
@@ -3079,7 +3160,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                                (qDigits.Length > 0 && NormalizeDigits(r.Number).Contains(qDigits, StringComparison.Ordinal));
                 if (!nameMatch && !numMatch) continue;
             }
-            FilteredCallRecents.Add(ToCallRecentViewItem(r));
+            var item = ToCallRecentViewItem(r, nowLocalDate, out var groupTitle);
+            FilteredCallRecents.Add(item);
+            if (activeGroup is null || !string.Equals(activeGroup.Title, groupTitle, StringComparison.Ordinal))
+            {
+                activeGroup = new CallHistoryGroupView(groupTitle, []);
+                GroupedCallRecents.Add(activeGroup);
+            }
+            activeGroup.Items.Add(item);
         }
 
         FilteredCallContacts.Clear();
@@ -3108,10 +3196,23 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
         _callsLocalFeedback = null;
-        var (sent, err) = _controller.DialPhoneNumber(dev.DeviceId, rawNumber);
+        var (sent, err) = _controller.DialPhoneNumber(dev.DeviceId, rawNumber, SelectedCallWithProvider, SelectedCallWithSimId);
         if (!sent)
         {
             _callsLocalFeedback = err ?? "Unable to dial phone number.";
+            OnPropertyChanged(nameof(CallsFeedbackText));
+            OnPropertyChanged(nameof(HasCallsFeedback));
+        }
+    }
+
+    private void OpenSmsForNumberInternal(string rawNumber, string provider)
+    {
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
+        _callsLocalFeedback = null;
+        var (sent, err) = _controller.OpenSmsForNumber(dev.DeviceId, rawNumber, provider);
+        if (!sent)
+        {
+            _callsLocalFeedback = err ?? "Unable to open messaging on phone.";
             OnPropertyChanged(nameof(CallsFeedbackText));
             OnPropertyChanged(nameof(HasCallsFeedback));
         }
@@ -3170,32 +3271,127 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         return sb.ToString();
     }
 
-    private static CallRecentViewItem ToCallRecentViewItem(CallEntryDto r)
+    private static readonly (string Bg, string Fg)[] CallAvatarPalette =
+    [
+        ("#3B4028", "#D5DA95"),
+        ("#4D2731", "#F2B8C6"),
+        ("#233B3D", "#A4DFD8"),
+        ("#2E344D", "#BCC6F0"),
+        ("#453624", "#E6C494"),
+        ("#3F2C47", "#DDBAF0")
+    ];
+
+    private static (string Bg, string Fg) PickCallAvatarColors(string seed)
+    {
+        if (string.IsNullOrEmpty(seed)) return CallAvatarPalette[0];
+        var hash = 23;
+        foreach (var ch in seed)
+        {
+            hash = unchecked((hash * 31) + ch);
+        }
+        var idx = Math.Abs(hash) % CallAvatarPalette.Length;
+        return CallAvatarPalette[idx];
+    }
+
+    private static string GetCallAvatarInitial(string displayName)
+    {
+        if (string.IsNullOrWhiteSpace(displayName)) return "#";
+        foreach (var ch in displayName.Trim())
+        {
+            if (char.IsLetter(ch)) return char.ToUpperInvariant(ch).ToString();
+        }
+        foreach (var ch in displayName.Trim())
+        {
+            if (char.IsDigit(ch)) return ch.ToString();
+        }
+        return "#";
+    }
+
+    private static CallRecentViewItem ToCallRecentViewItem(CallEntryDto r, DateTime nowLocalDate, out string groupTitle)
     {
         var isMissed = string.Equals(r.CallType, CallEntryTypes.Missed, StringComparison.Ordinal) ||
                        string.Equals(r.CallType, CallEntryTypes.Rejected, StringComparison.Ordinal) ||
                        string.Equals(r.CallType, CallEntryTypes.Blocked, StringComparison.Ordinal);
         var isOutgoing = string.Equals(r.CallType, CallEntryTypes.Outgoing, StringComparison.Ordinal);
-        var timeLabel = DateTimeOffset.TryParse(r.TimestampUtc, out var dto)
-            ? dto.ToLocalTime().ToString("dd MMM HH:mm")
-            : string.Empty;
-        var durLabel = isMissed
-            ? (r.CallType == CallEntryTypes.Rejected ? "Declined" : "Missed")
-            : (r.DurationSeconds >= 60 ? $"{r.DurationSeconds / 60}m {r.DurationSeconds % 60}s" : $"{r.DurationSeconds}s");
-        var sub = string.IsNullOrEmpty(timeLabel) ? durLabel : $"{durLabel} · {timeLabel}";
+        var directionLabel = r.CallType switch
+        {
+            CallEntryTypes.Outgoing => "Outgoing",
+            CallEntryTypes.Incoming => "Incoming",
+            CallEntryTypes.Missed => "Missed",
+            CallEntryTypes.Rejected => "Declined",
+            CallEntryTypes.Blocked => "Blocked",
+            _ => "Call"
+        };
+        var directionSymbol = isOutgoing ? "\u2197" : (isMissed ? "\u21BA" : "\u2199");
+
+        string timeLabel;
+        if (DateTimeOffset.TryParse(r.TimestampUtc, out var dto))
+        {
+            var local = dto.ToLocalTime();
+            var localDate = local.LocalDateTime.Date;
+            if (localDate == nowLocalDate)
+            {
+                groupTitle = "Today";
+                timeLabel = local.ToString("h:mm tt");
+            }
+            else if (localDate == nowLocalDate.AddDays(-1))
+            {
+                groupTitle = "Yesterday";
+                timeLabel = "Yesterday";
+            }
+            else
+            {
+                groupTitle = localDate.Year == nowLocalDate.Year
+                    ? localDate.ToString("ddd, dd MMM")
+                    : localDate.ToString("dd MMM yyyy");
+                timeLabel = local.ToString("dd MMM");
+            }
+        }
+        else
+        {
+            groupTitle = "Earlier";
+            timeLabel = string.Empty;
+        }
+
+        var parts = new List<string>(3) { directionLabel };
+        if (!isMissed && r.DurationSeconds > 0)
+        {
+            parts.Add(r.DurationSeconds >= 60
+                ? $"{r.DurationSeconds / 60}m {r.DurationSeconds % 60}s"
+                : $"{r.DurationSeconds}s");
+        }
+        if (!string.IsNullOrEmpty(timeLabel))
+        {
+            parts.Add(timeLabel);
+        }
+
+        var sub = string.Join(" · ", parts);
         var numDisplay = string.IsNullOrWhiteSpace(r.Number) ? "Private" : r.Number;
         var hasCallable = CallsProtocolValidator.SanitizeDialableNumber(r.Number) is not null;
-        return new CallRecentViewItem(r.Id, r.DisplayName, r.Number, numDisplay, sub, isOutgoing, isMissed, hasCallable);
+        var primaryLabel = string.IsNullOrWhiteSpace(r.DisplayName) ? numDisplay : r.DisplayName;
+        var initial = GetCallAvatarInitial(primaryLabel);
+        var (bgHex, fgHex) = PickCallAvatarColors(primaryLabel);
+        return new CallRecentViewItem(
+            r.Id,
+            primaryLabel,
+            r.Number,
+            numDisplay,
+            sub,
+            directionSymbol,
+            initial,
+            bgHex,
+            fgHex,
+            isOutgoing,
+            isMissed,
+            hasCallable);
     }
 
     private static CallContactViewItem ToCallContactViewItem(ContactEntryDto c)
     {
-        var trimmed = c.DisplayName.Trim();
-        var parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var initials = parts.Length >= 2
-            ? $"{char.ToUpperInvariant(parts[0][0])}{char.ToUpperInvariant(parts[^1][0])}"
-            : (trimmed.Length > 0 ? $"{char.ToUpperInvariant(trimmed[0])}" : "#");
-        return new CallContactViewItem(c.Id, c.DisplayName, c.Number, c.NumberType, initials);
+        var initial = GetCallAvatarInitial(c.DisplayName);
+        var (bgHex, fgHex) = PickCallAvatarColors(c.DisplayName);
+        var hasCallable = CallsProtocolValidator.SanitizeDialableNumber(c.Number) is not null;
+        return new CallContactViewItem(c.Id, c.DisplayName, c.Number, c.NumberType, initial, bgHex, fgHex, hasCallable);
     }
 
     public bool BackgroundPatternEnabled
@@ -7911,12 +8107,27 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     }
 }
 
+public sealed record CallHistoryGroupView(
+    string Title,
+    ObservableCollection<CallRecentViewItem> Items);
+
+public sealed record CallProviderOption(
+    string Key,
+    string Provider,
+    string? SimId,
+    string Label,
+    bool IsSelected);
+
 public sealed record CallRecentViewItem(
     string Id,
     string DisplayName,
     string Number,
     string NumberDisplay,
     string SubtitleText,
+    string DirectionSymbol,
+    string Initials,
+    string AvatarBackgroundHex,
+    string AvatarForegroundHex,
     bool IsOutgoing,
     bool IsMissed,
     bool HasCallableNumber);
@@ -7926,4 +8137,7 @@ public sealed record CallContactViewItem(
     string DisplayName,
     string Number,
     string NumberType,
-    string Initials);
+    string Initials,
+    string AvatarBackgroundHex,
+    string AvatarForegroundHex,
+    bool HasCallableNumber);

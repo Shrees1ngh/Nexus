@@ -1102,8 +1102,11 @@ public sealed class NexusHostRuntime : INexusHostController
     public void SetCallsEnabledForDevice(string deviceId, bool enabled) =>
         _callsEngine?.SetEnabledForDevice(deviceId, enabled);
 
-    public (bool Sent, string? ErrorMessage) DialPhoneNumber(string deviceId, string phoneNumber) =>
-        _callsEngine?.SendDial(deviceId, phoneNumber) ?? (false, "Host runtime is not running.");
+    public (bool Sent, string? ErrorMessage) DialPhoneNumber(string deviceId, string phoneNumber, string? provider = null, string? simId = null) =>
+        _callsEngine?.SendDial(deviceId, phoneNumber, provider, simId) ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? ErrorMessage) OpenSmsForNumber(string deviceId, string phoneNumber, string? provider = null) =>
+        _callsEngine?.SendText(deviceId, phoneNumber, provider) ?? (false, "Host runtime is not running.");
 
     public (bool Sent, string? ErrorMessage) AnswerPhoneCall(string deviceId) =>
         _callsEngine?.SendAnswer(deviceId) ?? (false, "Host runtime is not running.");

@@ -44,9 +44,16 @@ public static class CallsLiveStates
 public static class CallsActions
 {
     public const string Dial = "dial";
+    public const string OpenSms = "open_sms";
     public const string Answer = "answer";
     public const string End = "end";
     public const string Refresh = "refresh";
+}
+
+public static class CallsProviders
+{
+    public const string Sim = "sim";
+    public const string WhatsApp = "whatsapp";
 }
 
 public static class CallsAckStatuses
@@ -74,6 +81,12 @@ public sealed record ContactEntryDto(
     string Number,
     string NumberType);
 
+public sealed record CallSimAccountDto(
+    string Id,
+    string Label,
+    string CarrierName,
+    int SlotIndex);
+
 public sealed record CallsStatusPayload(
     long SequenceNumber,
     string CapturedAtUtc,
@@ -84,7 +97,9 @@ public sealed record CallsStatusPayload(
     bool HasPhoneStatePermission,
     bool HasAnswerCallsPermission,
     bool HasTelephony,
-    string Reason = "session_start");
+    string Reason = "session_start",
+    IReadOnlyList<CallSimAccountDto>? SimAccounts = null,
+    bool HasWhatsApp = false);
 
 public sealed record CallsSnapshotPayload(
     long SequenceNumber,
@@ -109,7 +124,9 @@ public sealed record CallsLiveStatePayload(
 public sealed record CallsCommandPayload(
     string CommandId,
     string Action,
-    string? PhoneNumber = null);
+    string? PhoneNumber = null,
+    string? Provider = null,
+    string? SimId = null);
 
 public sealed record CallsCommandAckPayload(
     string CommandId,
@@ -141,7 +158,7 @@ public static class CallsProtocolValidator
 
     private static readonly HashSet<string> AllowedActions = new(StringComparer.Ordinal)
     {
-        CallsActions.Dial, CallsActions.Answer, CallsActions.End, CallsActions.Refresh
+        CallsActions.Dial, CallsActions.OpenSms, CallsActions.Answer, CallsActions.End, CallsActions.Refresh
     };
 
     private static readonly HashSet<string> AllowedAckStatuses = new(StringComparer.Ordinal)
@@ -286,9 +303,18 @@ public static class CallsProtocolValidator
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid calls command payload.");
         }
 
-        if (payload.Action == CallsActions.Dial && SanitizeDialableNumber(payload.PhoneNumber) is null)
+        if ((payload.Action is CallsActions.Dial or CallsActions.OpenSms) &&
+            SanitizeDialableNumber(payload.PhoneNumber) is null)
         {
-            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Enter a valid phone number to dial.");
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Enter a valid phone number.");
+        }
+        if (payload.Provider is not null && payload.Provider is not (CallsProviders.Sim or CallsProviders.WhatsApp))
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Unsupported call provider.");
+        }
+        if (payload.SimId is not null && payload.SimId.Length > CallsProtocolBounds.MaxIdLength)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid SIM identifier.");
         }
 
         return ValidationResult.Ok();

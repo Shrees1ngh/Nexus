@@ -195,14 +195,31 @@ public sealed class CallsEngine : IDisposable
         }
     }
 
-    public (bool Sent, string? ErrorMessage) SendDial(string deviceId, string rawPhoneNumber)
+    public (bool Sent, string? ErrorMessage) SendDial(
+        string deviceId,
+        string rawPhoneNumber,
+        string? provider = null,
+        string? simId = null)
     {
         var sanitized = CallsProtocolValidator.SanitizeDialableNumber(rawPhoneNumber);
         if (sanitized is null)
         {
             return (false, "Enter a valid phone number first.");
         }
-        return SendCommand(deviceId, CallsActions.Dial, sanitized);
+        return SendCommand(deviceId, CallsActions.Dial, sanitized, provider, simId);
+    }
+
+    public (bool Sent, string? ErrorMessage) SendText(
+        string deviceId,
+        string rawPhoneNumber,
+        string? provider = null)
+    {
+        var sanitized = CallsProtocolValidator.SanitizeDialableNumber(rawPhoneNumber);
+        if (sanitized is null)
+        {
+            return (false, "Enter a valid phone number first.");
+        }
+        return SendCommand(deviceId, CallsActions.OpenSms, sanitized, provider, null);
     }
 
     public (bool Sent, string? ErrorMessage) SendAnswer(string deviceId) =>
@@ -389,7 +406,12 @@ public sealed class CallsEngine : IDisposable
         }
     }
 
-    private (bool Sent, string? ErrorMessage) SendCommand(string deviceId, string action, string? phoneNumber)
+    private (bool Sent, string? ErrorMessage) SendCommand(
+        string deviceId,
+        string action,
+        string? phoneNumber,
+        string? provider = null,
+        string? simId = null)
     {
         string sess;
         lock (_lock)
@@ -406,7 +428,7 @@ public sealed class CallsEngine : IDisposable
 
         var envId = Guid.NewGuid().ToString();
         var cmdId = Guid.NewGuid().ToString("N");
-        var cmd = new CallsCommandPayload(cmdId, action, phoneNumber);
+        var cmd = new CallsCommandPayload(cmdId, action, phoneNumber, provider, simId);
         if (!CallsProtocolValidator.ValidateCommand(cmd).IsValid)
             return (false, "Invalid call command.");
 
