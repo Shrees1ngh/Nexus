@@ -111,7 +111,21 @@ class AndroidUiModernizationTests {
         assertEquals(CapabilityAvailability.PERMISSION_REQUIRED, lockRequired.availability)
         assertTrue(lockRequired.isImplemented)
 
-        val planned = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.SLEEP_PC, connectedState)
+        val audioEval = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.PHONE_MIC_FOR_PC, connectedState)
+        assertEquals(CapabilityAvailability.READY_TO_USE, audioEval.availability)
+        assertTrue(audioEval.isImplemented)
+        assertTrue(audioEval.canOperate)
+
+        val hibernateEval = FeatureCapabilityRegistry.evaluate(
+            FeatureCapabilityId.HIBERNATE_PC,
+            connectedState.copy(
+                pcRemoteState = connectedState.pcRemoteState.copy(isEnabledOnPc = true, allowPowerActions = true, canHibernate = false)
+            )
+        )
+        assertEquals(CapabilityAvailability.UNSUPPORTED_BY_PEER, hibernateEval.availability)
+        assertTrue(hibernateEval.isImplemented)
+
+        val planned = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.AUTOMATION, connectedState)
         assertEquals(CapabilityAvailability.PLANNED_NOT_IMPLEMENTED, planned.availability)
         assertFalse(planned.isImplemented)
         assertFalse(planned.canOperate)

@@ -1,9 +1,12 @@
 package com.nexus.android.pcremote
 
 import com.nexus.android.protocol.MessageTypes
+import com.nexus.android.protocol.PcRemoteAckStatuses
 import com.nexus.android.protocol.PcRemoteActions
+import com.nexus.android.protocol.PcRemoteCommandAckPayload
 import com.nexus.android.protocol.PcRemoteCommandPayload
 import com.nexus.android.protocol.PcRemotePeer
+import com.nexus.android.protocol.PcRemoteStatePayload
 import com.nexus.android.protocol.PcRemoteStatusPayload
 import com.nexus.android.protocol.ProtocolEnvelope
 import com.nexus.android.protocol.ProtocolJson
@@ -107,5 +110,70 @@ class PcRemoteControllerTest {
         assertEquals(PcRemoteMode.PRESENTATION, PcRemoteMode.fromRouteArg("presentation"))
         assertEquals(PcRemoteMode.MEDIA, PcRemoteMode.fromRouteArg("media"))
         assertEquals(PcRemoteMode.LOCK, PcRemoteMode.fromRouteArg("lock"))
+    }
+
+    @Test
+    fun `find ring and confirmed power commands update uiState cleanly`() {
+        val peer = PcRemotePeer("pc-1", 10L, true)
+        val sent = mutableListOf<ProtocolEnvelope>()
+        val ctrl = PcRemoteController(
+            activePeer = { peer },
+            sendSerializedEnvelope = { _, json ->
+                sent.add(ProtocolJson.json.decodeFromString(json))
+                true
+            }
+        )
+        ctrl.onSessionChanged(peer)
+
+        val statePayload = ProtocolJson.json.encodeToJsonElement(
+            PcRemoteStatePayload(
+                sequenceNumber = 2L,
+                capturedAtUtc = "2026-12-18T00:00:00Z",
+                volumePercent = 45,
+                isMuted = false,
+                canControlInput = true,
+                hostName = "WIN-PC",
+                allowPowerActions = true,
+                isRinging = false,
+                canHibernate = true,
+                endpointHint = "192.168.1.50:5443"
+            )
+        )
+        ctrl.handleIncomingControlMessage(peer, MessageTypes.PC_REMOTE_STATE, statePayload)
+        assertTrue(ctrl.uiState.value.canHibernate)
+        assertEquals("192.168.1.50:5443", ctrl.uiState.value.endpointHint)
+
+        assertTrue(ctrl.findPc())
+        assertTrue(ctrl.ringPc())
+        ctrl.handleIncomingControlMessage(
+            peer,
+            MessageTypes.PC_REMOTE_COMMAND_ACK,
+            ProtocolJson.json.encodeToJsonElement(
+                PcRemoteCommandAckPayload("pc-1-10", PcRemoteActions.RING_PC, PcRemoteAckStatuses.EXECUTED, detail = "Ringing PC speakers.")
+            )
+        )
+        assertTrue(ctrl.uiState.value.isRingingPc)
+
+        assertTrue(ctrl.stopRingPc())
+        assertTrue(ctrl.sleepPcConfirmed())
+        assertTrue(ctrl.hibernatePcConfirmed())
+        assertTrue(ctrl.restartPcConfirmed())
+        assertTrue(ctrl.shutdownPcConfirmed())
+
+        val actions = sent.filter { it.type == MessageTypes.PC_REMOTE_COMMAND }
+            .map { ProtocolJson.json.decodeFromJsonElement<PcRemoteCommandPayload>(it.payload!!) }
+        assertEquals(
+            listOf(
+                PcRemoteActions.FIND_PC,
+                PcRemoteActions.RING_PC,
+                PcRemoteActions.STOP_RING_PC,
+                PcRemoteActions.SLEEP_PC,
+                PcRemoteActions.HIBERNATE_PC,
+                PcRemoteActions.RESTART_PC,
+                PcRemoteActions.SHUTDOWN_PC
+            ),
+            actions.map { it.action }
+        )
+        assertTrue(actions.takeLast(4).all { it.confirmed })
     }
 }

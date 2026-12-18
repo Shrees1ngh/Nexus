@@ -88,6 +88,77 @@ public static class WindowsPcInputExecutor
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool LockWorkStation();
 
+    [DllImport("powrprof.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool IsPwrSuspendAllowed();
+
+    [DllImport("powrprof.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool IsPwrHibernateAllowed();
+
+    [DllImport("powrprof.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    private static extern bool SetSuspendState(
+        [MarshalAs(UnmanagedType.U1)] bool hibernate,
+        [MarshalAs(UnmanagedType.U1)] bool forceCritical,
+        [MarshalAs(UnmanagedType.U1)] bool disableWakeEvent);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool LookupPrivilegeValue(string? lpSystemName, string lpName, out Luid lpLuid);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AdjustTokenPrivileges(
+        IntPtr tokenHandle,
+        [MarshalAs(UnmanagedType.Bool)] bool disableAllPrivileges,
+        ref TokenPrivileges newState,
+        int bufferLength,
+        IntPtr previousState,
+        IntPtr returnLength);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool InitiateSystemShutdownEx(
+        string? lpMachineName,
+        string? lpMessage,
+        uint dwTimeout,
+        [MarshalAs(UnmanagedType.Bool)] bool bForceAppsClosed,
+        [MarshalAs(UnmanagedType.Bool)] bool bRebootAfterShutdown,
+        uint dwReason);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Luid
+    {
+        public uint LowPart;
+        public int HighPart;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TokenPrivileges
+    {
+        public uint PrivilegeCount;
+        public Luid Luid;
+        public uint Attributes;
+    }
+
+    private const uint TokenAdjustPrivileges = 0x0020;
+    private const uint TokenQuery = 0x0008;
+    private const uint SePrivilegeEnabled = 0x00000002;
+    private const uint ShutdownReasonApplication = 0x00040000;
+    private const uint ShutdownReasonMinorMaintenance = 0x00000001;
+
     public static bool MoveRelative(int dx, int dy)
     {
         var input = new NativeInput
@@ -257,6 +328,107 @@ public static class WindowsPcInputExecutor
     }
 
     public static bool LockCurrentSession() => LockWorkStation();
+
+    public static bool IsSleepSupported()
+    {
+        try { return IsPwrSuspendAllowed(); }
+        catch { return false; }
+    }
+
+    public static bool IsHibernateSupported()
+    {
+        try { return IsPwrHibernateAllowed(); }
+        catch { return false; }
+    }
+
+    public static bool SuspendPc(bool hibernate, out string? error)
+    {
+        error = null;
+        try
+        {
+            if (hibernate && !IsPwrHibernateAllowed())
+            {
+                error = "Hibernation is disabled or unsupported on this Windows PC.";
+                return false;
+            }
+            if (!hibernate && !IsPwrSuspendAllowed())
+            {
+                error = "Sleep is disabled or unsupported on this Windows PC.";
+                return false;
+            }
+            if (!SetSuspendState(hibernate, forceCritical: false, disableWakeEvent: false))
+            {
+                var err = Marshal.GetLastWin32Error();
+                error = $"Windows rejected {(hibernate ? "hibernate" : "sleep")} request (Win32 {err}).";
+                return false;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    public static bool InitiateShutdownOrRestart(bool reboot, out string? error)
+    {
+        error = null;
+        var token = IntPtr.Zero;
+        try
+        {
+            if (!OpenProcessToken(GetCurrentProcess(), TokenAdjustPrivileges | TokenQuery, out token))
+            {
+                error = $"Failed to open process token (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            if (!LookupPrivilegeValue(null, "SeShutdownPrivilege", out var luid))
+            {
+                error = $"Failed to lookup shutdown privilege (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            var tp = new TokenPrivileges
+            {
+                PrivilegeCount = 1,
+                Luid = luid,
+                Attributes = SePrivilegeEnabled
+            };
+
+            if (!AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero) ||
+                Marshal.GetLastWin32Error() != 0)
+            {
+                error = $"Shutdown privilege was not granted (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            var ok = InitiateSystemShutdownEx(
+                lpMachineName: null,
+                lpMessage: reboot ? "Restart initiated via Nexus from your paired phone." : "Shutdown initiated via Nexus from your paired phone.",
+                dwTimeout: 3,
+                bForceAppsClosed: false,
+                bRebootAfterShutdown: reboot,
+                dwReason: ShutdownReasonApplication | ShutdownReasonMinorMaintenance);
+
+            if (!ok)
+            {
+                error = $"Windows rejected {(reboot ? "restart" : "shutdown")} request (Win32 {Marshal.GetLastWin32Error()}).";
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+        finally
+        {
+            if (token != IntPtr.Zero) CloseHandle(token);
+        }
+    }
 
     public static (int Percent, bool IsMuted, bool Available) GetMasterVolumeState()
     {

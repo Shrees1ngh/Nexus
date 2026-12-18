@@ -139,6 +139,7 @@ data class NexusUiState(
     val findPhoneEnabledForActiveHost: Boolean = true,
     val findPhoneEnabledByHostId: Map<String, Boolean> = emptyMap(),
     val pcRemoteState: com.nexus.android.pcremote.PcRemoteUiState = com.nexus.android.pcremote.PcRemoteUiState(),
+    val audioBridgeState: com.nexus.android.audio.AudioBridgeUiState = com.nexus.android.audio.AudioBridgeUiState(),
     val screenMirrorState: com.nexus.android.screen.ScreenMirrorUiState = com.nexus.android.screen.ScreenMirrorUiState(),
     val pcDisplayState: com.nexus.android.pcdisplay.PcDisplayUiState = com.nexus.android.pcdisplay.PcDisplayUiState(),
     val phoneStorageState: com.nexus.android.phonestorage.PhoneStorageUiState = com.nexus.android.phonestorage.PhoneStorageUiState(),

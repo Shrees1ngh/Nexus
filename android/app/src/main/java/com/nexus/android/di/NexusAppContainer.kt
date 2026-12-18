@@ -446,6 +446,9 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
 
     override fun pcRemoteController(): PcRemoteController = pcRemoteController
 
+    override val audioBridgeState: StateFlow<com.nexus.android.audio.AudioBridgeUiState>
+        get() = com.nexus.android.audio.AudioBridgeController.uiState
+
     override val screenMirrorState: StateFlow<ScreenMirrorUiState>
         get() = ScreenMirrorController.uiState
 

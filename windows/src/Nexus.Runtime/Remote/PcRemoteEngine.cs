@@ -11,7 +11,12 @@ public sealed record PcRemoteDeviceSnapshot(
     bool EnabledForDevice,
     int VolumePercent,
     bool IsMuted,
-    string StatusMessage);
+    string StatusMessage,
+    bool AllowPowerActions = true,
+    bool IsRinging = false,
+    bool CanHibernate = false,
+    bool IsFindAlertActive = false,
+    string? FindAlertDeviceName = null);
 
 [SupportedOSPlatform("windows")]
 public sealed class PcRemoteEngine : IDisposable
@@ -19,15 +24,27 @@ public sealed class PcRemoteEngine : IDisposable
     private readonly Func<string, string, string, bool> _sendRawEnvelope;
     private readonly Func<string, PcRemoteCommandPayload, (bool Ok, string Status, int? VolumePercent, bool? IsMuted, string? Detail)> _executor;
     private readonly Func<(int Percent, bool IsMuted, bool Available)> _readVolumeState;
+    private readonly Func<bool> _isSleepSupported;
+    private readonly Func<bool> _isHibernateSupported;
+    private readonly Func<bool, (bool Started, string Detail)> _ringAction;
+    private readonly Action _stopRingAction;
+    private readonly Action<string> _schedulePowerAction;
+    private readonly Func<string?> _endpointHintProvider;
+    private readonly PcRingService? _ownedRingService;
     private readonly string _hostName;
     private readonly Action<string>? _log;
 
     private readonly object _lock = new();
     private readonly Dictionary<string, DeviceState> _devices = new(StringComparer.Ordinal);
     private readonly HashSet<string> _enabledDeviceIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _powerDisabledDeviceIds = new(StringComparer.Ordinal);
+    private bool _isRinging;
+    private bool _isFindAlertActive;
+    private string? _findAlertDeviceName;
     private bool _disposed;
 
     public event Action? StateChanged;
+    public event Action<string>? FindPcRequested;
 
     private sealed class DeviceState
     {
@@ -46,13 +63,78 @@ public sealed class PcRemoteEngine : IDisposable
         string hostName,
         Func<string, PcRemoteCommandPayload, (bool Ok, string Status, int? VolumePercent, bool? IsMuted, string? Detail)>? executor = null,
         Func<(int Percent, bool IsMuted, bool Available)>? readVolumeState = null,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        Func<bool>? isSleepSupported = null,
+        Func<bool>? isHibernateSupported = null,
+        Func<bool, (bool Started, string Detail)>? ringExecutor = null,
+        Action<string>? powerActionExecutor = null,
+        Func<string?>? endpointHintProvider = null)
     {
         _sendRawEnvelope = sendRawEnvelope;
         _hostName = hostName;
-        _executor = executor ?? DefaultExecuteCommand;
-        _readVolumeState = readVolumeState ?? WindowsPcInputExecutor.GetMasterVolumeState;
         _log = log;
+        _readVolumeState = readVolumeState ?? WindowsPcInputExecutor.GetMasterVolumeState;
+        _isSleepSupported = isSleepSupported ?? WindowsPcInputExecutor.IsSleepSupported;
+        _isHibernateSupported = isHibernateSupported ?? WindowsPcInputExecutor.IsHibernateSupported;
+        _endpointHintProvider = endpointHintProvider ?? (() => null);
+
+        if (ringExecutor is null)
+        {
+            var ringSvc = new PcRingService(log);
+            _ownedRingService = ringSvc;
+            ringSvc.RingStateChanged += OnRingServiceStateChanged;
+            _ringAction = start => start
+                ? ringSvc.StartRinging()
+                : CreateStopResult(ringSvc);
+            _stopRingAction = () => ringSvc.StopRinging();
+        }
+        else
+        {
+            _ringAction = ringExecutor;
+            _stopRingAction = () => ringExecutor(false);
+        }
+
+        var execPower = powerActionExecutor ?? ExecutePowerActionDefault;
+        _schedulePowerAction = powerActionExecutor is not null
+            ? execPower
+            : action =>
+            {
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(350).ConfigureAwait(false);
+                    execPower(action);
+                });
+            };
+
+        _executor = executor ?? DefaultExecuteCommand;
+    }
+
+    private static (bool Started, string Detail) CreateStopResult(PcRingService ringSvc)
+    {
+        ringSvc.StopRinging();
+        return (true, "Ring stopped.");
+    }
+
+    private void OnRingServiceStateChanged(bool ringing)
+    {
+        List<(string DeviceId, string SessionId)> targets = [];
+        lock (_lock)
+        {
+            if (_disposed || _isRinging == ringing) return;
+            _isRinging = ringing;
+            foreach (var kv in _devices)
+            {
+                if (kv.Value.IsSupported && _enabledDeviceIds.Contains(kv.Key))
+                {
+                    targets.Add((kv.Key, kv.Value.SessionId));
+                }
+            }
+        }
+        foreach (var (devId, sessId) in targets)
+        {
+            PushStatusAndState(devId, sessId, ringing ? "ring_started" : "ring_stopped");
+        }
+        RaiseChanged();
     }
 
     public void OnDeviceSessionConnected(string deviceId, string sessionId, IReadOnlyList<string> peerCapabilities)
@@ -94,11 +176,24 @@ public sealed class PcRemoteEngine : IDisposable
 
     public void RevokePeer(string deviceId)
     {
+        var stopRing = false;
         lock (_lock)
         {
             _enabledDeviceIds.Remove(deviceId);
+            _powerDisabledDeviceIds.Remove(deviceId);
             _devices.Remove(deviceId);
+            if (_devices.Count == 0 && _isRinging)
+            {
+                _isRinging = false;
+                stopRing = true;
+            }
+            if (_devices.Count == 0)
+            {
+                _isFindAlertActive = false;
+                _findAlertDeviceName = null;
+            }
         }
+        if (stopRing) _stopRingAction();
         RaiseChanged();
     }
 
@@ -107,6 +202,14 @@ public sealed class PcRemoteEngine : IDisposable
         lock (_lock)
         {
             return _enabledDeviceIds.Contains(deviceId);
+        }
+    }
+
+    public bool IsPowerActionsEnabledForDevice(string deviceId)
+    {
+        lock (_lock)
+        {
+            return !_powerDisabledDeviceIds.Contains(deviceId);
         }
     }
 
@@ -134,20 +237,91 @@ public sealed class PcRemoteEngine : IDisposable
         RaiseChanged();
     }
 
+    public void SetPowerActionsEnabledForDevice(string deviceId, bool enabled)
+    {
+        string? activeSession = null;
+        bool isSupported = false;
+        lock (_lock)
+        {
+            if (enabled) _powerDisabledDeviceIds.Remove(deviceId);
+            else _powerDisabledDeviceIds.Add(deviceId);
+
+            if (_devices.TryGetValue(deviceId, out var st))
+            {
+                activeSession = st.SessionId;
+                isSupported = st.IsSupported;
+            }
+        }
+
+        if (activeSession is not null && isSupported)
+        {
+            PushStatusAndState(deviceId, activeSession, enabled ? "power_enabled" : "power_disabled");
+        }
+        RaiseChanged();
+    }
+
+    public void StopRingingFromPc()
+    {
+        _stopRingAction();
+        List<(string DeviceId, string SessionId)> targets = [];
+        lock (_lock)
+        {
+            _isRinging = false;
+            _isFindAlertActive = false;
+            _findAlertDeviceName = null;
+            foreach (var kv in _devices)
+            {
+                if (kv.Value.IsSupported && _enabledDeviceIds.Contains(kv.Key))
+                {
+                    targets.Add((kv.Key, kv.Value.SessionId));
+                }
+            }
+        }
+        foreach (var (devId, sessId) in targets)
+        {
+            PushStatusAndState(devId, sessId, "ring_stopped_pc");
+        }
+        RaiseChanged();
+    }
+
+    public void DismissFindAlertFromPc()
+    {
+        lock (_lock)
+        {
+            _isFindAlertActive = false;
+            _findAlertDeviceName = null;
+        }
+        RaiseChanged();
+    }
+
     public PcRemoteDeviceSnapshot GetSnapshot(string? deviceId)
     {
+        var canHibernate = _isHibernateSupported();
         if (string.IsNullOrWhiteSpace(deviceId))
         {
-            return new PcRemoteDeviceSnapshot(string.Empty, false, false, 0, false, "No device selected");
+            lock (_lock)
+            {
+                return new PcRemoteDeviceSnapshot(
+                    string.Empty, false, false, 0, false, "No device selected",
+                    AllowPowerActions: false, IsRinging: _isRinging, CanHibernate: canHibernate,
+                    IsFindAlertActive: _isFindAlertActive, FindAlertDeviceName: _findAlertDeviceName);
+            }
         }
         lock (_lock)
         {
             var enabled = _enabledDeviceIds.Contains(deviceId);
+            var allowPower = !_powerDisabledDeviceIds.Contains(deviceId);
             if (!_devices.TryGetValue(deviceId, out var st))
             {
-                return new PcRemoteDeviceSnapshot(deviceId, false, enabled, 0, false, "Phone offline");
+                return new PcRemoteDeviceSnapshot(
+                    deviceId, false, enabled, 0, false, "Phone offline",
+                    AllowPowerActions: allowPower, IsRinging: _isRinging, CanHibernate: canHibernate,
+                    IsFindAlertActive: _isFindAlertActive, FindAlertDeviceName: _findAlertDeviceName);
             }
-            return new PcRemoteDeviceSnapshot(deviceId, st.IsSupported, enabled, st.VolumePercent, st.IsMuted, st.StatusMessage);
+            return new PcRemoteDeviceSnapshot(
+                deviceId, st.IsSupported, enabled, st.VolumePercent, st.IsMuted, st.StatusMessage,
+                AllowPowerActions: allowPower, IsRinging: _isRinging, CanHibernate: canHibernate,
+                IsFindAlertActive: _isFindAlertActive, FindAlertDeviceName: _findAlertDeviceName);
         }
     }
 
@@ -186,11 +360,13 @@ public sealed class PcRemoteEngine : IDisposable
                 }
 
                 bool enabled;
+                bool powerEnabled;
                 bool rateLimited = false;
                 lock (_lock)
                 {
                     if (!_devices.TryGetValue(deviceId, out var st) || st.SessionId != sessionId) return;
                     enabled = _enabledDeviceIds.Contains(deviceId);
+                    powerEnabled = !_powerDisabledDeviceIds.Contains(deviceId);
                     var now = Environment.TickCount64;
                     if (now - st.CommandWindowStartTicks >= 1000)
                     {
@@ -198,7 +374,6 @@ public sealed class PcRemoteEngine : IDisposable
                         st.CommandWindowCount = 0;
                     }
                     st.CommandWindowCount++;
-                    // Pointer move/scroll gets up to 150 msgs/sec; discrete commands capped reasonably.
                     var limit = cmd.Action is PcRemoteActions.PointerMove or PcRemoteActions.PointerScroll ? 150 : 30;
                     if (st.CommandWindowCount > limit)
                     {
@@ -219,10 +394,18 @@ public sealed class PcRemoteEngine : IDisposable
                         cmd.SessionId, cmd.Action, PcRemoteAckStatuses.RateLimited, Detail: "Too many rapid remote commands."));
                     return;
                 }
-                if (cmd.Action == PcRemoteActions.LockPc && !cmd.Confirmed)
+                if (IsPowerAction(cmd.Action) && !powerEnabled)
                 {
                     SendAck(deviceId, sessionId, envelopeId, new PcRemoteCommandAckPayload(
-                        cmd.SessionId, cmd.Action, PcRemoteAckStatuses.ConfirmationRequired, Detail: "Confirmation required before locking PC."));
+                        cmd.SessionId, cmd.Action, PcRemoteAckStatuses.Disabled,
+                        Detail: $"Enable 'Sleep, restart & shut down' in PC remote on {_hostName}."));
+                    return;
+                }
+                if (RequiresConfirmation(cmd.Action) && !cmd.Confirmed)
+                {
+                    SendAck(deviceId, sessionId, envelopeId, new PcRemoteCommandAckPayload(
+                        cmd.SessionId, cmd.Action, PcRemoteAckStatuses.ConfirmationRequired,
+                        Detail: $"Confirmation required before executing {cmd.Action.Replace('_', ' ')}."));
                     return;
                 }
 
@@ -239,10 +422,22 @@ public sealed class PcRemoteEngine : IDisposable
                         }
                     }
                 }
+
                 SendAck(deviceId, sessionId, envelopeId, new PcRemoteCommandAckPayload(
                     cmd.SessionId, cmd.Action, result.Status, result.VolumePercent, result.IsMuted, result.Detail));
-                if (cmd.Action is PcRemoteActions.SetVolume or PcRemoteActions.ToggleMute)
+
+                if (result.Ok && IsPowerAction(cmd.Action))
                 {
+                    _schedulePowerAction(cmd.Action);
+                }
+
+                if (cmd.Action is PcRemoteActions.SetVolume or PcRemoteActions.ToggleMute or
+                    PcRemoteActions.FindPc or PcRemoteActions.RingPc or PcRemoteActions.StopRingPc)
+                {
+                    if (cmd.Action is PcRemoteActions.RingPc or PcRemoteActions.StopRingPc)
+                    {
+                        PushStatusAndState(deviceId, sessionId, cmd.Action);
+                    }
                     RaiseChanged();
                 }
                 break;
@@ -250,16 +445,35 @@ public sealed class PcRemoteEngine : IDisposable
         }
     }
 
+    private static bool IsPowerAction(string action) => action is
+        PcRemoteActions.SleepPc or
+        PcRemoteActions.HibernatePc or
+        PcRemoteActions.RestartPc or
+        PcRemoteActions.ShutdownPc;
+
+    private static bool RequiresConfirmation(string action) => action is
+        PcRemoteActions.LockPc or
+        PcRemoteActions.SleepPc or
+        PcRemoteActions.HibernatePc or
+        PcRemoteActions.RestartPc or
+        PcRemoteActions.ShutdownPc;
+
     private void PushStatusAndState(string deviceId, string sessionId, string reason)
     {
         bool enabled;
+        bool allowPower;
+        bool isRinging;
         long seqStatus;
         long seqState;
         var vol = _readVolumeState();
+        var canHibernate = _isHibernateSupported();
+        var hint = SanitizeHint(_endpointHintProvider());
         lock (_lock)
         {
             if (!_devices.TryGetValue(deviceId, out var st) || st.SessionId != sessionId) return;
             enabled = _enabledDeviceIds.Contains(deviceId);
+            allowPower = !_powerDisabledDeviceIds.Contains(deviceId);
+            isRinging = _isRinging;
             st.VolumePercent = vol.Percent;
             st.IsMuted = vol.IsMuted;
             seqStatus = ++st.OutgoingSeq;
@@ -278,10 +492,29 @@ public sealed class PcRemoteEngine : IDisposable
             var stateEnv = new ProtocolEnvelope(
                 1, MessageTypes.PcRemoteState, Guid.NewGuid().ToString(), DateTimeOffset.UtcNow,
                 JsonSerializer.SerializeToElement(
-                    new PcRemoteStatePayload(seqState, DateTimeOffset.UtcNow.ToString("O"), vol.Percent, vol.IsMuted, true, _hostName),
+                    new PcRemoteStatePayload(
+                        seqState,
+                        DateTimeOffset.UtcNow.ToString("O"),
+                        vol.Percent,
+                        vol.IsMuted,
+                        true,
+                        _hostName,
+                        AllowPowerActions: allowPower,
+                        IsRinging: isRinging,
+                        CanHibernate: canHibernate,
+                        EndpointHint: hint),
                     ProtocolJson.Options));
             SendValidated(deviceId, sessionId, stateEnv);
         }
+    }
+
+    private static string? SanitizeHint(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        return trimmed.Length <= PcRemoteProtocolBounds.MaxHostNameLength
+            ? trimmed
+            : trimmed[..PcRemoteProtocolBounds.MaxHostNameLength];
     }
 
     private void SendAck(string deviceId, string sessionId, string? replyTo, PcRemoteCommandAckPayload ack)
@@ -303,7 +536,7 @@ public sealed class PcRemoteEngine : IDisposable
     }
 
     private (bool Ok, string Status, int? VolumePercent, bool? IsMuted, string? Detail) DefaultExecuteCommand(
-        string _, PcRemoteCommandPayload cmd)
+        string deviceId, PcRemoteCommandPayload cmd)
     {
         switch (cmd.Action)
         {
@@ -361,8 +594,99 @@ public sealed class PcRemoteEngine : IDisposable
                     ? (true, PcRemoteAckStatuses.Executed, null, null, "Workstation locked.")
                     : (false, PcRemoteAckStatuses.Failed, null, null, "LockWorkStation failed.");
 
+            case PcRemoteActions.FindPc:
+            {
+                var hint = _endpointHintProvider();
+                lock (_lock)
+                {
+                    _isFindAlertActive = true;
+                    _findAlertDeviceName = deviceId;
+                }
+                _log?.Invoke($"[PcRemote] Find PC ping received on {_hostName} ({hint ?? "LAN"}).");
+                try { FindPcRequested?.Invoke(deviceId); } catch { }
+                return (true, PcRemoteAckStatuses.Executed, null, null,
+                    hint is not null ? $"PC located at {hint}" : $"{_hostName} responded on local network.");
+            }
+
+            case PcRemoteActions.RingPc:
+            {
+                var (started, detail) = _ringAction(true);
+                if (started)
+                {
+                    lock (_lock)
+                    {
+                        _isRinging = true;
+                        _isFindAlertActive = true;
+                        _findAlertDeviceName = deviceId;
+                    }
+                    try { FindPcRequested?.Invoke(deviceId); } catch { }
+                    return (true, PcRemoteAckStatuses.Executed, null, null, detail);
+                }
+                return (false, PcRemoteAckStatuses.Failed, null, null, detail);
+            }
+
+            case PcRemoteActions.StopRingPc:
+            {
+                var (_, detail) = _ringAction(false);
+                lock (_lock)
+                {
+                    _isRinging = false;
+                }
+                return (true, PcRemoteAckStatuses.Executed, null, null, detail);
+            }
+
+            case PcRemoteActions.SleepPc:
+                if (!_isSleepSupported())
+                {
+                    return (false, PcRemoteAckStatuses.Unsupported, null, null, "Sleep mode is not enabled on this PC.");
+                }
+                _log?.Invoke($"[PcRemote] Putting {_hostName} to sleep per confirmed request.");
+                return (true, PcRemoteAckStatuses.Executed, null, null, $"Putting {_hostName} to sleep...");
+
+            case PcRemoteActions.HibernatePc:
+                if (!_isHibernateSupported())
+                {
+                    return (false, PcRemoteAckStatuses.Unsupported, null, null, "Hibernation is not enabled on this Windows PC.");
+                }
+                _log?.Invoke($"[PcRemote] Hibernating {_hostName} per confirmed request.");
+                return (true, PcRemoteAckStatuses.Executed, null, null, $"Hibernating {_hostName}...");
+
+            case PcRemoteActions.RestartPc:
+                _log?.Invoke($"[PcRemote] Scheduling restart on {_hostName} per confirmed request.");
+                return (true, PcRemoteAckStatuses.Executed, null, null, $"Restarting {_hostName} in 3s...");
+
+            case PcRemoteActions.ShutdownPc:
+                _log?.Invoke($"[PcRemote] Scheduling shutdown on {_hostName} per confirmed request.");
+                return (true, PcRemoteAckStatuses.Executed, null, null, $"Shutting down {_hostName} in 3s...");
+
             default:
                 return (false, PcRemoteAckStatuses.Unsupported, null, null, "Unsupported action.");
+        }
+    }
+
+    private void ExecutePowerActionDefault(string action)
+    {
+        switch (action)
+        {
+            case PcRemoteActions.SleepPc:
+                if (!WindowsPcInputExecutor.SuspendPc(hibernate: false, out var sleepErr))
+                    _log?.Invoke($"[PcRemote] Sleep failed: {sleepErr}");
+                break;
+
+            case PcRemoteActions.HibernatePc:
+                if (!WindowsPcInputExecutor.SuspendPc(hibernate: true, out var hibErr))
+                    _log?.Invoke($"[PcRemote] Hibernate failed: {hibErr}");
+                break;
+
+            case PcRemoteActions.RestartPc:
+                if (!WindowsPcInputExecutor.InitiateShutdownOrRestart(reboot: true, out var restartErr))
+                    _log?.Invoke($"[PcRemote] Restart failed: {restartErr}");
+                break;
+
+            case PcRemoteActions.ShutdownPc:
+                if (!WindowsPcInputExecutor.InitiateShutdownOrRestart(reboot: false, out var shutErr))
+                    _log?.Invoke($"[PcRemote] Shutdown failed: {shutErr}");
+                break;
         }
     }
 
@@ -375,8 +699,11 @@ public sealed class PcRemoteEngine : IDisposable
     {
         lock (_lock)
         {
+            if (_disposed) return;
             _disposed = true;
             _devices.Clear();
+            _isRinging = false;
         }
+        try { _ownedRingService?.Dispose(); } catch { }
     }
 }

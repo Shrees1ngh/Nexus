@@ -166,6 +166,7 @@ class NexusMainViewModel(
     private data class UtilitiesUiBundle(
         val findPhone: com.nexus.android.findphone.FindPhoneUiState,
         val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
+        val audioBridge: com.nexus.android.audio.AudioBridgeUiState,
         val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
         val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState,
         val phoneStorage: com.nexus.android.phonestorage.PhoneStorageUiState,
@@ -175,6 +176,7 @@ class NexusMainViewModel(
     private data class UtilitiesCoreUiBundle(
         val findPhone: com.nexus.android.findphone.FindPhoneUiState,
         val pcRemote: com.nexus.android.pcremote.PcRemoteUiState,
+        val audioBridge: com.nexus.android.audio.AudioBridgeUiState,
         val screenMirror: com.nexus.android.screen.ScreenMirrorUiState,
         val pcDisplay: com.nexus.android.pcdisplay.PcDisplayUiState,
         val phoneStorage: com.nexus.android.phonestorage.PhoneStorageUiState
@@ -183,18 +185,33 @@ class NexusMainViewModel(
     private val utilitiesCoreBundleFlow = combine(
         gateway.findPhoneStatus,
         gateway.pcRemoteState,
+        gateway.audioBridgeState,
         gateway.screenMirrorState,
         gateway.pcDisplayState,
         gateway.phoneStorageState
-    ) { fp, pcr, sm, pcd, ps ->
-        UtilitiesCoreUiBundle(fp, pcr, sm, pcd, ps)
+    ) { arr ->
+        val findPhone = arr[0] as com.nexus.android.findphone.FindPhoneUiState
+        val pcRemote = arr[1] as com.nexus.android.pcremote.PcRemoteUiState
+        val audioBridge = arr[2] as com.nexus.android.audio.AudioBridgeUiState
+        val screenMirror = arr[3] as com.nexus.android.screen.ScreenMirrorUiState
+        val pcDisplay = arr[4] as com.nexus.android.pcdisplay.PcDisplayUiState
+        val phoneStorage = arr[5] as com.nexus.android.phonestorage.PhoneStorageUiState
+        UtilitiesCoreUiBundle(findPhone, pcRemote, audioBridge, screenMirror, pcDisplay, phoneStorage)
     }
 
     private val utilitiesBundleFlow = combine(
         utilitiesCoreBundleFlow,
         gateway.pcStorageState
     ) { core, pcs ->
-        UtilitiesUiBundle(core.findPhone, core.pcRemote, core.screenMirror, core.pcDisplay, core.phoneStorage, pcs)
+        UtilitiesUiBundle(
+            core.findPhone,
+            core.pcRemote,
+            core.audioBridge,
+            core.screenMirror,
+            core.pcDisplay,
+            core.phoneStorage,
+            pcs
+        )
     }
 
     val uiState: StateFlow<NexusUiState> = combine(
@@ -444,6 +461,7 @@ class NexusMainViewModel(
                 host.hostDeviceId to gateway.isFindPhoneEnabledForHost(host.hostDeviceId)
             },
             pcRemoteState = utilities.pcRemote,
+            audioBridgeState = utilities.audioBridge,
             screenMirrorState = utilities.screenMirror,
             pcDisplayState = utilities.pcDisplay,
             phoneStorageState = utilities.phoneStorage,

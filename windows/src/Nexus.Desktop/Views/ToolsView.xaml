@@ -26,14 +26,28 @@
 
             <Border Style="{DynamicResource CardBorderStyle}" Margin="6" Padding="16">
                 <StackPanel>
-                    <Viewbox Width="22" Height="22" HorizontalAlignment="Left" Margin="0,0,0,10">
-                        <Canvas Width="24" Height="24">
-                            <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                        </Canvas>
-                    </Viewbox>
+                    <DockPanel Margin="0,0,0,10">
+                        <Border DockPanel.Dock="Right"
+                                CornerRadius="{StaticResource RadiusPill}"
+                                Padding="8,2"
+                                Background="{DynamicResource SelectedBackgroundBrush}"
+                                Visibility="{Binding AudioBridgeActive, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="Live" FontSize="{StaticResource FontSizeMicro}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                        </Border>
+                        <Viewbox Width="22" Height="22" HorizontalAlignment="Left">
+                            <Canvas Width="24" Height="24">
+                                <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+                            </Canvas>
+                        </Viewbox>
+                    </DockPanel>
                     <TextBlock Text="Audio streaming" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="Coming soon" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,12" />
-                    <Button Content="Setup" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding AudioBridgeModeLabel}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <WrapPanel>
+                        <Button Content="PC → Phone" Command="{Binding TogglePhoneAsSpeakerCommand}" IsEnabled="{Binding CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
+                        <Button Content="Phone → PC" Command="{Binding TogglePhoneSoundOnPcCommand}" IsEnabled="{Binding CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
+                        <Button Content="Phone Mic" Command="{Binding TogglePhoneMicOnPcCommand}" IsEnabled="{Binding CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
+                        <Button Content="Stop" Command="{Binding StopAudioBridgeCommand}" Visibility="{Binding AudioBridgeActive, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,0,6" />
+                    </WrapPanel>
                 </StackPanel>
             </Border>
 

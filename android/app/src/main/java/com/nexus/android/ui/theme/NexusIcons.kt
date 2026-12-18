@@ -87,6 +87,13 @@ object NexusIcons {
     val Lock by lazy { outlineIcon("Lock", "M6,11 H18 V20 H6 Z M8,11 V8 A4,4 0 0,1 16,8 V11") }
     val Power by lazy { outlineIcon("Power", "M12,3 V11 M17.66,6.34 A8,8 0 1,1 6.34,6.34") }
     val Moon by lazy { outlineIcon("Moon", "M21,12.79 A9,9 0 1,1 11.21,3 A7,7 0 0,0 21,12.79 Z") }
+    val Hibernate by lazy {
+        outlineIcon(
+            "Hibernate",
+            "M12,3 V12 M8,7.5 L12,11.5 L16,7.5 M5,16 H19 A2,2 0 0,1 21,18 V19 A2,2 0 0,1 19,21 H5 A2,2 0 0,1 3,19 V18 A2,2 0 0,1 5,16 Z M16.5,18.5 H16.51"
+        )
+    }
+    val Stop by lazy { outlineIcon("Stop", "M7,7 H17 V17 H7 Z") }
     val Wifi by lazy { outlineIcon("Wifi", "M5,12.55 A11,11 0 0,1 19.08,12.55 M1.42,9 A16,16 0 0,1 22.58,9 M8.53,16.11 A6,6 0 0,1 15.48,16.11 M12,20 H12.01") }
     val Image by lazy { outlineIcon("Image", "M5,3 H19 A2,2 0 0,1 21,5 V19 A2,2 0 0,1 19,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 Z M8.5,10 A1.5,1.5 0 1,0 8.5,7 A1.5,1.5 0 0,0 8.5,10 Z M21,15 L16,10 L5,21") }
     val Sync by lazy { outlineIcon("Sync", "M17,1 L21,5 L17,9 M3,11 V9 A4,4 0 0,1 7,5 H21 M7,23 L3,19 L7,15 M21,13 V15 A4,4 0 0,1 17,19 H3") }

@@ -1247,6 +1247,7 @@ public sealed class SecureWebSocketHandler
                 case AudioBridgeProtocolConstants.MsgSessionAccept:
                 case AudioBridgeProtocolConstants.MsgSessionStop:
                 case AudioBridgeProtocolConstants.MsgState:
+                case AudioBridgeProtocolConstants.MsgClientRequest:
                     if (client.State != ConnectionState.PairedReady || client.AuthenticatedDeviceId is null)
                     {
                         client.EnqueueError(env.Id, ProtocolErrorCodes.Unauthorized, "Device authentication required.");

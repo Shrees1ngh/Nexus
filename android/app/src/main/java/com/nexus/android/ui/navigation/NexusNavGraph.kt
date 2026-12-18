@@ -118,6 +118,8 @@ object NexusRoutes {
     const val WEBCAM = "tools/webcam"
     const val PC_REMOTE = "tools/pc_remote"
     const val PC_REMOTE_WITH_MODE = "tools/pc_remote?mode={mode}"
+    const val AUDIO_MEDIA_WITH_MODE = "tools/audio_media?mode={mode}"
+    const val SYSTEM_POWER_WITH_ACTION = "tools/system_power?action={action}"
     const val SCREEN_MIRROR = "tools/screen_mirror"
     const val PC_DISPLAY = "tools/pc_display"
     const val DEVICE_DETAILS_PATTERN = "device_details/{hostId}"
@@ -130,6 +132,8 @@ object NexusRoutes {
 
     fun deviceDetails(hostId: String): String = "device_details/${Uri.encode(hostId)}"
     fun pcRemote(mode: PcRemoteMode = PcRemoteMode.ALL): String = "tools/pc_remote?mode=${mode.routeArg}"
+    fun audioMedia(mode: String? = null): String = "tools/audio_media?mode=${Uri.encode(mode.orEmpty())}"
+    fun systemPower(action: String? = null): String = "tools/system_power?action=${Uri.encode(action.orEmpty())}"
 }
 
 private data class TopLevelDestination(
@@ -745,10 +749,51 @@ private fun NexusMainScaffold(
                                 state = state,
                                 onOpenWebcam = { navController.navigate(NexusRoutes.WEBCAM) },
                                 onOpenPcRemote = { mode -> navController.navigate(NexusRoutes.pcRemote(mode)) },
+                                onOpenAudioMedia = { mode -> navController.navigate(NexusRoutes.audioMedia(mode)) },
+                                onOpenSystemPower = { action -> navController.navigate(NexusRoutes.systemPower(action)) },
                                 onOpenScreenMirror = { navController.navigate(NexusRoutes.SCREEN_MIRROR) },
                                 onOpenPcDisplay = { navController.navigate(NexusRoutes.PC_DISPLAY) },
                                 onStopFindPhoneAlert = onStopFindPhoneAlert
                             )
+                        }
+                        composable(
+                            route = NexusRoutes.AUDIO_MEDIA_WITH_MODE,
+                            arguments = listOf(
+                                navArgument("mode") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                }
+                            )
+                        ) { backStackEntry ->
+                            val initialMode = backStackEntry.arguments?.getString("mode")?.takeIf { it.isNotBlank() }
+                            com.nexus.android.ui.screens.AudioMediaScreen(
+                                isConnected = state.connectionState == com.nexus.android.protocol.ConnectionState.PairedReady,
+                                audioState = state.audioBridgeState,
+                                pcRemoteState = state.pcRemoteState,
+                                pcRemoteController = pcRemoteController,
+                                initialMode = initialMode,
+                                onNavigateBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(
+                            route = NexusRoutes.SYSTEM_POWER_WITH_ACTION,
+                            arguments = listOf(
+                                navArgument("action") {
+                                    type = NavType.StringType
+                                    defaultValue = ""
+                                }
+                            )
+                        ) { backStackEntry ->
+                            val ctrl = pcRemoteController
+                            if (ctrl != null) {
+                                val initialAction = backStackEntry.arguments?.getString("action")?.takeIf { it.isNotBlank() }
+                                com.nexus.android.ui.screens.SystemPowerScreen(
+                                    state = state.pcRemoteState,
+                                    controller = ctrl,
+                                    initialConfirmAction = initialAction,
+                                    onNavigateBack = { navController.popBackStack() }
+                                )
+                            }
                         }
                         composable(
                             route = NexusRoutes.PC_REMOTE_WITH_MODE,

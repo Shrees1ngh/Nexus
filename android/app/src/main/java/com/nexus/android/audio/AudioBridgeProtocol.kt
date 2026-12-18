@@ -14,19 +14,45 @@ object AudioBridgeProtocol {
 
     const val DIRECTION_PC_TO_PHONE: Byte = 1
     const val DIRECTION_PHONE_TO_PC: Byte = 2
+    const val DIRECTION_MIC_TO_PC: Byte = 3
 
     const val SAMPLE_RATE = 48_000
     const val CHANNELS = 2
     const val PCM_BYTES_PER_FRAME = 3840 // 20 ms @ 48kHz stereo 16-bit
+    const val MONO_PCM_BYTES_PER_FRAME = PCM_BYTES_PER_FRAME / 2 // 1920
     const val MAX_PAYLOAD_BYTES = 65_536
 
     const val MODE_PC_TO_PHONE = "pc_to_phone"
     const val MODE_PHONE_TO_PC = "phone_to_pc"
+    const val MODE_MIC_TO_PC = "mic_to_pc"
 
     const val MSG_SESSION_REQUEST = "audio.session.request"
     const val MSG_SESSION_ACCEPT = "audio.session.accept"
     const val MSG_SESSION_STOP = "audio.session.stop"
     const val MSG_STATE = "audio.state"
+    const val MSG_CLIENT_REQUEST = "audio.client.request"
+
+    fun isSupportedMode(mode: String?): Boolean =
+        mode == MODE_PC_TO_PHONE || mode == MODE_PHONE_TO_PC || mode == MODE_MIC_TO_PC
+
+    fun monoToStereoPcm16(mono: ByteArray, monoLength: Int, stereoOut: ByteArray): Int {
+        val samplePairs = minOf(monoLength, mono.size) / 2
+        val maxSamples = stereoOut.size / 4
+        val count = minOf(samplePairs, maxSamples)
+        var s = 0
+        var d = 0
+        for (i in 0 until count) {
+            val lo = mono[s]
+            val hi = mono[s + 1]
+            stereoOut[d] = lo
+            stereoOut[d + 1] = hi
+            stereoOut[d + 2] = lo
+            stereoOut[d + 3] = hi
+            s += 2
+            d += 4
+        }
+        return d
+    }
 
     data class FrameHeader(
         val version: Byte,

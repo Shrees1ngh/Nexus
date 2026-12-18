@@ -106,6 +106,7 @@ public interface INexusHostController : IAsyncDisposable
     event Action? DeviceControlsChanged;
     event Action? FindPhoneStateChanged { add { } remove { } }
     event Action? PcRemoteChanged { add { } remove { } }
+    event Action<string>? PcFindRequested { add { } remove { } }
     event Action<ScreenMirrorStatusSnapshot>? ScreenMirrorStatusChanged { add { } remove { } }
     event Action<byte[], int, int, ulong>? ScreenMirrorPreviewFrameReady { add { } remove { } }
     event Action? ScreenMirrorPreviewCleared { add { } remove { } }
@@ -231,6 +232,9 @@ public interface INexusHostController : IAsyncDisposable
         new(deviceId ?? string.Empty, false, false, 0, false, "Not supported.");
     bool IsPcRemoteEnabledForDevice(string deviceId) => false;
     void SetPcRemoteEnabledForDevice(string deviceId, bool enabled) { }
+    void SetPcRemotePowerActionsEnabledForDevice(string deviceId, bool enabled) { }
+    void StopPcRing() { }
+    void DismissFindPcAlert() { }
 
     ScreenMirrorStatusSnapshot GetScreenMirrorStatus() =>
         new(ScreenMirrorState.Standby, null, null, 0, 0, 0, 0, null);

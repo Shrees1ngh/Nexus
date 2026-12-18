@@ -77,7 +77,7 @@ private val toolCategoryGroups = listOf(
             ToolEntry(FeatureCapabilityId.RING_PC, NexusIcons.Bell),
             ToolEntry(FeatureCapabilityId.LOCK_PC, NexusIcons.Lock),
             ToolEntry(FeatureCapabilityId.SLEEP_PC, NexusIcons.Moon),
-            ToolEntry(FeatureCapabilityId.HIBERNATE_PC, NexusIcons.Moon),
+            ToolEntry(FeatureCapabilityId.HIBERNATE_PC, NexusIcons.Hibernate),
             ToolEntry(FeatureCapabilityId.RESTART_PC, NexusIcons.Refresh),
             ToolEntry(FeatureCapabilityId.SHUTDOWN_PC, NexusIcons.Power)
         )
@@ -97,6 +97,8 @@ fun ToolsScreen(
     state: NexusUiState,
     onOpenWebcam: () -> Unit = {},
     onOpenPcRemote: (PcRemoteMode) -> Unit = {},
+    onOpenAudioMedia: (String?) -> Unit = {},
+    onOpenSystemPower: (String?) -> Unit = {},
     onOpenScreenMirror: () -> Unit = {},
     onOpenPcDisplay: () -> Unit = {},
     onStopFindPhoneAlert: () -> Unit = {},
@@ -204,14 +206,42 @@ fun ToolsScreen(
                                     FeatureCapabilityId.TRACKPAD -> PcRemoteMode.TRACKPAD
                                     FeatureCapabilityId.PRESENTATION_MODE -> PcRemoteMode.PRESENTATION
                                     FeatureCapabilityId.MEDIA_PLAYBACK -> PcRemoteMode.MEDIA
-                                    FeatureCapabilityId.LOCK_PC -> PcRemoteMode.LOCK
+                                    else -> null
+                                }
+                                val audioMode = when (entry.capabilityId) {
+                                    FeatureCapabilityId.PC_AUDIO_ON_PHONE -> com.nexus.android.audio.AudioBridgeProtocol.MODE_PC_TO_PHONE
+                                    FeatureCapabilityId.PHONE_AUDIO_ON_PC -> com.nexus.android.audio.AudioBridgeProtocol.MODE_PHONE_TO_PC
+                                    FeatureCapabilityId.PHONE_MIC_FOR_PC -> com.nexus.android.audio.AudioBridgeProtocol.MODE_MIC_TO_PC
+                                    else -> null
+                                }
+                                val systemPowerAction = when (entry.capabilityId) {
+                                    FeatureCapabilityId.FIND_PC -> com.nexus.android.protocol.PcRemoteActions.FIND_PC
+                                    FeatureCapabilityId.RING_PC -> com.nexus.android.protocol.PcRemoteActions.RING_PC
+                                    FeatureCapabilityId.LOCK_PC -> com.nexus.android.protocol.PcRemoteActions.LOCK_PC
+                                    FeatureCapabilityId.SLEEP_PC -> com.nexus.android.protocol.PcRemoteActions.SLEEP_PC
+                                    FeatureCapabilityId.HIBERNATE_PC -> com.nexus.android.protocol.PcRemoteActions.HIBERNATE_PC
+                                    FeatureCapabilityId.RESTART_PC -> com.nexus.android.protocol.PcRemoteActions.RESTART_PC
+                                    FeatureCapabilityId.SHUTDOWN_PC -> com.nexus.android.protocol.PcRemoteActions.SHUTDOWN_PC
                                     else -> null
                                 }
                                 val isScreenMirror = entry.capabilityId == FeatureCapabilityId.SCREEN_SHARING
                                 val isSecondScreen = entry.capabilityId == FeatureCapabilityId.SECOND_SCREEN
-                                val isLaunchable = isWebcam || pcRemoteMode != null || isScreenMirror || isSecondScreen
+                                val isLaunchable = isWebcam || pcRemoteMode != null || audioMode != null ||
+                                    systemPowerAction != null || isScreenMirror || isSecondScreen
+                                val isActiveTile = (audioMode != null && state.audioBridgeState.isActive && state.audioBridgeState.mode == audioMode) ||
+                                    (entry.capabilityId == FeatureCapabilityId.RING_PC && state.pcRemoteState.isRingingPc)
+                                val tileSubtitle = when {
+                                    isActiveTile && audioMode != null -> "Streaming"
+                                    isActiveTile -> "Ringing"
+                                    entry.capabilityId == FeatureCapabilityId.HIBERNATE_PC && descriptor.isImplemented &&
+                                        state.connectionState == com.nexus.android.protocol.ConnectionState.PairedReady &&
+                                        state.pcRemoteState.isEnabledOnPc && !state.pcRemoteState.canHibernate -> "Disabled on PC"
+                                    else -> null
+                                }
                                 NexusActionTile(
                                     title = descriptor.title,
+                                    subtitle = tileSubtitle,
+                                    accentIcon = isActiveTile,
                                     icon = entry.icon,
                                     enabled = if (isLaunchable) true else descriptor.canOperate,
                                     isPlanned = if (isLaunchable) false else !descriptor.isImplemented,
@@ -219,6 +249,8 @@ fun ToolsScreen(
                                         when {
                                             isWebcam -> onOpenWebcam()
                                             pcRemoteMode != null -> onOpenPcRemote(pcRemoteMode)
+                                            audioMode != null -> onOpenAudioMedia(audioMode)
+                                            systemPowerAction != null -> onOpenSystemPower(systemPowerAction)
                                             isScreenMirror -> onOpenScreenMirror()
                                             isSecondScreen -> onOpenPcDisplay()
                                             else -> selectedPlanned = descriptor

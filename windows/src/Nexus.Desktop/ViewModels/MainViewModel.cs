@@ -695,6 +695,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }, mode => CanOperatePhoneControls);
         TogglePhoneAsSpeakerCommand = new RelayCommand(() => ToggleAudioBridgeMode(AudioBridgeProtocolConstants.ModePcToPhone), () => CanToggleAudioBridge);
         TogglePhoneSoundOnPcCommand = new RelayCommand(() => ToggleAudioBridgeMode(AudioBridgeProtocolConstants.ModePhoneToPc), () => CanToggleAudioBridge);
+        TogglePhoneMicOnPcCommand = new RelayCommand(() => ToggleAudioBridgeMode(AudioBridgeProtocolConstants.ModeMicToPc), () => CanToggleAudioBridge);
+        StopAudioBridgeCommand = new RelayCommand(() => _controller.StopAudioBridgeSession(), () => AudioBridgeActive);
+        StopPcRingCommand = new RelayCommand(() => _controller.StopPcRing(), () => PcIsRinging);
+        DismissFindPcAlertCommand = new RelayCommand(() => _controller.DismissFindPcAlert(), () => HasFindPcBanner);
         SendClipboardCommand = new RelayCommand(SendCurrentClipboard, () => _selectedDevice is { IsAuthenticatedOnline: true });
         CopyReceivedClipboardCommand = new RelayCommand(CopyReceivedClipboard, () => HasPendingReceivedClipboard);
         ToggleClipboardPauseCommand = new RelayCommand(() => IsClipboardSyncPaused = !IsClipboardSyncPaused);
@@ -1092,6 +1096,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DeviceControlsChanged += OnDeviceControlsChanged;
         _controller.FindPhoneStateChanged += OnFindPhoneStateChanged;
         _controller.PcRemoteChanged += OnPcRemoteChanged;
+        _controller.PcFindRequested += OnPcFindRequested;
         _controller.CrossControlStateChanged += OnCrossControlStateChanged;
         _controller.ScreenMirrorStatusChanged += OnScreenMirrorStatusChanged;
         _controller.ScreenMirrorPreviewFrameReady += OnScreenMirrorPreviewFrameReady;
@@ -1171,6 +1176,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<string> SetPhoneRingModeCommand { get; }
     public RelayCommand TogglePhoneAsSpeakerCommand { get; }
     public RelayCommand TogglePhoneSoundOnPcCommand { get; }
+    public RelayCommand TogglePhoneMicOnPcCommand { get; }
+    public RelayCommand StopAudioBridgeCommand { get; }
+    public RelayCommand StopPcRingCommand { get; }
+    public RelayCommand DismissFindPcAlertCommand { get; }
+    public event Action? PcFindAttentionRequested;
     public RelayCommand SendClipboardCommand { get; }
     public RelayCommand CopyReceivedClipboardCommand { get; }
     public RelayCommand ToggleClipboardPauseCommand { get; }
@@ -1652,6 +1662,82 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             ? "Connect your phone first to allow PC remote access."
             : _controller.GetPcRemoteSnapshot(_selectedDevice.DeviceId).StatusMessage;
 
+    public bool PcRemotePowerActionsEnabledForSelectedDevice
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return true;
+            return _desktopSettings.PcRemotePowerDisabledDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) != true;
+        }
+        set
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return;
+            var list = (_desktopSettings.PcRemotePowerDisabledDeviceIds ?? []).ToList();
+            if (value)
+            {
+                list.RemoveAll(id => string.Equals(id, dev.DeviceId, StringComparison.Ordinal));
+            }
+            else if (!list.Contains(dev.DeviceId, StringComparer.Ordinal))
+            {
+                list.Add(dev.DeviceId);
+            }
+            _desktopSettings = _desktopSettings with { PcRemotePowerDisabledDeviceIds = list };
+            _settingsStore.Save(_desktopSettings);
+            _controller.SetPcRemotePowerActionsEnabledForDevice(dev.DeviceId, value);
+            OnPropertyChanged();
+            RefreshPcRemotePresentation();
+        }
+    }
+
+    public bool PcIsRinging
+    {
+        get
+        {
+            var devId = _selectedDevice?.DeviceId ?? string.Empty;
+            return _controller.GetPcRemoteSnapshot(devId).IsRinging;
+        }
+    }
+
+    public bool HasFindPcBanner
+    {
+        get
+        {
+            var snap = _controller.GetPcRemoteSnapshot(_selectedDevice?.DeviceId ?? string.Empty);
+            return snap.IsRinging || snap.IsFindAlertActive;
+        }
+    }
+
+    public string FindPcBannerTitle => PcIsRinging
+        ? "Your phone is ringing this PC"
+        : "Your phone located this PC";
+
+    public string FindPcBannerSubtitle
+    {
+        get
+        {
+            var snap = _controller.GetPcRemoteSnapshot(_selectedDevice?.DeviceId ?? string.Empty);
+            var devName = Devices.FirstOrDefault(d => string.Equals(d.DeviceId, snap.FindAlertDeviceName, StringComparison.Ordinal))?.DeviceName
+                ?? _selectedDevice?.DeviceName
+                ?? "Paired phone";
+            return PcIsRinging
+                ? $"Triggered by {devName}. Click Stop ringing once you found your PC."
+                : $"Location ping requested by {devName}.";
+        }
+    }
+
+    public string PcRemotePowerSupportText
+    {
+        get
+        {
+            var snap = _controller.GetPcRemoteSnapshot(_selectedDevice?.DeviceId ?? string.Empty);
+            return snap.CanHibernate
+                ? "Lock, Sleep, Hibernate, Restart & Shut down available"
+                : "Lock, Sleep, Restart & Shut down available (Hibernate off in Windows)";
+        }
+    }
+
     public string PcRemoteSelectedDeviceName =>
         _selectedDevice?.DeviceName ?? "No phone selected";
 
@@ -1762,6 +1848,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 "pointer_scroll" => "Scrolled",
                 "presentation" => "Slide changed",
                 "lock_pc" => "PC locked",
+                "find_pc" => "PC located",
+                "ring_pc" => "Ringing PC",
+                "stop_ring_pc" => "Ring stopped",
+                "sleep_pc" => "Sleep requested",
+                "hibernate_pc" => "Hibernate requested",
+                "restart_pc" => "Restart requested",
+                "shutdown_pc" => "Shutdown requested",
                 _ => action
             };
             return body.Contains("(rate_limited)", StringComparison.Ordinal)
@@ -1773,9 +1866,24 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private void OnPcRemoteChanged() => _dispatcher.Invoke(RefreshPcRemotePresentation);
 
+    private void OnPcFindRequested(string deviceId)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            RefreshPcRemotePresentation();
+            PcFindAttentionRequested?.Invoke();
+        });
+    }
+
     private void RefreshPcRemotePresentation()
     {
         OnPropertyChanged(nameof(PcRemoteEnabledForSelectedDevice));
+        OnPropertyChanged(nameof(PcRemotePowerActionsEnabledForSelectedDevice));
+        OnPropertyChanged(nameof(PcIsRinging));
+        OnPropertyChanged(nameof(HasFindPcBanner));
+        OnPropertyChanged(nameof(FindPcBannerTitle));
+        OnPropertyChanged(nameof(FindPcBannerSubtitle));
+        OnPropertyChanged(nameof(PcRemotePowerSupportText));
         OnPropertyChanged(nameof(PcRemoteStatusText));
         OnPropertyChanged(nameof(PcRemoteSelectedDeviceName));
         OnPropertyChanged(nameof(PcRemoteIsReady));
@@ -1787,6 +1895,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(PcRemoteIsMuted));
         OnPropertyChanged(nameof(PcRemoteVolumeStateText));
         OnPropertyChanged(nameof(PcRemoteVolumeSummary));
+        StopPcRingCommand.RaiseCanExecuteChanged();
+        DismissFindPcAlertCommand.RaiseCanExecuteChanged();
     }
 
     public bool HasWebcamPreviewFrame => _hasWebcamPreviewFrame && _webcamPreviewBitmap is not null;
@@ -2980,6 +3090,22 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _audioBridgeStatus.IsActive &&
         string.Equals(_audioBridgeStatus.Mode, AudioBridgeProtocolConstants.ModePhoneToPc, StringComparison.Ordinal);
 
+    public bool AudioPhoneMicActive =>
+        _audioBridgeStatus.IsActive &&
+        string.Equals(_audioBridgeStatus.Mode, AudioBridgeProtocolConstants.ModeMicToPc, StringComparison.Ordinal);
+
+    public bool AudioBridgeActive => _audioBridgeStatus.IsActive;
+
+    public string AudioBridgeModeLabel => _audioBridgeStatus.IsActive
+        ? _audioBridgeStatus.Mode switch
+        {
+            AudioBridgeProtocolConstants.ModePcToPhone => "Streaming PC audio -> Phone",
+            AudioBridgeProtocolConstants.ModePhoneToPc => "Streaming Phone sound -> PC",
+            AudioBridgeProtocolConstants.ModeMicToPc => "Streaming Phone mic -> PC speakers",
+            _ => "Audio bridge active"
+        }
+        : CanToggleAudioBridge ? "Stream PC, phone audio, or mic" : "Connect phone to stream";
+
     public bool CanToggleAudioBridge => _selectedDevice is { IsAuthenticatedOnline: true };
 
     public string? AudioBridgeErrorText => _audioBridgeStatus.LastError;
@@ -2991,10 +3117,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _audioBridgeStatus = snapshot;
             OnPropertyChanged(nameof(AudioAsSpeakerActive));
             OnPropertyChanged(nameof(AudioPhoneSoundActive));
+            OnPropertyChanged(nameof(AudioPhoneMicActive));
+            OnPropertyChanged(nameof(AudioBridgeActive));
+            OnPropertyChanged(nameof(AudioBridgeModeLabel));
             OnPropertyChanged(nameof(AudioBridgeErrorText));
             OnPropertyChanged(nameof(CanToggleAudioBridge));
             TogglePhoneAsSpeakerCommand.RaiseCanExecuteChanged();
             TogglePhoneSoundOnPcCommand.RaiseCanExecuteChanged();
+            TogglePhoneMicOnPcCommand.RaiseCanExecuteChanged();
+            StopAudioBridgeCommand.RaiseCanExecuteChanged();
         });
     }
 
@@ -4749,6 +4880,12 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _desktopSettings = _desktopSettings with { PcRemoteDeviceIds = pcRemoteList };
             settingsChanged = true;
         }
+        var pcRemotePowerDisabled = _desktopSettings.PcRemotePowerDisabledDeviceIds?.ToList();
+        if (pcRemotePowerDisabled is not null && pcRemotePowerDisabled.RemoveAll(id => string.Equals(id, item.DeviceId, StringComparison.Ordinal)) > 0)
+        {
+            _desktopSettings = _desktopSettings with { PcRemotePowerDisabledDeviceIds = pcRemotePowerDisabled };
+            settingsChanged = true;
+        }
         if (settingsChanged)
         {
             _settingsStore.Save(_desktopSettings);
@@ -4993,6 +5130,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _controller.DeviceControlsChanged -= OnDeviceControlsChanged;
         _controller.FindPhoneStateChanged -= OnFindPhoneStateChanged;
         _controller.PcRemoteChanged -= OnPcRemoteChanged;
+        _controller.PcFindRequested -= OnPcFindRequested;
         _controller.ScreenMirrorStatusChanged -= OnScreenMirrorStatusChanged;
         _controller.ScreenMirrorPreviewFrameReady -= OnScreenMirrorPreviewFrameReady;
         _controller.ScreenMirrorPreviewCleared -= OnScreenMirrorPreviewCleared;
@@ -5094,6 +5232,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _controller.SetDeviceControlsEnabledForDevice(dev.DeviceId, controlsEnabled);
             var pcRemoteEnabled = _desktopSettings.PcRemoteDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) == true;
             _controller.SetPcRemoteEnabledForDevice(dev.DeviceId, pcRemoteEnabled);
+            var pcPowerEnabled = _desktopSettings.PcRemotePowerDisabledDeviceIds?.Contains(dev.DeviceId, StringComparer.Ordinal) != true;
+            _controller.SetPcRemotePowerActionsEnabledForDevice(dev.DeviceId, pcPowerEnabled);
         }
         _controller.SetMediaDisplayPausedLocally(_desktopSettings.IsMediaDisplayPausedLocally);
         _controller.SetHideMediaMetadata(_desktopSettings.HideMediaMetadata);

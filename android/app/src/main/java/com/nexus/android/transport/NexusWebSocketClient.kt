@@ -1272,7 +1272,8 @@ class NexusWebSocketClient(
                 if (ok) onWebcamMessage(env.type, env.payload)
             }
             com.nexus.android.audio.AudioBridgeProtocol.MSG_SESSION_REQUEST,
-            com.nexus.android.audio.AudioBridgeProtocol.MSG_SESSION_STOP -> {
+            com.nexus.android.audio.AudioBridgeProtocol.MSG_SESSION_STOP,
+            com.nexus.android.audio.AudioBridgeProtocol.MSG_STATE -> {
                 val ok = synchronized(stateLock) { activeWebSocket === ws && gen == sessionGeneration.get() }
                 if (ok) onAudioMessage(env.type, env.payload)
             }

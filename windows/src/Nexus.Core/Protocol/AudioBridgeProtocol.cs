@@ -14,6 +14,7 @@ public static class AudioBridgeProtocolConstants
 
     public const byte DirectionPcToPhone = 1; // Phone as speaker
     public const byte DirectionPhoneToPc = 2; // Phone sound on PC
+    public const byte DirectionMicToPc = 3;   // Phone microphone on PC
 
     public const int SampleRate = 48_000;
     public const int Channels = 2;
@@ -24,11 +25,16 @@ public static class AudioBridgeProtocolConstants
 
     public const string ModePcToPhone = "pc_to_phone";
     public const string ModePhoneToPc = "phone_to_pc";
+    public const string ModeMicToPc = "mic_to_pc";
 
     public const string MsgSessionRequest = "audio.session.request";
     public const string MsgSessionAccept = "audio.session.accept";
     public const string MsgSessionStop = "audio.session.stop";
     public const string MsgState = "audio.state";
+    public const string MsgClientRequest = "audio.client.request";
+
+    public static bool IsSupportedMode(string? mode) =>
+        mode is ModePcToPhone or ModePhoneToPc or ModeMicToPc;
 }
 
 public readonly record struct AudioFrameHeader(

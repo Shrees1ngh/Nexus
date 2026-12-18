@@ -186,29 +186,82 @@ object FeatureCapabilityRegistry {
                     canOperate = avail == CapabilityAvailability.READY_TO_USE
                 )
             }
+            FeatureCapabilityId.PC_AUDIO_ON_PHONE,
+            FeatureCapabilityId.PHONE_AUDIO_ON_PC,
+            FeatureCapabilityId.PHONE_MIC_FOR_PC -> {
+                val (title, targetMode, detail) = when (id) {
+                    FeatureCapabilityId.PC_AUDIO_ON_PHONE -> Triple(
+                        "PC audio on phone",
+                        com.nexus.android.audio.AudioBridgeProtocol.MODE_PC_TO_PHONE,
+                        "Listen to live Windows PC audio through your phone speaker or headphones."
+                    )
+                    FeatureCapabilityId.PHONE_AUDIO_ON_PC -> Triple(
+                        "Phone audio on PC",
+                        com.nexus.android.audio.AudioBridgeProtocol.MODE_PHONE_TO_PC,
+                        "Stream phone app media audio directly to your Windows PC speakers."
+                    )
+                    else -> Triple(
+                        "Phone microphone",
+                        com.nexus.android.audio.AudioBridgeProtocol.MODE_MIC_TO_PC,
+                        "Stream your phone microphone over encrypted /ws/audio to PC speakers."
+                    )
+                }
+                val isThisModeActive = state.audioBridgeState.isActive && state.audioBridgeState.mode == targetMode
+                val avail = if (isConnected) CapabilityAvailability.READY_TO_USE else CapabilityAvailability.DEVICE_DISCONNECTED
+                val label = when {
+                    !isConnected -> "PC offline"
+                    isThisModeActive -> "Streaming"
+                    state.audioBridgeState.isConnecting && state.audioBridgeState.mode == targetMode -> "Starting"
+                    else -> "Ready"
+                }
+                CapabilityDescriptor(id, title, "Sound & media", avail, label, detail, isImplemented = true, canOperate = isConnected)
+            }
             FeatureCapabilityId.REMOTE_CONTROL_PC,
             FeatureCapabilityId.WIRELESS_KEYBOARD,
             FeatureCapabilityId.TRACKPAD,
             FeatureCapabilityId.PRESENTATION_MODE,
             FeatureCapabilityId.MEDIA_PLAYBACK,
-            FeatureCapabilityId.LOCK_PC -> {
+            FeatureCapabilityId.LOCK_PC,
+            FeatureCapabilityId.FIND_PC,
+            FeatureCapabilityId.RING_PC,
+            FeatureCapabilityId.SLEEP_PC,
+            FeatureCapabilityId.HIBERNATE_PC,
+            FeatureCapabilityId.RESTART_PC,
+            FeatureCapabilityId.SHUTDOWN_PC -> {
                 val (title, category, detail) = when (id) {
                     FeatureCapabilityId.REMOTE_CONTROL_PC -> Triple("Control PC", "Remote interaction", "Control Windows cursor, keys, audio, and screen lock remotely.")
                     FeatureCapabilityId.WIRELESS_KEYBOARD -> Triple("Wireless keyboard", "Remote interaction", "Type text and send special keys directly to your Windows PC.")
                     FeatureCapabilityId.TRACKPAD -> Triple("Trackpad", "Remote interaction", "Use your phone screen as a low-latency wireless trackpad with scroll.")
                     FeatureCapabilityId.PRESENTATION_MODE -> Triple("Presentation mode", "Remote interaction", "Control slides (F5, Next, Prev, Black screen) over encrypted LAN.")
                     FeatureCapabilityId.MEDIA_PLAYBACK -> Triple("PC volume & media", "Sound & media", "Adjust master PC volume, mute, and play/pause/skip media on Windows.")
-                    else -> Triple("Lock PC", "System & power", "Lock your Windows session securely with confirmation.")
+                    FeatureCapabilityId.FIND_PC -> Triple("Find PC", "System & power", "Ping your Windows PC over LAN and raise an attention banner on screen.")
+                    FeatureCapabilityId.RING_PC -> Triple("Ring PC", "System & power", "Play an audible chime on your Windows PC speakers to locate it.")
+                    FeatureCapabilityId.LOCK_PC -> Triple("Lock PC", "System & power", "Lock your Windows session securely with confirmation.")
+                    FeatureCapabilityId.SLEEP_PC -> Triple("Sleep", "System & power", "Put your Windows PC to sleep with confirmation.")
+                    FeatureCapabilityId.HIBERNATE_PC -> Triple("Hibernate", "System & power", "Hibernate your Windows PC cleanly when supported by Windows.")
+                    FeatureCapabilityId.RESTART_PC -> Triple("Restart", "System & power", "Restart your Windows PC safely after confirmation.")
+                    else -> Triple("Shut down", "System & power", "Shut down your Windows PC safely after confirmation.")
                 }
+                val isPowerCmd = id in setOf(
+                    FeatureCapabilityId.SLEEP_PC,
+                    FeatureCapabilityId.HIBERNATE_PC,
+                    FeatureCapabilityId.RESTART_PC,
+                    FeatureCapabilityId.SHUTDOWN_PC
+                )
                 val avail = when {
                     !isConnected -> CapabilityAvailability.DEVICE_DISCONNECTED
-                    state.pcRemoteState.isEnabledOnPc -> CapabilityAvailability.READY_TO_USE
-                    else -> CapabilityAvailability.PERMISSION_REQUIRED
+                    !state.pcRemoteState.isEnabledOnPc -> CapabilityAvailability.PERMISSION_REQUIRED
+                    isPowerCmd && !state.pcRemoteState.allowPowerActions -> CapabilityAvailability.PERMISSION_REQUIRED
+                    id == FeatureCapabilityId.HIBERNATE_PC && !state.pcRemoteState.canHibernate -> CapabilityAvailability.UNSUPPORTED_BY_PEER
+                    else -> CapabilityAvailability.READY_TO_USE
                 }
                 val label = when {
                     !isConnected -> "PC offline"
-                    state.pcRemoteState.isEnabledOnPc -> "Ready"
-                    else -> "Enable on PC"
+                    !state.pcRemoteState.isEnabledOnPc -> "Enable on PC"
+                    isPowerCmd && !state.pcRemoteState.allowPowerActions -> "Power off"
+                    id == FeatureCapabilityId.HIBERNATE_PC && !state.pcRemoteState.canHibernate -> "Disabled on PC"
+                    id == FeatureCapabilityId.RING_PC && state.pcRemoteState.isRingingPc -> "Ringing"
+                    else -> "Ready"
                 }
                 CapabilityDescriptor(id, title, category, avail, label, detail, isImplemented = true, canOperate = isConnected)
             }

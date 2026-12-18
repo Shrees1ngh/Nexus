@@ -32,6 +32,13 @@ object PcRemoteActions {
     const val SET_VOLUME = "set_volume"
     const val TOGGLE_MUTE = "toggle_mute"
     const val LOCK_PC = "lock_pc"
+    const val FIND_PC = "find_pc"
+    const val RING_PC = "ring_pc"
+    const val STOP_RING_PC = "stop_ring_pc"
+    const val SLEEP_PC = "sleep_pc"
+    const val HIBERNATE_PC = "hibernate_pc"
+    const val RESTART_PC = "restart_pc"
+    const val SHUTDOWN_PC = "shutdown_pc"
 }
 
 object PcRemoteButtons {
@@ -74,7 +81,11 @@ data class PcRemoteStatePayload(
     val volumePercent: Int,
     val isMuted: Boolean,
     val canControlInput: Boolean,
-    val hostName: String
+    val hostName: String,
+    val allowPowerActions: Boolean = true,
+    val isRinging: Boolean = false,
+    val canHibernate: Boolean = false,
+    val endpointHint: String? = null
 )
 
 @Serializable
@@ -183,7 +194,15 @@ object PcRemoteProtocolValidator {
                     ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Volume percent must be 0..100.")
                 } else ValidationResult.ok()
             }
-            PcRemoteActions.TOGGLE_MUTE, PcRemoteActions.LOCK_PC -> ValidationResult.ok()
+            PcRemoteActions.TOGGLE_MUTE,
+            PcRemoteActions.LOCK_PC,
+            PcRemoteActions.FIND_PC,
+            PcRemoteActions.RING_PC,
+            PcRemoteActions.STOP_RING_PC,
+            PcRemoteActions.SLEEP_PC,
+            PcRemoteActions.HIBERNATE_PC,
+            PcRemoteActions.RESTART_PC,
+            PcRemoteActions.SHUTDOWN_PC -> ValidationResult.ok()
             else -> ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Unsupported PC remote action.")
         }
     }
@@ -205,6 +224,7 @@ object PcRemoteProtocolValidator {
         if (payload == null || payload.sequenceNumber < 1L ||
             payload.volumePercent !in 0..100 ||
             payload.hostName.isBlank() || payload.hostName.length > PcRemoteProtocolBounds.MAX_HOST_NAME_LENGTH ||
+            (payload.endpointHint != null && payload.endpointHint.length > PcRemoteProtocolBounds.MAX_HOST_NAME_LENGTH) ||
             runCatching { Instant.parse(payload.capturedAtUtc) }.isFailure
         ) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid PC remote state payload.")

@@ -106,6 +106,7 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action? DeviceControlsChanged;
     public event Action? FindPhoneStateChanged;
     public event Action? PcRemoteChanged;
+    public event Action<string>? PcFindRequested;
     public event Action? CrossControlStateChanged;
     public event Action<ScreenMirrorStatusSnapshot>? ScreenMirrorStatusChanged;
     public event Action<byte[], int, int, ulong>? ScreenMirrorPreviewFrameReady;
@@ -361,8 +362,14 @@ public sealed class NexusHostRuntime : INexusHostController
                         _wsHandler is { } handler && handler.WithCurrentPcRemoteSession(devId, sessionId,
                             () => handler.SendPcRemoteEnvelopeToDevice(devId, rawJson, sessionId)),
                     hostName: Environment.MachineName,
-                    log: EmitLog);
+                    log: EmitLog,
+                    endpointHintProvider: () =>
+                    {
+                        var ips = _getActiveLanIps?.Invoke();
+                        return ips is { Count: > 0 } ? $"{ips[0]}:{_port}" : null;
+                    });
                 _pcRemoteEngine.StateChanged += () => RaiseSafe(PcRemoteChanged);
+                _pcRemoteEngine.FindPcRequested += devId => RaiseSafe(PcFindRequested, devId);
                 _wsHandler.PcRemoteMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _pcRemoteEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
                 _crossControlService = new CrossControlService(
@@ -1078,6 +1085,15 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public void SetPcRemoteEnabledForDevice(string deviceId, bool enabled) =>
         _pcRemoteEngine?.SetEnabledForDevice(deviceId, enabled);
+
+    public void SetPcRemotePowerActionsEnabledForDevice(string deviceId, bool enabled) =>
+        _pcRemoteEngine?.SetPowerActionsEnabledForDevice(deviceId, enabled);
+
+    public void StopPcRing() =>
+        _pcRemoteEngine?.StopRingingFromPc();
+
+    public void DismissFindPcAlert() =>
+        _pcRemoteEngine?.DismissFindAlertFromPc();
 
     public ScreenMirrorStatusSnapshot GetScreenMirrorStatus() =>
         _screenMirrorService?.CurrentSnapshot

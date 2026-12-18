@@ -220,6 +220,9 @@ interface NexusRuntimeGateway {
         get() = MutableStateFlow(PcRemoteUiState())
     fun pcRemoteController(): PcRemoteController? = null
 
+    val audioBridgeState: StateFlow<com.nexus.android.audio.AudioBridgeUiState>
+        get() = MutableStateFlow(com.nexus.android.audio.AudioBridgeUiState())
+
     val screenMirrorState: StateFlow<ScreenMirrorUiState>
         get() = MutableStateFlow(ScreenMirrorUiState())
 
