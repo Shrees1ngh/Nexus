@@ -514,7 +514,8 @@ public sealed record NotificationPostPayload(
     bool IsSnapshot = false,
     string? SyncId = null,
     bool CanReply = false,
-    string? ReplyActionLabel = null);
+    string? ReplyActionLabel = null,
+    string? AppIconBase64 = null);
 
 public sealed record NotificationRemovePayload(
     IReadOnlyList<string> NotificationKeys,

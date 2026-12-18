@@ -1643,6 +1643,78 @@ try
     }
     Pass("Notification Direct Reply works end-to-end across protocol, sync engine, draft preservation, and long-text collapse");
 
+    // Windows Toast XML layout (NectarLink-inspired clean layout + inline reply)
+    {
+        var standardXml = WindowsToastNotificationService.BuildToastXmlString(
+            notificationId: "dev1::key1",
+            appName: "Google",
+            deviceName: "motorola edge 50 fusion",
+            title: "14° in New Delhi",
+            body: "Partly cloudy · See full forecast\u0007",
+            logoUri: "file:///C:/Users/test/badge.png",
+            canReply: false,
+            replyPlaceholder: null);
+        Assert(standardXml.Contains("<text hint-maxLines=\"1\">14° in New Delhi</text>", StringComparison.Ordinal),
+            "Toast title must use hint-maxLines=1");
+        Assert(standardXml.Contains("<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"file:///C:/Users/test/badge.png\"/>", StringComparison.Ordinal),
+            "Toast must include circular appLogoOverride");
+        Assert(standardXml.Contains("<text placement=\"attribution\">Google · motorola edge 50 fusion</text>", StringComparison.Ordinal),
+            "Toast attribution must include app and device");
+        Assert(!standardXml.Contains("content=\"Dismiss\"", StringComparison.Ordinal),
+            "Standard toast must not render a giant Dismiss button");
+        Assert(!standardXml.Contains('\u0007'), "Toast XML must strip invalid XML control chars");
+        var doc1 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc1.LoadXml(standardXml);
+
+        var replyXml = WindowsToastNotificationService.BuildToastXmlString(
+            notificationId: "dev1::msg1",
+            appName: "WhatsApp",
+            deviceName: "Pixel",
+            title: "Sam & <Alex>",
+            body: "Lunch today?",
+            logoUri: "file:///C:/Users/test/wa.png",
+            canReply: true,
+            replyPlaceholder: "Reply to Sam...",
+            canDismiss: true);
+        Assert(replyXml.Contains("<input id=\"reply\" type=\"text\" placeHolderContent=\"Reply to Sam...\"/>", StringComparison.Ordinal),
+            "Replyable toast must include inline reply input");
+        Assert(replyXml.Contains("<action content=\"Send\" arguments=\"reply|dev1::msg1\" hint-inputId=\"reply\"/>", StringComparison.Ordinal),
+            "Replyable toast must include Send action bound to reply input");
+        Assert(replyXml.Contains("<action content=\"Mark as read\" arguments=\"dismiss|dev1::msg1\"/>", StringComparison.Ordinal),
+            "Replyable dismissible toast must include Mark as read action");
+        var doc2 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc2.LoadXml(replyXml);
+
+        var msgNoReplyXml = WindowsToastNotificationService.BuildToastXmlString(
+            notificationId: "dev1::msg2",
+            appName: "WhatsApp",
+            deviceName: "moto",
+            title: "WE HAVE TO GO",
+            body: "Line 1\nLine 2",
+            logoUri: "file:///C:/Users/test/wa.png",
+            canReply: false,
+            replyPlaceholder: null,
+            canDismiss: true);
+        Assert(msgNoReplyXml.Contains("<action content=\"Mark as read\" arguments=\"dismiss|dev1::msg2\"/>", StringComparison.Ordinal),
+            "Messaging app toast with canDismiss must include Mark as read even when canReply is false");
+        var doc3 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc3.LoadXml(msgNoReplyXml);
+
+        var localNoticeXml = WindowsToastNotificationService.BuildLocalNoticeXmlString(
+            title: "File Received",
+            body: "IMG_20261218.jpg (3.4 MB)",
+            logoUri: "file:///C:/Users/test/nexus_toast.png",
+            heroImageUri: "file:///C:/Users/test/IMG_20261218.jpg",
+            launchArg: "open_files");
+        Assert(localNoticeXml.Contains("launch=\"open_files\"", StringComparison.Ordinal),
+            "Local file notice must launch Files section");
+        Assert(localNoticeXml.Contains("<image src=\"file:///C:/Users/test/IMG_20261218.jpg\"/>", StringComparison.Ordinal),
+            "Local image notice must include hero image preview");
+        var doc4 = new Windows.Data.Xml.Dom.XmlDocument();
+        doc4.LoadXml(localNoticeXml);
+    }
+    Pass("WindowsToastNotificationService renders clean Toast XML with circular badge, inline reply, and no Dismiss bloat");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }

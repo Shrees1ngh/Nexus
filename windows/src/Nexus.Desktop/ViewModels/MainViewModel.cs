@@ -6020,6 +6020,22 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
+    public void ReplyToNotificationFromToast(string notificationId, string replyText)
+    {
+        if (string.IsNullOrWhiteSpace(notificationId) || string.IsNullOrWhiteSpace(replyText)) return;
+        var trimmed = replyText.Trim();
+        _pendingReplyTextsByNotificationId[notificationId] = trimmed;
+        var (sent, err) = _controller.ReplyToNotification(notificationId, trimmed);
+        if (!sent)
+        {
+            _pendingReplyTextsByNotificationId.Remove(notificationId);
+        }
+        if (err is not null)
+        {
+            NotificationActionStatusText = err;
+        }
+    }
+
     private void OnNotificationExpandedChanged(string id, bool expanded)
     {
         if (expanded) _expandedNotificationIds.Add(id);
@@ -6099,7 +6115,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                         alert.AppName,
                         "New phone notification (content hidden)",
                         canDismiss: false,
-                        isUpdate: alert.IsUpdate);
+                        isUpdate: alert.IsUpdate,
+                        canReply: false,
+                        replyPlaceholder: null,
+                        hideContent: true);
                 }
                 else
                 {
@@ -6108,12 +6127,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             }
             else
             {
-                var singleLineText = alert.Text?
-                    .Replace("\r\n", "\n", StringComparison.Ordinal)
-                    .Replace("\n", " • ", StringComparison.Ordinal) ?? string.Empty;
+                var normalizedText = alert.Text?
+                    .Replace("\r\n", "\n", StringComparison.Ordinal) ?? string.Empty;
                 var title = !string.IsNullOrWhiteSpace(alert.Title) ? alert.Title! : alert.AppName;
-                var body = string.IsNullOrWhiteSpace(singleLineText) ? "New notification" : singleLineText;
-                if (body.Length > 200) body = body[..197] + "...";
+                var toastBody = normalizedText.Trim();
+                if (toastBody.Length > 220) toastBody = toastBody[..217] + "...";
 
                 _activeToastIds.Add(notifId);
                 if (_toastService is not null)
@@ -6124,13 +6142,20 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                         devName,
                         alert.AppName,
                         title,
-                        body,
+                        toastBody,
                         canDismiss: alert.CanDismiss,
-                        isUpdate: alert.IsUpdate);
+                        isUpdate: alert.IsUpdate,
+                        canReply: alert.CanReply,
+                        replyPlaceholder: alert.ReplyActionLabel,
+                        hideContent: false,
+                        packageName: alert.PackageName,
+                        appIconBase64: alert.AppIconBase64);
                 }
                 else
                 {
-                    _showNotificationNoticeAction?.Invoke(alert.AppName, $"{title} — {body}");
+                    var singleLineBody = normalizedText.Replace("\n", " • ", StringComparison.Ordinal).Trim();
+                    if (singleLineBody.Length > 200) singleLineBody = singleLineBody[..197] + "...";
+                    _showNotificationNoticeAction?.Invoke(alert.AppName, string.IsNullOrWhiteSpace(singleLineBody) ? title : $"{title} — {singleLineBody}");
                 }
             }
         });
@@ -7014,16 +7039,16 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 else if (snap.State == FileTransferState.Failed)
                 {
                     ClipboardStatusText = $"Clipboard transfer failed: {snap.ErrorMessage}";
-                    _showTransferNoticeAction?.Invoke("Clipboard Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}");
+                    ShowTransferToastOrNotice("Clipboard Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}", $"xfer|{snap.TransferId}");
                 }
                 return;
             }
             if (snap.State == FileTransferState.Offered && snap.Direction == FileTransferDirection.AndroidToWindows)
-                _showTransferNoticeAction?.Invoke("Incoming file", $"{snap.FileName} · Open Nexus to accept or reject.");
+                ShowTransferToastOrNotice("Incoming file", $"{snap.FileName} · Open Nexus to accept or reject.", $"xfer|{snap.TransferId}");
             if (snap.State == FileTransferState.Transferring && (snap.BatchIndex ?? 1) <= 1)
-                _showTransferNoticeAction?.Invoke("Transfer started", snap.FileName);
+                ShowTransferToastOrNotice("Transfer started", snap.FileName, $"xfer|{snap.TransferId}");
             if (snap.State == FileTransferState.Cancelled)
-                _showTransferNoticeAction?.Invoke("Transfer cancelled", snap.FileName);
+                ShowTransferToastOrNotice("Transfer cancelled", snap.FileName, $"xfer|{snap.TransferId}");
             if (snap.State is FileTransferState.Completed or FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted)
             {
                 _historyDirty = true;
@@ -7043,17 +7068,36 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 {
                     var entries = _controller.GetTransferQueue().Where(f => f.BatchId == snap.BatchId).ToList();
                     if (entries.Count == snap.BatchTotalFiles && entries.All(f => f.State is FileTransferState.Completed or FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted))
-                        _showTransferNoticeAction?.Invoke("Batch finished", $"{entries.Count(f => f.State == FileTransferState.Completed)} of {entries.Count} files completed.");
+                        ShowTransferToastOrNotice("Batch finished", $"{entries.Count(f => f.State == FileTransferState.Completed)} of {entries.Count} files completed.", $"batch|{snap.BatchId}");
                 }
-                else _showTransferNoticeAction?.Invoke($"File {verb}", $"{snap.FileName} ({FormatBytes(snap.TotalBytes)})");
+                else
+                {
+                    ShowTransferToastOrNotice(
+                        $"File {verb}",
+                        $"{snap.FileName} ({FormatBytes(snap.TotalBytes)})",
+                        $"xfer|{snap.TransferId}",
+                        heroImagePath: snap.Direction == FileTransferDirection.AndroidToWindows ? snap.FinalFilePath : null);
+                }
             }
             else if (snap.State == FileTransferState.Failed)
             {
                 FileTransferStatusText = $"Failed ({snap.FileName}): {snap.ErrorMessage}";
                 ShowHomeFeedback($"Transfer failed: {snap.FileName} ({snap.ErrorMessage})", isError: true);
-                _showTransferNoticeAction?.Invoke("File Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}");
+                ShowTransferToastOrNotice("File Transfer Failed", $"{snap.FileName}: {snap.ErrorMessage}", $"xfer|{snap.TransferId}");
             }
         });
+    }
+
+    private void ShowTransferToastOrNotice(string title, string body, string tagKey, string? heroImagePath = null)
+    {
+        if (_toastService is not null)
+        {
+            _toastService.ShowLocalNotice(title, body, tagKey: tagKey, heroImagePath: heroImagePath, openFilesOnClick: true);
+        }
+        else
+        {
+            _showTransferNoticeAction?.Invoke(title, body);
+        }
     }
 
     private static FileTransferViewItem ToTransferViewItem(QueuedTransferView q)

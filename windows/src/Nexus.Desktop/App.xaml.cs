@@ -18,6 +18,7 @@ public partial class App : System.Windows.Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        WindowsToastNotificationService.TrySetProcessAppUserModelId();
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
@@ -137,7 +138,11 @@ public partial class App : System.Windows.Application
         _mainWindow = new MainWindow(
             _mainViewModel,
             canHideToTray: () => _trayIconService?.IsAvailable == true,
-            showTrayNotice: (title, msg) => _trayIconService?.ShowTrayBalloon(title, msg),
+            showTrayNotice: (title, msg) =>
+            {
+                if (_toastService is not null) _toastService.ShowLocalNotice(title, msg);
+                else _trayIconService?.ShowTrayBalloon(title, msg);
+            },
             onFullExitRequested: PerformFullExitAsync);
         _toastService = new WindowsToastNotificationService(
             Dispatcher,
@@ -150,7 +155,16 @@ public partial class App : System.Windows.Application
                 }
             },
             onDismissNotification: id => _mainViewModel?.DismissNotificationCommand.Execute(id),
-            fallbackShowNotice: (title, msg) => _trayIconService?.ShowTrayBalloon(title, msg));
+            fallbackShowNotice: (title, msg) => _trayIconService?.ShowTrayBalloon(title, msg),
+            onReplyNotification: (id, text) => _mainViewModel?.ReplyToNotificationFromToast(id, text),
+            onOpenFiles: () =>
+            {
+                RestoreMainWindow();
+                if (_mainViewModel is not null)
+                {
+                    _mainViewModel.SelectedSection = NavSection.Files;
+                }
+            });
         _toastService.Initialize();
         _mainViewModel.SetNotificationNoticeAction((title, msg) => _trayIconService?.ShowTrayBalloon(title, msg));
         _mainViewModel.SetWindowsToastService(_toastService);
@@ -174,7 +188,7 @@ public partial class App : System.Windows.Application
         }
         else if (_mainViewModel.TryMarkFirstTrayNotice())
         {
-            _trayIconService.ShowTrayBalloon("Project Nexus", "Nexus started in the system tray.");
+            _toastService.ShowLocalNotice("Project Nexus", "Nexus started in the system tray.", tagKey: "tray_startup");
         }
 
         if (share != null) ShowShare(share);

@@ -59,7 +59,11 @@ public sealed record NotificationAlertEvent(
     DateTimeOffset PostedAtUtc,
     string NotificationId = "",
     bool CanDismiss = false,
-    bool IsUpdate = false);
+    bool IsUpdate = false,
+    bool CanReply = false,
+    string? ReplyActionLabel = null,
+    string? PackageName = null,
+    string? AppIconBase64 = null);
 
 public sealed record NotificationFeedSnapshot(
     IReadOnlyList<MirroredNotificationItem> Items,
@@ -1831,7 +1835,11 @@ public sealed class NotificationSyncEngine : IDisposable
                 postedAtUtc,
                 id,
                 post.CanDismiss,
-                hadExisting));
+                hadExisting,
+                post.CanReply,
+                post.ReplyActionLabel,
+                post.PackageName,
+                post.AppIconBase64));
         }
     }
 

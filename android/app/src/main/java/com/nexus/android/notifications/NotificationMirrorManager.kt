@@ -212,6 +212,7 @@ class NotificationMirrorManager(
         val wireKeyToOsKey = HashMap<String, String>()
         val osKeyToWireKey = HashMap<String, String>()
         val lastProgressSentMs = HashMap<String, Long>()
+        val sentIconPackages = HashSet<String>()
         var lastHideContent: Boolean? = null
         var lastFilterSignature: Triple<Set<String>, Set<String>, Boolean>? = null
     }
@@ -386,6 +387,21 @@ class NotificationMirrorManager(
                 return@enqueue
             }
 
+            if (record.isGroupSummary) {
+                val osHasChild = gateway.getActiveNotificationsSnapshot()?.any { other ->
+                    other.key != record.key &&
+                        !other.isGroupSummary &&
+                        other.packageName == record.packageName &&
+                        (!other.title.isNullOrBlank() || !other.text.isNullOrBlank()) &&
+                        (record.groupKey == null || other.groupKey == null || other.groupKey == record.groupKey)
+                } == true
+                if (osHasChild) {
+                    filteredOutLiveCount++
+                    publishUiStateOutsideLock()
+                    return@enqueue
+                }
+            }
+
             val allowed = allowedPackagesProvider(session.peer.id)
             val blocked = blockedPackagesProvider(session.peer.id)
             val allowlistMode = allowlistModeProvider(session.peer.id)
@@ -441,16 +457,35 @@ class NotificationMirrorManager(
                 return@enqueue
             }
 
-            if ((session.managedRecords.size >= NotificationProtocolBounds.MAX_MANAGED_NOTIFICATIONS_PER_DEVICE &&
-                !session.managedRecords.containsKey(unread.key)) ||
-                (!unread.isGroupSummary && session.managedRecords.values.any { it.isGroupSummary && it.packageName == unread.packageName })
+            if (session.managedRecords.size >= NotificationProtocolBounds.MAX_MANAGED_NOTIFICATIONS_PER_DEVICE &&
+                !session.managedRecords.containsKey(unread.key)
             ) {
                 reconcileActiveNotificationsLocked(session, status, postedRecord = record)
                 publishUiStateOutsideLock()
                 return@enqueue
             }
+            if (!unread.isGroupSummary) {
+                val staleSummaries = session.managedRecords.values
+                    .filter { it.isGroupSummary && it.packageName == unread.packageName }
+                    .map { it.key }
+                if (staleSummaries.isNotEmpty() &&
+                    sendRemoveBatches(session, staleSummaries, NotificationRemoveReasons.CANCELED)
+                ) {
+                    for (sumKey in staleSummaries) {
+                        session.managedRecords.remove(sumKey)
+                        session.fingerprints.remove(sumKey)
+                        session.lastProgressSentMs.remove(sumKey)
+                    }
+                    lastFilteredOutCount += staleSummaries.size
+                }
+            }
 
-            val sent = sendSequencedFrame(session) { seq ->
+            val iconBase64 = if (!status.hideContent && !session.sentIconPackages.contains(normalized.packageName)) {
+                NexusNotificationListenerService.getAppIconBase64(normalized.packageName)
+            } else {
+                null
+            }
+            var sent = sendSequencedFrame(session) { seq ->
                 ProtocolEnvelope(
                     v = ProtocolNegotiator.CURRENT_PROTOCOL_VERSION,
                     type = MessageTypes.NOTIFICATION_POST,
@@ -471,12 +506,43 @@ class NotificationMirrorManager(
                             isSnapshot = false,
                             syncId = null,
                             canReply = normalized.canReply,
-                            replyActionLabel = normalized.replyActionLabel
+                            replyActionLabel = normalized.replyActionLabel,
+                            appIconBase64 = iconBase64
                         )
                     )
                 )
             }
+            if (!sent && iconBase64 != null) {
+                sent = sendSequencedFrame(session) { seq ->
+                    ProtocolEnvelope(
+                        v = ProtocolNegotiator.CURRENT_PROTOCOL_VERSION,
+                        type = MessageTypes.NOTIFICATION_POST,
+                        id = UUID.randomUUID().toString(),
+                        timestampUtc = Instant.ofEpochMilli(now).toString(),
+                        payload = ProtocolJson.json.encodeToJsonElement(
+                            NotificationPostPayload(
+                                notificationKey = normalized.key,
+                                packageName = normalized.packageName,
+                                appName = normalized.appName,
+                                title = normalized.title,
+                                text = normalized.text,
+                                subText = normalized.subText,
+                                postedAtUtc = normalized.postedAtIso,
+                                canDismiss = normalized.canDismiss,
+                                contentHash = normalized.contentHash,
+                                sequenceNumber = seq,
+                                isSnapshot = false,
+                                syncId = null,
+                                canReply = normalized.canReply,
+                                replyActionLabel = normalized.replyActionLabel,
+                                appIconBase64 = null
+                            )
+                        )
+                    )
+                }
+            }
             if (sent) {
+                if (iconBase64 != null) session.sentIconPackages.add(normalized.packageName)
                 sentLivePostCount++
                 session.managedRecords[unread.key] = unread
                 session.fingerprints[unread.key] = signature
@@ -741,6 +807,11 @@ class NotificationMirrorManager(
                 continue
             }
 
+            val iconBase64 = if (!status.hideContent && !session.sentIconPackages.contains(normalized.packageName)) {
+                NexusNotificationListenerService.getAppIconBase64(normalized.packageName)
+            } else {
+                null
+            }
             val sent = sendSequencedFrame(session) { seq ->
                 ProtocolEnvelope(
                     v = ProtocolNegotiator.CURRENT_PROTOCOL_VERSION,
@@ -762,7 +833,8 @@ class NotificationMirrorManager(
                             isSnapshot = false,
                             syncId = null,
                             canReply = normalized.canReply,
-                            replyActionLabel = normalized.replyActionLabel
+                            replyActionLabel = normalized.replyActionLabel,
+                            appIconBase64 = iconBase64
                         )
                     )
                 )
@@ -771,6 +843,7 @@ class NotificationMirrorManager(
                 emitLogOutsideLock("[Notifications] Failed sending live notification post.")
                 return
             }
+            if (iconBase64 != null) session.sentIconPackages.add(normalized.packageName)
             session.managedRecords[record.key] = record
             session.fingerprints[record.key] = signature
             emitLogOutsideLock("[Notifications] Sent live post (managed=${session.managedRecords.size}, osRaw=$lastOsActiveCount).")
@@ -1378,7 +1451,11 @@ class NotificationMirrorManager(
     }
 
     private fun resolveWireKeyLocked(session: SessionRuntime, osKey: String): String? {
-        if (osKey.isBlank() || NotificationProtocolValidator.containsStrictControlCharacters(osKey)) {
+        if (osKey.isBlank() || osKey.any { ch ->
+                val code = ch.code
+                (code < 0x20 && ch != '\n' && ch != '\r') || code == 0x7F
+            }
+        ) {
             return null
         }
         session.osKeyToWireKey[osKey]?.let { return it }

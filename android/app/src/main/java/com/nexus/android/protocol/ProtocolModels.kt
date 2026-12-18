@@ -511,7 +511,8 @@ data class NotificationPostPayload(
     val isSnapshot: Boolean = false,
     val syncId: String? = null,
     val canReply: Boolean = false,
-    val replyActionLabel: String? = null
+    val replyActionLabel: String? = null,
+    val appIconBase64: String? = null
 )
 
 @Serializable
