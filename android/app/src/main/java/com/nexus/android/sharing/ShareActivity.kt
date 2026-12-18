@@ -12,9 +12,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -44,6 +48,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
@@ -78,6 +83,8 @@ import com.nexus.android.ui.screens.PairingScreen
 import com.nexus.android.ui.state.NexusMainViewModel
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
 import com.nexus.android.ui.theme.NexusTheme
+import com.nexus.android.ui.theme.isReducedMotionActive
+import com.nexus.android.ui.theme.rememberSystemAnimationsDisabled
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 
@@ -99,6 +106,7 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
     private val gateway = nexus.container
     private var key: List<String>? = null
     private var initialized = false
+    private var sent = false
     private var attempt: Job? = null
     var files by mutableStateOf<List<StagedFile>>(emptyList())
         private set
@@ -179,7 +187,7 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
     }
 
     fun send(id: String): Boolean {
-        if (files.isEmpty()) return false
+        if (sent || files.isEmpty()) return false
         return try {
             ContextCompat.startForegroundService(nexus, Intent(nexus, ShareTransferService::class.java))
             val count = gateway.enqueueExternalShare(id, files.map { it.source })
@@ -188,7 +196,7 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
                 false
             } else {
                 gateway.setShareTransferActive(true)
-                files = emptyList()
+                sent = true
                 key?.let { ShareDeliveries.finish(it, true, SystemClock.elapsedRealtime()) }
                 key = null
                 true
@@ -202,7 +210,7 @@ class ShareDraft(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         if (connecting) gateway.disconnect(userInitiated = true)
         attempt?.cancel()
-        files.forEach { ShareStaging.release(nexus, it.source) }
+        if (!sent) files.forEach { ShareStaging.release(nexus, it.source) }
         key?.let { ShareDeliveries.finish(it, false, SystemClock.elapsedRealtime()) }
         super.onCleared()
     }
@@ -242,30 +250,66 @@ class ShareActivity : ComponentActivity() {
                         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
                     ) {
                         var sheetOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-                        var sendButtonCenterInRoot by remember { mutableStateOf<Offset?>(null) }
+                        var planeCenterInRoot by remember { mutableStateOf<Offset?>(null) }
                         var frozenStartInRoot by remember { mutableStateOf<Offset?>(null) }
                         var selectedLaptopScreenCenter by remember { mutableStateOf<Offset?>(null) }
                         val flightProgressState = remember { mutableFloatStateOf(0f) }
                         var sendStage by remember { mutableStateOf(FoldSendStage.Ready) }
                         val haptics = LocalHapticFeedback.current
+                        val reducedMotion = isReducedMotionActive() || rememberSystemAnimationsDisabled()
 
-                        val laptopCaught = sendStage == FoldSendStage.Done ||
-                            (sendStage == FoldSendStage.Fly && flightProgressState.floatValue >= 0.78f)
-                        val laptopBounceScale by animateFloatAsState(
-                            targetValue = if (laptopCaught) 1.07f else 1.0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioMediumBouncy,
-                                stiffness = Spring.StiffnessMedium
-                            ),
-                            label = "laptopCatchBounce"
-                        )
+                        val laptopCaught by remember {
+                            derivedStateOf {
+                                sendStage == FoldSendStage.Done ||
+                                    (sendStage == FoldSendStage.Fly && flightProgressState.floatValue >= 0.78f)
+                            }
+                        }
+                        val laptopBounceScale = remember { Animatable(1.0f) }
+                        val deliveredCheckProgress = remember { Animatable(0f) }
+                        LaunchedEffect(sendStage, reducedMotion) {
+                            if (sendStage == FoldSendStage.Done) {
+                                if (reducedMotion) {
+                                    deliveredCheckProgress.snapTo(1f)
+                                } else {
+                                    deliveredCheckProgress.snapTo(0f)
+                                    deliveredCheckProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
+                                    )
+                                }
+                            } else {
+                                deliveredCheckProgress.snapTo(0f)
+                            }
+                        }
+                        LaunchedEffect(laptopCaught, reducedMotion) {
+                            if (laptopCaught && !reducedMotion) {
+                                laptopBounceScale.animateTo(
+                                    targetValue = 1.06f,
+                                    animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing)
+                                )
+                                laptopBounceScale.animateTo(
+                                    targetValue = 1.0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                        }
 
                         LaunchedEffect(sendStage) {
-                            if (sendStage == FoldSendStage.Fold) {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                frozenStartInRoot = sendButtonCenterInRoot
-                            } else if (sendStage == FoldSendStage.Done) {
-                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            when (sendStage) {
+                                FoldSendStage.Fold -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    frozenStartInRoot = null
+                                }
+                                FoldSendStage.Fly -> {
+                                    frozenStartInRoot = planeCenterInRoot
+                                }
+                                FoldSendStage.Done -> {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                }
+                                else -> Unit
                             }
                         }
 
@@ -445,7 +489,7 @@ class ShareActivity : ComponentActivity() {
                                 }
                             }
 
-                            val isSending = sendStage != FoldSendStage.Ready
+                            val isSending = sendStage != FoldSendStage.Ready && sendStage != FoldSendStage.Error
 
                             // Creative Laptop Destination Selector
                             Column(
@@ -500,16 +544,17 @@ class ShareActivity : ComponentActivity() {
                                                         isSelected = isPeerSelected,
                                                         accentColor = semantic.accent,
                                                         isDelivered = isPeerSelected && sendStage == FoldSendStage.Done,
+                                                        deliveredCheckProvider = { deliveredCheckProgress.value },
                                                         receivePulseProvider = {
                                                             val fp = flightProgressState.floatValue
-                                                            if (isPeerSelected && fp >= 0.70f) ((fp - 0.70f) / 0.30f).coerceIn(0f, 1f) else 0f
+                                                            if (isPeerSelected && fp >= 0.72f) ((fp - 0.72f) / 0.28f).coerceIn(0f, 1f) else 0f
                                                         },
                                                         modifier = Modifier
                                                             .size(width = 108.dp, height = 70.dp)
                                                             .graphicsLayer {
                                                                 if (isPeerSelected) {
-                                                                    scaleX = laptopBounceScale
-                                                                    scaleY = laptopBounceScale
+                                                                    scaleX = laptopBounceScale.value
+                                                                    scaleY = laptopBounceScale.value
                                                                 }
                                                             }
                                                             .onGloballyPositioned { coords ->
@@ -578,8 +623,8 @@ class ShareActivity : ComponentActivity() {
                             ) {
                                 AnimatedVisibility(
                                     visible = !isSending,
-                                    enter = fadeIn() + expandHorizontally(),
-                                    exit = fadeOut() + shrinkHorizontally(),
+                                    enter = if (reducedMotion) EnterTransition.None else fadeIn(tween(180)) + expandHorizontally(tween(180)),
+                                    exit = if (reducedMotion) ExitTransition.None else fadeOut(tween(120)) + shrinkHorizontally(tween(150)),
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     NexusSecondaryButton(
@@ -598,8 +643,11 @@ class ShareActivity : ComponentActivity() {
                                         val shareScope = rememberCoroutineScope()
                                         FoldSendButton(
                                             label = "Send to Clipboard",
-                                            externalFlightOverlay = false,
+                                            externalFlightOverlay = true,
+                                            foldDurationMs = if (reducedMotion) 0 else 160,
+                                            flightDurationMs = if (reducedMotion) 0 else 600,
                                             flightState = flightProgressState,
+                                            onPlaneCenterChanged = { planeCenterInRoot = it },
                                             onStageChanged = { st -> sendStage = st },
                                             onSend = {
                                                 val (ok, msg) = draft.sendSharedText()
@@ -607,15 +655,12 @@ class ShareActivity : ComponentActivity() {
                                             },
                                             onSuccess = {
                                                 shareScope.launch {
-                                                    delay(950)
+                                                    delay(500)
+                                                    sheetState.hide()
                                                     finish()
                                                 }
                                             },
-                                            modifier = Modifier
-                                                .weight(if (isSending) 1f else 1.35f)
-                                                .onGloballyPositioned { coords ->
-                                                    sendButtonCenterInRoot = coords.boundsInRoot().center
-                                                }
+                                            modifier = Modifier.weight(if (isSending) 1f else 1.35f)
                                         )
                                     }
                                     online -> {
@@ -623,8 +668,11 @@ class ShareActivity : ComponentActivity() {
                                         FoldSendButton(
                                             label = "Send",
                                             enabled = draft.files.isNotEmpty(),
-                                            externalFlightOverlay = false,
+                                            externalFlightOverlay = true,
+                                            foldDurationMs = if (reducedMotion) 0 else 160,
+                                            flightDurationMs = if (reducedMotion) 0 else 600,
                                             flightState = flightProgressState,
+                                            onPlaneCenterChanged = { planeCenterInRoot = it },
                                             onStageChanged = { st -> sendStage = st },
                                             onSend = {
                                                 if (!draft.send(selected.hostDeviceId)) {
@@ -633,15 +681,12 @@ class ShareActivity : ComponentActivity() {
                                             },
                                             onSuccess = {
                                                 shareScope.launch {
-                                                    delay(950)
+                                                    delay(500)
+                                                    sheetState.hide()
                                                     finish()
                                                 }
                                             },
-                                            modifier = Modifier
-                                                .weight(if (isSending) 1f else 1.35f)
-                                                .onGloballyPositioned { coords ->
-                                                    sendButtonCenterInRoot = coords.boundsInRoot().center
-                                                }
+                                            modifier = Modifier.weight(if (isSending) 1f else 1.35f)
                                         )
                                     }
                                     else -> NexusPrimaryButton(
@@ -653,73 +698,98 @@ class ShareActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        if (sendStage == FoldSendStage.Fly && (frozenStartInRoot ?: sendButtonCenterInRoot) != null && selectedLaptopScreenCenter != null) {
-                            val start = (frozenStartInRoot ?: sendButtonCenterInRoot!!) - sheetOriginInRoot
+                        val startOrigin = frozenStartInRoot ?: planeCenterInRoot
+                        if (sendStage == FoldSendStage.Fly && startOrigin != null && selectedLaptopScreenCenter != null) {
+                            val start = startOrigin - sheetOriginInRoot
                             val end = selectedLaptopScreenCenter!! - sheetOriginInRoot
                             Canvas(modifier = Modifier.matchParentSize()) {
                                 val t = flightProgressState.floatValue
-                                val ctrl = Offset(end.x + 76.dp.toPx(), (start.y + end.y) * 0.5f)
-                                val tStart = (t - 0.35f).coerceAtLeast(0f)
-                                if (t > tStart + 0.01f) {
-                                    val composeSeg = Path()
-                                    val steps = 18
-                                    for (i in 0..steps) {
-                                        val u = tStart + (t - tStart) * (i / steps.toFloat())
-                                        val omt = 1f - u
-                                        val px = omt * omt * start.x + 2f * omt * u * ctrl.x + u * u * end.x
-                                        val py = omt * omt * start.y + 2f * omt * u * ctrl.y + u * u * end.y
-                                        if (i == 0) composeSeg.moveTo(px, py) else composeSeg.lineTo(px, py)
+                                val ctrl = Offset(
+                                    x = (start.x + end.x) * 0.5f + 32.dp.toPx(),
+                                    y = minOf(start.y, end.y) - 36.dp.toPx()
+                                )
+                                val overallFade = if (t > 0.80f) ((1f - t) / 0.20f).coerceIn(0f, 1f) else 1f
+
+                                val tStart = (t - 0.34f).coerceAtLeast(0f)
+                                val tEnd = (t - 0.02f).coerceAtLeast(tStart)
+                                if (tEnd > tStart + 0.005f) {
+                                    val segments = 24
+                                    var prevPt = bezierPoint(start, ctrl, end, tStart)
+                                    for (i in 1..segments) {
+                                        val frac = i / segments.toFloat()
+                                        val u = tStart + (tEnd - tStart) * frac
+                                        val nextPt = bezierPoint(start, ctrl, end, u)
+                                        val segAlpha = (frac * frac) * 0.58f * overallFade
+                                        val segWidth = (0.3.dp + 1.7.dp * frac).toPx()
+                                        drawLine(
+                                            color = semantic.accent.copy(alpha = segAlpha),
+                                            start = prevPt,
+                                            end = nextPt,
+                                            strokeWidth = segWidth,
+                                            cap = StrokeCap.Round
+                                        )
+                                        prevPt = nextPt
                                     }
-                                    val fade = if (t > 0.78f) ((1f - t) / 0.22f).coerceIn(0f, 1f) else 0.85f
-                                    drawPath(
-                                        path = composeSeg,
-                                        color = semantic.accent.copy(alpha = fade * 0.30f),
-                                        style = Stroke(width = 10f, cap = StrokeCap.Round)
-                                    )
-                                    drawPath(
-                                        path = composeSeg,
-                                        color = semantic.accent.copy(alpha = fade),
-                                        style = Stroke(width = 3.8f, cap = StrokeCap.Round)
-                                    )
                                 }
 
-                                // Current Bezier point & exact tangent direction
+                                val curPt = bezierPoint(start, ctrl, end, t)
                                 val omt = 1f - t
-                                val curX = omt * omt * start.x + 2f * omt * t * ctrl.x + t * t * end.x
-                                val curY = omt * omt * start.y + 2f * omt * t * ctrl.y + t * t * end.y
                                 val dx = 2f * omt * (ctrl.x - start.x) + 2f * t * (end.x - ctrl.x)
                                 val dy = 2f * omt * (ctrl.y - start.y) + 2f * t * (end.y - ctrl.y)
-                                val angleDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
-                                val scale = (1.15f - 0.55f * t).coerceIn(0.45f, 1.2f)
+                                val tangentDeg = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                                val blendRaw = (t / 0.22f).coerceIn(0f, 1f)
+                                val blend = blendRaw * blendRaw * (3f - 2f * blendRaw)
+                                val angleDeg = lerpAngleDeg(-14f, tangentDeg, blend)
+
+                                val scale = if (t < 0.25f) {
+                                    val k = t / 0.25f
+                                    0.95f + 0.17f * (k * (2f - k))
+                                } else {
+                                    val k = ((t - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                                    1.12f - 0.70f * (k * k)
+                                }
                                 val alpha = if (t > 0.82f) ((1f - t) / 0.18f).coerceIn(0f, 1f) else 1f
-                                val planeSize = 28.dp.toPx() * scale
+                                val planeSize = (52.dp * 0.48f).toPx() * scale
 
                                 withTransform({
-                                    translate(left = curX - planeSize * 0.5f, top = curY - planeSize * 0.5f)
+                                    translate(left = curPt.x - planeSize * 0.5f, top = curPt.y - planeSize * 0.5f)
                                     rotate(degrees = angleDeg, pivot = Offset(planeSize * 0.5f, planeSize * 0.5f))
                                 }) {
                                     val nose = Offset(planeSize * 0.94f, planeSize * 0.50f)
                                     val topTail = Offset(planeSize * 0.12f, planeSize * 0.14f)
                                     val botTail = Offset(planeSize * 0.12f, planeSize * 0.86f)
                                     val notch = Offset(planeSize * 0.30f, planeSize * 0.50f)
-                                    val p = Path().apply {
+                                    val upperWing = Path().apply {
+                                        moveTo(topTail.x, topTail.y)
+                                        lineTo(nose.x, nose.y)
+                                        lineTo(notch.x, notch.y)
+                                        close()
+                                    }
+                                    val lowerWing = Path().apply {
+                                        moveTo(notch.x, notch.y)
+                                        lineTo(nose.x, nose.y)
+                                        lineTo(botTail.x, botTail.y)
+                                        close()
+                                    }
+                                    val outline = Path().apply {
                                         moveTo(topTail.x, topTail.y)
                                         lineTo(nose.x, nose.y)
                                         lineTo(botTail.x, botTail.y)
                                         lineTo(notch.x, notch.y)
                                         close()
                                     }
-                                    drawPath(p, color = semantic.accent.copy(alpha = 0.25f * alpha))
+                                    drawPath(upperWing, color = semantic.accent.copy(alpha = 0.28f * alpha))
+                                    drawPath(lowerWing, color = semantic.accent.copy(alpha = 0.12f * alpha))
                                     drawPath(
-                                        p,
+                                        outline,
                                         color = semantic.accent.copy(alpha = alpha),
-                                        style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                        style = Stroke(width = planeSize * 0.075f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                                     )
                                     drawLine(
                                         color = semantic.accent.copy(alpha = alpha),
                                         start = notch,
                                         end = nose,
-                                        strokeWidth = 2.0.dp.toPx(),
+                                        strokeWidth = planeSize * 0.065f,
                                         cap = StrokeCap.Round
                                     )
                                 }
@@ -739,6 +809,7 @@ private fun NexusLaptopIllustration(
     isSelected: Boolean,
     accentColor: Color,
     isDelivered: Boolean = false,
+    deliveredCheckProvider: () -> Float = { 1f },
     receivePulseProvider: () -> Float = { 0f },
     modifier: Modifier = Modifier
 ) {
@@ -849,28 +920,34 @@ private fun NexusLaptopIllustration(
                 size = Size(scrW * 0.70f, scrH * 0.09f),
                 cornerRadius = CornerRadius(4f, 4f)
             )
-            // Receive impact glow / checkmark when paper plane lands inside screen
+            // Receive impact ripple / animated checkmark when paper plane lands inside screen
             val receivePulse = receivePulseProvider()
             if (receivePulse > 0.01f || isDelivered) {
                 val p = if (isDelivered) 1f else receivePulse
+                val cyChk = scrTop + scrH * 0.48f
                 drawCircle(
-                    color = Color(0xFF8CD8B6).copy(alpha = (if (isDelivered) 0.25f else (1f - p * 0.65f) * 0.65f)),
+                    color = Color(0xFF8CD8B6).copy(alpha = (if (isDelivered) 0.22f else (1f - p * 0.65f) * 0.65f)),
                     radius = scrH * (0.14f + p * 0.30f),
-                    center = Offset(cx, scrTop + scrH * 0.48f),
-                    style = Stroke(width = 3.0f)
+                    center = Offset(cx, cyChk),
+                    style = Stroke(width = 1.5.dp.toPx())
                 )
                 if (isDelivered) {
-                    val chk = Path().apply {
-                        val cyChk = scrTop + scrH * 0.48f
-                        moveTo(cx - scrH * 0.14f, cyChk)
-                        lineTo(cx - scrH * 0.04f, cyChk + scrH * 0.11f)
-                        lineTo(cx + scrH * 0.16f, cyChk - scrH * 0.11f)
+                    val chkProgress = deliveredCheckProvider().coerceIn(0f, 1f)
+                    if (chkProgress > 0.01f) {
+                        val chk = Path().apply {
+                            moveTo(cx - scrH * 0.14f, cyChk)
+                            lineTo(cx - scrH * 0.04f, cyChk + scrH * 0.11f)
+                            lineTo(cx + scrH * 0.16f, cyChk - scrH * 0.11f)
+                        }
+                        val pm = PathMeasure().apply { setPath(chk, false) }
+                        val partial = Path()
+                        pm.getSegment(0f, pm.length * chkProgress, partial, true)
+                        drawPath(
+                            path = partial,
+                            color = Color(0xFF8CD8B6),
+                            style = Stroke(width = 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        )
                     }
-                    drawPath(
-                        path = chk,
-                        color = Color(0xFF8CD8B6),
-                        style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
                 }
             }
         }
@@ -964,4 +1041,17 @@ private fun NexusLaptopIllustration(
             cap = StrokeCap.Round
         )
     }
+}
+
+private fun bezierPoint(start: Offset, ctrl: Offset, end: Offset, t: Float): Offset {
+    val omt = 1f - t
+    return Offset(
+        x = omt * omt * start.x + 2f * omt * t * ctrl.x + t * t * end.x,
+        y = omt * omt * start.y + 2f * omt * t * ctrl.y + t * t * end.y
+    )
+}
+
+private fun lerpAngleDeg(from: Float, to: Float, fraction: Float): Float {
+    val diff = ((to - from + 540f) % 360f) - 180f
+    return from + diff * fraction
 }
