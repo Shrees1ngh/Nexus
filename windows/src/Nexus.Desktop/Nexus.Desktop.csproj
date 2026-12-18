@@ -8,8 +8,8 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationIcon>Assets\nexus.ico</ApplicationIcon>
-    <AssemblyTitle>Project Nexus</AssemblyTitle>
-    <Product>Project Nexus</Product>
+    <AssemblyTitle>Nexus</AssemblyTitle>
+    <Product>Nexus</Product>
     <Version>0.7.0</Version>
     <FileVersion>0.7.0.0</FileVersion>
     <AssemblyVersion>0.7.0.0</AssemblyVersion>
@@ -17,6 +17,8 @@
 
   <ItemGroup>
     <Resource Include="Assets\nexus.ico" />
+    <Resource Include="Assets\nexus_logo.png" />
+    <Resource Include="Assets\nexus_mark.png" />
     <Resource Include="Assets\Fonts\Figtree.ttf" />
     <Content Include="Assets\Fonts\OFL.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

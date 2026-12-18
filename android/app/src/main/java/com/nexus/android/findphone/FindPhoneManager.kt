@@ -233,7 +233,7 @@ class AndroidFindPhoneAlarmGateway(private val context: Context) : FindPhoneAlar
         )
 
         val notif = NotificationCompat.Builder(context, FIND_PHONE_CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+            .setSmallIcon(R.drawable.ic_nexus_notification)
             .setContentTitle("Find My Phone is ringing")
             .setContentText("Triggered from your Windows PC")
             .setPriority(NotificationCompat.PRIORITY_MAX)

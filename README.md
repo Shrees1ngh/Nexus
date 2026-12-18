@@ -1,4 +1,8 @@
-# Project Nexus
+<p align="center">
+  <img src="windows/src/Nexus.Desktop/Assets/nexus_logo.png" alt="Nexus Logo" width="88" />
+</p>
+
+# Nexus
 
 Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** and **Android** devices over your local Wi-Fi network.
 

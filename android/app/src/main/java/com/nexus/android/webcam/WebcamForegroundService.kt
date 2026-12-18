@@ -111,7 +111,7 @@ class WebcamForegroundService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_nexus_notification)
             .setContentTitle("Nexus Webcam active")
             .setContentText("$cameraLabel • Streaming active • Tap Stop Camera to end")
             .setOngoing(true)
@@ -204,7 +204,7 @@ class WebcamForegroundService : Service() {
             )
 
             val notif = NotificationCompat.Builder(context, APPROVAL_CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_nexus_notification)
                 .setContentTitle("Webcam request")
                 .setContentText("Start webcam on $pcName")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

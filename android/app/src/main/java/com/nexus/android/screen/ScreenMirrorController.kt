@@ -347,7 +347,7 @@ object ScreenMirrorController {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val notif = NotificationCompat.Builder(context, APPROVAL_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+                .setSmallIcon(R.drawable.ic_nexus_notification)
                 .setContentTitle("Screen mirror request")
                 .setContentText("Tap to share your screen with $hostName")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

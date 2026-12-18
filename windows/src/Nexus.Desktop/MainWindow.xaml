@@ -48,12 +48,14 @@
                 </Grid.RowDefinitions>
 
                 <!-- Brand Logo -->
-                <StackPanel Grid.Row="0" HorizontalAlignment="Center" Margin="0,14,0,10">
-                    <Border Width="34" Height="34" CornerRadius="10" Background="{DynamicResource PrimaryAccentBrush}">
-                        <Path Fill="{DynamicResource PrimaryAccentForegroundBrush}" Width="15" Height="15" Stretch="Fill"
-                              Data="M0,0 H5 L12,11 V0 H17 V17 H12 L5,6 V17 H0 Z" />
-                    </Border>
-                </StackPanel>
+                <Image Grid.Row="0"
+                       HorizontalAlignment="Center"
+                       Margin="0,12,0,10"
+                       Width="42"
+                       Height="42"
+                       Source="pack://application:,,,/Nexus.Desktop;component/Assets/nexus_mark.png"
+                       Stretch="Uniform"
+                       RenderOptions.BitmapScalingMode="HighQuality" />
 
                 <!-- 8 Primary Navigation Items (Scrollable on short windows) -->
                 <ScrollViewer Grid.Row="1"

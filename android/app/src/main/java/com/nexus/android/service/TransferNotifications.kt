@@ -54,7 +54,7 @@ class TransferNotifications(private val context: Context) {
                 done == total -> "Transfer complete"
                 else -> "File received"
             }
-            val builder = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+            val builder = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_nexus_notification)
                 .setOnlyAlertOnce(true).setContentTitle(title).setContentText(if (active == null && total > 1) "$done of $total completed" else item.fileName)
                 .setContentIntent(openApp(context)).setAutoCancel(true).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setTimeoutAfter(if (active == null) 300_000L else 3_600_000L)

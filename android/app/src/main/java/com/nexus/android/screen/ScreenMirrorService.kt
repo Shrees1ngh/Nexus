@@ -517,7 +517,7 @@ class ScreenMirrorService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+            .setSmallIcon(R.drawable.ic_nexus_notification)
             .setContentTitle("Screen mirroring active")
             .setContentText("Sharing screen securely to Windows")
             .setOngoing(true)

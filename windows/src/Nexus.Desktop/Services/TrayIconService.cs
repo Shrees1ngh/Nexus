@@ -76,7 +76,7 @@ public sealed class TrayIconService : IDisposable
             _notifyIcon = new NotifyIcon
             {
                 Icon = _icon,
-                Text = "Project Nexus — Stopped",
+                Text = "Nexus — Stopped",
                 ContextMenuStrip = _menu,
                 Visible = true
             };
@@ -126,7 +126,7 @@ public sealed class TrayIconService : IDisposable
             _ => state.ToString()
         };
 
-        var tooltip = $"Project Nexus — {label}";
+        var tooltip = $"Nexus — {label}";
         _notifyIcon.Text = tooltip.Length > 63 ? tooltip[..63] : tooltip;
 
         if (_statusItem is not null) _statusItem.Text = $"Nexus — {label}";
@@ -147,7 +147,7 @@ public sealed class TrayIconService : IDisposable
         if (!IsAvailable || _disposed || _notifyIcon is null) return;
         try
         {
-            var safeTitle = string.IsNullOrWhiteSpace(title) ? "Project Nexus" : title;
+            var safeTitle = string.IsNullOrWhiteSpace(title) ? "Nexus" : title;
             var safeMessage = string.IsNullOrWhiteSpace(message) ? "New notification" : message;
             _notifyIcon.ShowBalloonTip(3500, safeTitle, safeMessage, ToolTipIcon.Info);
         }

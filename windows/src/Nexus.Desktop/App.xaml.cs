@@ -188,7 +188,7 @@ public partial class App : System.Windows.Application
         }
         else if (_mainViewModel.TryMarkFirstTrayNotice())
         {
-            _toastService.ShowLocalNotice("Project Nexus", "Nexus started in the system tray.", tagKey: "tray_startup");
+            _toastService.ShowLocalNotice("Nexus", "Nexus started in the system tray.", tagKey: "tray_startup");
         }
 
         if (share != null) ShowShare(share);

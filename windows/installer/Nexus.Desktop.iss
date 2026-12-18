@@ -2,9 +2,9 @@
 ; Per-user non-administrative install into %LocalAppData%\Programs\Nexus
 ; Preserves %LocalAppData%\Nexus (DPAPI identity/cert, SQLite pairings, settings) on upgrade & uninstall.
 
-#define MyAppName "Project Nexus"
+#define MyAppName "Nexus"
 #define MyAppVersion "0.7.0"
-#define MyAppPublisher "Project Nexus"
+#define MyAppPublisher "Nexus"
 #define MyAppExeName "Nexus.Desktop.exe"
 #ifndef PublishDir
   #define PublishDir "..\..\dist\windows\publish\Nexus.Desktop-win-x64"

@@ -19,7 +19,7 @@ class ShareTransferService : Service() {
         val gateway = (application as NexusApplication).container
         NexusNotificationHelper.ensureChannel(this)
         val notification = NotificationCompat.Builder(this, NexusNotificationHelper.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_nexus_launcher_fg).setContentTitle("Sharing with Nexus")
+            .setSmallIcon(R.drawable.ic_nexus_notification).setContentTitle("Sharing with Nexus")
             .setContentText("Finishing your file selection").setSilent(true).setOngoing(true)
             .setContentIntent(TransferNotifications.openApp(this)).build()
         startForeground(4010, notification)

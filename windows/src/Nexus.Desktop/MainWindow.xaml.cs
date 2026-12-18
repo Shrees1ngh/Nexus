@@ -159,7 +159,7 @@ public partial class MainWindow : Window
                 Hide();
                 if (_viewModel.TryMarkFirstTrayNotice())
                 {
-                    _showTrayNotice("Project Nexus", "Nexus was minimized to the system tray.");
+                    _showTrayNotice("Nexus", "Nexus was minimized to the system tray.");
                 }
             }
         }

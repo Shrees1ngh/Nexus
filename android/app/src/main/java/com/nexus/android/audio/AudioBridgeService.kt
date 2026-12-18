@@ -445,7 +445,7 @@ class AudioBridgeService : Service() {
             else -> "Streaming phone audio to PC"
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_nexus_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(true)

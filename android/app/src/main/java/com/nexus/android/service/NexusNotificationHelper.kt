@@ -129,7 +129,7 @@ object NexusNotificationHelper {
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+            .setSmallIcon(R.drawable.ic_nexus_notification)
             .setContentTitle(content.title)
             .setContentText(content.text)
             .setOngoing(true)
@@ -165,7 +165,7 @@ object NexusNotificationHelper {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_nexus_launcher_fg)
+            .setSmallIcon(R.drawable.ic_nexus_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setAutoCancel(true)
