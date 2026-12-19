@@ -1748,6 +1748,93 @@ try
     }
     Pass("SignatureStartupTimeline geometry, spring physics, and final-frame invariants verified");
 
+    // SignatureStartupTimeline frame-clock lifecycle, stall clamping, and stage regression tests
+    {
+        // 1. Clock waits for preparation + valid first render before starting.
+        var clock = new SignatureStartupTimeline.StartupFrameClock(reducedMotion: false, durationMs: 4000.0);
+        var wait0 = clock.AdvanceFrame(100.0);
+        Assert(!clock.IsStarted && wait0.Stage == SignatureStartupTimeline.StartupStage.WaitingForRender && wait0.Progress == 0.0,
+            "Clock must not start before preparation and first valid render");
+        clock.MarkPrepared();
+        var wait1 = clock.AdvanceFrame(250.0);
+        Assert(!clock.IsStarted && wait1.Progress == 0.0, "Clock must still wait for valid first render");
+        clock.MarkValidFirstRender();
+        var start = clock.AdvanceFrame(500.0);
+        Assert(start.JustStarted && start.Progress == 0.0 && start.Stage == SignatureStartupTimeline.StartupStage.Prelude,
+            "Clock must start at progress 0 Prelude on first gated frame");
+
+        // 2. Abnormal 2000ms stall is clamped to MaxFrameDeltaMs (50ms) and does NOT skip stages.
+        var stalled = clock.AdvanceFrame(2500.0);
+        Assert(stalled.IsStall && clock.StallCount == 1 && stalled.RawDeltaMs >= 1999.0,
+            "2000ms frame gap must be recorded as a stall");
+        Assert(Math.Abs(clock.ElapsedMs - SignatureStartupTimeline.MaxFrameDeltaMs) < 0.001,
+            "Stalled frame must advance by at most MaxFrameDeltaMs");
+
+        // 3. Normal 16ms frames visit every stage in order and wait for final logo render before hold/fade.
+        var seenStages = new HashSet<SignatureStartupTimeline.StartupStage> { start.Stage, stalled.Stage };
+        double ts = 2500.0;
+        SignatureStartupTimeline.FrameSnapshot last = stalled;
+        for (int i = 0; i < 320; i++)
+        {
+            ts += 16.0;
+            last = clock.AdvanceFrame(ts);
+            seenStages.Add(last.Stage);
+            if (last.Progress >= 1.0 && !clock.FinalLogoRendered)
+            {
+                Assert(last.OverlayAlpha == 1.0 && !last.IsCompleted,
+                    "Overlay must stay opaque until final logo render is confirmed");
+                clock.MarkFinalLogoRendered();
+            }
+            if (last.IsCompleted) break;
+        }
+        Assert(last.IsCompleted && last.OverlayAlpha == 0.0, "Clock must reach Completed with alpha 0");
+        Assert(seenStages.Contains(SignatureStartupTimeline.StartupStage.Prelude) &&
+               seenStages.Contains(SignatureStartupTimeline.StartupStage.DeviceReveal) &&
+               seenStages.Contains(SignatureStartupTimeline.StartupStage.Exchange) &&
+               seenStages.Contains(SignatureStartupTimeline.StartupStage.Settle) &&
+               seenStages.Contains(SignatureStartupTimeline.StartupStage.Fusion) &&
+               seenStages.Contains(SignatureStartupTimeline.StartupStage.Vault) &&
+               seenStages.Contains(SignatureStartupTimeline.StartupStage.FinalHold) &&
+               seenStages.Contains(SignatureStartupTimeline.StartupStage.FadeOut),
+            "Every startup stage must be visited in sequence");
+
+        // 4. Skip fades cleanly without jumping instantaneously.
+        var skipClock = new SignatureStartupTimeline.StartupFrameClock(reducedMotion: false, durationMs: 4000.0);
+        skipClock.MarkPrepared();
+        skipClock.MarkValidFirstRender();
+        skipClock.AdvanceFrame(0.0);
+        skipClock.BeginSkip(1.0);
+        var midSkip = skipClock.AdvanceFrame(80.0);
+        Assert(!midSkip.IsCompleted && midSkip.OverlayAlpha > 0.0 && midSkip.OverlayAlpha < 1.0,
+            "Skip must fade out smoothly");
+        var endSkip = skipClock.AdvanceFrame(120.0);
+        Assert(!endSkip.IsCompleted, "Skip fade clamps >50ms frame gaps too");
+        for (int i = 0; i < 10 && !endSkip.IsCompleted; i++) endSkip = skipClock.AdvanceFrame(120.0 + (i + 1) * 16.0);
+        Assert(endSkip.IsCompleted && endSkip.OverlayAlpha == 0.0, "Skip must complete cleanly");
+
+        // 5. Reduced motion holds final mark then fades cleanly.
+        var rmClock = new SignatureStartupTimeline.StartupFrameClock(reducedMotion: true);
+        rmClock.MarkPrepared();
+        rmClock.MarkValidFirstRender();
+        var rmStart = rmClock.AdvanceFrame(0.0);
+        Assert(rmStart.Progress == 1.0 && rmStart.OverlayAlpha == 1.0, "Reduced motion starts on final logo");
+        double rmTs = 0.0;
+        SignatureStartupTimeline.FrameSnapshot rmSnap = rmStart;
+        for (int i = 0; i < 60 && !rmSnap.IsCompleted; i++)
+        {
+            rmTs += 16.0;
+            rmSnap = rmClock.AdvanceFrame(rmTs);
+        }
+        Assert(rmSnap.IsCompleted && rmSnap.OverlayAlpha == 0.0, "Reduced motion completes after hold and fade");
+
+        // 6. Responsive desktop scale stays within 38-45% width and 520 DIP cap.
+        var s1024 = SignatureStartupTimeline.ComputeDesktopScale(1024, 700) * SignatureStartupTimeline.DevicePairWidth;
+        var s1920 = SignatureStartupTimeline.ComputeDesktopScale(1920, 1080) * SignatureStartupTimeline.DevicePairWidth;
+        Assert(s1024 >= 380 && s1024 <= 520.1, $"1024px desktop pair width out of range: {s1024}");
+        Assert(Math.Abs(s1920 - 520.0) < 0.5, $"1920px desktop pair width should cap at 520 DIP: {s1920}");
+    }
+    Pass("SignatureStartupTimeline frame-clock lifecycle, stall clamping, and responsive sizing verified");
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }

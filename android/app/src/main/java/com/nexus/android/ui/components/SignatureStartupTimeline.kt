@@ -19,12 +19,203 @@ internal object SignatureStartupTimeline {
     const val VIEWPORT_WIDTH = 480f
     const val VIEWPORT_HEIGHT = 320f
     const val DEVICE_PAIR_WIDTH = 390f
+    const val DEVICE_PAIR_OFFSET_X = 17f
     const val DEFAULT_DURATION_MS = 4000L
+    const val HOLD_AFTER_FINISH_MS = 340f
+    const val FADE_OUT_MS = 260f
+    const val REDUCED_MOTION_HOLD_MS = 380f
+    const val REDUCED_MOTION_FADE_MS = 180f
+    const val MAX_FRAME_DELTA_MS = 50f
+    const val STALL_THRESHOLD_MS = 50f
     const val PRELUDE_HOLD_END = 0.08f
     const val PRELUDE_END = 0.14f
     const val CORE_START = 0.10f
     const val COMPACT_PLAYBACK_RATE = 1.25f
     const val MORPH_VERTEX_COUNT = 112
+
+    enum class StartupStage {
+        WAITING_FOR_RENDER,
+        PRELUDE,
+        DEVICE_REVEAL,
+        EXCHANGE,
+        SETTLE,
+        FUSION,
+        VAULT,
+        FINAL_HOLD,
+        FADE_OUT,
+        COMPLETED
+    }
+
+    data class FrameSnapshot(
+        val progress: Float,
+        val overlayAlpha: Float,
+        val stage: StartupStage,
+        val justStarted: Boolean,
+        val stageChanged: Boolean,
+        val isStall: Boolean,
+        val rawDeltaMs: Double,
+        val isCompleted: Boolean
+    )
+
+    /**
+     * Pure, testable frame-clock and lifecycle controller for the startup animation.
+     * Separates overlay preparation from clock start, requires a valid first render
+     * and splash exit gate, bounds abnormal frame gaps so long stalls never skip stages,
+     * and ensures the final logo renders before the hold/fade transition begins.
+     * Uses Double timestamps so large monotonic uptime values never lose sub-millisecond precision.
+     */
+    class StartupFrameClock(
+        private val reducedMotion: Boolean = false,
+        durationMs: Long = DEFAULT_DURATION_MS,
+        playbackRate: Float = 1f,
+        private val requireSplashExit: Boolean = true
+    ) {
+        private val effectiveDurationMs = durationMs.coerceAtLeast(1000L).toDouble()
+        private val effectiveRate = playbackRate.coerceAtLeast(0.25f).toDouble()
+
+        var isPrepared: Boolean = false
+            private set
+        var hasValidFirstRender: Boolean = false
+            private set
+        var splashExited: Boolean = !requireSplashExit
+            private set
+        var isStarted: Boolean = false
+            private set
+        var finalLogoRendered: Boolean = false
+            private set
+        var isCompleted: Boolean = false
+            private set
+        var elapsedMs: Double = 0.0
+            private set
+        var stallCount: Int = 0
+            private set
+        var maxStallMs: Double = 0.0
+            private set
+        var stage: StartupStage = StartupStage.WAITING_FOR_RENDER
+            private set
+
+        private var lastTimestampMs: Double = 0.0
+
+        val canStartClock: Boolean
+            get() = isPrepared && hasValidFirstRender && (!requireSplashExit || splashExited) && !isCompleted
+
+        fun markPrepared() {
+            isPrepared = true
+        }
+
+        fun markSplashExited() {
+            splashExited = true
+        }
+
+        fun markValidFirstRender() {
+            hasValidFirstRender = true
+        }
+
+        fun markFinalLogoRendered() {
+            finalLogoRendered = true
+        }
+
+        fun advanceFrame(timestampMs: Double): FrameSnapshot {
+            if (isCompleted) {
+                return FrameSnapshot(1f, 0f, StartupStage.COMPLETED, false, false, false, 0.0, true)
+            }
+            if (!canStartClock) {
+                return FrameSnapshot(
+                    progress = if (reducedMotion) 1f else 0f,
+                    overlayAlpha = 1f,
+                    stage = StartupStage.WAITING_FOR_RENDER,
+                    justStarted = false,
+                    stageChanged = false,
+                    isStall = false,
+                    rawDeltaMs = 0.0,
+                    isCompleted = false
+                )
+            }
+
+            var justStarted = false
+            var rawDeltaMs = 0.0
+            var isStall = false
+            if (!isStarted) {
+                isStarted = true
+                lastTimestampMs = timestampMs
+                elapsedMs = 0.0
+                justStarted = true
+            } else {
+                rawDeltaMs = max(0.0, timestampMs - lastTimestampMs)
+                lastTimestampMs = timestampMs
+                if (rawDeltaMs > STALL_THRESHOLD_MS) {
+                    isStall = true
+                    stallCount++
+                    if (rawDeltaMs > maxStallMs) maxStallMs = rawDeltaMs
+                }
+                val clampedDeltaMs = min(rawDeltaMs, MAX_FRAME_DELTA_MS.toDouble())
+                elapsedMs += clampedDeltaMs * (if (reducedMotion) 1.0 else effectiveRate)
+            }
+
+            if (reducedMotion) {
+                val holdMs = REDUCED_MOTION_HOLD_MS.toDouble()
+                val fadeMs = REDUCED_MOTION_FADE_MS.toDouble()
+                val nextStage = when {
+                    elapsedMs < holdMs -> StartupStage.FINAL_HOLD
+                    elapsedMs < holdMs + fadeMs -> StartupStage.FADE_OUT
+                    else -> StartupStage.COMPLETED
+                }
+                val fade = if (elapsedMs < holdMs) {
+                    0f
+                } else {
+                    clamp(((elapsedMs - holdMs) / fadeMs).toFloat())
+                }
+                val changed = nextStage != stage
+                stage = nextStage
+                if (nextStage == StartupStage.COMPLETED) isCompleted = true
+                return FrameSnapshot(1f, 1f - fade, nextStage, justStarted, changed, isStall, rawDeltaMs, isCompleted)
+            }
+
+            val progress = clamp((elapsedMs / effectiveDurationMs).toFloat())
+            // Keep final logo visible before counting down hold/fade.
+            if (progress >= 1f && !finalLogoRendered) {
+                elapsedMs = effectiveDurationMs
+                val changedWait = stage != StartupStage.FINAL_HOLD
+                stage = StartupStage.FINAL_HOLD
+                return FrameSnapshot(1f, 1f, StartupStage.FINAL_HOLD, justStarted, changedWait, isStall, rawDeltaMs, false)
+            }
+
+            val holdAfterMs = HOLD_AFTER_FINISH_MS.toDouble()
+            val fadeOutMs = FADE_OUT_MS.toDouble()
+            var overlayAlpha = 1f
+            val nextStage = when {
+                progress < 1f -> classifyStage(progress)
+                elapsedMs < effectiveDurationMs + holdAfterMs -> StartupStage.FINAL_HOLD
+                elapsedMs < effectiveDurationMs + holdAfterMs + fadeOutMs -> {
+                    overlayAlpha = 1f - clamp(((elapsedMs - (effectiveDurationMs + holdAfterMs)) / fadeOutMs).toFloat())
+                    StartupStage.FADE_OUT
+                }
+                else -> {
+                    overlayAlpha = 0f
+                    isCompleted = true
+                    StartupStage.COMPLETED
+                }
+            }
+            val changed = nextStage != stage
+            stage = nextStage
+            return FrameSnapshot(progress, overlayAlpha, nextStage, justStarted, changed, isStall, rawDeltaMs, isCompleted)
+        }
+
+        companion object {
+            fun classifyStage(progress: Float): StartupStage {
+                if (progress < CORE_START) return StartupStage.PRELUDE
+                val coreT = coreProgress(progress)
+                return when {
+                    coreT < 0.17f -> StartupStage.DEVICE_REVEAL
+                    coreT < 0.43f -> StartupStage.EXCHANGE
+                    coreT < 0.49f -> StartupStage.SETTLE
+                    coreT < 0.68f -> StartupStage.FUSION
+                    progress < 1f -> StartupStage.VAULT
+                    else -> StartupStage.FINAL_HOLD
+                }
+            }
+        }
+    }
 
     const val BG_HEX = 0xFF141617L
     const val SURFACE_HEX = 0xFF232729L
@@ -141,8 +332,8 @@ internal object SignatureStartupTimeline {
     )
 
     private val sources: List<List<Vec2>> = listOf(
-        resample(roundedPoly(43f, 94f, 226f, 142f, 11f), MORPH_VERTEX_COUNT),
-        resample(roundedPoly(335f, 77f, 83f, 170f, 13f), MORPH_VERTEX_COUNT)
+        resample(roundedPoly(43f + DEVICE_PAIR_OFFSET_X, 94f, 226f, 142f, 11f), MORPH_VERTEX_COUNT),
+        resample(roundedPoly(335f + DEVICE_PAIR_OFFSET_X, 77f, 83f, 170f, 13f), MORPH_VERTEX_COUNT)
     )
 
     val alignedSources: List<List<Vec2>> = sources.mapIndexed { i, s -> align(s, parts[i]) }

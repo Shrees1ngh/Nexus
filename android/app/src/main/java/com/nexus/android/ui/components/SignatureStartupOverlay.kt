@@ -2,6 +2,8 @@ package com.nexus.android.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -9,10 +11,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -31,9 +35,12 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalDensity
 import com.nexus.android.ui.components.SignatureStartupTimeline.BG_HEX
 import com.nexus.android.ui.components.SignatureStartupTimeline.CORE_START
+import com.nexus.android.ui.components.SignatureStartupTimeline.DEVICE_PAIR_OFFSET_X
 import com.nexus.android.ui.components.SignatureStartupTimeline.DOT_RADIUS
 import com.nexus.android.ui.components.SignatureStartupTimeline.GREEN_HEX
 import com.nexus.android.ui.components.SignatureStartupTimeline.Vec2
+import com.nexus.android.ui.components.SignatureStartupTimeline.StartupFrameClock
+import com.nexus.android.ui.components.SignatureStartupTimeline.StartupStage
 import com.nexus.android.ui.components.SignatureStartupTimeline.VIEWPORT_HEIGHT
 import com.nexus.android.ui.components.SignatureStartupTimeline.VIEWPORT_WIDTH
 import com.nexus.android.ui.components.SignatureStartupTimeline.WHITE_HEX
@@ -195,60 +202,70 @@ private val PhotoGlyphStroke = Stroke(width = 1.1f)
 fun SignatureStartupOverlay(
     durationMs: Long = SignatureStartupTimeline.DEFAULT_DURATION_MS,
     playbackRate: Float = 1f,
+    splashExited: Boolean = true,
+    onFirstFrameRendered: () -> Unit = {},
+    onPrepareHome: () -> Unit = {},
     onFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = isReducedMotionActive() || rememberSystemAnimationsDisabled()
-    val effectiveRate = playbackRate.coerceAtLeast(0.25f)
-    val effectiveDuration = durationMs.coerceAtLeast(1000L).toFloat()
+    val clock = remember(reducedMotion, durationMs, playbackRate) {
+        StartupFrameClock(
+            reducedMotion = reducedMotion,
+            durationMs = durationMs,
+            playbackRate = playbackRate,
+            requireSplashExit = true
+        ).also { it.markPrepared() }
+    }
 
-    var elapsedMs by remember { mutableFloatStateOf(if (reducedMotion) effectiveDuration else 0f) }
+    var renderProgress by remember { mutableFloatStateOf(if (reducedMotion) 1f else 0f) }
     var overlayAlpha by remember { mutableFloatStateOf(1f) }
+    var firstRenderReported by remember { mutableStateOf(false) }
+    var homePrepareReported by remember { mutableStateOf(false) }
+    var finalLogoReported by remember { mutableStateOf(false) }
 
     val scratchPath = remember { Path() }
     val clipScratchPath = remember { Path() }
 
-    LaunchedEffect(reducedMotion, effectiveDuration, effectiveRate) {
-        if (reducedMotion) {
-            val start = withFrameNanos { it }
-            while (true) {
-                val now = withFrameNanos { it }
-                val dt = (now - start) / 1_000_000f
-                if (dt >= 380f) {
-                    val fade = clamp((dt - 380f) / 180f)
-                    overlayAlpha = 1f - fade
-                    if (fade >= 1f) {
-                        onFinished()
-                        break
-                    }
-                }
-            }
-            return@LaunchedEffect
+    LaunchedEffect(splashExited, clock) {
+        if (splashExited && !clock.splashExited) {
+            clock.markSplashExited()
         }
+    }
 
-        // Wait one frame for first layout settle so animation starts cleanly without skipping t=0.
-        val startNanos = withFrameNanos { it }
-        while (true) {
-            val nowNanos = withFrameNanos { it }
-            val rawMs = ((nowNanos - startNanos) / 1_000_000f) * effectiveRate
-            elapsedMs = min(effectiveDuration, rawMs)
-            if (rawMs >= effectiveDuration + HOLD_AFTER_FINISH_MS) {
-                val fade = clamp((rawMs - (effectiveDuration + HOLD_AFTER_FINISH_MS)) / FADE_OUT_MS)
-                overlayAlpha = 1f - fade
-                if (fade >= 1f) {
-                    onFinished()
-                    break
-                }
+    LaunchedEffect(clock) {
+        while (!clock.isCompleted) {
+            val frameNanos = withFrameNanos { it }
+            val timestampMs = frameNanos / 1_000_000.0
+            val snap = clock.advanceFrame(timestampMs)
+
+            renderProgress = snap.progress
+            overlayAlpha = snap.overlayAlpha
+
+            if (snap.stageChanged && snap.stage == StartupStage.FINAL_HOLD && !homePrepareReported) {
+                homePrepareReported = true
+                onPrepareHome()
+            }
+            if (snap.isCompleted) {
+                onFinished()
+                break
             }
         }
     }
 
     val density = LocalDensity.current.density
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(BgColor.copy(alpha = overlayAlpha))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = {}
+            )
+            .clearAndSetSemantics {}
     ) {
         Canvas(
             modifier = Modifier
@@ -260,7 +277,7 @@ fun SignatureStartupOverlay(
             val s = computeAndroidScale(size.width, size.height, density)
             val offsetX = (size.width - VIEWPORT_WIDTH * s) * 0.5f
             val offsetY = (size.height - VIEWPORT_HEIGHT * s) * 0.5f
-            val progress = clamp(elapsedMs / effectiveDuration)
+            val progress = renderProgress
 
             translate(left = offsetX, top = offsetY) {
                 scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
@@ -281,13 +298,25 @@ fun SignatureStartupOverlay(
                         if (progress >= CORE_START) {
                             val coreT = coreProgress(progress)
                             if (coreT < 0.49f) {
-                                drawSwapWorkspace(coreT, a, scratchPath, clipScratchPath)
+                                translate(left = DEVICE_PAIR_OFFSET_X, top = 0f) {
+                                    drawSwapWorkspace(coreT, a, scratchPath, clipScratchPath)
+                                }
                             } else {
                                 drawFusionScene(coreT, a, scratchPath, clipScratchPath)
                             }
                         }
                     }
                 }
+            }
+
+            if (!firstRenderReported) {
+                firstRenderReported = true
+                clock.markValidFirstRender()
+                onFirstFrameRendered()
+            }
+            if (progress >= 1f && !finalLogoReported) {
+                finalLogoReported = true
+                clock.markFinalLogoRendered()
             }
         }
     }
@@ -718,8 +747,10 @@ private fun DrawScope.drawFusionScene(t: Float, alpha: Float, path: Path, clipPa
     }
     if (shellFill < 1f) {
         val shellAlpha = (1f - shellFill) * alpha
-        drawPc(path, clipPath, 43f, 94f, 226f, 142f, shellAlpha, 1f, 1f - handoff, 0f)
-        drawPhone(path, 335f, 77f, 83f, 170f, shellAlpha, 1f, 1f, 0f)
+        translate(left = DEVICE_PAIR_OFFSET_X, top = 0f) {
+            drawPc(path, clipPath, 43f, 94f, 226f, 142f, shellAlpha, 1f, 1f - handoff, 0f)
+            drawPhone(path, 335f, 77f, 83f, 170f, shellAlpha, 1f, 1f, 0f)
+        }
     }
     if (shellFill > 0f && markReady < 1f) {
         drawTransformToMark(path, fuse, shellFill * alpha)

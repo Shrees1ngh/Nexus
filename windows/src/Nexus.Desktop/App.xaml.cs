@@ -182,10 +182,38 @@ public partial class App : System.Windows.Application
         SessionEnding += (_, _) => _shutdownCoordinator?.ExecuteForSessionEnding();
 
         var hideOnLaunch = (startMinimizedArg || _mainViewModel.StartMinimized) && _trayIconService.IsAvailable;
+        var playColdIntro = share == null && !hideOnLaunch;
+        var hostStartScheduled = false;
+
+        void ScheduleAutoStartHost()
+        {
+            if (hostStartScheduled) return;
+            hostStartScheduled = true;
+            if (_mainViewModel.AutoStartHostOnLaunch && _mainViewModel.StartHostCommand.CanExecute(null))
+            {
+                Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+                {
+                    if (_shutdownCoordinator?.IsShuttingDown == true) return;
+                    if (_mainViewModel.AutoStartHostOnLaunch && _mainViewModel.StartHostCommand.CanExecute(null))
+                    {
+                        _mainViewModel.StartHostCommand.Execute(null);
+                    }
+                });
+            }
+        }
+
+        if (playColdIntro)
+        {
+            // Prepare the opaque overlay BEFORE Show() so Home can never flash.
+            _mainWindow.PrepareSignatureStartupAnimation();
+            _mainWindow.SignatureStartupFirstFrameRendered += (_, _) => ScheduleAutoStartHost();
+            _mainWindow.SignatureStartupFinished += (_, _) => ScheduleAutoStartHost();
+        }
+
         if (share != null || !hideOnLaunch)
         {
             _mainWindow.Show();
-            if (share == null)
+            if (playColdIntro)
             {
                 _mainWindow.StartSignatureStartupAnimation();
             }
@@ -197,9 +225,9 @@ public partial class App : System.Windows.Application
 
         if (share != null) ShowShare(share);
 
-        if (_mainViewModel.AutoStartHostOnLaunch && _mainViewModel.StartHostCommand.CanExecute(null))
+        if (!playColdIntro)
         {
-            _mainViewModel.StartHostCommand.Execute(null);
+            ScheduleAutoStartHost();
         }
     }
 

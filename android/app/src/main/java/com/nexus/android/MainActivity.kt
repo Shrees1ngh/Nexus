@@ -1,6 +1,7 @@
 package com.nexus.android
 
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private val openFiles = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val openWebcam = kotlinx.coroutines.flow.MutableStateFlow(false)
     private val isInPipMode = kotlinx.coroutines.flow.MutableStateFlow(false)
+    private val systemSplashExited = kotlinx.coroutines.flow.MutableStateFlow(Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
 
     companion object {
         @Volatile
@@ -216,6 +218,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            // Hand off seamlessly from the system splash to the custom startup overlay.
+            splashScreen.setOnExitAnimationListener { splashView ->
+                splashView.remove()
+                systemSplashExited.value = true
+            }
+            // Snappy fallback when the system suppresses the exit animation callback.
+            window.decorView.postOnAnimation {
+                window.decorView.postDelayed({
+                    systemSplashExited.value = true
+                }, 160L)
+            }
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -261,6 +276,7 @@ class MainActivity : ComponentActivity() {
                 val inPip by isInPipMode.collectAsStateWithLifecycle()
                 val openFilesRequested by openFiles.collectAsStateWithLifecycle()
                 val openWebcamRequested by openWebcam.collectAsStateWithLifecycle()
+                val splashExited by systemSplashExited.collectAsStateWithLifecycle()
                 var showStartupIntro by rememberSaveable {
                     mutableStateOf(
                         !coldStartupAnimationCompleted &&
@@ -268,10 +284,20 @@ class MainActivity : ComponentActivity() {
                             !openWebcamRequested
                     )
                 }
+                // Defer mounting the heavy Home shell until the intro reaches its final hold
+                // (or immediately for share/webcam/PiP launches). Once mounted, it stays permanently
+                // mounted so the single Webcam TextureView Surface is never destroyed on PiP enter/exit.
+                var shellMounted by rememberSaveable {
+                    mutableStateOf(!showStartupIntro || inPip || openFilesRequested || openWebcamRequested)
+                }
+                if ((inPip || openFilesRequested || openWebcamRequested) && !shellMounted) {
+                    shellMounted = true
+                }
                 Box(modifier = Modifier.fillMaxSize()) {
-                    // Keep NexusAppShell + WebcamScreen permanently mounted so the single TextureView
-                    // preview Surface is NEVER destroyed or recreated on PiP enter/exit (zero flash, zero stutter).
-                    NexusAppShell(
+                    if (shellMounted) {
+                        // Keep NexusAppShell + WebcamScreen permanently mounted so the single TextureView
+                        // preview Surface is NEVER destroyed or recreated on PiP enter/exit (zero flash, zero stutter).
+                        NexusAppShell(
                         state = uiState,
                         openFilesRequested = openFilesRequested,
                         onFilesOpened = { openFiles.value = false },
@@ -364,12 +390,20 @@ class MainActivity : ComponentActivity() {
                     onRefreshCallsPermission = viewModel::refreshCallsPermission,
                         pcRemoteController = viewModel.pcRemoteController(),
                         pcDisplayController = viewModel.pcDisplayController()
-                    )
+                        )
+                    }
 
                     if (showStartupIntro && !inPip) {
                         SignatureStartupOverlay(
+                            splashExited = splashExited,
+                            onPrepareHome = {
+                                if (!shellMounted) {
+                                    shellMounted = true
+                                }
+                            },
                             onFinished = {
                                 coldStartupAnimationCompleted = true
+                                shellMounted = true
                                 showStartupIntro = false
                             }
                         )

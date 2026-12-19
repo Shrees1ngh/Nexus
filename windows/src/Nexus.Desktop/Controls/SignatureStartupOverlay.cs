@@ -22,30 +22,43 @@ namespace Nexus.Desktop.Controls;
 /// </summary>
 public sealed class SignatureStartupOverlay : Grid
 {
-    private const double HoldAfterFinishMs = 340.0;
-    private const double FadeOutMs = 260.0;
-
     private readonly SignatureStartupCanvas _canvas;
     private readonly Button _skipButton;
     private readonly Stopwatch _stopwatch = new();
 
+    private StartupFrameClock? _clock;
     private double _durationMs = DefaultDurationMs;
     private double _playbackRate = 1.0;
     private bool _reducedMotion;
+    private bool _isPrepared;
     private bool _isRunning;
-    private bool _isSkipping;
-    private double _skipStartMs;
-    private double _skipStartAlpha = 1.0;
     private bool _hasCompleted;
+    private bool _firstRenderReported;
+    private bool _finalLogoReported;
 
+    public event EventHandler? FirstFrameRendered;
     public event EventHandler? Finished;
+
+    public bool IsPrepared => _isPrepared;
+    public bool IsClockStarted => _clock?.IsStarted == true;
 
     public SignatureStartupOverlay()
     {
-        Background = Brushes.Transparent;
+        // Opaque dark startup surface prevents any Home flash before the first vector frame renders.
+        Background = BrushCache.Get(0xFF141617);
         ClipToBounds = true;
+        Focusable = true;
+        KeyDown += (_, e) =>
+        {
+            if (e.Key is System.Windows.Input.Key.Escape or System.Windows.Input.Key.Space)
+            {
+                BeginSkip();
+                e.Handled = true;
+            }
+        };
 
         _canvas = new SignatureStartupCanvas();
+        _canvas.FrameRendered += OnCanvasFrameRendered;
         Children.Add(_canvas);
 
         _skipButton = new Button
@@ -70,21 +83,47 @@ public sealed class SignatureStartupOverlay : Grid
         Unloaded += (_, _) => StopRendering();
     }
 
-    public void Start(bool reducedMotion, double durationMs = DefaultDurationMs, double playbackRate = 1.0)
+    /// <summary>
+    /// Prepares the opaque startup overlay BEFORE MainWindow.Show() without starting the clock.
+    /// Ensures the Home screen can never flash before the animation begins.
+    /// </summary>
+    public void Prepare(bool reducedMotion, double durationMs = DefaultDurationMs, double playbackRate = 1.0)
     {
         if (_hasCompleted) return;
         _reducedMotion = reducedMotion;
         _durationMs = Math.Max(1000.0, durationMs);
         _playbackRate = Math.Max(0.25, playbackRate);
-        _isSkipping = false;
-        _skipButton.Visibility = _reducedMotion ? Visibility.Collapsed : Visibility.Visible;
+        _firstRenderReported = false;
+        _finalLogoReported = false;
+        _isPrepared = true;
 
+        _clock = new StartupFrameClock(
+            reducedMotion: _reducedMotion,
+            durationMs: _durationMs,
+            playbackRate: _playbackRate,
+            requireSplashExit: false);
+        _clock.MarkPrepared();
+
+        _skipButton.Visibility = _reducedMotion ? Visibility.Collapsed : Visibility.Visible;
         Visibility = Visibility.Visible;
         Opacity = 1.0;
         IsHitTestVisible = true;
-
         _canvas.UpdateFrame(_reducedMotion ? 1.0 : 0.0, 1.0);
-        _stopwatch.Restart();
+        Focus();
+    }
+
+    public void Start(bool reducedMotion, double durationMs = DefaultDurationMs, double playbackRate = 1.0)
+    {
+        if (_hasCompleted) return;
+        if (!_isPrepared)
+        {
+            Prepare(reducedMotion, durationMs, playbackRate);
+        }
+
+        if (!_stopwatch.IsRunning)
+        {
+            _stopwatch.Restart();
+        }
         if (!_isRunning)
         {
             _isRunning = true;
@@ -94,54 +133,48 @@ public sealed class SignatureStartupOverlay : Grid
 
     public void BeginSkip()
     {
-        if (_hasCompleted || _isSkipping) return;
-        if (!_isRunning)
+        if (_hasCompleted) return;
+        if (_clock is null || !_isRunning)
         {
             Complete();
             return;
         }
-        _isSkipping = true;
-        _skipStartMs = _stopwatch.Elapsed.TotalMilliseconds;
-        _skipStartAlpha = Opacity;
+        _clock.BeginSkip(Opacity);
         _skipButton.Visibility = Visibility.Collapsed;
+    }
+
+    private void OnCanvasFrameRendered(double progress, double width, double height)
+    {
+        if (_clock is null || width <= 0.0 || height <= 0.0) return;
+        if (!_firstRenderReported)
+        {
+            _firstRenderReported = true;
+            _clock.MarkValidFirstRender();
+            FirstFrameRendered?.Invoke(this, EventArgs.Empty);
+        }
+        if (progress >= 1.0 && !_finalLogoReported)
+        {
+            _finalLogoReported = true;
+            _clock.MarkFinalLogoRendered();
+        }
     }
 
     private void OnRendering(object? sender, EventArgs e)
     {
-        if (!_isRunning || _hasCompleted) return;
+        if (!_isRunning || _hasCompleted || _clock is null) return;
+        if (ActualWidth <= 0.0 || ActualHeight <= 0.0 || Visibility != Visibility.Visible) return;
 
-        var rawMs = _stopwatch.Elapsed.TotalMilliseconds;
+        var snap = _clock.AdvanceFrame(_stopwatch.Elapsed.TotalMilliseconds);
+        _canvas.UpdateFrame(snap.Progress, 1.0);
+        Opacity = snap.OverlayAlpha;
 
-        if (_isSkipping)
-        {
-            var fade = Clamp((rawMs - _skipStartMs) / 160.0);
-            Opacity = _skipStartAlpha * (1.0 - fade);
-            if (fade >= 1.0) Complete();
-            return;
-        }
-
-        if (_reducedMotion)
-        {
-            _canvas.UpdateFrame(1.0, 1.0);
-            if (rawMs >= 420.0)
-            {
-                var fade = Clamp((rawMs - 420.0) / 180.0);
-                Opacity = 1.0 - fade;
-                if (fade >= 1.0) Complete();
-            }
-            return;
-        }
-
-        var scaledMs = rawMs * _playbackRate;
-        var progress = Clamp(scaledMs / _durationMs);
-        _canvas.UpdateFrame(progress, 1.0);
-
-        if (scaledMs >= _durationMs + HoldAfterFinishMs)
+        if (snap.StageChanged && snap.Stage == StartupStage.FadeOut)
         {
             _skipButton.Visibility = Visibility.Collapsed;
-            var fade = Clamp((scaledMs - (_durationMs + HoldAfterFinishMs)) / FadeOutMs);
-            Opacity = 1.0 - fade;
-            if (fade >= 1.0) Complete();
+        }
+        if (snap.IsCompleted)
+        {
+            Complete();
         }
     }
 
@@ -150,7 +183,9 @@ public sealed class SignatureStartupOverlay : Grid
         if (_hasCompleted) return;
         _hasCompleted = true;
         StopRendering();
+        _skipButton.Visibility = Visibility.Collapsed;
         IsHitTestVisible = false;
+        Focusable = false;
         Visibility = Visibility.Collapsed;
         Finished?.Invoke(this, EventArgs.Empty);
     }
@@ -270,6 +305,8 @@ public sealed class SignatureStartupOverlay : Grid
         private double _progress;
         private double _alpha = 1.0;
 
+        public event Action<double, double, double>? FrameRendered;
+
         public void UpdateFrame(double progress, double alpha)
         {
             _progress = progress;
@@ -313,7 +350,9 @@ public sealed class SignatureStartupOverlay : Grid
                         var coreT = CoreProgress(_progress);
                         if (coreT < 0.49)
                         {
+                            dc.PushTransform(new TranslateTransform(DevicePairOffsetX, 0.0));
                             DrawSwapWorkspace(dc, coreT, _alpha);
+                            dc.Pop();
                         }
                         else
                         {
@@ -327,6 +366,7 @@ public sealed class SignatureStartupOverlay : Grid
                 dc.Pop();
                 dc.Pop();
             }
+            FrameRendered?.Invoke(_progress, w, h);
         }
 
         private static void DrawFinalMark(DrawingContext dc, double alpha)
@@ -686,8 +726,10 @@ public sealed class SignatureStartupOverlay : Grid
             if (shellFill < 1.0)
             {
                 var shellAlpha = (1.0 - shellFill) * alpha;
+                dc.PushTransform(new TranslateTransform(DevicePairOffsetX, 0.0));
                 DrawPc(dc, 43, 94, 226, 142, shellAlpha, 1.0, 1.0 - handoff, 0.0);
                 DrawPhone(dc, 335, 77, 83, 170, shellAlpha, 1.0, 1.0, 0.0);
+                dc.Pop();
             }
             if (shellFill > 0 && markReady < 1.0)
             {

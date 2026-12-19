@@ -14,12 +14,226 @@ public static class SignatureStartupTimeline
     public const double ViewportWidth = 480.0;
     public const double ViewportHeight = 320.0;
     public const double DevicePairWidth = 390.0;
+    public const double DevicePairOffsetX = 17.0;
     public const double DefaultDurationMs = 4000.0;
+    public const double HoldAfterFinishMs = 340.0;
+    public const double FadeOutMs = 260.0;
+    public const double SkipFadeMs = 160.0;
+    public const double ReducedMotionHoldMs = 420.0;
+    public const double ReducedMotionFadeMs = 180.0;
+    public const double MaxFrameDeltaMs = 50.0;
+    public const double StallThresholdMs = 50.0;
     public const double PreludeEnd = 0.14;
     public const double PreludeHoldEnd = 0.08;
     public const double CoreStart = 0.10;
     public const double CompactPlaybackRate = 1.25;
     public const int MorphVertexCount = 112;
+
+    public enum StartupStage
+    {
+        WaitingForRender,
+        Prelude,
+        DeviceReveal,
+        Exchange,
+        Settle,
+        Fusion,
+        Vault,
+        FinalHold,
+        FadeOut,
+        Completed
+    }
+
+    public readonly record struct FrameSnapshot(
+        double Progress,
+        double OverlayAlpha,
+        StartupStage Stage,
+        bool JustStarted,
+        bool StageChanged,
+        bool IsStall,
+        double RawDeltaMs,
+        bool IsCompleted);
+
+    /// <summary>
+    /// Pure, testable frame-clock and lifecycle controller for the startup animation.
+    /// Separates overlay preparation from clock start, requires a valid first render
+    /// (and optional splash exit gate), bounds abnormal frame gaps, and ensures the
+    /// final logo is rendered before the hold/fade transition begins.
+    /// </summary>
+    public sealed class StartupFrameClock
+    {
+        private readonly double _durationMs;
+        private readonly double _playbackRate;
+        private readonly bool _reducedMotion;
+        private readonly bool _requireSplashExit;
+
+        private bool _isPrepared;
+        private bool _hasValidFirstRender;
+        private bool _splashExited;
+        private bool _started;
+        private bool _finalLogoRendered;
+        private bool _isSkipping;
+        private bool _completed;
+        private double _lastTimestampMs;
+        private double _elapsedMs;
+        private double _skipElapsedMs;
+        private double _skipStartAlpha = 1.0;
+        private StartupStage _stage = StartupStage.WaitingForRender;
+
+        public int StallCount { get; private set; }
+        public double MaxStallMs { get; private set; }
+        public double ElapsedMs => _elapsedMs;
+        public bool IsPrepared => _isPrepared;
+        public bool HasValidFirstRender => _hasValidFirstRender;
+        public bool SplashExited => _splashExited;
+        public bool IsStarted => _started;
+        public bool FinalLogoRendered => _finalLogoRendered;
+        public bool IsCompleted => _completed;
+        public StartupStage Stage => _stage;
+        public bool CanStartClock => _isPrepared && _hasValidFirstRender && (!_requireSplashExit || _splashExited) && !_completed;
+
+        public StartupFrameClock(
+            bool reducedMotion = false,
+            double durationMs = DefaultDurationMs,
+            double playbackRate = 1.0,
+            bool requireSplashExit = false)
+        {
+            _reducedMotion = reducedMotion;
+            _durationMs = Math.Max(1000.0, durationMs);
+            _playbackRate = Math.Max(0.25, playbackRate);
+            _requireSplashExit = requireSplashExit;
+            _splashExited = !requireSplashExit;
+        }
+
+        public void MarkPrepared() => _isPrepared = true;
+        public void MarkSplashExited() => _splashExited = true;
+        public void MarkValidFirstRender() => _hasValidFirstRender = true;
+        public void MarkFinalLogoRendered() => _finalLogoRendered = true;
+
+        public void BeginSkip(double currentAlpha)
+        {
+            if (_completed || _isSkipping) return;
+            _isSkipping = true;
+            _skipElapsedMs = 0.0;
+            _skipStartAlpha = Clamp(currentAlpha);
+        }
+
+        public FrameSnapshot AdvanceFrame(double timestampMs)
+        {
+            if (_completed)
+            {
+                return new FrameSnapshot(_reducedMotion ? 1.0 : 1.0, 0.0, StartupStage.Completed, false, false, false, 0.0, true);
+            }
+
+            if (_isSkipping && _started)
+            {
+                var rawSkipDt = Math.Max(0.0, timestampMs - _lastTimestampMs);
+                _lastTimestampMs = timestampMs;
+                var clampedSkipDt = Math.Min(rawSkipDt, MaxFrameDeltaMs);
+                _skipElapsedMs += clampedSkipDt;
+                var fade = Clamp(_skipElapsedMs / SkipFadeMs);
+                var alpha = _skipStartAlpha * (1.0 - fade);
+                if (fade >= 1.0)
+                {
+                    _completed = true;
+                    var changed = _stage != StartupStage.Completed;
+                    _stage = StartupStage.Completed;
+                    return new FrameSnapshot(_reducedMotion ? 1.0 : Clamp(_elapsedMs / _durationMs), 0.0, StartupStage.Completed, false, changed, rawSkipDt > StallThresholdMs, rawSkipDt, true);
+                }
+                return new FrameSnapshot(_reducedMotion ? 1.0 : Clamp(_elapsedMs / _durationMs), alpha, StartupStage.FadeOut, false, false, rawSkipDt > StallThresholdMs, rawSkipDt, false);
+            }
+
+            if (!CanStartClock)
+            {
+                return new FrameSnapshot(_reducedMotion ? 1.0 : 0.0, 1.0, StartupStage.WaitingForRender, false, false, false, 0.0, false);
+            }
+
+            var justStarted = false;
+            var rawDeltaMs = 0.0;
+            var isStall = false;
+            if (!_started)
+            {
+                _started = true;
+                _lastTimestampMs = timestampMs;
+                _elapsedMs = 0.0;
+                justStarted = true;
+            }
+            else
+            {
+                rawDeltaMs = Math.Max(0.0, timestampMs - _lastTimestampMs);
+                _lastTimestampMs = timestampMs;
+                if (rawDeltaMs > StallThresholdMs)
+                {
+                    isStall = true;
+                    StallCount++;
+                    if (rawDeltaMs > MaxStallMs) MaxStallMs = rawDeltaMs;
+                }
+                var clampedDeltaMs = Math.Min(rawDeltaMs, MaxFrameDeltaMs);
+                _elapsedMs += clampedDeltaMs * (_reducedMotion ? 1.0 : _playbackRate);
+            }
+
+            if (_reducedMotion)
+            {
+                var nextStage = _elapsedMs < ReducedMotionHoldMs
+                    ? StartupStage.FinalHold
+                    : (_elapsedMs < ReducedMotionHoldMs + ReducedMotionFadeMs ? StartupStage.FadeOut : StartupStage.Completed);
+                var fade = _elapsedMs < ReducedMotionHoldMs
+                    ? 0.0
+                    : Clamp((_elapsedMs - ReducedMotionHoldMs) / ReducedMotionFadeMs);
+                var changed = nextStage != _stage;
+                _stage = nextStage;
+                if (nextStage == StartupStage.Completed) _completed = true;
+                return new FrameSnapshot(1.0, 1.0 - fade, nextStage, justStarted, changed, isStall, rawDeltaMs, _completed);
+            }
+
+            var progress = Clamp(_elapsedMs / _durationMs);
+            // Do not allow hold/fade countdown until the final logo frame has actually rendered.
+            if (progress >= 1.0 && !_finalLogoRendered)
+            {
+                _elapsedMs = _durationMs;
+                var changedWait = _stage != StartupStage.FinalHold;
+                _stage = StartupStage.FinalHold;
+                return new FrameSnapshot(1.0, 1.0, StartupStage.FinalHold, justStarted, changedWait, isStall, rawDeltaMs, false);
+            }
+
+            var overlayAlpha = 1.0;
+            StartupStage stage;
+            if (progress < 1.0)
+            {
+                stage = ClassifyStage(progress);
+            }
+            else if (_elapsedMs < _durationMs + HoldAfterFinishMs)
+            {
+                stage = StartupStage.FinalHold;
+            }
+            else if (_elapsedMs < _durationMs + HoldAfterFinishMs + FadeOutMs)
+            {
+                stage = StartupStage.FadeOut;
+                overlayAlpha = 1.0 - Clamp((_elapsedMs - (_durationMs + HoldAfterFinishMs)) / FadeOutMs);
+            }
+            else
+            {
+                stage = StartupStage.Completed;
+                overlayAlpha = 0.0;
+                _completed = true;
+            }
+
+            var stageChanged = stage != _stage;
+            _stage = stage;
+            return new FrameSnapshot(progress, overlayAlpha, stage, justStarted, stageChanged, isStall, rawDeltaMs, _completed);
+        }
+
+        public static StartupStage ClassifyStage(double progress)
+        {
+            if (progress < CoreStart) return StartupStage.Prelude;
+            var coreT = CoreProgress(progress);
+            if (coreT < 0.17) return StartupStage.DeviceReveal;
+            if (coreT < 0.43) return StartupStage.Exchange;
+            if (coreT < 0.49) return StartupStage.Settle;
+            if (coreT < 0.68) return StartupStage.Fusion;
+            if (progress < 1.0) return StartupStage.Vault;
+            return StartupStage.FinalHold;
+        }
+    }
 
     public static readonly Point DotTarget = new(349.127, 94.392);
     public const double DotRadius = 22.016;
@@ -130,8 +344,8 @@ public static class SignatureStartupTimeline
 
     private static readonly Point[][] Sources =
     {
-        Resample(RoundedPoly(43.0, 94.0, 226.0, 142.0, 11.0), MorphVertexCount),
-        Resample(RoundedPoly(335.0, 77.0, 83.0, 170.0, 13.0), MorphVertexCount)
+        Resample(RoundedPoly(43.0 + DevicePairOffsetX, 94.0, 226.0, 142.0, 11.0), MorphVertexCount),
+        Resample(RoundedPoly(335.0 + DevicePairOffsetX, 77.0, 83.0, 170.0, 13.0), MorphVertexCount)
     };
 
     public static readonly Point[][] AlignedSources =

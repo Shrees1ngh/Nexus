@@ -66,6 +66,25 @@ public partial class MainWindow : Window
 
     private bool _hasStartedSignatureIntro;
 
+    public event EventHandler? SignatureStartupFirstFrameRendered
+    {
+        add => SignatureStartupOverlayControl.FirstFrameRendered += value;
+        remove => SignatureStartupOverlayControl.FirstFrameRendered -= value;
+    }
+
+    public event EventHandler? SignatureStartupFinished
+    {
+        add => SignatureStartupOverlayControl.Finished += value;
+        remove => SignatureStartupOverlayControl.Finished -= value;
+    }
+
+    public void PrepareSignatureStartupAnimation()
+    {
+        if (_hasStartedSignatureIntro) return;
+        var reducedMotion = !SystemParameters.ClientAreaAnimation || _viewModel.ReducedMotion;
+        SignatureStartupOverlayControl.Prepare(reducedMotion);
+    }
+
     public void StartSignatureStartupAnimation()
     {
         if (_hasStartedSignatureIntro) return;
