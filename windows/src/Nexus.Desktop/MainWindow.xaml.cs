@@ -16,6 +16,8 @@ public partial class MainWindow : Window
 
     private readonly WindowsClipboardAdapter _clipboard;
     private Views.TroubleshootingWindow? _troubleshootingWindow;
+    private Views.IncomingCallWindow? _incomingCallWindow;
+    private Views.ActiveCallWindow? _activeCallWindow;
     private WindowState _lastNonMinimizedState = WindowState.Normal;
     private bool _isExplicitExit;
 
@@ -34,6 +36,7 @@ public partial class MainWindow : Window
         _viewModel.SetHideToTrayAction(Hide);
         _viewModel.SetTransferNoticeAction(_showTrayNotice);
         _viewModel.TroubleshootingRequested += OnTroubleshootingRequested;
+        _viewModel.CallsPopupStateChanged += OnCallsPopupStateChanged;
         _viewModel.PcFindAttentionRequested += () => Dispatcher.BeginInvoke(RestoreFromTray);
         WindowsClipboardAdapter.CleanupTempClipboardCache();
         _clipboard = new WindowsClipboardAdapter(() => _viewModel.NotifyLocalClipboardChanged());
@@ -233,9 +236,54 @@ public partial class MainWindow : Window
         _troubleshootingWindow.Show();
     }
 
+    private void OnCallsPopupStateChanged(bool showIncoming, bool showActive)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (showIncoming)
+            {
+                if (_incomingCallWindow is null)
+                {
+                    _incomingCallWindow = new Views.IncomingCallWindow { DataContext = _viewModel };
+                    _incomingCallWindow.Closed += (_, _) => _incomingCallWindow = null;
+                }
+                if (!_incomingCallWindow.IsVisible)
+                {
+                    _incomingCallWindow.Show();
+                    _incomingCallWindow.PositionBottomRight();
+                }
+            }
+            else if (_incomingCallWindow is not null)
+            {
+                _incomingCallWindow.Hide();
+            }
+
+            if (showActive)
+            {
+                if (_activeCallWindow is null)
+                {
+                    _activeCallWindow = new Views.ActiveCallWindow { DataContext = _viewModel };
+                    _activeCallWindow.Closed += (_, _) => _activeCallWindow = null;
+                }
+                if (!_activeCallWindow.IsVisible)
+                {
+                    _activeCallWindow.Show();
+                    _activeCallWindow.PositionTopRight();
+                }
+            }
+            else if (_activeCallWindow is not null)
+            {
+                _activeCallWindow.Hide();
+            }
+        });
+    }
+
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
         _viewModel.TroubleshootingRequested -= OnTroubleshootingRequested;
+        _viewModel.CallsPopupStateChanged -= OnCallsPopupStateChanged;
+        _incomingCallWindow?.Close();
+        _activeCallWindow?.Close();
         _troubleshootingWindow?.Close();
         _clipboard.Dispose();
     }

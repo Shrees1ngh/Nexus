@@ -40,7 +40,9 @@ public sealed record DesktopSettings(
     IReadOnlyList<string>? DeviceControlsDeviceIds = null,
     IReadOnlyList<string>? PcRemoteDeviceIds = null,
     IReadOnlyList<string>? PcRemotePowerDisabledDeviceIds = null,
-    IReadOnlyList<string>? CallsDeviceIds = null
+    IReadOnlyList<string>? CallsDeviceIds = null,
+    string? PreferredCallSpeakerEndpointId = null,
+    string? PreferredCallMicrophoneEndpointId = null
 )
 {
     public const int CurrentSettingsVersion = 3;

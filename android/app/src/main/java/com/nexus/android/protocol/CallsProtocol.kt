@@ -106,7 +106,10 @@ data class CallsStatusPayload(
     val hasTelephony: Boolean,
     val reason: String = "session_start",
     val simAccounts: List<CallSimAccountDto>? = null,
-    val hasWhatsApp: Boolean = false
+    val hasWhatsApp: Boolean = false,
+    val hasBluetoothConnectPermission: Boolean = false,
+    val hasCallScreeningRole: Boolean = false,
+    val bluetoothDeviceName: String? = null
 )
 
 @Serializable

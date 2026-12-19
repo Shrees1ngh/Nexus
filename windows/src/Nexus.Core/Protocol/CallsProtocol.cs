@@ -99,7 +99,10 @@ public sealed record CallsStatusPayload(
     bool HasTelephony,
     string Reason = "session_start",
     IReadOnlyList<CallSimAccountDto>? SimAccounts = null,
-    bool HasWhatsApp = false);
+    bool HasWhatsApp = false,
+    bool HasBluetoothConnectPermission = false,
+    bool HasCallScreeningRole = false,
+    string? BluetoothDeviceName = null);
 
 public sealed record CallsSnapshotPayload(
     long SequenceNumber,

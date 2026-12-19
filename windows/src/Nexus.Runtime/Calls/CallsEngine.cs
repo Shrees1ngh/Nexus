@@ -27,6 +27,7 @@ public sealed class CallsEngine : IDisposable
 
     private readonly Func<string, string, string, bool> _sendRawEnvelope;
     private readonly Action<string>? _log;
+    private readonly CallsAudioCoordinator? _audioCoordinator;
     private readonly object _lock = new();
 
     private readonly Dictionary<string, DeviceState> _devices = new(StringComparer.Ordinal);
@@ -47,6 +48,7 @@ public sealed class CallsEngine : IDisposable
     private sealed class DeviceState
     {
         public string SessionId { get; set; } = string.Empty;
+        public string? DeviceName { get; set; }
         public bool IsSupported { get; set; }
         public long LastStatusSeq { get; set; }
         public long LastSnapshotSeq { get; set; }
@@ -72,13 +74,35 @@ public sealed class CallsEngine : IDisposable
 
     public CallsEngine(
         Func<string, string, string, bool> sendRawEnvelope,
-        Action<string>? log = null)
+        Action<string>? log = null,
+        CallsAudioCoordinator? audioCoordinator = null)
     {
         _sendRawEnvelope = sendRawEnvelope;
         _log = log;
+        _audioCoordinator = audioCoordinator;
+        if (_audioCoordinator is not null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            _audioCoordinator.StateChanged += RaiseChanged;
+        }
     }
 
-    public void OnPeerConnected(string deviceId, IReadOnlyList<string> peerCapabilities, string sessionId)
+    public CallsAudioState? CurrentAudioState =>
+        OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) ? _audioCoordinator?.CurrentState : null;
+
+    public (bool Success, string? ErrorMessage) SetMicrophoneMuted(bool muted) =>
+        _audioCoordinator is not null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041)
+            ? _audioCoordinator.SetMicrophoneMuted(muted)
+            : (false, "Bluetooth HFP audio service unavailable.");
+
+    public void SetPreferredAudioDevices(string? speakerId, string? micId)
+    {
+        if (_audioCoordinator is not null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            _audioCoordinator.SetPreferredAudioDevices(speakerId, micId);
+        }
+    }
+
+    public void OnPeerConnected(string deviceId, IReadOnlyList<string> peerCapabilities, string sessionId, string? deviceName = null)
     {
         var supported = peerCapabilities.Contains(Capabilities.CallsV1, StringComparer.Ordinal);
         bool enabled;
@@ -89,6 +113,7 @@ public sealed class CallsEngine : IDisposable
             _devices[deviceId] = new DeviceState
             {
                 SessionId = sessionId,
+                DeviceName = deviceName,
                 IsSupported = supported,
                 LastFeedback = supported
                     ? (enabled ? "Syncing phone calls..." : "Enable Phone calls & contacts on Windows.")
@@ -96,6 +121,10 @@ public sealed class CallsEngine : IDisposable
             };
         }
 
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            _audioCoordinator?.SetTargetDeviceInfo(deviceName, null);
+        }
         if (supported && enabled)
         {
             SendRequest(deviceId, sessionId, "session_start");
@@ -110,6 +139,8 @@ public sealed class CallsEngine : IDisposable
         {
             if (!_devices.Remove(deviceId)) return;
         }
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            _audioCoordinator?.SetCallSessionState(null, null, false);
         RaiseChanged();
     }
 
@@ -121,6 +152,8 @@ public sealed class CallsEngine : IDisposable
             _enabledDeviceIds.Remove(deviceId);
             _devices.Remove(deviceId);
         }
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            _audioCoordinator?.SetCallSessionState(null, null, false);
         RaiseChanged();
     }
 
@@ -158,6 +191,8 @@ public sealed class CallsEngine : IDisposable
         if (!enabled)
         {
             CancelPendingForDevice(deviceId);
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                _audioCoordinator?.SetCallSessionState(null, null, false);
         }
         else if (activeSession is not null && isSupported)
         {
@@ -261,18 +296,24 @@ public sealed class CallsEngine : IDisposable
                 try { status = payload?.Deserialize<CallsStatusPayload>(ProtocolJson.Options); }
                 catch { return; }
                 if (!CallsProtocolValidator.ValidateStatus(status, serializedEnvelopeBytes).IsValid || status is null) return;
+                string? deviceName = null;
                 lock (_lock)
                 {
                     if (!_devices.TryGetValue(deviceId, out var st) || st.SessionId != sessionId) return;
                     if (status.SequenceNumber <= st.LastStatusSeq) return;
                     st.LastStatusSeq = status.SequenceNumber;
                     st.AndroidStatus = status;
+                    deviceName = st.DeviceName;
                     if (!status.EnabledForHost)
                     {
                         st.Recents.Clear();
                         st.Contacts.Clear();
                         st.LiveCall = null;
                     }
+                }
+                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                {
+                    _audioCoordinator?.SetTargetDeviceInfo(deviceName, status.BluetoothDeviceName);
                 }
                 RaiseChanged();
                 break;
@@ -358,6 +399,8 @@ public sealed class CallsEngine : IDisposable
                 try { live = payload?.Deserialize<CallsLiveStatePayload>(ProtocolJson.Options); }
                 catch { return; }
                 if (!CallsProtocolValidator.ValidateLiveState(live, serializedEnvelopeBytes).IsValid || live is null) return;
+                var isOffhook = false;
+                string? deviceName = null;
                 lock (_lock)
                 {
                     if (!_enabledDeviceIds.Contains(deviceId)) return;
@@ -365,6 +408,17 @@ public sealed class CallsEngine : IDisposable
                     if (live.SequenceNumber <= st.LastLiveSeq) return;
                     st.LastLiveSeq = live.SequenceNumber;
                     st.LiveCall = live.CallState == CallsLiveStates.Idle ? null : live;
+                    st.LastFeedback = null;
+                    st.LastFeedbackIsError = false;
+                    isOffhook = live.CallState == CallsLiveStates.Offhook;
+                    deviceName = st.DeviceName;
+                }
+                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                {
+                    _audioCoordinator?.SetCallSessionState(
+                        isOffhook ? deviceId : null,
+                        isOffhook ? deviceName : null,
+                        isOffhook);
                 }
                 RaiseChanged();
                 break;
@@ -399,7 +453,7 @@ public sealed class CallsEngine : IDisposable
                         st.LastFeedbackIsError = ack.Status is not (CallsAckStatuses.Executed or CallsAckStatuses.DialerOpened);
                     }
                 }
-                _log?.Invoke($"[Calls] {ack.Action} -> {ack.Status}: {ack.Detail}");
+                _log?.Invoke($"[Calls] {ack.Action} -> {ack.Status}");
                 RaiseChanged();
                 break;
             }
@@ -456,7 +510,7 @@ public sealed class CallsEngine : IDisposable
         {
             if (_devices.TryGetValue(deviceId, out var st) && st.SessionId == sess)
             {
-                st.LastFeedback = action == CallsActions.Dial ? $"Dialing {phoneNumber} on phone..." : $"Sending {action}...";
+                st.LastFeedback = action == CallsActions.Dial ? "Placing call on phone..." : $"Sending {action}...";
                 st.LastFeedbackIsError = false;
             }
         }
@@ -514,6 +568,11 @@ public sealed class CallsEngine : IDisposable
 
     public void Dispose()
     {
+        if (_audioCoordinator is not null && OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+        {
+            _audioCoordinator.StateChanged -= RaiseChanged;
+            _audioCoordinator.SetCallSessionState(null, null, false);
+        }
         lock (_lock)
         {
             if (_disposed) return;

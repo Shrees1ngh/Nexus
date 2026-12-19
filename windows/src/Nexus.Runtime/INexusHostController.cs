@@ -241,6 +241,10 @@ public interface INexusHostController : IAsyncDisposable
         (false, "Not supported.");
     (bool Sent, string? ErrorMessage) EndPhoneCall(string deviceId) =>
         (false, "Not supported.");
+    Nexus.Runtime.Calls.CallsAudioState? GetCallsAudioState() => null;
+    (bool Success, string? ErrorMessage) SetCallMicrophoneMuted(bool muted) =>
+        (false, "Not supported.");
+    void SetPreferredCallAudioDevices(string? speakerId, string? micId) { }
     (bool Sent, string? Message) RequestCallsRefresh(string deviceId) =>
         (false, "Not supported.");
 

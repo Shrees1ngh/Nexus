@@ -134,6 +134,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private MediaControlsEngine? _mediaControlsEngine;
     private DeviceControlsEngine? _deviceControlsEngine;
     private FindPhoneEngine? _findPhoneEngine;
+    private Calls.CallsAudioCoordinator? _callsAudioCoordinator;
     private Calls.CallsEngine? _callsEngine;
     private PcRemoteEngine? _pcRemoteEngine;
     private CrossControlService? _crossControlService;
@@ -249,7 +250,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _mediaControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _deviceControlsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _findPhoneEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
-                        _callsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
+                        _callsEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId, session.DeviceName);
                         _pcRemoteEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
                         _pcDisplayCastService?.OnDeviceSessionConnected(session.DeviceId, session.Capabilities ?? []);
                         _phoneStorageEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
@@ -361,11 +362,17 @@ public sealed class NexusHostRuntime : INexusHostController
                 _wsHandler.FindPhoneMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _findPhoneEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
 
+                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+                {
+                    _callsAudioCoordinator = new Calls.CallsAudioCoordinator(EmitLog);
+                    _callsAudioCoordinator.Start();
+                }
                 _callsEngine = new Calls.CallsEngine(
                     sendRawEnvelope: (devId, sessionId, rawJson) =>
                         _wsHandler is { } handler && handler.WithCurrentCallsSession(devId, sessionId,
                             () => handler.SendCallsEnvelopeToDevice(devId, rawJson, sessionId)),
-                    log: EmitLog);
+                    log: EmitLog,
+                    audioCoordinator: _callsAudioCoordinator);
                 _callsEngine.CallsChanged += () => RaiseSafe(CallsChanged);
                 _wsHandler.CallsMessageReceived += (devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes) =>
                     _callsEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, envId, replyTo, payload, utf8Bytes);
@@ -821,6 +828,9 @@ public sealed class NexusHostRuntime : INexusHostController
         _findPhoneEngine = null;
         _callsEngine?.Dispose();
         _callsEngine = null;
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            _callsAudioCoordinator?.Dispose();
+        _callsAudioCoordinator = null;
         _pcRemoteEngine?.Dispose();
         _pcRemoteEngine = null;
         try { _screenMirrorService?.Dispose(); } catch { }
@@ -1113,6 +1123,15 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public (bool Sent, string? ErrorMessage) EndPhoneCall(string deviceId) =>
         _callsEngine?.SendEnd(deviceId) ?? (false, "Host runtime is not running.");
+
+    public Calls.CallsAudioState? GetCallsAudioState() =>
+        _callsEngine?.CurrentAudioState;
+
+    public (bool Success, string? ErrorMessage) SetCallMicrophoneMuted(bool muted) =>
+        _callsEngine?.SetMicrophoneMuted(muted) ?? (false, "Host runtime is not running.");
+
+    public void SetPreferredCallAudioDevices(string? speakerId, string? micId) =>
+        _callsEngine?.SetPreferredAudioDevices(speakerId, micId);
 
     public (bool Sent, string? Message) RequestCallsRefresh(string deviceId) =>
         _callsEngine?.RequestRefresh(deviceId) ?? (false, "Host runtime is not running.");

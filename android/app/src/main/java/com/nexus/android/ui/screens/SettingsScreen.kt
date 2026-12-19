@@ -1,5 +1,6 @@
 package com.nexus.android.ui.screens
 
+import android.app.role.RoleManager
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -765,11 +766,12 @@ fun PermissionsNotificationsSettingsScreen(
                 if (!perms.hasCallPhone) add("Make calls")
                 if (!perms.hasPhoneState) add("Call status")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !perms.hasAnswerCalls) add("Answer/End")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !perms.hasBluetoothConnect) add("Nearby devices (Bluetooth)")
             }
             NexusSettingsRow(
-                title = "Phone, Contacts & Call Log permissions",
+                title = "Phone, Contacts, Call Log & Bluetooth permissions",
                 subtitle = if (missingList.isEmpty()) {
-                    "All call permissions granted. Note: voice audio plays through your phone speaker or paired Bluetooth headset."
+                    "All call permissions granted. Pair this phone with your PC over Bluetooth (Calls enabled) for two-way PC call audio."
                 } else {
                     "Missing: ${missingList.joinToString(", ")}"
                 },
@@ -785,12 +787,46 @@ fun PermissionsNotificationsSettingsScreen(
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                                     add(Manifest.permission.ANSWER_PHONE_CALLS)
                                 }
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                                }
                             }.toTypedArray()
                             callsPermissionsLauncher.launch(req)
                         }
                     )
                 }
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val roleLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.StartActivityForResult()
+                ) { _ ->
+                    onRefreshCallsPermission()
+                }
+                HorizontalDivider(color = semantic.cardBorder)
+                NexusSettingsRow(
+                    title = "Optional Caller ID for incoming calls",
+                    subtitle = if (perms.hasCallScreeningRole) {
+                        "Enabled. Incoming caller numbers appear on your PC without replacing Samsung Phone as your default dialer."
+                    } else {
+                        "Optional on Android 12+. Lets Nexus show incoming caller numbers on your PC while keeping your default Phone app."
+                    },
+                    trailingContent = {
+                        NexusSecondaryButton(
+                            text = if (perms.hasCallScreeningRole) "Enabled" else "Enable",
+                            onClick = {
+                                val rm = context.getSystemService(RoleManager::class.java)
+                                if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
+                                    !rm.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)
+                                ) {
+                                    runCatching {
+                                        roleLauncher.launch(rm.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
+                                    }
+                                }
+                            }
+                        )
+                    }
+                )
+            }
         }
     }
 

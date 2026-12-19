@@ -1,6 +1,8 @@
 package com.nexus.android.calls
 
 import android.Manifest
+import android.app.role.RoleManager
+import android.bluetooth.BluetoothManager
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -58,7 +60,9 @@ data class CallsPermissionSnapshot(
     val hasCallPhone: Boolean = false,
     val hasPhoneState: Boolean = false,
     val hasAnswerCalls: Boolean = false,
-    val hasTelephony: Boolean = false
+    val hasTelephony: Boolean = false,
+    val hasBluetoothConnect: Boolean = false,
+    val hasCallScreeningRole: Boolean = false
 )
 
 data class CallsUiState(
@@ -82,6 +86,7 @@ interface CallsPlatformGateway {
     fun queryRecentCalls(limit: Int = CallsProtocolBounds.MAX_RECENT_ITEMS): List<CallEntryDto>
     fun queryContacts(limit: Int = CallsProtocolBounds.MAX_CONTACT_ITEMS): List<ContactEntryDto>
     fun querySimAccounts(): List<CallSimAccountDto> = emptyList()
+    fun queryBluetoothDeviceName(): String? = null
     fun hasWhatsAppInstalled(): Boolean = false
     fun lookupContactName(phoneNumber: String): String?
     fun currentCallState(): Pair<String, String?>
@@ -110,6 +115,19 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
         fun granted(perm: String) =
             ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
         val hasTelephony = context.packageManager.hasSystemFeature(PackageManager.FEATURE_TELEPHONY)
+        val hasBtConnect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            granted(Manifest.permission.BLUETOOTH_CONNECT)
+        } else {
+            true
+        }
+        val hasScreening = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                val rm = context.getSystemService(RoleManager::class.java)
+                rm?.isRoleHeld(RoleManager.ROLE_CALL_SCREENING) == true
+            }.getOrDefault(false)
+        } else {
+            false
+        }
         return CallsPermissionSnapshot(
             hasCallLog = granted(Manifest.permission.READ_CALL_LOG),
             hasContacts = granted(Manifest.permission.READ_CONTACTS),
@@ -120,7 +138,9 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
             } else {
                 false
             },
-            hasTelephony = hasTelephony
+            hasTelephony = hasTelephony,
+            hasBluetoothConnect = hasBtConnect,
+            hasCallScreeningRole = hasScreening
         )
     }
 
@@ -289,6 +309,15 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
             runCatching { pm.getPackageInfo("com.whatsapp.w4b", 0); true }.getOrDefault(false)
     }
 
+    @Suppress("MissingPermission")
+    override fun queryBluetoothDeviceName(): String? {
+        if (!checkPermissions().hasBluetoothConnect) return null
+        return runCatching {
+            val bm = context.getSystemService(BluetoothManager::class.java)
+            bm?.adapter?.name?.trim()?.takeIf { it.isNotEmpty() }?.take(CallsProtocolBounds.MAX_DISPLAY_NAME_LENGTH)
+        }.getOrNull()
+    }
+
     override fun placeCall(sanitizedNumber: String, provider: String, simId: String?): CallActionResult {
         if (provider == CallsProviders.WHATSAPP) {
             return openWhatsAppChatOrCall(sanitizedNumber, forCall = true)
@@ -314,11 +343,11 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
                 }
             }
             tm.placeCall(uri, extras)
-            CallActionResult(CallsAckStatuses.EXECUTED, "Calling $sanitizedNumber on phone...")
+            CallActionResult(CallsAckStatuses.EXECUTED, "Placing call on phone...")
         } catch (_: SecurityException) {
             CallActionResult(CallsAckStatuses.PERMISSION_REQUIRED, "Phone permission denied by Android.")
-        } catch (ex: Exception) {
-            CallActionResult(CallsAckStatuses.FAILED, ex.message ?: "Unable to place call.")
+        } catch (_: Exception) {
+            CallActionResult(CallsAckStatuses.FAILED, "Unable to place call.")
         }
     }
 
@@ -331,9 +360,9 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            CallActionResult(CallsAckStatuses.DIALER_OPENED, "Opened SMS app for $sanitizedNumber on phone.")
-        } catch (ex: Exception) {
-            CallActionResult(CallsAckStatuses.FAILED, ex.message ?: "Unable to open SMS app.")
+            CallActionResult(CallsAckStatuses.DIALER_OPENED, "Opened SMS app on phone.")
+        } catch (_: Exception) {
+            CallActionResult(CallsAckStatuses.FAILED, "Unable to open SMS app.")
         }
     }
 
@@ -355,11 +384,11 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
             context.startActivity(intent)
             CallActionResult(
                 CallsAckStatuses.DIALER_OPENED,
-                if (forCall) "Opened WhatsApp for $sanitizedNumber on phone — tap Call."
-                else "Opened WhatsApp chat for $sanitizedNumber on phone."
+                if (forCall) "Opened WhatsApp on phone — tap Call."
+                else "Opened WhatsApp chat on phone."
             )
-        } catch (ex: Exception) {
-            CallActionResult(CallsAckStatuses.FAILED, ex.message ?: "Unable to open WhatsApp.")
+        } catch (_: Exception) {
+            CallActionResult(CallsAckStatuses.FAILED, "Unable to open WhatsApp.")
         }
     }
 
@@ -431,6 +460,11 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
         onCallLogChanged: () -> Unit
     ) {
         stopObservers()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            NexusCallScreeningService.setIncomingNumberCallback { number ->
+                onPhoneStateChanged(CallsLiveStates.RINGING, number)
+            }
+        }
         synchronized(observerLock) {
             if (observePhoneState) {
                 val tm = context.getSystemService(TelephonyManager::class.java)
@@ -475,6 +509,9 @@ class AndroidCallsPlatformGateway(private val context: Context) : CallsPlatformG
 
     @Suppress("DEPRECATION")
     override fun stopObservers() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            NexusCallScreeningService.setIncomingNumberCallback(null)
+        }
         synchronized(observerLock) {
             val tm = context.getSystemService(TelephonyManager::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -680,6 +717,7 @@ class CallsManager(
         val enabled = isEnabledForHost(peer.id)
         val sims = gateway.querySimAccounts()
         val hasWa = gateway.hasWhatsAppInstalled()
+        val btName = gateway.queryBluetoothDeviceName()
 
         if (peer.supported) {
             sendEnvelope(
@@ -699,7 +737,10 @@ class CallsManager(
                         hasTelephony = perms.hasTelephony,
                         reason = reason,
                         simAccounts = sims,
-                        hasWhatsApp = hasWa
+                        hasWhatsApp = hasWa,
+                        hasBluetoothConnectPermission = perms.hasBluetoothConnect,
+                        hasCallScreeningRole = perms.hasCallScreeningRole,
+                        bluetoothDeviceName = btName
                     )
                 )
             )
@@ -756,6 +797,9 @@ class CallsManager(
         if (!perms.hasCallLog) missing.add("Call logs")
         if (!perms.hasContacts) missing.add("Contacts")
         if (!perms.hasCallPhone) missing.add("Phone call")
+        if (!perms.hasPhoneState) missing.add("Call status")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !perms.hasAnswerCalls) missing.add("Answer/End")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !perms.hasBluetoothConnect) missing.add("Bluetooth")
 
         _uiState.value = _uiState.value.copy(
             isConnected = true,
@@ -780,8 +824,13 @@ class CallsManager(
         if (callState == CallsLiveStates.IDLE) {
             activeCallStartUtc = null
             activeCallLastNumber = null
-        } else if (activeCallStartUtc == null) {
-            activeCallStartUtc = Instant.now().toString()
+        } else {
+            if (activeCallStartUtc == null) {
+                activeCallStartUtc = Instant.now().toString()
+            }
+            if (!incomingNumber.isNullOrBlank()) {
+                activeCallLastNumber = incomingNumber.trim().take(CallsProtocolBounds.MAX_PHONE_NUMBER_LENGTH)
+            }
         }
 
         val number = incomingNumber?.takeIf { it.isNotBlank() }?.take(CallsProtocolBounds.MAX_PHONE_NUMBER_LENGTH)
