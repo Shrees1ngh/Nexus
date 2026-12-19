@@ -6,6 +6,7 @@ import com.nexus.android.protocol.PhoneStorageAccessStatusPayload
 import com.nexus.android.protocol.PhoneStorageDownloadRequestPayload
 import com.nexus.android.protocol.PhoneStorageDownloadResponsePayload
 import com.nexus.android.protocol.PhoneStorageEntryPayload
+import com.nexus.android.protocol.PhoneStorageListCancelPayload
 import com.nexus.android.protocol.PhoneStorageListRequestPayload
 import com.nexus.android.protocol.PhoneStorageListResponsePayload
 import com.nexus.android.protocol.PhoneStorageProtocolBounds
@@ -23,6 +24,7 @@ import java.net.URLConnection
 import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 data class PhoneStorageUiState(
     val granted: Boolean = false,
@@ -54,6 +56,12 @@ class PhoneStorageManager(
     private val executor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "nexus-phone-storage").apply { isDaemon = true }
     }
+    private val listingExecutor = Executors.newFixedThreadPool(2) { runnable ->
+        Thread(runnable, "nexus-phone-storage-list").apply { isDaemon = true }
+    }
+    private val listingLock = Any()
+    private val activeListingIds = HashMap<String, String>()
+    private val listingFutures = HashMap<String, Future<*>>()
 
     private val _uiState = MutableStateFlow(buildUiState())
     val uiState: StateFlow<PhoneStorageUiState> = _uiState.asStateFlow()
@@ -69,21 +77,34 @@ class PhoneStorageManager(
     }
 
     fun handleMessage(peerId: String, type: String, payload: JsonElement?) {
+        if (type == MessageTypes.PHONE_STORAGE_LIST_REQUEST) {
+            val request = payload?.let {
+                runCatching {
+                    ProtocolJson.json.decodeFromJsonElement<PhoneStorageListRequestPayload>(it)
+                }.getOrNull()
+            }
+            if (request == null) {
+                executor.execute {
+                    sendListError(peerId, "", "Invalid directory listing request.", null)
+                }
+            } else {
+                startDirectoryListing(peerId, request)
+            }
+            return
+        }
+        if (type == MessageTypes.PHONE_STORAGE_LIST_CANCEL) {
+            val request = payload?.let {
+                runCatching {
+                    ProtocolJson.json.decodeFromJsonElement<PhoneStorageListCancelPayload>(it)
+                }.getOrNull()
+            }
+            if (request != null) cancelDirectoryListing(peerId, request.requestId)
+            return
+        }
+
         executor.execute {
             when (type) {
                 MessageTypes.PHONE_STORAGE_ACCESS_REQUEST -> sendAccessStatus(peerId)
-                MessageTypes.PHONE_STORAGE_LIST_REQUEST -> {
-                    val request = payload?.let {
-                        runCatching {
-                            ProtocolJson.json.decodeFromJsonElement<PhoneStorageListRequestPayload>(it)
-                        }.getOrNull()
-                    }
-                    if (request == null) {
-                        sendListError(peerId, "", "Invalid directory listing request.", null)
-                    } else {
-                        listDirectory(peerId, request.path, request.requestId)
-                    }
-                }
                 MessageTypes.PHONE_STORAGE_DOWNLOAD_REQUEST -> {
                     val request = payload?.let {
                         runCatching {
@@ -100,6 +121,39 @@ class PhoneStorageManager(
         }
     }
 
+    private fun startDirectoryListing(peerId: String, request: PhoneStorageListRequestPayload) {
+        val cancellationId = request.requestId ?: UUID.randomUUID().toString()
+        synchronized(listingLock) {
+            listingFutures.remove(peerId)?.cancel(true)
+            activeListingIds[peerId] = cancellationId
+            listingFutures[peerId] = listingExecutor.submit {
+                try {
+                    listDirectory(peerId, request.path, request.requestId, cancellationId)
+                } finally {
+                    synchronized(listingLock) {
+                        if (activeListingIds[peerId] == cancellationId) {
+                            activeListingIds.remove(peerId)
+                            listingFutures.remove(peerId)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelDirectoryListing(peerId: String, requestId: String) {
+        synchronized(listingLock) {
+            if (activeListingIds[peerId] != requestId) return
+            activeListingIds.remove(peerId)
+            listingFutures.remove(peerId)?.cancel(true)
+        }
+    }
+
+    private fun isListingCurrent(peerId: String, cancellationId: String): Boolean =
+        synchronized(listingLock) {
+            activeListingIds[peerId] == cancellationId
+        }
+
     private fun sendAccessStatus(peerId: String) {
         val state = buildUiState()
         _uiState.value = state
@@ -115,19 +169,31 @@ class PhoneStorageManager(
         )
     }
 
-    private fun listDirectory(peerId: String, rawPath: String, requestId: String?) {
+    private fun listDirectory(
+        peerId: String,
+        rawPath: String,
+        requestId: String?,
+        cancellationId: String
+    ) {
+        if (!isListingCurrent(peerId, cancellationId)) return
         if (!hasStorageAccessSafely()) {
-            sendListError(peerId, rawPath, "All-files access has not been granted on Android.", requestId)
+            if (isListingCurrent(peerId, cancellationId)) {
+                sendListError(peerId, rawPath, "All-files access has not been granted on Android.", requestId)
+            }
             return
         }
         val root = storageRootOrNull()
         if (root == null) {
-            sendListError(peerId, rawPath, "Shared phone storage is unavailable.", requestId)
+            if (isListingCurrent(peerId, cancellationId)) {
+                sendListError(peerId, rawPath, "Shared phone storage is unavailable.", requestId)
+            }
             return
         }
         val normalizedPath = normalizeRelativePath(rawPath)
         if (normalizedPath == null) {
-            sendListError(peerId, rawPath, "Invalid folder path.", requestId)
+            if (isListingCurrent(peerId, cancellationId)) {
+                sendListError(peerId, rawPath, "Invalid folder path.", requestId)
+            }
             return
         }
 
@@ -174,6 +240,7 @@ class PhoneStorageManager(
             val parentPath = if (normalizedPath.isEmpty()) null else normalizedPath.substringBeforeLast('/', "")
             val chunks = chunkDirectoryEntries(normalizedPath, parentPath, requestId, entries)
             for ((index, chunk) in chunks.withIndex()) {
+                if (!isListingCurrent(peerId, cancellationId)) return
                 val response = PhoneStorageListResponsePayload(
                     path = normalizedPath,
                     parentPath = parentPath,
@@ -192,15 +259,19 @@ class PhoneStorageManager(
                 }
             }
         } catch (error: IOException) {
+            if (!isListingCurrent(peerId, cancellationId)) return
             onDiagnosticLog("[PhoneStorage] List failed for '$normalizedPath': ${error.message}")
             sendListError(peerId, normalizedPath, "Unable to read this folder.", requestId)
         } catch (error: SecurityException) {
+            if (!isListingCurrent(peerId, cancellationId)) return
             onDiagnosticLog("[PhoneStorage] List access denied for '$normalizedPath': ${error.message}")
             sendListError(peerId, normalizedPath, "Android denied access to this folder.", requestId)
         } catch (error: IllegalArgumentException) {
+            if (!isListingCurrent(peerId, cancellationId)) return
             onDiagnosticLog("[PhoneStorage] List failed for '$normalizedPath': ${error.message}")
             sendListError(peerId, normalizedPath, error.message ?: "Unable to read this folder.", requestId)
         } catch (error: IllegalStateException) {
+            if (!isListingCurrent(peerId, cancellationId)) return
             onDiagnosticLog("[PhoneStorage] List failed for '$normalizedPath': ${error.message}")
             sendListError(peerId, normalizedPath, error.message ?: "Unable to read this folder.", requestId)
         }

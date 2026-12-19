@@ -84,6 +84,7 @@ public sealed class SecureWebSocketHandler
     public event Action<string, string, string, JsonElement?>? WebcamMessageReceived;
     public event Action<string, string, JsonElement?>? AudioBridgeMessageReceived;
     public event Action<string, string, string, JsonElement?>? PhoneStorageMessageReceived;
+    public event Action<string, string, string, JsonElement?>? PhoneGalleryMessageReceived;
     public event Action<string, string, string, JsonElement?>? PcStorageMessageReceived;
     public event Action<string>? DeviceRevoked;
 
@@ -1047,6 +1048,7 @@ public sealed class SecureWebSocketHandler
                 Capabilities.PcDisplayV1,
                 Capabilities.CallsV1,
                 Capabilities.PhoneStorageV1,
+                Capabilities.PhoneGalleryV1,
                 Capabilities.PcStorageV1,
                 CrossControlProtocol.Capability
             ]);
@@ -1319,6 +1321,20 @@ public sealed class SecureWebSocketHandler
                         break;
                     }
                     PhoneStorageMessageReceived?.Invoke(client.AuthenticatedDeviceId, client.SessionId, env.Type, env.Payload);
+                    break;
+
+                case MessageTypes.PhoneGalleryAccessStatus:
+                case MessageTypes.PhoneGalleryListResponse:
+                case MessageTypes.PhoneGalleryAlbumsResponse:
+                case MessageTypes.PhoneGalleryThumbnailResponse:
+                case MessageTypes.PhoneGalleryTransferResponse:
+                    HandleCapabilityControlMessage(
+                        client,
+                        env,
+                        Capabilities.PhoneGalleryV1,
+                        Encoding.UTF8.GetByteCount(outcome.Text),
+                        (deviceId, sessionId, messageType, _, _, payload, _) =>
+                            PhoneGalleryMessageReceived?.Invoke(deviceId, sessionId, messageType, payload));
                     break;
 
                 case MessageTypes.PcStorageListRequest:

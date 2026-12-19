@@ -25,6 +25,7 @@ internal static class PhoneStorageProtocolTests
             assert(MessageTypes.PhoneStorageAccessRequest == "phone.storage.access.request", "Access request name must match Android");
             assert(MessageTypes.PhoneStorageAccessStatus == "phone.storage.access.status", "Access status name must match Android");
             assert(MessageTypes.PhoneStorageListRequest == "phone.storage.list.request", "List request name must match Android");
+            assert(MessageTypes.PhoneStorageListCancel == "phone.storage.list.cancel", "List cancel name must match Android");
             assert(MessageTypes.PhoneStorageListResponse == "phone.storage.list.response", "List response name must match Android");
             assert(MessageTypes.PhoneStorageDownloadRequest == "phone.storage.download.request", "Download request name must match Android");
             assert(MessageTypes.PhoneStorageDownloadResponse == "phone.storage.download.response", "Download response name must match Android");
@@ -33,6 +34,11 @@ internal static class PhoneStorageProtocolTests
                 new PhoneStorageListRequestPayload("DCIM", "req-1"),
                 ProtocolJson.Options);
             assert(requestJson == """{"path":"DCIM","requestId":"req-1"}""", "List request must use Android camelCase JSON");
+
+            var cancelJson = JsonSerializer.Serialize(
+                new PhoneStorageListCancelPayload("req-1"),
+                ProtocolJson.Options);
+            assert(cancelJson == """{"requestId":"req-1"}""", "List cancellation must use Android camelCase JSON");
 
             var responseJson = JsonSerializer.Serialize(
                 new PhoneStorageDownloadResponsePayload("DCIM/photo.jpg", true, "Queued 1 item.", "batch-1", 1),
@@ -54,6 +60,14 @@ internal static class PhoneStorageProtocolTests
             assert(MessageTypes.PcStorageDownloadRequest == "pc.storage.download.request", "PC download request name must match Android");
             assert(MessageTypes.PcStorageDownloadResponse == "pc.storage.download.response", "PC download response name must match Android");
             assert(Capabilities.PcStorageV1 == "pc.storage.v1", "PC storage capability name must match Android");
+            assert(MessageTypes.PhoneGalleryListRequest == "phone.gallery.list.request", "Gallery list request name must match Android");
+            assert(MessageTypes.PhoneGalleryThumbnailResponse == "phone.gallery.thumbnail.response", "Gallery thumbnail response name must match Android");
+            assert(MessageTypes.PhoneGalleryTransferRequest == "phone.gallery.transfer.request", "Gallery transfer request name must match Android");
+            assert(Capabilities.PhoneGalleryV1 == "phone.gallery.v1", "Gallery capability name must match Android");
+            assert(PhoneGalleryProtocolBounds.MaxPageSize == 20, "Gallery page bound must match Android");
+            assert(PhoneGalleryProtocolBounds.MaxAlbums == 40, "Gallery album bound must match Android");
+            assert(PhoneGalleryProtocolBounds.MaxThumbnailBytes == 8 * 1024, "Gallery thumbnail bound must match Android");
+            assert(PhoneGalleryProtocolBounds.MaxTransferItems == 20, "Gallery transfer bound must match Android");
 
             var pcRequestJson = JsonSerializer.Serialize(
                 new PhoneStorageListRequestPayload(@"C:\", "pc-req-1"),

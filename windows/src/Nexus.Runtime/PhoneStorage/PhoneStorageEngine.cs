@@ -14,7 +14,8 @@ public sealed record PhoneStorageDeviceSnapshot(
     string? ParentPath,
     IReadOnlyList<PhoneStorageEntryPayload> Entries,
     bool IsLoading,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    bool HasLoadedListing = false);
 
 public sealed record ClipboardCopyReadyEvent(
     string DeviceId,
@@ -28,6 +29,9 @@ public sealed record ClipboardCopyReadyEvent(
 /// </summary>
 public sealed class PhoneStorageEngine : IDisposable
 {
+    private const int MaxCachedDirectoriesPerPeer = 32;
+    private static readonly TimeSpan DirectoryCacheLifetime = TimeSpan.FromSeconds(30);
+
     private sealed class PeerState
     {
         public string SessionId { get; set; } = string.Empty;
@@ -40,10 +44,18 @@ public sealed class PhoneStorageEngine : IDisposable
         public List<PhoneStorageEntryPayload> Entries { get; set; } = [];
         public bool IsLoading { get; set; }
         public string? ErrorMessage { get; set; }
+        public bool HasLoadedListing { get; set; }
         public string? ActiveRequestId { get; set; }
         public string? ActiveRequestPath { get; set; }
         public PendingListChunks? PendingChunks { get; set; }
+        public Dictionary<string, CachedDirectoryListing> DirectoryCache { get; } = new(StringComparer.Ordinal);
     }
+
+    private sealed record CachedDirectoryListing(
+        string Path,
+        string? ParentPath,
+        IReadOnlyList<PhoneStorageEntryPayload> Entries,
+        DateTimeOffset CachedAtUtc);
 
     private sealed class PendingListChunks
     {
@@ -161,7 +173,8 @@ public sealed class PhoneStorageEngine : IDisposable
                 state.ParentPath,
                 state.Entries.ToList(),
                 state.IsLoading,
-                state.ErrorMessage);
+                state.ErrorMessage,
+                state.HasLoadedListing);
         }
     }
 
@@ -181,7 +194,7 @@ public sealed class PhoneStorageEngine : IDisposable
             new PhoneStorageAccessRequestPayload());
     }
 
-    public bool ListDirectory(string deviceId, string path)
+    public bool ListDirectory(string deviceId, string path, bool forceRefresh = false)
     {
         if (!TryNormalizePath(path, out var normalized))
         {
@@ -196,26 +209,68 @@ public sealed class PhoneStorageEngine : IDisposable
             StateChanged?.Invoke(deviceId);
             return false;
         }
+
         string sessionId;
-        var requestId = Guid.NewGuid().ToString("N")[..12];
+        string? requestId = null;
+        string? requestToCancel = null;
+        var servedFromCache = false;
         lock (_lock)
         {
             if (_disposed || !_peers.TryGetValue(deviceId, out var state) || !state.IsSupported)
                 return false;
+            if (!forceRefresh &&
+                state.ActiveRequestId is not null &&
+                string.Equals(state.ActiveRequestPath, normalized, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
             sessionId = state.SessionId;
-            state.IsLoading = true;
+            requestToCancel = state.ActiveRequestId;
+            state.DirectoryCache.TryGetValue(normalized, out var cached);
+            var hasCachedListing = cached is not null;
+            var cacheIsFresh = hasCachedListing &&
+                DateTimeOffset.UtcNow - cached!.CachedAtUtc <= DirectoryCacheLifetime;
+
+            state.CurrentPath = normalized;
+            state.ParentPath = hasCachedListing
+                ? cached!.ParentPath
+                : string.IsNullOrEmpty(normalized)
+                    ? null
+                    : normalized.Contains('/')
+                        ? normalized[..normalized.LastIndexOf('/')]
+                        : string.Empty;
+            state.Entries = hasCachedListing ? cached!.Entries.ToList() : [];
             state.ErrorMessage = null;
-            state.ActiveRequestId = requestId;
-            state.ActiveRequestPath = normalized;
             state.PendingChunks = null;
+
+            if (cacheIsFresh && !forceRefresh)
+            {
+                state.IsLoading = false;
+                state.HasLoadedListing = true;
+                state.ActiveRequestId = null;
+                state.ActiveRequestPath = null;
+                servedFromCache = true;
+            }
+            else
+            {
+                requestId = Guid.NewGuid().ToString("N")[..12];
+                state.IsLoading = true;
+                state.HasLoadedListing = false;
+                state.ActiveRequestId = requestId;
+                state.ActiveRequestPath = normalized;
+            }
         }
+
+        CancelListingRequest(deviceId, sessionId, requestToCancel);
         StateChanged?.Invoke(deviceId);
+        if (servedFromCache) return true;
 
         var sent = _sendControlMessage(
             deviceId,
             sessionId,
             MessageTypes.PhoneStorageListRequest,
-            new PhoneStorageListRequestPayload(normalized, requestId));
+            new PhoneStorageListRequestPayload(normalized, requestId!));
         if (!sent)
         {
             lock (_lock)
@@ -224,6 +279,8 @@ public sealed class PhoneStorageEngine : IDisposable
                 {
                     state.IsLoading = false;
                     state.ErrorMessage = "Failed to send directory listing request.";
+                    state.ActiveRequestId = null;
+                    state.ActiveRequestPath = null;
                 }
             }
             StateChanged?.Invoke(deviceId);
@@ -442,14 +499,20 @@ public sealed class PhoneStorageEngine : IDisposable
                     if (!resp.Success)
                     {
                         peer.IsLoading = false;
+                        peer.HasLoadedListing = true;
                         peer.ErrorMessage = resp.Error ?? "Failed to list phone directory.";
                         peer.PendingChunks = null;
+                        peer.ActiveRequestId = null;
+                        peer.ActiveRequestPath = null;
                     }
                     else if (!IsValidDirectoryChunk(resp))
                     {
                         peer.IsLoading = false;
+                        peer.HasLoadedListing = true;
                         peer.ErrorMessage = "The phone returned an invalid directory listing.";
                         peer.PendingChunks = null;
+                        peer.ActiveRequestId = null;
+                        peer.ActiveRequestPath = null;
                     }
                     else
                     {
@@ -460,8 +523,12 @@ public sealed class PhoneStorageEngine : IDisposable
                             peer.ParentPath = resp.ParentPath;
                             peer.Entries = resp.Entries.ToList();
                             peer.IsLoading = false;
+                            peer.HasLoadedListing = true;
                             peer.ErrorMessage = null;
                             peer.PendingChunks = null;
+                            peer.ActiveRequestId = null;
+                            peer.ActiveRequestPath = null;
+                            CacheDirectoryListing(peer, resp.Path, resp.ParentPath, peer.Entries);
                         }
                         else if (peer.PendingChunks is null)
                         {
@@ -544,7 +611,10 @@ public sealed class PhoneStorageEngine : IDisposable
             if (clearListing)
             {
                 peer.IsLoading = false;
+                peer.HasLoadedListing = true;
                 peer.PendingChunks = null;
+                peer.ActiveRequestId = null;
+                peer.ActiveRequestPath = null;
             }
         }
         StateChanged?.Invoke(deviceId);
@@ -620,8 +690,46 @@ public sealed class PhoneStorageEngine : IDisposable
         peer.ParentPath = pending.ParentPath;
         peer.Entries = merged;
         peer.IsLoading = false;
+        peer.HasLoadedListing = true;
         peer.ErrorMessage = null;
         peer.PendingChunks = null;
+        peer.ActiveRequestId = null;
+        peer.ActiveRequestPath = null;
+        CacheDirectoryListing(peer, pending.Path, pending.ParentPath, merged);
+    }
+
+    private static void CacheDirectoryListing(
+        PeerState peer,
+        string path,
+        string? parentPath,
+        IReadOnlyList<PhoneStorageEntryPayload> entries)
+    {
+        peer.DirectoryCache[path] = new CachedDirectoryListing(
+            path,
+            parentPath,
+            entries.ToList(),
+            DateTimeOffset.UtcNow);
+        while (peer.DirectoryCache.Count > MaxCachedDirectoriesPerPeer)
+        {
+            var oldestPath = peer.DirectoryCache
+                .MinBy(pair => pair.Value.CachedAtUtc)
+                .Key;
+            peer.DirectoryCache.Remove(oldestPath);
+        }
+    }
+
+    private void CancelListingRequest(string deviceId, string sessionId, string? requestId)
+    {
+        if (string.IsNullOrWhiteSpace(requestId)) return;
+        var sent = _sendControlMessage(
+            deviceId,
+            sessionId,
+            MessageTypes.PhoneStorageListCancel,
+            new PhoneStorageListCancelPayload(requestId));
+        if (!sent)
+        {
+            _log?.Invoke($"[PhoneStorage] Could not cancel superseded listing request for {deviceId}.");
+        }
     }
 
     private static List<string> ResolveTopLevelPaths(string rootDir, List<string> completedFiles)

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -91,11 +92,14 @@ public sealed class DoodleBackgroundCanvas : FrameworkElement
     private static readonly MotifInstance[] TileMotifs = BuildDeterministicTile(MotifGeometries.Length);
 
     private Pen? _basePen;
+    private DrawingGroup? _baseTileDrawing;
     private readonly Pen[] _highlightPens = new Pen[8];
+    private readonly Stopwatch _renderClock = Stopwatch.StartNew();
     private Point _targetCursor = new(-9999, -9999);
     private Point _currentCursor = new(-9999, -9999);
     private double _targetIntensity;
     private double _currentIntensity;
+    private double _lastRenderTime;
     private bool _isRenderingHooked;
     private Window? _hostWindow;
     private bool _isWindowActive = true;
@@ -244,6 +248,13 @@ public sealed class DoodleBackgroundCanvas : FrameworkElement
             return;
         }
 
+        var now = _renderClock.Elapsed.TotalSeconds;
+        if (now - _lastRenderTime < 1.0 / 30.0)
+        {
+            return;
+        }
+        _lastRenderTime = now;
+
         var dx = _targetCursor.X - _currentCursor.X;
         var dy = _targetCursor.Y - _currentCursor.Y;
         _currentCursor = new Point(_currentCursor.X + dx * 0.25, _currentCursor.Y + dy * 0.25);
@@ -298,6 +309,17 @@ public sealed class DoodleBackgroundCanvas : FrameworkElement
             pen.Freeze();
             _highlightPens[i] = pen;
         }
+
+        var tileDrawing = new DrawingGroup();
+        using (var context = tileDrawing.Open())
+        {
+            foreach (var motif in TileMotifs)
+            {
+                DrawMotif(context, motif, _basePen);
+            }
+        }
+        tileDrawing.Freeze();
+        _baseTileDrawing = tileDrawing;
     }
 
     protected override void OnRender(DrawingContext dc)
@@ -322,49 +344,57 @@ public sealed class DoodleBackgroundCanvas : FrameworkElement
             for (var col = 0; col < cols; col++)
             {
                 var offsetX = col * TileSize;
-                for (var i = 0; i < TileMotifs.Length; i++)
+                dc.PushTransform(new TranslateTransform(offsetX, offsetY));
+                dc.DrawDrawing(_baseTileDrawing!);
+                if (canIlluminate)
                 {
-                    var m = TileMotifs[i];
-                    var cx = offsetX + m.X;
-                    var cy = offsetY + m.Y;
-                    if (cx < -32 || cy < -32 || cx > ActualWidth + 32 || cy > ActualHeight + 32)
+                    foreach (var motif in TileMotifs)
                     {
-                        continue;
-                    }
+                        var cx = offsetX + motif.X;
+                        var cy = offsetY + motif.Y;
+                        if (cx < -32 || cy < -32 || cx > ActualWidth + 32 || cy > ActualHeight + 32)
+                        {
+                            continue;
+                        }
 
-                    var pen = _basePen!;
-                    if (canIlluminate)
-                    {
                         var dx = cx - _currentCursor.X;
                         var dy = cy - _currentCursor.Y;
                         var distSq = dx * dx + dy * dy;
-                        if (distSq < HighlightRadiusSq)
+                        if (distSq >= HighlightRadiusSq)
                         {
-                            var dist = Math.Sqrt(distSq);
-                            var t = 1.0 - dist / HighlightRadius;
-                            var smooth = t * t * (3.0 - 2.0 * t) * _currentIntensity;
-                            var bucket = (int)Math.Clamp(Math.Floor(smooth * _highlightPens.Length), 0, _highlightPens.Length - 1);
-                            if (smooth > 0.03)
-                            {
-                                pen = _highlightPens[bucket];
-                            }
+                            continue;
                         }
-                    }
 
-                    var scale = m.Size / 24.0;
-                    var half = m.Size * 0.5;
-                    dc.PushTransform(new TranslateTransform(cx, cy));
-                    dc.PushTransform(new RotateTransform(m.RotationDeg));
-                    dc.PushTransform(new TranslateTransform(-half, -half));
-                    dc.PushTransform(new ScaleTransform(scale, scale));
-                    dc.DrawGeometry(null, pen, MotifGeometries[m.MotifIndex]);
-                    dc.Pop();
-                    dc.Pop();
-                    dc.Pop();
-                    dc.Pop();
+                        var dist = Math.Sqrt(distSq);
+                        var t = 1.0 - dist / HighlightRadius;
+                        var smooth = t * t * (3.0 - 2.0 * t) * _currentIntensity;
+                        if (smooth <= 0.03)
+                        {
+                            continue;
+                        }
+
+                        var bucket = (int)Math.Clamp(Math.Floor(smooth * _highlightPens.Length), 0, _highlightPens.Length - 1);
+                        DrawMotif(dc, motif, _highlightPens[bucket]);
+                    }
                 }
+                dc.Pop();
             }
         }
+    }
+
+    private static void DrawMotif(DrawingContext dc, MotifInstance motif, Pen pen)
+    {
+        var scale = motif.Size / 24.0;
+        var half = motif.Size * 0.5;
+        dc.PushTransform(new TranslateTransform(motif.X, motif.Y));
+        dc.PushTransform(new RotateTransform(motif.RotationDeg));
+        dc.PushTransform(new TranslateTransform(-half, -half));
+        dc.PushTransform(new ScaleTransform(scale, scale));
+        dc.DrawGeometry(null, pen, MotifGeometries[motif.MotifIndex]);
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
     }
 
     private static MotifInstance[] BuildDeterministicTile(int motifCount)

@@ -1500,6 +1500,32 @@ try
         Assert(snapshot.AccessGranted && !snapshot.IsLoading &&
                snapshot.Entries.Count == 1 && snapshot.Entries[0].Name == "Documents",
             "Matching directory response must populate the phone-storage snapshot");
+        Assert(snapshot.HasLoadedListing, "A completed root listing must be marked loaded, including when it is empty");
+
+        var messageCountBeforeCachedNavigation = sentMessages.Count;
+        Assert(phoneStorage.ListDirectory("phone-1", string.Empty), "Cached navigation should succeed immediately");
+        var cachedSnapshot = phoneStorage.GetSnapshot("phone-1");
+        Assert(cachedSnapshot.CurrentPath == string.Empty && !cachedSnapshot.IsLoading &&
+               cachedSnapshot.Entries.Count == 1 && cachedSnapshot.HasLoadedListing,
+            "Cached navigation should update the current path without waiting for Android");
+        Assert(!sentMessages.Skip(messageCountBeforeCachedNavigation)
+                .Any(message => message.Type == MessageTypes.PhoneStorageListRequest),
+            "Fresh cache navigation must not send a duplicate listing request");
+
+        Assert(phoneStorage.ListDirectory("phone-1", "Documents"),
+            "Uncached navigation should start a listing request");
+        Assert(phoneStorage.ListDirectory("phone-1", string.Empty),
+            "Returning to the cached root should succeed while the folder request is pending");
+        Assert(sentMessages.Skip(messageCountBeforeCachedNavigation)
+                .Any(message => message.Type == MessageTypes.PhoneStorageListCancel),
+            "Navigating away from an active listing must request its cancellation");
+
+        var messageCountBeforeRefresh = sentMessages.Count;
+        Assert(phoneStorage.ListDirectory("phone-1", string.Empty, forceRefresh: true),
+            "Explicit refresh should send a new listing request");
+        Assert(sentMessages.Skip(messageCountBeforeRefresh)
+                .Any(message => message.Type == MessageTypes.PhoneStorageListRequest),
+            "Explicit refresh must bypass the fresh listing cache");
 
         var requestResult = phoneStorage.RequestDownload(
             "phone-1",
@@ -1535,6 +1561,321 @@ try
             "Requested transfer batch must bind to its selected download destination");
     }
     Pass("Phone Storage listing and download routing stay correlated to the requested peer and batch");
+
+    // Phone Gallery validates bounded thumbnails and binds previews to the requested transfer.
+    {
+        var sentGalleryMessages = new List<(string DeviceId, string SessionId, string Type, object Payload)>();
+        using var phoneGallery = new PhoneGalleryEngine((deviceId, sessionId, type, payload) =>
+        {
+            sentGalleryMessages.Add((deviceId, sessionId, type, payload));
+            return true;
+        });
+        phoneGallery.OnPeerConnected("gallery-phone", [Capabilities.PhoneGalleryV1], "gallery-session");
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryAccessStatus,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryAccessStatusPayload(true, "partial"),
+                ProtocolJson.Options));
+        Assert(phoneGallery.GetSnapshot("gallery-phone").AccessGranted &&
+               phoneGallery.GetSnapshot("gallery-phone").AccessScope == "partial",
+            "Partial Android media permission must be retained in the gallery state");
+
+        Assert(phoneGallery.ListMedia("gallery-phone", "all"), "Phone Gallery should request a media page");
+        var listRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryListRequest)
+            .Payload as PhoneGalleryListRequestPayload;
+        Assert(listRequest is not null, "Gallery listing must carry a request ID");
+        var galleryItem = new PhoneGalleryMediaPayload(
+            "123", "photo.jpg", "image", "image/jpeg", 128, 1_700_000_000_000,
+            null, 800, 600, "album-1", "Camera");
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryListResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryListResponsePayload(
+                    "all", null, [galleryItem], true, null, listRequest!.RequestId, 0, false),
+                ProtocolJson.Options));
+
+        Assert(!sentGalleryMessages.Any(message => message.Type == MessageTypes.PhoneGalleryThumbnailRequest),
+            "Listing media must not eagerly retrieve thumbnails outside the visible viewport");
+        Assert(phoneGallery.RequestThumbnail("gallery-phone", "123", "image"),
+            "The gallery should request a thumbnail when its image enters the viewport");
+        var thumbnailRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryThumbnailRequest)
+            .Payload as PhoneGalleryThumbnailRequestPayload;
+        Assert(thumbnailRequest is not null, "Visible gallery items should request bounded thumbnails");
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryThumbnailResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryThumbnailResponsePayload(
+                    "123", thumbnailRequest!.RequestId, "image/jpeg", 257, 128,
+                    Convert.ToBase64String([0xFF, 0xD8, 0xFF]), null),
+                ProtocolJson.Options));
+        Assert(phoneGallery.GetSnapshot("gallery-phone").Items.Single().ThumbnailBytes is null,
+            "A thumbnail exceeding the accepted dimensions must be rejected");
+        Assert(phoneGallery.RequestThumbnail("gallery-phone", "123", "image"),
+            "A rejected thumbnail can be requested again");
+        thumbnailRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryThumbnailRequest)
+            .Payload as PhoneGalleryThumbnailRequestPayload;
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryThumbnailResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryThumbnailResponsePayload(
+                    "123", thumbnailRequest!.RequestId, "image/jpeg", 128, 128,
+                    Convert.ToBase64String([0xFF, 0xD8, 0xFF]), null),
+                ProtocolJson.Options));
+        Assert(phoneGallery.GetSnapshot("gallery-phone").Items.Single().ThumbnailBytes is not null,
+            "A valid visible thumbnail should be cached with its media item");
+
+        var previewResult = phoneGallery.RequestPreview("gallery-phone", "123");
+        Assert(previewResult.Sent, "Explicit gallery preview should request a transfer");
+        var transferRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryTransferRequest)
+            .Payload as PhoneGalleryTransferRequestPayload;
+        Assert(transferRequest?.Purpose == "preview" && transferRequest.ItemIds.SequenceEqual(["123"]),
+            "Gallery preview transfer must target only the selected media item");
+        var previewOffer = new FileTransferSnapshot(
+            "gallery-preview-transfer",
+            "gallery-phone",
+            FileTransferDirection.AndroidToWindows,
+            "photo.jpg",
+            128,
+            0,
+            0,
+            null,
+            FileTransferState.Offered,
+            BatchId: transferRequest!.BatchId);
+        Assert(phoneGallery.TryBindIncomingTransferDestination(previewOffer, out var previewDirectory) &&
+               !string.IsNullOrWhiteSpace(previewDirectory),
+            "Preview transfer must bind only to its correlated temporary destination");
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryTransferResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryTransferResponsePayload(
+                    false,
+                    "A selected gallery item is no longer available.",
+                    transferRequest.BatchId,
+                    0,
+                    "item_unavailable"),
+                ProtocolJson.Options));
+        var staleGalleryRefresh = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryListRequest)
+            .Payload as PhoneGalleryListRequestPayload;
+        Assert(staleGalleryRefresh?.Collection == "all" && staleGalleryRefresh.SortOrder == "date_desc",
+            "A stale Android media ID must automatically refresh the current gallery filter");
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryListResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryListResponsePayload(
+                    "all", null, [], true, null, staleGalleryRefresh!.RequestId, 0, false),
+                ProtocolJson.Options));
+
+        Assert(phoneGallery.ListMedia("gallery-phone", "videos"), "Changing gallery filters should load a fresh media page");
+        var videosRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryListRequest)
+            .Payload as PhoneGalleryListRequestPayload;
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryListResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryListResponsePayload(
+                    "videos", null, [], true, null, videosRequest!.RequestId, 0, false),
+                ProtocolJson.Options));
+        var downloadDirectory = Path.Combine(tempRoot, "gallery-selected-downloads");
+        var downloadResult = phoneGallery.RequestDownload("gallery-phone", ["123"], downloadDirectory);
+        Assert(downloadResult.Sent,
+            "A selected media ID must remain downloadable after its filter is changed");
+        var downloadRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryTransferRequest)
+            .Payload as PhoneGalleryTransferRequestPayload;
+        Assert(downloadRequest?.Purpose == "download" && downloadRequest.ItemIds.SequenceEqual(["123"]),
+            "Selected media downloads must use the original MediaStore item ID");
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryTransferResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryTransferResponsePayload(true, "Queued 1 media item.", downloadRequest!.BatchId, 1),
+                ProtocolJson.Options));
+        var downloadOffer = new FileTransferSnapshot(
+            "gallery-selected-download",
+            "gallery-phone",
+            FileTransferDirection.AndroidToWindows,
+            "photo.jpg",
+            128,
+            0,
+            0,
+            null,
+            FileTransferState.Offered,
+            BatchId: downloadRequest.BatchId,
+            BatchTotalFiles: 1);
+        Assert(phoneGallery.TryBindIncomingTransferDestination(downloadOffer, out var selectedDestination) &&
+               selectedDestination == Path.GetFullPath(downloadDirectory),
+            "Selected gallery downloads must use the chosen destination through the existing transfer pipeline");
+        phoneGallery.OnTransferUpdated(downloadOffer with
+        {
+            State = FileTransferState.Transferring,
+            BytesTransferred = 64
+        });
+        Assert(phoneGallery.GetSnapshot("gallery-phone").StatusMessage?.Contains("50%", StringComparison.Ordinal) == true,
+            "Gallery downloads must surface transfer progress");
+        phoneGallery.OnTransferUpdated(downloadOffer with
+        {
+            State = FileTransferState.Completed,
+            BytesTransferred = 128,
+            FinalFilePath = Path.Combine(downloadDirectory, "photo.jpg")
+        });
+        Assert(phoneGallery.GetSnapshot("gallery-phone").StatusMessage == "Downloaded 1 media item(s).",
+            "Gallery downloads must report completion");
+
+        Assert(phoneGallery.ListMedia("gallery-phone", "all"), "Returning to All Media should retrieve its current page");
+        var allRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryListRequest)
+            .Payload as PhoneGalleryListRequestPayload;
+        phoneGallery.HandleIncomingControlMessage(
+            "gallery-phone",
+            "gallery-session",
+            MessageTypes.PhoneGalleryListResponse,
+            JsonSerializer.SerializeToElement(
+                new PhoneGalleryListResponsePayload(
+                    "all", null, [galleryItem], true, null, allRequest!.RequestId, 0, false),
+                ProtocolJson.Options));
+        Assert(phoneGallery.GetSnapshot("gallery-phone").Items.Single().ThumbnailBytes is not null &&
+               !phoneGallery.RequestThumbnail("gallery-phone", "123", "image"),
+            "Cached thumbnails must be reused after changing gallery filters");
+    }
+    Pass("Phone Gallery permission scope, thumbnail bounds, and preview transfer correlation are enforced");
+
+    // Gallery filters keep a visible default album and send each selected filter to the phone.
+    {
+        var galleryController = new FakeMessagesTreeController("dev-gallery-filter", "Pixel");
+        galleryController.GallerySnapshot = new PhoneGalleryDeviceSnapshot(
+            "dev-gallery-filter",
+            true,
+            true,
+            "partial",
+            "Ready",
+            "all",
+            null,
+            string.Empty,
+            "date_desc",
+            [new PhoneGalleryAlbumPayload("album-camera", "Camera", 3, null, null)],
+            Enumerable.Range(1, 12)
+                .Select(index => new PhoneGalleryMediaSnapshot(
+                    new PhoneGalleryMediaPayload(
+                        index.ToString(),
+                        $"image-{index}.jpg",
+                        "image",
+                        "image/jpeg",
+                        128,
+                        1_700_000_000_000 + index,
+                        null,
+                        800,
+                        600,
+                        "album-camera",
+                        "Camera")))
+                .ToArray(),
+            false,
+            false,
+            null);
+        var galleryStore = new DesktopSettingsStore(Path.Combine(tempRoot, "gallery-filter-test"));
+        await using var galleryVm = new MainViewModel(
+            galleryController,
+            dispatcher,
+            qrRenderer: _ => null,
+            settingsStore: galleryStore);
+        galleryVm.SelectedDevice = galleryVm.Devices.Single();
+        galleryVm.SelectedFilesTab = FilesTab.Gallery;
+
+        Assert(galleryVm.PhoneGalleryAlbums.First().Name == "All albums" &&
+               galleryVm.SelectedPhoneGalleryAlbumId == string.Empty,
+            "The album filter must have a visible All albums default selection");
+        Assert(galleryVm.IsPhoneGalleryAllMediaSelected,
+            "All media must be visibly selected as the default collection filter");
+        Assert(galleryVm.PhoneGalleryRows.Count == 3 && galleryVm.PhoneGalleryRows[^1].Items.Count == 2,
+            "The default gallery layout must group media into five-card rows and center a partial last row");
+
+        var firstItem = galleryVm.PhoneGalleryItems[0];
+        var requestsBeforeResize = galleryController.GalleryListRequests.Count;
+        galleryVm.UpdatePhoneGalleryLayout(900);
+        Assert(galleryVm.PhoneGalleryColumnCount == 4 && galleryVm.PhoneGalleryRows.Count == 3 &&
+               ReferenceEquals(firstItem, galleryVm.PhoneGalleryItems[0]) &&
+               galleryController.GalleryListRequests.Count == requestsBeforeResize,
+            "Narrowing the gallery must regroup existing items without reloading thumbnails or media");
+        galleryVm.UpdatePhoneGalleryLayout(680);
+        Assert(galleryVm.PhoneGalleryColumnCount == 3 && galleryVm.PhoneGalleryRows.Count == 4,
+            "The gallery must reduce to three columns at tablet-like widths");
+        galleryVm.UpdatePhoneGalleryLayout(500);
+        Assert(galleryVm.PhoneGalleryColumnCount == 2 && galleryVm.PhoneGalleryRows.Count == 6,
+            "The gallery must reduce to two columns at narrow widths");
+        galleryVm.UpdatePhoneGalleryLayout(400);
+        Assert(galleryVm.PhoneGalleryColumnCount == 1 && galleryVm.PhoneGalleryRows.Count == 12,
+            "The gallery must use a single column when the available width is narrow");
+        galleryVm.UpdatePhoneGalleryLayout(1224);
+        Assert(galleryVm.PhoneGalleryColumnCount == 5 && galleryVm.PhoneGalleryRows.Count == 3,
+            "The maximized gallery layout must return to five columns");
+        galleryVm.UpdatePhoneGalleryLayout(1500);
+        Assert(galleryVm.PhoneGalleryColumnCount == 5 && galleryVm.PhoneGalleryRows.Count == 3,
+            "The gallery must keep five as its maximum column count even on extra-wide windows");
+
+        galleryVm.PhoneGallerySelectCollectionCommand.Execute("images");
+        Assert(galleryVm.IsPhoneGalleryPhotosSelected &&
+               galleryController.GalleryListRequests.Last().Collection == "images",
+            "Selecting Photos must visibly select the filter and request image-only results");
+        firstItem.IsSelected = true;
+
+        galleryVm.SelectedPhoneGalleryAlbumId = "album-camera";
+        Assert(galleryVm.PhoneGalleryCollection == "album" &&
+               galleryController.GalleryListRequests.Last().AlbumId == "album-camera",
+            "Selecting an album must request that album without clearing selection");
+        galleryVm.SelectedPhoneGalleryAlbumId = string.Empty;
+        Assert(galleryVm.IsPhoneGalleryAllMediaSelected &&
+               galleryController.GalleryListRequests.Last().Collection == "all" &&
+               galleryController.GalleryListRequests.Last().AlbumId is null &&
+               galleryVm.HasPhoneGallerySelection,
+            "Returning to All albums must clear the album filter while preserving selected media IDs");
+        galleryVm.PhoneGallerySortOrder = "date_asc";
+        Assert(galleryController.GalleryListRequests.Last().SortOrder == "date_asc" &&
+               galleryVm.HasPhoneGallerySelection,
+            "Changing to Oldest First must request the selected date order and preserve selection");
+        galleryVm.SelectedFilesTab = FilesTab.Transfers;
+        galleryController.GallerySnapshot = galleryController.GallerySnapshot! with
+        {
+            Collection = "videos",
+            SortOrder = "date_asc"
+        };
+        var requestsBeforeGalleryReopen = galleryController.GalleryListRequests.Count;
+        galleryVm.SelectedFilesTab = FilesTab.Gallery;
+        Assert(galleryVm.IsPhoneGalleryAllMediaSelected &&
+               galleryVm.PhoneGallerySortOrder == "date_desc" &&
+               galleryController.GalleryListRequests.Count > requestsBeforeGalleryReopen &&
+               galleryController.GalleryListRequests.Last().Collection == "all" &&
+               galleryController.GalleryListRequests.Last().SortOrder == "date_desc" &&
+               galleryVm.HasPhoneGallerySelection,
+            "Reopening Gallery must reset to All Media and Newest First without losing selection");
+        galleryVm.SelectedFilesTab = FilesTab.Transfers;
+        galleryController.GallerySnapshot = galleryController.GallerySnapshot! with
+        {
+            Collection = "all",
+            SortOrder = "date_desc",
+            IsLoading = false
+        };
+        requestsBeforeGalleryReopen = galleryController.GalleryListRequests.Count;
+        galleryVm.SelectedFilesTab = FilesTab.Gallery;
+        Assert(galleryController.GalleryListRequests.Count > requestsBeforeGalleryReopen &&
+               galleryController.GalleryListRequests.Last().Collection == "all",
+            "Reopening an unchanged All Media view must refresh potentially stale MediaStore IDs");
+        galleryVm.PhoneGalleryClearSelectionCommand.Execute(null);
+        Assert(!galleryVm.HasPhoneGallerySelection &&
+               !galleryVm.PhoneGalleryItems.Any(item => item.IsSelected),
+            "Clear selection must clear the selected media IDs and checkbox state");
+    }
+    Pass("Phone Gallery filters, selection, and centered five-column virtualized grid stay consistent");
 
     // 27. Notification Direct Reply (protocol, sync engine, ACK/timeout/redaction, MainViewModel composer & long text collapse)
     {
@@ -1995,6 +2336,8 @@ sealed class FakeMessagesTreeController : INexusHostController
     private readonly NotificationSyncEngine _notifEngine;
     private const string SessionId = "tree-sess-1";
     public List<ProtocolEnvelope> SentEnvelopes { get; } = [];
+    public PhoneGalleryDeviceSnapshot? GallerySnapshot { get; set; }
+    public List<(string Collection, string? AlbumId, string? SearchQuery, string SortOrder)> GalleryListRequests { get; } = [];
 
     public FakeMessagesTreeController(string deviceId, string deviceName)
     {
@@ -2087,6 +2430,22 @@ sealed class FakeMessagesTreeController : INexusHostController
     public bool IsNotificationMirrorEnabledForDevice(string deviceId) => _notifEngine.IsNotificationMirrorEnabledForDevice(deviceId);
     public bool IsNotificationsPaused => _notifEngine.IsWindowsPaused;
     public void SetNotificationsPaused(bool paused) => _notifEngine.SetWindowsPaused(paused);
+    public PhoneGalleryDeviceSnapshot GetPhoneGallerySnapshot(string? deviceId) =>
+        GallerySnapshot is { } snapshot
+            ? snapshot with { DeviceId = deviceId ?? snapshot.DeviceId }
+            : new(deviceId ?? string.Empty, false, false, "none", "Not supported.", "all", null, string.Empty, "date_desc", [], [], false, false, null);
+    public bool RequestPhoneGalleryAlbums(string deviceId) => true;
+    public bool ListPhoneGalleryMedia(
+        string deviceId,
+        string collection,
+        string? albumId = null,
+        string? searchQuery = null,
+        string sortOrder = "date_desc",
+        bool append = false)
+    {
+        GalleryListRequests.Add((collection, albumId, searchQuery, sortOrder));
+        return true;
+    }
     public ValueTask DisposeAsync()
     {
         _notifEngine.Dispose();

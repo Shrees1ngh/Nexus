@@ -136,11 +136,24 @@ Nexus requests **only** permissions required for implemented features:
   - `phone.storage.access.request` *(Windows → Android)*: `{ action: "request_access" }`.
   - `phone.storage.access.status` *(Android → Windows)*: `{ granted, rootName?, message? }`.
   - `phone.storage.list.request` *(Windows → Android)*: `{ path, requestId }`.
+  - `phone.storage.list.cancel` *(Windows → Android)*: `{ requestId }`; cancels a superseded listing where possible.
   - `phone.storage.list.response` *(Android → Windows)*: `{ path, parentPath?, entries, success, error?, requestId, chunkIndex, totalChunks }`. Each entry includes `{ name, path, isDirectory, sizeBytes, lastModified, mimeType?, canRead, canWrite }`; multiple bounded chunks share the request ID and path.
   - `phone.storage.download.request` *(Windows → Android)*: `{ path, paths, batchId }`.
   - `phone.storage.download.response` *(Android → Windows)*: `{ path, accepted, message?, batchId, queuedCount }`.
-- **Bounds:** Each envelope is at most 16 KiB; paths are at most 512 characters; each listing chunk contains at most 30 entries and 12 KiB of listing payload; listings are capped at 1,024 chunks; one download request selects at most 128 paths, and recursive folder transfers are capped at 256 items.
+- **Bounds:** Each envelope is at most 16 KiB; paths are at most 512 characters; each listing chunk contains at most 30 entries and 12 KiB of listing payload; listings are capped at 1,024 chunks; one download request selects at most 128 paths, and recursive folder transfers are capped at 256 items. Windows caches up to 32 directory listings per peer for 30 seconds; `phone.storage.list.cancel` supersedes stale in-flight requests.
 - **Authorization & Android storage scope:** Capability negotiation is not authorization. Android requires the user to enable the `MANAGE_EXTERNAL_STORAGE` all-files access setting before listing or download requests are served. Paths are confined to shared storage, and symbolic links are rejected. Android continues to protect other apps' private data and restricts locations such as `Android/data` and `Android/obb`; this permission may be restricted by app-store policy.
+
+## Phone Gallery (`phone.gallery.v1`)
+
+- **Capability & transport:** Android advertises `phone.gallery.v1`; control requests and metadata use the authenticated WSS session, while explicitly requested media files use the existing peer-authenticated, pinned HTTPS transfer pipeline.
+- **Message types and payloads** use camelCase JSON:
+  - `phone.gallery.access.request` / `.access.status`: `{ action }` / `{ granted, scope, message? }`.
+  - `phone.gallery.albums.request` / `.albums.response`: `{ requestId }` / `{ albums, success, error?, requestId }`.
+  - `phone.gallery.list.request` / `.list.response`: `{ collection, albumId?, searchQuery?, sortOrder, offset, pageSize, requestId }` / `{ collection, albumId?, items, success, error?, requestId, offset, hasMore }`.
+  - `phone.gallery.thumbnail.request` / `.thumbnail.response`: `{ itemId, mediaType, requestId }` / `{ itemId, requestId, mimeType?, width, height, dataBase64?, error? }`.
+  - `phone.gallery.transfer.request` / `.transfer.response`: `{ itemIds, batchId, purpose }` / `{ accepted, message?, batchId, queuedCount, errorCode? }`. Android reports `item_unavailable` when a listed MediaStore item disappears; Windows refreshes the current gallery query. Transfer is user-initiated; thumbnail data is only for bounded previews.
+- **Bounds:** Pages contain at most 20 media items; album responses contain at most 40 albums; search queries are at most 128 characters; listing payloads are at most 12 KiB; encoded thumbnails are at most 8 KiB; and each transfer request selects at most 20 media items.
+- **Android access scope:** Media is queried through MediaStore, not recursive filesystem scanning. Android photo/video permissions are user-granted in the app settings; the reported scope may be partial or denied. Access is limited to media exposed by the granted platform permission.
 
 ## PC Storage Browser (`pc.storage.v1`)
 

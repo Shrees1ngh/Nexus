@@ -197,7 +197,14 @@ public sealed class SloshGauge : FrameworkElement
 
     private void UpdateHook()
     {
-        var needAnim = IsLoaded && IsVisible && (IsEnabled || Math.Abs(_targetL - _x) > 0.05 || Math.Abs(_v) > 0.5);
+        var hasMotion = _isDragging ||
+            Math.Abs(_targetL - _x) >= 0.05 ||
+            Math.Abs(_v) >= 2.0 ||
+            Math.Abs(_curlRate) >= 0.05 ||
+            Math.Abs(_curl) >= 0.004 ||
+            Math.Abs(_rate) >= 0.05 ||
+            Math.Abs(_slope) >= 0.005;
+        var needAnim = IsLoaded && IsVisible && hasMotion;
         if (needAnim && !_renderingHooked)
         {
             _lastSeconds = _clock.Elapsed.TotalSeconds;
@@ -279,6 +286,7 @@ public sealed class SloshGauge : FrameworkElement
         }
 
         InvalidateVisual();
+        UpdateHook();
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -307,6 +315,7 @@ public sealed class SloshGauge : FrameworkElement
         _isDragging = false;
         ReleaseMouseCapture();
         DragCompleted?.Invoke(this, EventArgs.Empty);
+        UpdateHook();
     }
 
     protected override void OnLostMouseCapture(MouseEventArgs e)
@@ -316,6 +325,7 @@ public sealed class SloshGauge : FrameworkElement
         {
             _isDragging = false;
             DragCompleted?.Invoke(this, EventArgs.Empty);
+            UpdateHook();
         }
     }
 

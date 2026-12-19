@@ -122,6 +122,9 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged;
     public event Action<string>? PhoneStorageStateChanged;
     public event Action<ClipboardCopyReadyEvent>? PhoneStorageClipboardCopyReady;
+    public event Action<string>? PhoneGalleryStateChanged;
+    public event Action<PhoneGalleryPreviewReadyEvent>? PhoneGalleryPreviewReady;
+    public event Action<PhoneGalleryShareReadyEvent>? PhoneGalleryShareReady;
 
     private FileTransferEngine? _fileTransferEngine;
     private TransferHistoryStore? _transferHistoryStore;
@@ -143,6 +146,7 @@ public sealed class NexusHostRuntime : INexusHostController
     private WebcamStreamingService? _webcamStreamingService;
     private AudioBridgeService? _audioBridgeService;
     private PhoneStorageEngine? _phoneStorageEngine;
+    private PhoneGalleryEngine? _phoneGalleryEngine;
     private PcStorageEngine? _pcStorageEngine;
     private HostTelemetryPublisher? _hostTelemetryPublisher;
     private readonly HashSet<string> _connectedPeerIds = new(StringComparer.Ordinal);
@@ -236,6 +240,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _webcamStreamingService?.OnPeerDisconnected(id);
                         _audioBridgeService?.OnPeerDisconnected(id);
                         _phoneStorageEngine?.OnPeerDisconnected(id);
+                        _phoneGalleryEngine?.OnPeerDisconnected(id);
                     }
                     foreach (var id in connectedNow)
                     {
@@ -254,6 +259,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _pcRemoteEngine?.OnDeviceSessionConnected(session.DeviceId, session.SessionId, session.Capabilities ?? []);
                         _pcDisplayCastService?.OnDeviceSessionConnected(session.DeviceId, session.Capabilities ?? []);
                         _phoneStorageEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
+                        _phoneGalleryEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -285,7 +291,16 @@ public sealed class NexusHostRuntime : INexusHostController
                     {
                         _fileTransferEngine?.AcceptIncomingOffer(snap.TransferId, destDir);
                     }
+                    if (snap.Direction == FileTransferDirection.AndroidToWindows &&
+                        snap.State == FileTransferState.Offered &&
+                        _phoneGalleryEngine is not null &&
+                        _phoneGalleryEngine.TryBindIncomingTransferDestination(snap, out var galleryDest) &&
+                        !string.IsNullOrWhiteSpace(galleryDest))
+                    {
+                        _fileTransferEngine?.AcceptIncomingOffer(snap.TransferId, galleryDest);
+                    }
                     _phoneStorageEngine?.OnTransferUpdated(snap);
+                    _phoneGalleryEngine?.OnTransferUpdated(snap);
                     RaiseSafe(FileTransferUpdated, snap);
                 };
                 try { _fileTransferEngine.CleanupStalePartialFiles(TimeSpan.FromDays(7)); } catch { }
@@ -419,6 +434,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     _webcamStreamingService?.OnDeviceRevoked(devId);
                     _audioBridgeService?.OnPeerDisconnected(devId);
                     _phoneStorageEngine?.RevokePeer(devId);
+                    _phoneGalleryEngine?.RevokePeer(devId);
                 };
 
                 _webcamStreamingService = new WebcamStreamingService(
@@ -482,6 +498,16 @@ public sealed class NexusHostRuntime : INexusHostController
                 _phoneStorageEngine.ClipboardCopyReady += evt => RaiseSafe(PhoneStorageClipboardCopyReady, evt);
                 _wsHandler.PhoneStorageMessageReceived += (devId, sessionId, msgType, payload) =>
                     _phoneStorageEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, payload);
+
+                _phoneGalleryEngine = new PhoneGalleryEngine(
+                    sendControlMessage: (devId, sessionId, msgType, payload) =>
+                        _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
+                    log: EmitLog);
+                _phoneGalleryEngine.StateChanged += devId => RaiseSafe(PhoneGalleryStateChanged, devId);
+                _phoneGalleryEngine.PreviewReady += evt => RaiseSafe(PhoneGalleryPreviewReady, evt);
+                _phoneGalleryEngine.ShareReady += evt => RaiseSafe(PhoneGalleryShareReady, evt);
+                _wsHandler.PhoneGalleryMessageReceived += (devId, sessionId, msgType, payload) =>
+                    _phoneGalleryEngine?.HandleIncomingControlMessage(devId, sessionId, msgType, payload);
 
                 _pcStorageEngine = new PcStorageEngine(
                     sendControlMessage: (devId, sessionId, msgType, payload) =>
@@ -839,6 +865,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _pcDisplayCastService = null;
         _phoneStorageEngine?.Dispose();
         _phoneStorageEngine = null;
+        _phoneGalleryEngine?.Dispose();
+        _phoneGalleryEngine = null;
         _pcStorageEngine?.Dispose();
         _pcStorageEngine = null;
         _pairingManager = null;
@@ -1318,8 +1346,8 @@ public sealed class NexusHostRuntime : INexusHostController
     public bool RequestPhoneStorageAccessStatus(string deviceId) =>
         _phoneStorageEngine?.RequestAccessStatus(deviceId) ?? false;
 
-    public bool ListPhoneStorageDirectory(string deviceId, string path) =>
-        _phoneStorageEngine?.ListDirectory(deviceId, path) ?? false;
+    public bool ListPhoneStorageDirectory(string deviceId, string path, bool forceRefresh = false) =>
+        _phoneStorageEngine?.ListDirectory(deviceId, path, forceRefresh) ?? false;
 
     public (bool Sent, string? ErrorMessage) DownloadFromPhoneStorage(
         string deviceId,
@@ -1328,6 +1356,56 @@ public sealed class NexusHostRuntime : INexusHostController
         bool isClipboardCopy = false) =>
         _phoneStorageEngine?.RequestDownload(deviceId, paths, destinationDirectory, isClipboardCopy)
         ?? (false, "Host runtime is not running.");
+
+    public PhoneGalleryDeviceSnapshot GetPhoneGallerySnapshot(string? deviceId) =>
+        _phoneGalleryEngine?.GetSnapshot(deviceId)
+        ?? new PhoneGalleryDeviceSnapshot(
+            deviceId ?? string.Empty, false, false, "none", "Host runtime is not running.",
+            "all", null, string.Empty, "date_desc", [], [], false, false, null);
+
+    public bool RequestPhoneGalleryAccessStatus(string deviceId) =>
+        _phoneGalleryEngine?.RequestAccessStatus(deviceId) ?? false;
+
+    public bool RequestPhoneGalleryAlbums(string deviceId) =>
+        _phoneGalleryEngine?.RequestAlbums(deviceId) ?? false;
+
+    public bool ListPhoneGalleryMedia(
+        string deviceId,
+        string collection,
+        string? albumId = null,
+        string? searchQuery = null,
+        string sortOrder = "date_desc",
+        bool append = false) =>
+        _phoneGalleryEngine?.ListMedia(deviceId, collection, albumId, searchQuery, sortOrder, append) ?? false;
+
+    public bool LoadNextPhoneGalleryPage(string deviceId) =>
+        _phoneGalleryEngine?.LoadNextPage(deviceId) ?? false;
+
+    public bool RequestPhoneGalleryThumbnail(string deviceId, string itemId, string mediaType) =>
+        _phoneGalleryEngine?.RequestThumbnail(deviceId, itemId, mediaType) ?? false;
+
+    public byte[]? GetPhoneGalleryThumbnail(string deviceId, string itemId) =>
+        _phoneGalleryEngine?.GetThumbnailBytes(deviceId, itemId);
+
+    public (bool Sent, string? ErrorMessage) DownloadPhoneGalleryMedia(
+        string deviceId,
+        IReadOnlyList<string> itemIds,
+        string destinationDirectory) =>
+        _phoneGalleryEngine?.RequestDownload(deviceId, itemIds, destinationDirectory)
+        ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? ErrorMessage) PreviewPhoneGalleryMedia(string deviceId, string itemId) =>
+        _phoneGalleryEngine?.RequestPreview(deviceId, itemId)
+        ?? (false, "Host runtime is not running.");
+
+    public (bool Sent, string? ErrorMessage) SharePhoneGalleryMedia(
+        string deviceId,
+        IReadOnlyList<string> itemIds) =>
+        _phoneGalleryEngine?.RequestShare(deviceId, itemIds)
+        ?? (false, "Host runtime is not running.");
+
+    public bool DeletePhoneGalleryPreview(string? path) =>
+        _phoneGalleryEngine?.DeletePreviewFile(path) ?? false;
 
     public async ValueTask DisposeAsync()
     {

@@ -115,9 +115,20 @@ object MessageTypes {
     const val PHONE_STORAGE_ACCESS_STATUS = "phone.storage.access.status"
 
     const val PHONE_STORAGE_LIST_REQUEST = "phone.storage.list.request"
+    const val PHONE_STORAGE_LIST_CANCEL = "phone.storage.list.cancel"
     const val PHONE_STORAGE_LIST_RESPONSE = "phone.storage.list.response"
     const val PHONE_STORAGE_DOWNLOAD_REQUEST = "phone.storage.download.request"
     const val PHONE_STORAGE_DOWNLOAD_RESPONSE = "phone.storage.download.response"
+    const val PHONE_GALLERY_ACCESS_REQUEST = "phone.gallery.access.request"
+    const val PHONE_GALLERY_ACCESS_STATUS = "phone.gallery.access.status"
+    const val PHONE_GALLERY_LIST_REQUEST = "phone.gallery.list.request"
+    const val PHONE_GALLERY_LIST_RESPONSE = "phone.gallery.list.response"
+    const val PHONE_GALLERY_ALBUMS_REQUEST = "phone.gallery.albums.request"
+    const val PHONE_GALLERY_ALBUMS_RESPONSE = "phone.gallery.albums.response"
+    const val PHONE_GALLERY_THUMBNAIL_REQUEST = "phone.gallery.thumbnail.request"
+    const val PHONE_GALLERY_THUMBNAIL_RESPONSE = "phone.gallery.thumbnail.response"
+    const val PHONE_GALLERY_TRANSFER_REQUEST = "phone.gallery.transfer.request"
+    const val PHONE_GALLERY_TRANSFER_RESPONSE = "phone.gallery.transfer.response"
     const val PC_STORAGE_LIST_REQUEST = "pc.storage.list.request"
     const val PC_STORAGE_LIST_RESPONSE = "pc.storage.list.response"
     const val PC_STORAGE_DOWNLOAD_REQUEST = "pc.storage.download.request"
@@ -141,6 +152,7 @@ object Capabilities {
     const val PC_DISPLAY_V1 = "pc.display.v1"
     const val CALLS_V1 = "calls.v1"
     const val PHONE_STORAGE_V1 = "phone.storage.v1"
+    const val PHONE_GALLERY_V1 = "phone.gallery.v1"
     const val PC_STORAGE_V1 = "pc.storage.v1"
 }
 
@@ -602,6 +614,11 @@ data class PhoneStorageListRequestPayload(
 )
 
 @Serializable
+data class PhoneStorageListCancelPayload(
+    val requestId: String
+)
+
+@Serializable
 data class PhoneStorageEntryPayload(
     val name: String,
     val path: String,
@@ -639,6 +656,122 @@ data class PhoneStorageDownloadResponsePayload(
     val message: String? = null,
     val batchId: String? = null,
     val queuedCount: Int = 0
+)
+
+object PhoneGalleryProtocolBounds {
+    const val MAX_PAGE_SIZE = 20
+    const val MAX_OFFSET = 1_000_000
+    const val MAX_SEARCH_QUERY_LENGTH = 128
+    const val MAX_ALBUMS = 40
+    const val MAX_LIST_RESPONSE_PAYLOAD_BYTES = 12 * 1024
+    const val MAX_THUMBNAIL_BYTES = 8 * 1024
+    const val MAX_TRANSFER_ITEMS = 20
+}
+
+@Serializable
+data class PhoneGalleryAccessRequestPayload(
+    val action: String = "check_access"
+)
+
+@Serializable
+data class PhoneGalleryAccessStatusPayload(
+    val granted: Boolean,
+    val scope: String = "none",
+    val message: String? = null
+)
+
+@Serializable
+data class PhoneGalleryListRequestPayload(
+    val collection: String = "all",
+    val albumId: String? = null,
+    val searchQuery: String? = null,
+    val sortOrder: String = "date_desc",
+    val offset: Int = 0,
+    val pageSize: Int = PhoneGalleryProtocolBounds.MAX_PAGE_SIZE,
+    val requestId: String
+)
+
+@Serializable
+data class PhoneGalleryMediaPayload(
+    val itemId: String,
+    val displayName: String,
+    val mediaType: String,
+    val mimeType: String? = null,
+    val sizeBytes: Long,
+    val dateTakenMs: Long,
+    val durationMs: Long? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val albumId: String? = null,
+    val albumName: String? = null
+)
+
+@Serializable
+data class PhoneGalleryListResponsePayload(
+    val collection: String,
+    val albumId: String? = null,
+    val items: List<PhoneGalleryMediaPayload>,
+    val success: Boolean = true,
+    val error: String? = null,
+    val requestId: String,
+    val offset: Int,
+    val hasMore: Boolean
+)
+
+@Serializable
+data class PhoneGalleryAlbumsRequestPayload(
+    val requestId: String
+)
+
+@Serializable
+data class PhoneGalleryAlbumPayload(
+    val albumId: String,
+    val name: String,
+    val itemCount: Int,
+    val coverItemId: String?,
+    val coverMediaType: String?
+)
+
+@Serializable
+data class PhoneGalleryAlbumsResponsePayload(
+    val albums: List<PhoneGalleryAlbumPayload>,
+    val success: Boolean = true,
+    val error: String? = null,
+    val requestId: String
+)
+
+@Serializable
+data class PhoneGalleryThumbnailRequestPayload(
+    val itemId: String,
+    val mediaType: String,
+    val requestId: String
+)
+
+@Serializable
+data class PhoneGalleryThumbnailResponsePayload(
+    val itemId: String,
+    val requestId: String,
+    val mimeType: String? = null,
+    val width: Int = 0,
+    val height: Int = 0,
+    val dataBase64: String? = null,
+    val error: String? = null
+)
+
+@Serializable
+data class PhoneGalleryTransferRequestPayload(
+    val itemIds: List<String>,
+    val batchId: String,
+    val purpose: String
+)
+
+@Serializable
+data class PhoneGalleryTransferResponsePayload(
+    val accepted: Boolean,
+    val message: String? = null,
+    val batchId: String,
+    val queuedCount: Int = 0,
+    val errorCode: String? = null
 )
 
 @Serializable

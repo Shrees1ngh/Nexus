@@ -31,12 +31,21 @@ class PhoneStorageProtocolTests {
         assertEquals("phone.storage.access.request", MessageTypes.PHONE_STORAGE_ACCESS_REQUEST)
         assertEquals("phone.storage.access.status", MessageTypes.PHONE_STORAGE_ACCESS_STATUS)
         assertEquals("phone.storage.list.request", MessageTypes.PHONE_STORAGE_LIST_REQUEST)
+        assertEquals("phone.storage.list.cancel", MessageTypes.PHONE_STORAGE_LIST_CANCEL)
         assertEquals("phone.storage.list.response", MessageTypes.PHONE_STORAGE_LIST_RESPONSE)
         assertEquals("phone.storage.download.request", MessageTypes.PHONE_STORAGE_DOWNLOAD_REQUEST)
         assertEquals("phone.storage.download.response", MessageTypes.PHONE_STORAGE_DOWNLOAD_RESPONSE)
+        assertEquals("phone.gallery.list.request", MessageTypes.PHONE_GALLERY_LIST_REQUEST)
+        assertEquals("phone.gallery.thumbnail.response", MessageTypes.PHONE_GALLERY_THUMBNAIL_RESPONSE)
+        assertEquals("phone.gallery.transfer.request", MessageTypes.PHONE_GALLERY_TRANSFER_REQUEST)
+        assertEquals("phone.gallery.v1", Capabilities.PHONE_GALLERY_V1)
 
         val requestJson = ProtocolJson.json.encodeToString(PhoneStorageListRequestPayload("DCIM", "req-1"))
         assertEquals("""{"path":"DCIM","requestId":"req-1"}""", requestJson)
+        assertEquals(
+            """{"requestId":"req-1"}""",
+            ProtocolJson.json.encodeToString(PhoneStorageListCancelPayload("req-1"))
+        )
 
         val responseJson = ProtocolJson.json.encodeToString(
             PhoneStorageDownloadResponsePayload("DCIM/photo.jpg", true, "Queued 1 item.", "batch-1", 1)
@@ -56,6 +65,10 @@ class PhoneStorageProtocolTests {
         assertEquals(1024, PhoneStorageProtocolBounds.MAX_DIRECTORY_CHUNKS)
         assertEquals(128, PhoneStorageProtocolBounds.MAX_DOWNLOAD_PATHS_PER_REQUEST)
         assertEquals(256, PhoneStorageProtocolBounds.MAX_RECURSIVE_ITEMS)
+        assertEquals(20, PhoneGalleryProtocolBounds.MAX_PAGE_SIZE)
+        assertEquals(40, PhoneGalleryProtocolBounds.MAX_ALBUMS)
+        assertEquals(8 * 1024, PhoneGalleryProtocolBounds.MAX_THUMBNAIL_BYTES)
+        assertEquals(20, PhoneGalleryProtocolBounds.MAX_TRANSFER_ITEMS)
         assertFalse(PhoneStorageProtocolBounds.MAX_LIST_RESPONSE_PAYLOAD_BYTES >= PhoneStorageProtocolBounds.MAX_ENVELOPE_BYTES)
 
         assertEquals("pc.storage.list.request", MessageTypes.PC_STORAGE_LIST_REQUEST)

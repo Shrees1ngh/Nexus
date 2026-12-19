@@ -138,9 +138,20 @@ public static class MessageTypes
     public const string PhoneStorageAccessRequest = "phone.storage.access.request";
     public const string PhoneStorageAccessStatus = "phone.storage.access.status";
     public const string PhoneStorageListRequest = "phone.storage.list.request";
+    public const string PhoneStorageListCancel = "phone.storage.list.cancel";
     public const string PhoneStorageListResponse = "phone.storage.list.response";
     public const string PhoneStorageDownloadRequest = "phone.storage.download.request";
     public const string PhoneStorageDownloadResponse = "phone.storage.download.response";
+    public const string PhoneGalleryAccessRequest = "phone.gallery.access.request";
+    public const string PhoneGalleryAccessStatus = "phone.gallery.access.status";
+    public const string PhoneGalleryListRequest = "phone.gallery.list.request";
+    public const string PhoneGalleryListResponse = "phone.gallery.list.response";
+    public const string PhoneGalleryAlbumsRequest = "phone.gallery.albums.request";
+    public const string PhoneGalleryAlbumsResponse = "phone.gallery.albums.response";
+    public const string PhoneGalleryThumbnailRequest = "phone.gallery.thumbnail.request";
+    public const string PhoneGalleryThumbnailResponse = "phone.gallery.thumbnail.response";
+    public const string PhoneGalleryTransferRequest = "phone.gallery.transfer.request";
+    public const string PhoneGalleryTransferResponse = "phone.gallery.transfer.response";
 
     // Windows PC storage browser (Android -> Windows)
     public const string PcStorageListRequest = "pc.storage.list.request";
@@ -167,6 +178,7 @@ public static class Capabilities
     public const string PcDisplayV1 = "pc.display.v1";
     public const string CallsV1 = "calls.v1";
     public const string PhoneStorageV1 = "phone.storage.v1";
+    public const string PhoneGalleryV1 = "phone.gallery.v1";
     public const string PcStorageV1 = "pc.storage.v1";
 }
 

@@ -3,6 +3,7 @@ package com.nexus.android.ui.screens
 import android.app.role.RoleManager
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -72,6 +73,39 @@ import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
 import com.nexus.android.ui.theme.NexusIcons
 import com.nexus.android.ui.theme.NexusTokens
+
+private fun phoneGalleryPermissions(): Array<String> = when {
+    Build.VERSION.SDK_INT >= 34 -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO,
+        Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+    )
+    Build.VERSION.SDK_INT >= 33 -> arrayOf(
+        Manifest.permission.READ_MEDIA_IMAGES,
+        Manifest.permission.READ_MEDIA_VIDEO
+    )
+    else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+}
+
+private fun phoneGalleryPermissionSummary(context: Context): Pair<Boolean, String> {
+    val allFilesAccess = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+        android.os.Environment.isExternalStorageManager()
+    val images = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_IMAGES) ==
+        PackageManager.PERMISSION_GRANTED
+    val videos = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) ==
+        PackageManager.PERMISSION_GRANTED
+    val selected = Build.VERSION.SDK_INT >= 34 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) ==
+        PackageManager.PERMISSION_GRANTED
+    val legacy = Build.VERSION.SDK_INT < 33 &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+        PackageManager.PERMISSION_GRANTED
+    return when {
+        allFilesAccess || images && videos || legacy -> true to "Full media access is allowed."
+        images || videos || selected -> true to "Limited media access is allowed."
+        else -> false to "Grant access to browse phone photos and videos."
+    }
+}
 
 enum class SettingsCategory(val routeSegment: String, val title: String) {
     APPEARANCE("appearance", "Appearance"),
@@ -938,12 +972,19 @@ fun FilesSyncSettingsScreen(
     val targetHostId = state.activeHostDeviceId ?: state.selectedHostDeviceId ?: state.preferredHostDeviceId
     val targetHostName = state.activeHostName ?: state.preferredHostName ?: "selected PC"
     val hasTargetHost = targetHostId != null
+    var galleryAccessSummary by remember { mutableStateOf(phoneGalleryPermissionSummary(context)) }
     val phoneStorageSettingsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { onRefreshPhoneStorageAccess() }
     val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { onRefreshPhoneStorageAccess() }
+    val galleryPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        galleryAccessSummary = phoneGalleryPermissionSummary(context)
+        onRefreshPhoneStorageAccess()
+    }
     val openPhoneStorageAccessSettings = {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val appSettingsIntent = Intent(
@@ -1030,6 +1071,25 @@ fun FilesSyncSettingsScreen(
                 } else {
                     "Android 11 or later is required for full shared-storage access."
                 },
+                style = MaterialTheme.typography.bodySmall,
+                color = semantic.textSecondary
+            )
+        }
+
+        NexusCard {
+            Text("Phone gallery", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
+            NexusSettingsRow(
+                title = "Photos and videos",
+                subtitle = galleryAccessSummary.second,
+                icon = NexusIcons.Image,
+                trailingText = if (galleryAccessSummary.first) "Allowed" else "Required",
+                showChevron = true,
+                onClick = {
+                    galleryPermissionLauncher.launch(phoneGalleryPermissions())
+                }
+            )
+            Text(
+                text = "Android may limit Nexus to the photos and videos you select. You can change this access here at any time.",
                 style = MaterialTheme.typography.bodySmall,
                 color = semantic.textSecondary
             )

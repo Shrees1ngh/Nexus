@@ -1,0 +1,125 @@
+<Window x:Class="Nexus.Desktop.Views.PhoneGalleryViewerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Nexus Gallery"
+        Width="1280"
+        Height="820"
+        MinWidth="760"
+        MinHeight="540"
+        WindowStartupLocation="CenterOwner"
+        Background="#101215"
+        Foreground="White"
+        KeyDown="OnKeyDown"
+        Closed="OnClosed">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </Window.Resources>
+
+    <Grid Margin="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0"
+                Background="#191D20"
+                BorderBrush="#343A3E"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="10">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0"
+                        Content="Close"
+                        Command="{Binding PhoneGalleryCloseViewerCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}" />
+                <StackPanel Grid.Column="1"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                    <Button Content="Previous"
+                            Command="{Binding PhoneGalleryPreviousViewerItemCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,10,0" />
+                    <TextBlock Text="{Binding PhoneGalleryViewerPositionText}"
+                               VerticalAlignment="Center"
+                               MinWidth="64"
+                               TextAlignment="Center" />
+                    <Button Content="Next"
+                            Command="{Binding PhoneGalleryNextViewerItemCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="10,0,0,0" />
+                </StackPanel>
+                <Button Grid.Column="2"
+                        Content="Download"
+                        Command="{Binding PhoneGalleryViewerDownloadCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="10" ClipToBounds="True">
+            <Image Source="{Binding PhoneGalleryPreviewImage}"
+                   Stretch="Uniform"
+                   HorizontalAlignment="Stretch"
+                   VerticalAlignment="Stretch"
+                   RenderOptions.BitmapScalingMode="HighQuality"
+                   RenderTransformOrigin="0.5,0.5"
+                   Visibility="{Binding IsPhoneGalleryPreviewImage, Converter={StaticResource BoolToVis}}">
+                <Image.RenderTransform>
+                    <ScaleTransform ScaleX="{Binding PhoneGalleryViewerZoom}"
+                                    ScaleY="{Binding PhoneGalleryViewerZoom}" />
+                </Image.RenderTransform>
+            </Image>
+            <MediaElement Source="{Binding PhoneGalleryPreviewUri}"
+                          Stretch="Uniform"
+                          LoadedBehavior="Play"
+                          UnloadedBehavior="Stop"
+                          Visibility="{Binding PhoneGalleryPreviewIsVideo, Converter={StaticResource BoolToVis}}" />
+            <StackPanel HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        Visibility="{Binding IsPhoneGalleryViewerLoading, Converter={StaticResource BoolToVis}}">
+                <ProgressBar Width="180" Height="4" IsIndeterminate="True" />
+                <TextBlock Text="{Binding PhoneGalleryViewerStatusText}"
+                           HorizontalAlignment="Center"
+                           Margin="0,12,0,0" />
+            </StackPanel>
+            <TextBlock Text="{Binding PhoneGalleryViewerStatusText}"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center"
+                       TextWrapping="Wrap"
+                       MaxWidth="520"
+                       Visibility="{Binding HasPhoneGalleryViewerError, Converter={StaticResource BoolToVis}}" />
+        </Grid>
+
+        <Border Grid.Row="2"
+                Background="#191D20"
+                BorderBrush="#343A3E"
+                BorderThickness="1"
+                CornerRadius="12"
+                Padding="8">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <Button Content="-"
+                        Command="{Binding PhoneGalleryZoomOutCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        MinWidth="42" />
+                <TextBlock Text="{Binding PhoneGalleryViewerZoomText}"
+                           VerticalAlignment="Center"
+                           MinWidth="60"
+                           TextAlignment="Center" />
+                <Button Content="+"
+                        Command="{Binding PhoneGalleryZoomInCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        MinWidth="42" />
+                <Button Content="Reset zoom"
+                        Command="{Binding PhoneGalleryResetZoomCommand}"
+                        Style="{StaticResource SecondaryButtonStyle}"
+                        Margin="10,0,0,0" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

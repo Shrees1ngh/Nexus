@@ -23,6 +23,8 @@ public sealed record PhoneStorageListRequestPayload(
     string Path = "",
     string? RequestId = null);
 
+public sealed record PhoneStorageListCancelPayload(string RequestId);
+
 public sealed record PhoneStorageEntryPayload(
     string Name,
     string Path,
@@ -54,3 +56,94 @@ public sealed record PhoneStorageDownloadResponsePayload(
     string? Message = null,
     string? BatchId = null,
     int QueuedCount = 0);
+
+public static class PhoneGalleryProtocolBounds
+{
+    public const int MaxPageSize = 20;
+    public const int MaxOffset = 1_000_000;
+    public const int MaxSearchQueryLength = 128;
+    public const int MaxAlbums = 40;
+    public const int MaxListResponsePayloadBytes = 12 * 1024;
+    public const int MaxThumbnailBytes = 8 * 1024;
+    public const int MaxTransferItems = 20;
+}
+
+public sealed record PhoneGalleryAccessRequestPayload(string Action = "check_access");
+
+public sealed record PhoneGalleryAccessStatusPayload(
+    bool Granted,
+    string Scope = "none",
+    string? Message = null);
+
+public sealed record PhoneGalleryListRequestPayload(
+    string Collection,
+    string? AlbumId,
+    string? SearchQuery,
+    string SortOrder,
+    int Offset,
+    int PageSize,
+    string RequestId);
+
+public sealed record PhoneGalleryMediaPayload(
+    string ItemId,
+    string DisplayName,
+    string MediaType,
+    string? MimeType,
+    long SizeBytes,
+    long DateTakenMs,
+    long? DurationMs,
+    int Width,
+    int Height,
+    string? AlbumId,
+    string? AlbumName);
+
+public sealed record PhoneGalleryListResponsePayload(
+    string Collection,
+    string? AlbumId,
+    IReadOnlyList<PhoneGalleryMediaPayload> Items,
+    bool Success,
+    string? Error,
+    string RequestId,
+    int Offset,
+    bool HasMore);
+
+public sealed record PhoneGalleryAlbumsRequestPayload(string RequestId);
+
+public sealed record PhoneGalleryAlbumPayload(
+    string AlbumId,
+    string Name,
+    int ItemCount,
+    string? CoverItemId,
+    string? CoverMediaType);
+
+public sealed record PhoneGalleryAlbumsResponsePayload(
+    IReadOnlyList<PhoneGalleryAlbumPayload> Albums,
+    bool Success,
+    string? Error,
+    string RequestId);
+
+public sealed record PhoneGalleryThumbnailRequestPayload(
+    string ItemId,
+    string MediaType,
+    string RequestId);
+
+public sealed record PhoneGalleryThumbnailResponsePayload(
+    string ItemId,
+    string RequestId,
+    string? MimeType,
+    int Width,
+    int Height,
+    string? DataBase64,
+    string? Error);
+
+public sealed record PhoneGalleryTransferRequestPayload(
+    IReadOnlyList<string> ItemIds,
+    string BatchId,
+    string Purpose);
+
+public sealed record PhoneGalleryTransferResponsePayload(
+    bool Accepted,
+    string? Message,
+    string BatchId,
+    int QueuedCount,
+    string? ErrorCode = null);

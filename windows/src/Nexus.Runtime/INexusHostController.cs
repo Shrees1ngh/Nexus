@@ -121,6 +121,9 @@ public interface INexusHostController : IAsyncDisposable
     event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged { add { } remove { } }
     event Action<string>? PhoneStorageStateChanged { add { } remove { } }
     event Action<ClipboardCopyReadyEvent>? PhoneStorageClipboardCopyReady { add { } remove { } }
+    event Action<string>? PhoneGalleryStateChanged { add { } remove { } }
+    event Action<PhoneGalleryPreviewReadyEvent>? PhoneGalleryPreviewReady { add { } remove { } }
+    event Action<PhoneGalleryShareReadyEvent>? PhoneGalleryShareReady { add { } remove { } }
 
     Task<bool> StartAsync(int port = 5443, CancellationToken ct = default);
     Task StopAsync();
@@ -294,10 +297,33 @@ public interface INexusHostController : IAsyncDisposable
     PhoneStorageDeviceSnapshot GetPhoneStorageSnapshot(string? deviceId) =>
         new(deviceId ?? string.Empty, false, false, null, "Not supported.", string.Empty, null, [], false, null);
     bool RequestPhoneStorageAccessStatus(string deviceId) => false;
-    bool ListPhoneStorageDirectory(string deviceId, string path) => false;
+    bool ListPhoneStorageDirectory(string deviceId, string path, bool forceRefresh = false) => false;
     (bool Sent, string? ErrorMessage) DownloadFromPhoneStorage(
         string deviceId,
         IReadOnlyList<string> paths,
         string destinationDirectory,
         bool isClipboardCopy = false) => (false, "Not supported.");
+    PhoneGalleryDeviceSnapshot GetPhoneGallerySnapshot(string? deviceId) =>
+        new(deviceId ?? string.Empty, false, false, "none", "Not supported.", "all", null, string.Empty, "date_desc", [], [], false, false, null);
+    bool RequestPhoneGalleryAccessStatus(string deviceId) => false;
+    bool RequestPhoneGalleryAlbums(string deviceId) => false;
+    bool ListPhoneGalleryMedia(
+        string deviceId,
+        string collection,
+        string? albumId = null,
+        string? searchQuery = null,
+        string sortOrder = "date_desc",
+        bool append = false) => false;
+    bool LoadNextPhoneGalleryPage(string deviceId) => false;
+    bool RequestPhoneGalleryThumbnail(string deviceId, string itemId, string mediaType) => false;
+    byte[]? GetPhoneGalleryThumbnail(string deviceId, string itemId) => null;
+    (bool Sent, string? ErrorMessage) DownloadPhoneGalleryMedia(
+        string deviceId,
+        IReadOnlyList<string> itemIds,
+        string destinationDirectory) => (false, "Not supported.");
+    (bool Sent, string? ErrorMessage) PreviewPhoneGalleryMedia(string deviceId, string itemId) => (false, "Not supported.");
+    (bool Sent, string? ErrorMessage) SharePhoneGalleryMedia(
+        string deviceId,
+        IReadOnlyList<string> itemIds) => (false, "Not supported.");
+    bool DeletePhoneGalleryPreview(string? path) => false;
 }

@@ -139,8 +139,9 @@ public sealed class FeatureCapabilityRegistry
                 string.Empty),
             [FeatureCapabilityId.PhoneGallery] = new(
                 FeatureCapabilityId.PhoneGallery, "Phone gallery", "Files",
-                false, false, true, string.Empty,
-                "Remote photo and video gallery browsing is planned."),
+                true, false, true,
+                "Browse Android MediaStore photos and videos, view album thumbnails, preview media, and explicitly download or share selections.",
+                string.Empty),
             [FeatureCapabilityId.FolderSync] = new(
                 FeatureCapabilityId.FolderSync, "Folder synchronization", "Files",
                 false, false, true, string.Empty,

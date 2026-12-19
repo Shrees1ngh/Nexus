@@ -547,41 +547,199 @@
             </Border>
         </StackPanel>
 
-        <!-- TAB 3: GALLERY (Planned) -->
+        <!-- TAB 3: GALLERY -->
         <StackPanel Visibility="{Binding IsFilesGallerySelected, Converter={StaticResource BoolToVis}}">
-            <controls:CapabilityBanner Descriptor="{Binding GalleryCapability}" />
-            <Border Style="{DynamicResource CardBorderStyle}">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,14">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button Content="Download selected" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                            <Button Content="Share" IsEnabled="False" Style="{StaticResource SecondaryButtonStyle}" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal">
-                            <Border Background="{DynamicResource SelectedBackgroundBrush}" CornerRadius="8" Padding="12,6" Margin="0,0,6,0">
-                                <TextBlock Text="All photos" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
-                            </Border>
-                            <Border Background="{DynamicResource SecondarySurfaceBrush}" CornerRadius="8" Padding="12,6" Margin="0,0,6,0">
-                                <TextBlock Text="Camera" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
-                            </Border>
-                            <Border Background="{DynamicResource SecondarySurfaceBrush}" CornerRadius="8" Padding="12,6">
-                                <TextBlock Text="Screenshots" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" />
-                            </Border>
-                        </StackPanel>
-                    </DockPanel>
-                    <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="28">
-                        <StackPanel HorizontalAlignment="Center">
-                            <Viewbox Width="32" Height="32" Margin="0,0,0,10">
-                                <Canvas Width="24" Height="24">
-                                    <Path Data="{StaticResource IconImage}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock Text="Phone gallery" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                            <TextBlock Text="View albums, preview photos and videos, and save media to Windows when gallery streaming is implemented." Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0" />
-                        </StackPanel>
-                    </Border>
+            <DockPanel Margin="0,0,0,12">
+                <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding PhoneGallerySelectionSummaryText}"
+                               VerticalAlignment="Center"
+                               Margin="0,0,10,0"
+                               Visibility="{Binding HasPhoneGallerySelection, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="Download selected"
+                            Command="{Binding PhoneGalleryDownloadSelectedCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0"
+                            Visibility="{Binding HasPhoneGallerySelection, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="Share selected"
+                            Command="{Binding PhoneGalleryShareSelectedCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0"
+                            Visibility="{Binding HasPhoneGallerySelection, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="Clear selection"
+                            Command="{Binding PhoneGalleryClearSelectionCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="0,0,8,0"
+                            Visibility="{Binding HasPhoneGallerySelection, Converter={StaticResource BoolToVis}}" />
+                    <Button Content="Refresh"
+                            Command="{Binding PhoneGalleryRefreshCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}" />
+                </WrapPanel>
+                <TextBlock Text="Gallery"
+                           Style="{StaticResource SectionHeadingStyle}"
+                           VerticalAlignment="Center" />
+            </DockPanel>
+
+            <TextBlock Text="{Binding PhoneGalleryStatusText}"
+                       Style="{StaticResource SecondaryTextStyle}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,0,8"
+                       Visibility="{Binding HasPhoneGalleryNotice, Converter={StaticResource BoolToVis}}" />
+            <Border Background="{DynamicResource ErrorSurfaceBrush}"
+                    CornerRadius="8"
+                    Padding="10"
+                    Visibility="{Binding HasPhoneGalleryError, Converter={StaticResource BoolToVis}}"
+                    Margin="0,0,0,10">
+                <TextBlock Text="{Binding PhoneGalleryErrorText}"
+                           Foreground="{DynamicResource DangerBrush}"
+                           TextWrapping="Wrap" />
+            </Border>
+
+            <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
+                    Padding="20"
+                    Visibility="{Binding NeedsPhoneGalleryAccess, Converter={StaticResource BoolToVis}}">
+                <StackPanel HorizontalAlignment="Center">
+                    <TextBlock Text="Allow photo and video access on Android"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="Grant Photos and videos access in Nexus on your phone."
+                               Style="{StaticResource SecondaryTextStyle}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,4,0,10" />
+                    <Button Content="Check access again"
+                            Command="{Binding PhoneGalleryCheckAccessCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            HorizontalAlignment="Center" />
                 </StackPanel>
             </Border>
+
+            <StackPanel Visibility="{Binding HasPhoneGalleryAccess, Converter={StaticResource BoolToVis}}">
+                <WrapPanel Margin="0,0,0,10">
+                    <RadioButton Content="All Media" IsChecked="{Binding IsPhoneGalleryAllMediaSelected, Mode=OneWay}" Command="{Binding PhoneGallerySelectCollectionCommand}" CommandParameter="all"
+                                 GroupName="PhoneGalleryCollectionFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                    <RadioButton Content="Photos" IsChecked="{Binding IsPhoneGalleryPhotosSelected, Mode=OneWay}" Command="{Binding PhoneGallerySelectCollectionCommand}" CommandParameter="images"
+                                 GroupName="PhoneGalleryCollectionFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                    <RadioButton Content="Videos" IsChecked="{Binding IsPhoneGalleryVideosSelected, Mode=OneWay}" Command="{Binding PhoneGallerySelectCollectionCommand}" CommandParameter="videos"
+                                 GroupName="PhoneGalleryCollectionFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                    <RadioButton Content="Camera" IsChecked="{Binding IsPhoneGalleryCameraSelected, Mode=OneWay}" Command="{Binding PhoneGallerySelectCollectionCommand}" CommandParameter="camera"
+                                 GroupName="PhoneGalleryCollectionFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                    <RadioButton Content="Screenshots" IsChecked="{Binding IsPhoneGalleryScreenshotsSelected, Mode=OneWay}" Command="{Binding PhoneGallerySelectCollectionCommand}" CommandParameter="screenshots"
+                                 GroupName="PhoneGalleryCollectionFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,12,6" />
+                    <ComboBox Width="180"
+                              Height="34"
+                              Margin="0,0,8,6"
+                              ItemsSource="{Binding PhoneGalleryAlbums}"
+                              DisplayMemberPath="Name"
+                              SelectedValuePath="AlbumId"
+                              SelectedValue="{Binding SelectedPhoneGalleryAlbumId, Mode=TwoWay}"
+                              ToolTip="Filter by album" />
+                    <ComboBox Width="150"
+                              Height="34"
+                              Margin="0,0,0,6"
+                              SelectedValue="{Binding PhoneGallerySortOrder, Mode=TwoWay}"
+                              SelectedValuePath="Tag">
+                        <ComboBoxItem Content="Newest First" Tag="date_desc" />
+                        <ComboBoxItem Content="Oldest First" Tag="date_asc" />
+                    </ComboBox>
+                </WrapPanel>
+
+                <TextBlock Text="Loading phone gallery…"
+                           Style="{StaticResource SecondaryTextStyle}"
+                           Margin="0,8"
+                           Visibility="{Binding IsPhoneGalleryLoading, Converter={StaticResource BoolToVis}}" />
+                <Grid x:Name="PhoneGalleryGridHost"
+                      SizeChanged="OnPhoneGalleryGridHostSizeChanged"
+                      Visibility="{Binding HasPhoneGalleryItems, Converter={StaticResource BoolToVis}}">
+                    <ListBox x:Name="PhoneGalleryRowsListBox"
+                             ItemsSource="{Binding PhoneGalleryRows}"
+                             MaxHeight="720"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Padding="0"
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.CanContentScroll="True"
+                             ScrollViewer.ScrollChanged="OnPhoneGalleryScrollChanged"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel />
+                            </ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="Margin" Value="0" />
+                                <Setter Property="BorderThickness" Value="0" />
+                                <Setter Property="Background" Value="Transparent" />
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Focusable" Value="False" />
+                            </Style>
+                        </ListBox.ItemContainerStyle>
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <ItemsControl ItemsSource="{Binding Items}" HorizontalAlignment="Center" Margin="0,5">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border Width="{Binding DataContext.CardWidth, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                    Margin="6"
+                                                    Background="#171A1C"
+                                                    CornerRadius="10"
+                                                    ClipToBounds="True">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                                        <Setter Property="BorderThickness" Value="1" />
+                                                        <Style.Triggers>
+                                                            <Trigger Property="IsMouseOver" Value="True">
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                            </Trigger>
+                                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                                <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                                <Setter Property="BorderThickness" Value="2" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <Grid Height="{Binding DataContext.ThumbnailHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
+                                                      ClipToBounds="True">
+                                                    <Image Source="{Binding Thumbnail}"
+                                                           Stretch="UniformToFill"
+                                                           MouseLeftButtonUp="OnPhoneGalleryThumbnailClick"
+                                                           Loaded="OnPhoneGalleryThumbnailLoaded"
+                                                           Unloaded="OnPhoneGalleryThumbnailUnloaded"
+                                                           DataContextChanged="OnPhoneGalleryThumbnailDataContextChanged" />
+                                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                              HorizontalAlignment="Left"
+                                                              VerticalAlignment="Top"
+                                                              Margin="8"
+                                                              ToolTip="Select media"
+                                                              Background="#CC101215" />
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </Grid>
+
+                <TextBlock Text="No media found."
+                           Style="{StaticResource SecondaryTextStyle}"
+                           Margin="8"
+                           Visibility="{Binding IsPhoneGalleryEmpty, Converter={StaticResource BoolToVis}}" />
+            </StackPanel>
         </StackPanel>
 
         <!-- TAB 4: FOLDER SYNC (Planned) -->

@@ -1099,6 +1099,7 @@ class NexusWebSocketClient(
                 Capabilities.PC_DISPLAY_V1,
                 Capabilities.CALLS_V1,
                 Capabilities.PHONE_STORAGE_V1,
+                Capabilities.PHONE_GALLERY_V1,
                 Capabilities.PC_STORAGE_V1,
                 com.nexus.android.crosscontrol.CrossControlProtocol.CAPABILITY
             )
@@ -1301,7 +1302,13 @@ class NexusWebSocketClient(
             }
             MessageTypes.PHONE_STORAGE_ACCESS_REQUEST,
             MessageTypes.PHONE_STORAGE_LIST_REQUEST,
-            MessageTypes.PHONE_STORAGE_DOWNLOAD_REQUEST -> {
+            MessageTypes.PHONE_STORAGE_LIST_CANCEL,
+            MessageTypes.PHONE_STORAGE_DOWNLOAD_REQUEST,
+            MessageTypes.PHONE_GALLERY_ACCESS_REQUEST,
+            MessageTypes.PHONE_GALLERY_LIST_REQUEST,
+            MessageTypes.PHONE_GALLERY_ALBUMS_REQUEST,
+            MessageTypes.PHONE_GALLERY_THUMBNAIL_REQUEST,
+            MessageTypes.PHONE_GALLERY_TRANSFER_REQUEST -> {
                 val peerId = synchronized(stateLock) {
                     if (_state.value == ConnectionState.PairedReady && activeWebSocket === ws && gen == sessionGeneration.get()) {
                         targetPairedHost?.hostDeviceId

@@ -30,6 +30,7 @@ import com.nexus.android.discovery.NsdDiscoveryManager
 import com.nexus.android.findphone.AndroidFindPhoneAlarmGateway
 import com.nexus.android.findphone.FindPhoneManager
 import com.nexus.android.findphone.FindPhoneUiState
+import com.nexus.android.gallery.PhoneGalleryManager
 import com.nexus.android.protocol.CallsPeer
 import com.nexus.android.media.AndroidMediaSessionGateway
 import com.nexus.android.media.MediaControlsManager
@@ -126,6 +127,19 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         )
     }
 
+    private val phoneGalleryManager: PhoneGalleryManager by lazy {
+        PhoneGalleryManager(
+            context = context,
+            sendControlJson = { peerId, type, payload ->
+                wsClient.sendControlJson(type, payload, expectedPeer = peerId)
+            },
+            enqueueMediaEntries = { peerId, entries, batchId ->
+                fileTransferManager.enqueueOutgoingEntries(entries, expectedPeer = peerId, requestedBatchId = batchId)
+            },
+            onDiagnosticLog = ::appendDiagnosticLog
+        )
+    }
+
     override val phoneStorageState: StateFlow<com.nexus.android.phonestorage.PhoneStorageUiState>
         get() = phoneStorageManager.uiState
 
@@ -134,6 +148,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         wsClient.sessionSnapshot.value.activeHostDeviceId?.let { hostId ->
             if (wsClient.sessionSnapshot.value.state == ConnectionState.PairedReady) {
                 phoneStorageManager.pushAccessStatus(hostId)
+                phoneGalleryManager.refreshAccessStatus(hostId)
             }
         }
     }
@@ -253,7 +268,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             com.nexus.android.audio.AudioBridgeController.handleControlMessage(context, wsClient, type, payload)
         },
         onPhoneStorageMessage = { peerId, type, payload ->
-            phoneStorageManager.handleMessage(peerId, type, payload)
+            if (type.startsWith("phone.gallery.")) {
+                phoneGalleryManager.handleMessage(peerId, type, payload)
+            } else {
+                phoneStorageManager.handleMessage(peerId, type, payload)
+            }
         },
         onPcStorageMessage = { peerId, type, payload ->
             pcStorageBrowserManager.handleIncomingMessage(peerId, type, payload)
