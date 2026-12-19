@@ -313,7 +313,8 @@ class AndroidDeviceControlsGateway(
         val raw = ((pct * 255.0) / 100.0).roundToInt().coerceIn(0, 255)
         val cr = appContext.contentResolver
         return runCatching {
-            Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+            // Preserve the user's Adaptive/Auto brightness mode instead of forcing MANUAL.
+            // Writing SCREEN_BRIGHTNESS adjusts brightness while leaving automatic mode enabled.
             Settings.System.putInt(cr, Settings.System.SCREEN_BRIGHTNESS, raw)
             DeviceControlExecutionResult(DeviceControlAckStatuses.EXECUTED)
         }.getOrElse {
