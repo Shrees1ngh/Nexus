@@ -6,6 +6,7 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -14,21 +15,50 @@ import java.util.concurrent.atomic.AtomicLong
  * Dedicated authenticated binary WSS video streamer implementing [EncodedFrameConsumer].
  *
  * Keeps high-bandwidth H.264 video completely separate from the Nexus JSON control plane.
- * Uses the existing pinned TLS [OkHttpClient] factory for certificate pinning and never
- * blocks Camera2 or MediaCodec callbacks on network writes.
+ * Uses an independent pinned TLS [OkHttpClient] per connection attempt so `/ws` control
+ * reconnects never shut down the active video dispatcher, and guards callbacks by socket
+ * instance so stale sockets closing asynchronously never disrupt newer attempts.
  */
 class WebcamVideoStreamer(
-    private val client: OkHttpClient,
-    private val maxQueuedBytes: Long = 2L * 1024L * 1024L,
+    private val clientProvider: () -> OkHttpClient?,
+    private val ownsClient: Boolean = false,
+    private val maxQueuedBytes: Long = 256L * 1024L,
+    private val onQueueSample: (queuedBytes: Long) -> Unit = {},
     private val onStateChanged: (connected: Boolean, error: String?) -> Unit = { _, _ -> }
 ) : EncodedFrameConsumer {
+    constructor(
+        client: OkHttpClient,
+        maxQueuedBytes: Long = 256L * 1024L,
+        onQueueSample: (queuedBytes: Long) -> Unit = {},
+        onStateChanged: (connected: Boolean, error: String?) -> Unit = { _, _ -> }
+    ) : this(
+        clientProvider = { client },
+        ownsClient = false,
+        maxQueuedBytes = maxQueuedBytes,
+        onQueueSample = onQueueSample,
+        onStateChanged = onStateChanged
+    )
+
+    private val stateLock = Any()
+    @Volatile
     private var webSocket: WebSocket? = null
+    @Volatile
+    private var ownedVideoClient: OkHttpClient? = null
     private val connected = AtomicBoolean(false)
     private val packetsSent = AtomicLong(0)
     private val bytesSent = AtomicLong(0)
+    private val closeExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "nexus-webcam-ws-close").apply { isDaemon = true }
+    }
 
     fun connect(baseWssUrl: String, sessionId: String, sessionToken: String) {
         disconnect()
+
+        val baseClient = clientProvider()
+        if (baseClient == null) {
+            onStateChanged(false, "Trusted PC connection unavailable for video stream.")
+            return
+        }
 
         val wsUrl = buildVideoUrl(baseWssUrl)
         val request = Request.Builder()
@@ -37,37 +67,53 @@ class WebcamVideoStreamer(
             .header(HEADER_SESSION_TOKEN, sessionToken)
             .build()
 
-        val videoClient = client.newBuilder()
-            .pingInterval(15, TimeUnit.SECONDS)
+        val videoClient = baseClient.newBuilder()
+            .pingInterval(45, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .build()
 
-        webSocket = videoClient.newWebSocket(
-            request,
-            object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    connected.set(true)
-                    onStateChanged(true, null)
-                }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    connected.set(false)
-                    onStateChanged(false, t.message ?: "Video stream connection failed.")
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    connected.set(false)
-                    onStateChanged(false, if (code == 1000) null else "Video stream closed ($code): $reason")
-                }
+        var createdSocket: WebSocket? = null
+        val listener = object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) {
+                if (this@WebcamVideoStreamer.webSocket !== webSocket) return
+                connected.set(true)
+                android.util.Log.i("Nexus", "[Webcam] Video socket connected.")
+                onStateChanged(true, null)
             }
-        )
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                if (this@WebcamVideoStreamer.webSocket !== webSocket) return
+                connected.set(false)
+                val msg = t.message ?: "Video stream connection failed."
+                android.util.Log.i("Nexus", "[Webcam] Video socket failure: $msg")
+                onStateChanged(false, msg)
+            }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (this@WebcamVideoStreamer.webSocket !== webSocket) return
+                connected.set(false)
+                android.util.Log.i("Nexus", "[Webcam] Video socket closed ($code: $reason).")
+                onStateChanged(false, if (code == 1000) null else "Video stream closed ($code): $reason")
+            }
+        }
+
+        synchronized(stateLock) {
+            ownedVideoClient = if (ownsClient) videoClient else null
+            createdSocket = videoClient.newWebSocket(request, listener)
+            webSocket = createdSocket
+        }
     }
 
     override fun onEncodedFrame(frame: EncodedVideoAccessUnit): Boolean {
         val ws = webSocket ?: return false
         if (!connected.get()) return false
 
-        // Prevent head-of-line latency growth on slow LAN links.
-        if (ws.queueSize() > maxQueuedBytes) {
+        val queued = ws.queueSize()
+        onQueueSample(queued)
+
+        // Prevent head-of-line latency growth on slow LAN links, giving keyframes/SPS/PPS slight headroom.
+        val limit = if (frame.isCodecConfig || frame.isKeyFrame) maxQueuedBytes + 128L * 1024L else maxQueuedBytes
+        if (queued > limit) {
             return false
         }
 
@@ -85,11 +131,26 @@ class WebcamVideoStreamer(
     fun totalBytesSent(): Long = bytesSent.get()
 
     fun disconnect() {
-        connected.set(false)
-        runCatching { webSocket?.close(1000, "Webcam stopped") }
-        webSocket = null
-        packetsSent.set(0)
-        bytesSent.set(0)
+        val oldSocket: WebSocket?
+        val oldClient: OkHttpClient?
+        synchronized(stateLock) {
+            connected.set(false)
+            oldSocket = webSocket
+            oldClient = ownedVideoClient
+            webSocket = null
+            ownedVideoClient = null
+            packetsSent.set(0)
+            bytesSent.set(0)
+        }
+        if (oldSocket != null || oldClient != null) {
+            runCatching {
+                closeExecutor.execute {
+                    runCatching { oldSocket?.close(1000, "Webcam stopped") }
+                    runCatching { oldClient?.dispatcher?.executorService?.shutdown() }
+                    runCatching { oldClient?.connectionPool?.evictAll() }
+                }
+            }
+        }
     }
 
     companion object {

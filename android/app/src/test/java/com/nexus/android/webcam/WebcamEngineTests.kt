@@ -46,7 +46,7 @@ class WebcamEngineTests {
         assertEquals(1280, selected!!.width)
         assertEquals(720, selected.height)
         assertEquals(30, selected.fps)
-        assertEquals(5_000_000, selected.bitrateBps)
+        assertEquals(WebcamPreset.BALANCED.bitrateBps, selected.bitrateBps)
         assertTrue(selected.isHardwareAccelerated)
     }
 

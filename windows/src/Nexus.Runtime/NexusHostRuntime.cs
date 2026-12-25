@@ -245,6 +245,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     foreach (var id in connectedNow)
                     {
                         _transferQueueManager?.OnPeerConnected(id);
+                        _webcamStreamingService?.OnPeerConnected(id);
                     }
                     foreach (var session in sessions.OrderByDescending(s => s.ConnectedAtUtc)
                         .ThenBy(s => s.SessionId, StringComparer.Ordinal).DistinctBy(s => s.DeviceId))

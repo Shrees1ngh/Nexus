@@ -35,6 +35,7 @@ interface WebcamTransportBridge {
     fun activeHostName(): String?
     fun activeEndpointUrl(): String?
     fun activePinnedClient(): OkHttpClient?
+    fun createDedicatedVideoClient(): OkHttpClient? = activePinnedClient()
     fun sendControlMessage(type: String, payload: JsonElement): Boolean
 }
 
@@ -150,8 +151,13 @@ class WebcamSessionController private constructor(private val appContext: Contex
     }
 
     fun stopFromSystem(reason: String) {
+        if (stateMachine.currentState == WebcamCaptureState.ERROR) return
         if (!isSessionActive() && !pendingStartAfterAccept) return
         stopCaptureInternal(notifyPc = true, statusNote = reason)
+    }
+
+    fun reportForegroundServiceFailure(reason: String) {
+        handleFatalError(stateMachine.currentGeneration, reason)
     }
 
     fun togglePauseFromLocal() {
@@ -165,6 +171,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
 
     private fun pauseSession(note: String) {
         if (activeSessionId.isEmpty() || isPaused) return
+        pendingReconfigureRequested = false
         isPaused = true
         flashEnabled = false
         _uiState.update { it.copy(flashEnabled = false) }
@@ -189,7 +196,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
             ?: snap.availableCameras.firstOrNull()
         val enc = snap.selectedEncoder
         val config = if (camera != null && enc != null) {
-            WebcamConfigSelector.selectBestConfig(snap.selectedPreset, camera, enc)
+            selectConfigForCurrentOrientation(snap.selectedPreset, camera, enc)
         } else null
         if (camera == null || config == null) return false
 
@@ -242,7 +249,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
         if (userStopped || activeSessionId.isEmpty() || activeStreamToken.isEmpty()) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (recoveryDeadlineMs == 0L) {
-            recoveryDeadlineMs = now + 15_000L // Bounded 15s recovery lease
+            recoveryDeadlineMs = now + 30_000L // Bounded 30s recovery lease
         }
         if (now >= recoveryDeadlineMs) {
             stopCaptureInternal(notifyPc = true, statusNote = "Webcam stopped: recovery window expired.")
@@ -261,8 +268,8 @@ class WebcamSessionController private constructor(private val appContext: Contex
         recoveryFuture = recoveryScheduler.schedule({
             if (userStopped || activeSessionId.isEmpty() || activeStreamToken.isEmpty()) return@schedule
             val endpoint = transportBridge?.activeEndpointUrl()
-            val client = transportBridge?.activePinnedClient()
-            if (endpoint != null && client != null && android.os.SystemClock.elapsedRealtime() < recoveryDeadlineMs) {
+            val hasClient = transportBridge?.createDedicatedVideoClient() != null
+            if (endpoint != null && hasClient && android.os.SystemClock.elapsedRealtime() < recoveryDeadlineMs) {
                 videoStreamer?.connect(endpoint, activeSessionId, activeStreamToken)
             } else if (android.os.SystemClock.elapsedRealtime() >= recoveryDeadlineMs) {
                 stopCaptureInternal(notifyPc = true, statusNote = "Webcam stopped: recovery window expired.")
@@ -301,6 +308,53 @@ class WebcamSessionController private constructor(private val appContext: Contex
         capacity = 30,
         onSyncFrameRequested = { encoder?.requestSyncFrame() }
     )
+
+    @Volatile
+    private var targetPresetBitrateBps: Int = WebcamPreset.DEFAULT.bitrateBps
+    @Volatile
+    private var currentAdaptiveBitrateBps: Int = WebcamPreset.DEFAULT.bitrateBps
+    @Volatile
+    private var lastBitrateAdjustNs: Long = 0L
+    @Volatile
+    private var lastCongestionNs: Long = 0L
+    @Volatile
+    private var consecutiveHighQueueSamples: Int = 0
+
+    private fun handleVideoQueuePressure(queuedBytes: Long) {
+        val enc = encoder ?: return
+        val maxBps = targetPresetBitrateBps
+        val minBps = (maxBps / 3).coerceAtLeast(1_000_000)
+        val nowNs = System.nanoTime()
+
+        if (queuedBytes > 256L * 1024L) {
+            consecutiveHighQueueSamples++
+            lastCongestionNs = nowNs
+            if (consecutiveHighQueueSamples >= 3 &&
+                nowNs - lastBitrateAdjustNs >= 2_000_000_000L &&
+                currentAdaptiveBitrateBps > minBps
+            ) {
+                consecutiveHighQueueSamples = 0
+                val steppedDown = ((currentAdaptiveBitrateBps * 3L) / 4L).toInt().coerceAtLeast(minBps)
+                if (steppedDown < currentAdaptiveBitrateBps) {
+                    currentAdaptiveBitrateBps = steppedDown
+                    lastBitrateAdjustNs = nowNs
+                    enc.updateBitrate(steppedDown)
+                }
+            }
+        } else {
+            consecutiveHighQueueSamples = 0
+            if (queuedBytes < 64L * 1024L && currentAdaptiveBitrateBps < maxBps) {
+                if (nowNs - lastCongestionNs >= 5_000_000_000L && nowNs - lastBitrateAdjustNs >= 2_500_000_000L) {
+                    val steppedUp = ((currentAdaptiveBitrateBps * 115L) / 100L).toInt().coerceAtMost(maxBps)
+                    if (steppedUp > currentAdaptiveBitrateBps) {
+                        currentAdaptiveBitrateBps = steppedUp
+                        lastBitrateAdjustNs = nowNs
+                        enc.updateBitrate(steppedUp)
+                    }
+                }
+            }
+        }
+    }
 
     fun attachTransportBridge(bridge: WebcamTransportBridge) {
         transportBridge = bridge
@@ -354,8 +408,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
                 val sid = obj["sessionId"]?.jsonPrimitive?.content ?: return
                 val tok = obj["sessionToken"]?.jsonPrimitive?.content ?: return
                 val endpoint = transportBridge?.activeEndpointUrl()
-                val client = transportBridge?.activePinnedClient()
-                if (endpoint == null || client == null) {
+                if (endpoint == null || transportBridge?.createDedicatedVideoClient() == null) {
                     handleFatalError(stateMachine.currentGeneration, "Trusted PC connection unavailable for video stream.")
                     return
                 }
@@ -364,7 +417,9 @@ class WebcamSessionController private constructor(private val appContext: Contex
                 activeStreamToken = tok
 
                 val streamer = WebcamVideoStreamer(
-                    client = client,
+                    clientProvider = { transportBridge?.createDedicatedVideoClient() },
+                    ownsClient = true,
+                    onQueueSample = ::handleVideoQueuePressure,
                     onStateChanged = { connected, error ->
                         if (connected) {
                             cancelPendingRecovery()
@@ -390,7 +445,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
                     ?: snap.availableCameras.firstOrNull()
                 val enc = snap.selectedEncoder
                 val config = if (camera != null && enc != null) {
-                    WebcamConfigSelector.selectBestConfig(snap.selectedPreset, camera, enc)
+                    selectConfigForCurrentOrientation(snap.selectedPreset, camera, enc)
                 } else null
                 if (camera == null || config == null) {
                     stopCaptureInternal(notifyPc = true, statusNote = "No compatible camera configuration available.")
@@ -436,9 +491,28 @@ class WebcamSessionController private constructor(private val appContext: Contex
             WebcamBinaryProtocol.MSG_START_REQUEST -> {
                 val obj = payload?.jsonObject
                 val reqId = obj?.get("requestId")?.jsonPrimitive?.content.orEmpty()
+                val reqPreset = when (obj?.get("preset")?.jsonPrimitive?.content?.lowercase()) {
+                    "data_saver", "480p" -> WebcamPreset.DATA_SAVER
+                    "high_quality", "1080p" -> WebcamPreset.HIGH_QUALITY
+                    "balanced", "720p" -> WebcamPreset.BALANCED
+                    else -> null
+                }
+                val reqFacing = when (obj?.get("facing")?.jsonPrimitive?.content?.lowercase()) {
+                    "front" -> CameraFacing.FRONT
+                    "back" -> CameraFacing.BACK
+                    else -> null
+                }
                 val pcName = transportBridge?.activeHostName() ?: "Windows PC"
                 val km = appContext.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
                 val isLocked = km?.isKeyguardLocked == true
+                if (reqPreset != null || reqFacing != null) {
+                    _uiState.update { cur ->
+                        cur.copy(
+                            selectedPreset = reqPreset ?: cur.selectedPreset,
+                            selectedFacing = reqFacing ?: cur.selectedFacing
+                        )
+                    }
+                }
                 refreshCapabilities()
                 val hasPerm = _uiState.value.hasCameraPermission
 
@@ -457,25 +531,19 @@ class WebcamSessionController private constructor(private val appContext: Contex
                     }
                 }
 
-                // Start directly for trusted PC when unlocked & CAMERA permission is granted.
-                // If locked or missing permission, fall back to safe user notification/prompt.
-                if (!isLocked && hasPerm) {
-                    _uiState.update {
-                        it.copy(
-                            pendingApproval = null,
-                            statusNote = "Starting webcam for $pcName…"
-                        )
-                    }
-                    startCapture()
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            pendingApproval = PendingWebcamApproval(reqId, pcName),
-                            statusNote = if (isLocked) "Unlock phone to allow $pcName to start webcam." else "Camera permission required for $pcName."
-                        )
-                    }
-                    WebcamForegroundService.showStartApprovalNotification(appContext, pcName, reqId)
+                // Always require explicit user approval before starting camera capture from the PC.
+                // This also avoids Android 14+ background camera foreground-service start crashes.
+                _uiState.update {
+                    it.copy(
+                        pendingApproval = PendingWebcamApproval(reqId, pcName),
+                        statusNote = when {
+                            isLocked -> "Unlock phone to allow $pcName to start webcam."
+                            !hasPerm -> "Camera permission required for $pcName."
+                            else -> "Tap Allow to share your camera with $pcName."
+                        }
+                    )
                 }
+                WebcamForegroundService.showStartApprovalNotification(appContext, pcName, reqId)
             }
             WebcamBinaryProtocol.MSG_REMOTE_COMMAND -> {
                 handleRemoteCommand(payload)
@@ -738,7 +806,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
             return
         }
 
-        val config = WebcamConfigSelector.selectBestConfig(snap.selectedPreset, camera, enc)
+        val config = selectConfigForCurrentOrientation(snap.selectedPreset, camera, enc)
         if (config == null) {
             _uiState.update {
                 it.copy(
@@ -795,10 +863,45 @@ class WebcamSessionController private constructor(private val appContext: Contex
         }
     }
 
-    private fun startPipeline(gen: Long, camera: CameraCapabilityInfo, config: WebcamVideoConfig) {
+    private fun selectConfigForCurrentOrientation(
+        preset: WebcamPreset,
+        camera: CameraCapabilityInfo,
+        encoder: EncoderCapabilityInfo
+    ): WebcamVideoConfig? {
+        val rot = WebcamOrientation.computeClockwiseVideoRotation(
+            sensorOrientationDeg = camera.sensorOrientationDeg,
+            deviceOrientationCwDeg = deviceOrientationCwDeg,
+            isFrontCamera = camera.facing == CameraFacing.FRONT
+        )
+        return WebcamConfigSelector.selectLiveConfig(
+            preset = preset,
+            camera = camera,
+            encoder = encoder,
+            isPortrait = (rot == 90 || rot == 270)
+        )
+    }
+
+    @Volatile
+    private var pendingReconfigureRequested: Boolean = false
+    private var encoderThread: android.os.HandlerThread? = null
+    private var encoderHandler: android.os.Handler? = null
+
+    private fun getOrCreateEncoderHandler(): android.os.Handler {
+        val existing = encoderHandler
+        if (existing != null && encoderThread?.isAlive == true) return existing
+        val thread = android.os.HandlerThread("nexus-h264-encoder").apply { start() }
+        encoderThread = thread
+        return android.os.Handler(thread.looper).also { encoderHandler = it }
+    }
+
+    private fun startPipeline(gen: Long, camera: CameraCapabilityInfo, config: WebcamVideoConfig, reuseOpenCamera: Boolean = false) {
         try {
             startOrientationListener()
-            val camHandler = captureEngine.getOrCreateHandler()
+            targetPresetBitrateBps = config.bitrateBps
+            currentAdaptiveBitrateBps = config.bitrateBps
+            lastBitrateAdjustNs = System.nanoTime()
+            lastCongestionNs = 0L
+            val encHandler = getOrCreateEncoderHandler()
             val isFront = camera.facing == CameraFacing.FRONT
             val surfaceEncoder = H264SurfaceEncoder(
                 sessionId = activeSessionId,
@@ -811,7 +914,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
                         isFrontCamera = isFront
                     )
                 },
-                callbackHandler = camHandler,
+                callbackHandler = encHandler,
                 onAccessUnit = { unit -> handleEncodedUnit(gen, unit) },
                 onError = { msg -> handleFatalError(gen, msg) }
             )
@@ -821,7 +924,9 @@ class WebcamSessionController private constructor(private val appContext: Contex
             val facingLabel = if (camera.facing == CameraFacing.FRONT) "Front camera" else "Rear camera"
             WebcamForegroundService.start(appContext, "$facingLabel • ${config.resolutionLabel}")
 
-            captureEngine.openAndStart(gen, camera, config, encoderSurface, previewSurface)
+            if (!reuseOpenCamera || !captureEngine.reconfigureOutputs(gen, camera, config, encoderSurface, previewSurface)) {
+                captureEngine.openAndStart(gen, camera, config, encoderSurface, previewSurface)
+            }
         } catch (e: Exception) {
             handleFatalError(gen, "Failed to start encoder: ${e.message ?: e::class.java.simpleName}")
         }
@@ -844,7 +949,9 @@ class WebcamSessionController private constructor(private val appContext: Contex
         }
 
         if (stateMachine.currentState == WebcamCaptureState.CAPTURING) {
-            reconfigureActiveSession()
+            reconfigureActiveSession(sameCameraDevice = false)
+        } else if (stateMachine.currentState == WebcamCaptureState.STARTING || stateMachine.currentState == WebcamCaptureState.RECONFIGURING) {
+            pendingReconfigureRequested = true
         } else {
             refreshCapabilities()
         }
@@ -855,20 +962,35 @@ class WebcamSessionController private constructor(private val appContext: Contex
         _uiState.update { it.copy(selectedPreset = preset) }
 
         if (stateMachine.currentState == WebcamCaptureState.CAPTURING) {
-            reconfigureActiveSession()
+            reconfigureActiveSession(sameCameraDevice = true)
+        } else if (stateMachine.currentState == WebcamCaptureState.STARTING || stateMachine.currentState == WebcamCaptureState.RECONFIGURING) {
+            pendingReconfigureRequested = true
         } else {
             refreshCapabilities()
         }
     }
 
-    private fun reconfigureActiveSession() {
-        val gen = stateMachine.beginReconfigure() ?: return
-        teardownPipelineOnly()
+    private fun reconfigureActiveSession(sameCameraDevice: Boolean = true) {
+        val gen = stateMachine.beginReconfigure()
+        if (gen == null) {
+            if (stateMachine.currentState == WebcamCaptureState.STARTING || stateMachine.currentState == WebcamCaptureState.RECONFIGURING) {
+                pendingReconfigureRequested = true
+            }
+            return
+        }
+        pendingReconfigureRequested = false
 
         val snap = _uiState.value
         val camera = snap.availableCameras.firstOrNull { it.facing == snap.selectedFacing } ?: return
         val enc = snap.selectedEncoder ?: return
-        val config = WebcamConfigSelector.selectBestConfig(snap.selectedPreset, camera, enc) ?: return
+        val config = selectConfigForCurrentOrientation(snap.selectedPreset, camera, enc) ?: return
+
+        if (sameCameraDevice && snap.activeFacing == snap.selectedFacing) {
+            encoder?.stopAndRelease()
+            encoder = null
+        } else {
+            teardownPipelineOnly()
+        }
 
         resetBitrateWindow()
         _uiState.update {
@@ -882,7 +1004,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
         // Broadcast new (streamGeneration -> facing) BEFORE the new camera emits its first frame,
         // so Windows can apply the exact mirror transform on the very first frame of this generation.
         broadcastRemoteState()
-        startPipeline(gen, camera, config)
+        startPipeline(gen, camera, config, reuseOpenCamera = sameCameraDevice && snap.activeFacing == snap.selectedFacing)
     }
 
     fun stopCapture() {
@@ -892,6 +1014,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
     private fun stopCaptureInternal(notifyPc: Boolean, statusNote: String) {
         userStopped = true
         pendingStartAfterAccept = false
+        pendingReconfigureRequested = false
         isPaused = false
         flashEnabled = false
         _uiState.update { it.copy(flashEnabled = false) }
@@ -952,6 +1075,21 @@ class WebcamSessionController private constructor(private val appContext: Contex
         }
         refreshControlCapabilities()
         broadcastRemoteState()
+        if (pendingReconfigureRequested) {
+            pendingReconfigureRequested = false
+            val curSnap = _uiState.value
+            val curCfg = curSnap.activeConfig
+            val targetCamera = curSnap.availableCameras.firstOrNull { it.facing == curSnap.selectedFacing }
+            val enc = curSnap.selectedEncoder
+            val desiredCfg = if (targetCamera != null && enc != null) {
+                selectConfigForCurrentOrientation(curSnap.selectedPreset, targetCamera, enc)
+            } else null
+            if (curSnap.selectedFacing != curSnap.activeFacing ||
+                (desiredCfg != null && curCfg != null && (desiredCfg.width != curCfg.width || desiredCfg.height != curCfg.height))
+            ) {
+                reconfigureActiveSession(sameCameraDevice = curSnap.selectedFacing == curSnap.activeFacing)
+            }
+        }
     }
 
     private fun handleEncodedUnit(gen: Long, unit: EncodedVideoAccessUnit) {
@@ -981,12 +1119,11 @@ class WebcamSessionController private constructor(private val appContext: Contex
 
     private fun handleFatalError(gen: Long, message: String) {
         if (!stateMachine.isCurrentGeneration(gen)) return
+        stateMachine.markError(gen)
         dispatcher.consumer = null
         videoStreamer?.disconnect()
         videoStreamer = null
         teardownPipelineOnly()
-        WebcamForegroundService.stop(appContext)
-        stateMachine.markError(gen)
         _uiState.update {
             it.copy(
                 captureState = WebcamCaptureState.ERROR,
@@ -995,6 +1132,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
                 statusNote = "Capture stopped due to an error."
             )
         }
+        WebcamForegroundService.stop(appContext)
     }
 
     private fun resetBitrateWindow() {

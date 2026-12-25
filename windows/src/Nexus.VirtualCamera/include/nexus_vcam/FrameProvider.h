@@ -164,6 +164,9 @@ public:
 
 private:
     uint64_t sequence_ = 0;
+    uint32_t cachedWidth_ = 0;
+    uint32_t cachedHeight_ = 0;
+    std::vector<uint8_t> cachedNv12_;
 };
 
 // On-demand animated diagnostic test pattern (color bars, moving indicator, counter, resolution, timestamp).
@@ -184,6 +187,9 @@ public:
 
 private:
     uint64_t sequence_ = 0;
+    uint32_t cachedWidth_ = 0;
+    uint32_t cachedHeight_ = 0;
+    std::vector<uint8_t> cachedNv12_;
 };
 
 class SharedMemoryFrameReader;

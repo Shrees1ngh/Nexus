@@ -1,6 +1,5 @@
 package com.nexus.android.webcam
 
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -125,6 +124,42 @@ data class WebcamSessionTelemetry(
  * over-reporting resolutions unsupported by either Camera2 or the H.264 encoder.
  */
 object WebcamConfigSelector {
+    fun selectLiveConfig(
+        preset: WebcamPreset,
+        camera: CameraCapabilityInfo,
+        encoder: EncoderCapabilityInfo,
+        isPortrait: Boolean
+    ): WebcamVideoConfig? {
+        if (!isPortrait || preset != WebcamPreset.BALANCED) {
+            return selectBestConfig(preset, camera, encoder)
+        }
+        if (!encoder.supportsSurfaceInput) return null
+        val encoderCapable = camera.supportedResolutions.filter { res ->
+            res.width % 2 == 0 &&
+                res.height % 2 == 0 &&
+                res.width <= encoder.maxWidth &&
+                res.height <= encoder.maxHeight &&
+                res.width <= WebcamPreset.HIGH_QUALITY.width &&
+                res.height <= WebcamPreset.HIGH_QUALITY.height
+        }
+        // In portrait, 16:9 1280x720 crops to 720x404; prefer 4:3 1280x960 (proven stable + low CPU)
+        // with 1440x1080 fallback so the 16:9 Fill crop stays sharp without choking decode/Wi-Fi.
+        val portraitWide = encoderCapable.firstOrNull { it.width == 1280 && it.height == 960 }
+            ?: encoderCapable.firstOrNull { it.width == 1440 && it.height == 1080 }
+            ?: return selectBestConfig(preset, camera, encoder)
+
+        val actualFps = minOf(preset.fps, encoder.maxFps.coerceAtLeast(15))
+        return WebcamVideoConfig(
+            width = portraitWide.width,
+            height = portraitWide.height,
+            fps = actualFps,
+            bitrateBps = preset.bitrateBps,
+            keyframeIntervalSeconds = 2,
+            codecName = encoder.codecName,
+            isHardwareAccelerated = encoder.isHardwareAccelerated
+        )
+    }
+
     fun selectBestConfig(
         preset: WebcamPreset,
         camera: CameraCapabilityInfo,
@@ -142,18 +177,16 @@ object WebcamConfigSelector {
         }
         if (encoderCapable.isEmpty()) return null
 
-        // Prefer widest 4:3 sensor-native resolution (e.g. 1440x1080 / 1280x960) when available
-        // Prefer 4:3 sensor-native resolutions so vertical phone usage delivers a wider landscape crop.
-        val preferredFourByThree = when (preset) {
+        val exact = encoderCapable.firstOrNull { it.width == preset.width && it.height == preset.height }
+        val fallbackFourByThree = when (preset) {
             WebcamPreset.DATA_SAVER -> encoderCapable.firstOrNull { it.width == 640 && it.height == 480 }
             WebcamPreset.BALANCED -> encoderCapable.firstOrNull { it.width == 1280 && it.height == 960 }
                 ?: encoderCapable.firstOrNull { it.width == 1440 && it.height == 1080 }
             WebcamPreset.HIGH_QUALITY -> encoderCapable.firstOrNull { it.width == 1440 && it.height == 1080 }
                 ?: encoderCapable.firstOrNull { it.width == 1280 && it.height == 960 }
         }
-        val exact = encoderCapable.firstOrNull { it.width == preset.width && it.height == preset.height }
-        val chosen = preferredFourByThree
-            ?: exact
+        val chosen = exact
+            ?: fallbackFourByThree
             ?: encoderCapable
                 .filter { it.pixelCount <= preset.width.toLong() * preset.height.toLong() }
                 .maxByOrNull { it.pixelCount }
@@ -253,10 +286,9 @@ class WebcamStateMachine {
  * resumes cleanly from the next keyframe (re-emitting codec config if needed).
  */
 class BoundedEncodedFrameDispatcher(
-    private val capacity: Int = 30,
+    @Suppress("UNUSED_PARAMETER") private val capacity: Int = 30,
     private val onSyncFrameRequested: () -> Unit = {}
 ) {
-    private val queue = ArrayBlockingQueue<EncodedVideoAccessUnit>(capacity.coerceAtLeast(4))
     private val resyncRequired = AtomicBoolean(false)
     private val droppedCount = AtomicLong(0)
     private val configCount = AtomicLong(0)
@@ -267,6 +299,9 @@ class BoundedEncodedFrameDispatcher(
 
     @Volatile
     private var latestCodecConfig: EncodedVideoAccessUnit? = null
+
+    @Volatile
+    private var lastSyncReqNs: Long = 0L
 
     @Volatile
     var consumer: EncodedFrameConsumer? = null
@@ -293,8 +328,7 @@ class BoundedEncodedFrameDispatcher(
 
         val activeConsumer = consumer
         if (activeConsumer == null) {
-            // No network consumer attached yet: keep bounded ring behavior off the codec thread
-            // and never accumulate frames in memory.
+            // No network consumer attached yet: drop cleanly without accumulating frames in memory.
             return true
         }
 
@@ -308,19 +342,16 @@ class BoundedEncodedFrameDispatcher(
             resyncRequired.set(false)
         }
 
-        val accepted = activeConsumer.onEncodedFrame(frame) && queue.offer(frame)
+        val accepted = activeConsumer.onEncodedFrame(frame)
         if (!accepted) {
-            // Drain stale queued items and wait for a clean keyframe resynchronization point.
-            queue.clear()
             resyncRequired.set(true)
             droppedCount.incrementAndGet()
-            onSyncFrameRequested()
+            val nowNs = System.nanoTime()
+            if (lastSyncReqNs == 0L || (nowNs - lastSyncReqNs) >= 500_000_000L) {
+                lastSyncReqNs = nowNs
+                onSyncFrameRequested()
+            }
             return false
-        }
-
-        // Keep queue bounded as a tracking ring for slow-consumer inspection.
-        if (queue.remainingCapacity() == 0) {
-            queue.poll()
         }
         return true
     }
@@ -328,9 +359,9 @@ class BoundedEncodedFrameDispatcher(
     fun getLatestCodecConfig(): EncodedVideoAccessUnit? = latestCodecConfig
 
     fun reset() {
-        queue.clear()
         resyncRequired.set(false)
         latestCodecConfig = null
+        lastSyncReqNs = 0L
         droppedCount.set(0)
         configCount.set(0)
         keyFrameCount.set(0)

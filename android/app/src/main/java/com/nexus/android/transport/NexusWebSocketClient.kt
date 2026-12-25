@@ -88,7 +88,7 @@ class NexusWebSocketClient(
     private val identity: DeviceIdentityProvider,
     private val hostStore: HostTrustStore,
     private val localDeviceName: String = Build.MODEL ?: "Android",
-    private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(),
+    private val reconnectPolicy: ReconnectPolicy = ReconnectPolicy(maxAttempts = 20),
     private val onStatusLog: (String) -> Unit = {},
     private val onChatMessage: (sender: String, text: String) -> Unit = { _, _ -> },
     private val onRemoteExplicitDisconnect: (hostName: String?) -> Unit = {},
@@ -112,7 +112,8 @@ class NexusWebSocketClient(
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
-        const val HEARTBEAT_TIMEOUT_MS = 10_000L
+        const val HEARTBEAT_TIMEOUT_MS = 20_000L
+        const val HANDSHAKE_TIMEOUT_MS = 8_000L
         const val MAX_PENDING_PINGS = 32
         const val MAX_CANDIDATE_ENDPOINTS = 4
         // A single stored-IP pin mismatch can happen when hotspot/LAN DHCP reassigns an IP;
@@ -175,7 +176,15 @@ class NexusWebSocketClient(
 
             val seen = HashSet<String>()
             val combined = ArrayList<EndpointCandidate>(MAX_CANDIDATE_ENDPOINTS)
-            for (c in validDiscovered + validStored) {
+            val hasSameSubnet = prefixes.isNotEmpty() &&
+                (validDiscovered.any { isSameSubnetEndpoint(it.url, prefixes) } ||
+                    reservedStored.any { isSameSubnetEndpoint(it.url, prefixes) })
+            val fallbackStored = if (hasSameSubnet) {
+                validStored.drop(1).filter { isSameSubnetEndpoint(it.url, prefixes) }
+            } else {
+                validStored.drop(1)
+            }
+            for (c in validDiscovered + reservedStored + fallbackStored) {
                 if (seen.add(c.url)) {
                     combined.add(c)
                     if (combined.size >= MAX_CANDIDATE_ENDPOINTS) break
@@ -308,6 +317,19 @@ class NexusWebSocketClient(
         if (_state.value != ConnectionState.PairedReady) null else activeClient
     }
 
+    /**
+     * Creates an independent pinned [OkHttpClient] with its own [okhttp3.Dispatcher] and
+     * [okhttp3.ConnectionPool] so high-bandwidth streams (e.g. webcam) cannot be torn down
+     * when the control socket rotates or reconnects.
+     */
+    fun createDedicatedPinnedOkHttpClient(): OkHttpClient? {
+        val pin = synchronized(stateLock) {
+            if (terminalSecurityFailure || manualDisconnectSuppressed) null
+            else activeTlsPin ?: targetPairedHost?.tlsCertSha256
+        } ?: return null
+        return PinnedTlsFactory.createPinnedOkHttpClient(pin)
+    }
+
     fun activeEndpointUrl(): String? = synchronized(stateLock) {
         if (_state.value != ConnectionState.PairedReady) null else activeEndpoint
     }
@@ -353,6 +375,9 @@ class NexusWebSocketClient(
     private val pendingPings = ConcurrentHashMap<String, Pair<Long, Boolean>>()
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "nexus-ws-scheduler").apply { isDaemon = true }
+    }
+    private val closeExecutor = Executors.newCachedThreadPool { r ->
+        Thread(r, "nexus-ws-close").apply { isDaemon = true }
     }
 
     private var activeWebSocket: WebSocket? = null
@@ -783,6 +808,20 @@ class NexusWebSocketClient(
         }
         if (obsoleteCreated) {
             closeSocketAsync(newWs, okClient, "Superseded connection")
+        } else if (intent != ConnectIntent.PAIRING) {
+            scheduler.schedule({
+                val timedOut = synchronized(stateLock) {
+                    gen == sessionGeneration.get() &&
+                        activeWebSocket === newWs &&
+                        (_state.value == ConnectionState.Connecting ||
+                            _state.value == ConnectionState.PinningVerified ||
+                            _state.value == ConnectionState.Authenticating)
+                }
+                if (timedOut) {
+                    onStatusLog("Connection handshake timeout (${HANDSHAKE_TIMEOUT_MS}ms); cancelling stalled attempt.")
+                    newWs.cancel()
+                }
+            }, HANDSHAKE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         }
     }
 
@@ -945,6 +984,8 @@ class NexusWebSocketClient(
                 )
                 if (!sent) {
                     pendingPings.remove(pingId)
+                    onStatusLog("Heartbeat send failed; closing stale session.")
+                    targetSocket.cancel()
                 }
             }
         }, HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
@@ -1765,9 +1806,8 @@ class NexusWebSocketClient(
 
     private fun closeSocketAsync(ws: WebSocket?, client: OkHttpClient?, reason: String) {
         if (ws == null && client == null) return
-        if (scheduler.isShutdown) return
         runCatching {
-            scheduler.execute {
+            closeExecutor.execute {
                 runCatching { ws?.close(1000, reason) }
                 runCatching { client?.dispatcher?.executorService?.shutdown() }
                 runCatching { client?.connectionPool?.evictAll() }

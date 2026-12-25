@@ -69,6 +69,7 @@ public:
         }
         outputWidth_ = 0;
         outputHeight_ = 0;
+        rawFrameHeight_ = 0;
         outputStride_ = 0;
         outputSampleSize_ = 0;
     }
@@ -142,6 +143,7 @@ private:
         providesSamples_ = false;
         outputWidth_ = 0;
         outputHeight_ = 0;
+        rawFrameHeight_ = 0;
         outputStride_ = 0;
         outputSampleSize_ = 0;
     }
@@ -214,6 +216,7 @@ private:
     void UpdateOutputMetrics(IMFMediaType* mediaType) {
         UINT32 w = 0, h = 0;
         if (SUCCEEDED(MFGetAttributeSize(mediaType, MF_MT_FRAME_SIZE, &w, &h))) {
+            rawFrameHeight_ = h;
             // Check for cropping aperture so encoded macroblock padding (e.g. 1088 vs 1080) is cropped cleanly.
             MFVideoArea area{};
             UINT32 blobSize = 0;
@@ -349,7 +352,10 @@ private:
             LONG pitch = 0;
             if (SUCCEEDED(buf2D->Lock2D(&scanline0, &pitch)) && scanline0 && pitch > 0) {
                 const uint32_t srcStride = static_cast<uint32_t>(pitch);
-                const bool ok = CopyPlanes(scanline0, srcStride, 0, height, width, height, dst);
+                const uint32_t sliceHeight2d = (rawFrameHeight_ >= height && rawFrameHeight_ <= height + 64u)
+                    ? rawFrameHeight_
+                    : height;
+                const bool ok = CopyPlanes(scanline0, srcStride, 0, sliceHeight2d, width, height, dst);
                 buf2D->Unlock2D();
                 return ok;
             }
@@ -421,6 +427,7 @@ private:
     ComPtr<IMFTransform> decoder_;
     uint32_t outputWidth_ = 0;
     uint32_t outputHeight_ = 0;
+    uint32_t rawFrameHeight_ = 0;
     uint32_t outputStride_ = 0;
     uint32_t outputSampleSize_ = 0;
 };

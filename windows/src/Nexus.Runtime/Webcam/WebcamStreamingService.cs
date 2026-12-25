@@ -47,7 +47,7 @@ public sealed class WebcamStreamingService : IDisposable
     public const string SessionHeaderName = "X-Nexus-Webcam-Session";
     public const string TokenHeaderName = "X-Nexus-Webcam-Token";
     public const int MaxBinaryMessageBytes = WebcamBinaryProtocol.HeaderSizeBytes + WebcamBinaryProtocol.MaxPayloadBytes;
-    public const int DecodeQueueCapacity = 30;
+    public const int DecodeQueueCapacity = 10;
 
     private readonly Func<string, string, object, string?, bool> _sendControlMessage;
     private readonly Func<string, bool> _isDeviceAuthorized;
@@ -59,8 +59,11 @@ public sealed class WebcamStreamingService : IDisposable
     private readonly object _sessionGate = new();
     private int _activeProducer;
     private CancellationTokenSource? _activeSocketCts;
-    private Channel<WebcamBinaryProtocol.FramePacket>? _decodeChannel;
+    private LowLatencyFrameQueue? _decodeQueue;
     private Task? _decodeTask;
+    private System.Threading.Timer? _disconnectGraceTimer;
+    private string? _graceDeviceId;
+    private string? _graceSessionId;
 
     private long _framesDecoded;
     private long _framesDropped;
@@ -401,13 +404,62 @@ public sealed class WebcamStreamingService : IDisposable
         _log?.Invoke($"[Webcam] Session stopped: {reason}");
     }
 
+    public void OnPeerConnected(string deviceId)
+    {
+        lock (_sessionGate)
+        {
+            if (string.Equals(_graceDeviceId, deviceId, StringComparison.Ordinal))
+            {
+                _disconnectGraceTimer?.Dispose();
+                _disconnectGraceTimer = null;
+                _graceDeviceId = null;
+                _graceSessionId = null;
+                _log?.Invoke($"[Webcam] Control channel reconnected for '{deviceId}'; keeping active webcam session.");
+            }
+        }
+    }
+
     public void OnPeerDisconnected(string deviceId)
     {
         var cur = _registry.Current;
-        if (cur is not null && string.Equals(cur.DeviceId, deviceId, StringComparison.Ordinal))
+        if (cur is null || !string.Equals(cur.DeviceId, deviceId, StringComparison.Ordinal))
         {
-            StopCurrentSessionInternal(notifyPeer: false, reason: "Phone disconnected.");
-            _log?.Invoke($"[Webcam] Session closed because '{cur.DeviceName}' disconnected.");
+            return;
+        }
+
+        // Allow a bounded 30s grace window for transient Wi-Fi control-channel reconnects
+        // so Android's video recovery lease isn't killed with 401 Unauthorized.
+        lock (_sessionGate)
+        {
+            _disconnectGraceTimer?.Dispose();
+            _graceDeviceId = cur.DeviceId;
+            _graceSessionId = cur.SessionId;
+            _disconnectGraceTimer = new System.Threading.Timer(_ =>
+            {
+                bool shouldStop = false;
+                string? devName = null;
+                lock (_sessionGate)
+                {
+                    var latest = _registry.Current;
+                    if (latest is not null &&
+                        string.Equals(latest.DeviceId, _graceDeviceId, StringComparison.Ordinal) &&
+                        string.Equals(latest.SessionId, _graceSessionId, StringComparison.Ordinal) &&
+                        !_isDeviceAuthorized(latest.DeviceId))
+                    {
+                        shouldStop = true;
+                        devName = latest.DeviceName;
+                    }
+                    _disconnectGraceTimer?.Dispose();
+                    _disconnectGraceTimer = null;
+                    _graceDeviceId = null;
+                    _graceSessionId = null;
+                }
+                if (shouldStop)
+                {
+                    StopCurrentSessionInternal(notifyPeer: false, reason: "Phone disconnected.");
+                    _log?.Invoke($"[Webcam] Session closed because '{devName}' did not reconnect within grace period.");
+                }
+            }, null, dueTime: TimeSpan.FromSeconds(30), period: Timeout.InfiniteTimeSpan);
         }
     }
 
@@ -440,19 +492,44 @@ public sealed class WebcamStreamingService : IDisposable
             return;
         }
 
-        if (!_isDeviceAuthorized(session.DeviceId))
+        bool inGrace = false;
+        lock (_sessionGate)
+        {
+            inGrace = _graceSessionId is not null && string.Equals(_graceSessionId, session.SessionId, StringComparison.Ordinal);
+        }
+        if (!inGrace && !_isDeviceAuthorized(session.DeviceId))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             _log?.Invoke("[Webcam] Rejected /ws/webcam connection: device is no longer trusted or connected.");
             return;
         }
 
-        // Enforce a single active producer per webcam session.
+        // Enforce a single active producer per webcam session, allowing a freshly authenticated
+        // reconnect with valid session credentials to supersede a half-open stale socket.
         if (Interlocked.CompareExchange(ref _activeProducer, 1, 0) != 0)
         {
-            context.Response.StatusCode = StatusCodes.Status409Conflict;
-            _log?.Invoke("[Webcam] Rejected duplicate /ws/webcam producer connection.");
-            return;
+            CancellationTokenSource? staleCts;
+            lock (_sessionGate)
+            {
+                staleCts = _activeSocketCts;
+            }
+            if (staleCts is not null)
+            {
+                try { staleCts.Cancel(); } catch { }
+            }
+
+            var waitedMs = 0;
+            while (Interlocked.CompareExchange(ref _activeProducer, 1, 0) != 0)
+            {
+                if (waitedMs >= 2000 || hostStoppingToken.IsCancellationRequested || context.RequestAborted.IsCancellationRequested)
+                {
+                    context.Response.StatusCode = StatusCodes.Status409Conflict;
+                    _log?.Invoke("[Webcam] Rejected duplicate /ws/webcam producer connection.");
+                    return;
+                }
+                await Task.Delay(50, hostStoppingToken).ConfigureAwait(false);
+                waitedMs += 50;
+            }
         }
 
         using var socketCts = CancellationTokenSource.CreateLinkedTokenSource(hostStoppingToken, context.RequestAborted);
@@ -496,10 +573,14 @@ public sealed class WebcamStreamingService : IDisposable
                 {
                     if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
                     {
-                        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Webcam stream ended", CancellationToken.None);
+                        using var closeCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Webcam stream ended", closeCts.Token);
                     }
                 }
-                catch { }
+                catch
+                {
+                    try { ws.Abort(); } catch { }
+                }
                 ws.Dispose();
             }
 
@@ -528,6 +609,8 @@ public sealed class WebcamStreamingService : IDisposable
         using var messageStream = new MemoryStream(256 * 1024);
         ulong lastGeneration = session.StreamGeneration;
         ulong lastSequence = 0;
+        long lastReceiveKeyframeReqTicks = 0;
+        long lastExpiryRefreshTicks = Stopwatch.GetTimestamp();
 
         while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
         {
@@ -569,10 +652,16 @@ public sealed class WebcamStreamingService : IDisposable
                 continue;
             }
 
-            // Re-validate session & revocation on every packet.
+            // Re-validate session & revocation on every packet (allow transient control reconnect
+            // during the bounded grace window as long as device isn't revoked and token is valid).
             var current = _registry.Current;
+            var inGrace = false;
+            lock (_sessionGate)
+            {
+                inGrace = _graceSessionId is not null && string.Equals(_graceSessionId, session.SessionId, StringComparison.Ordinal);
+            }
             if (current is null || !string.Equals(current.SessionId, session.SessionId, StringComparison.Ordinal) ||
-                DateTimeOffset.UtcNow > current.ExpiresAtUtc || !_isDeviceAuthorized(session.DeviceId))
+                DateTimeOffset.UtcNow > current.ExpiresAtUtc || (!inGrace && !_isDeviceAuthorized(session.DeviceId)))
             {
                 return;
             }
@@ -612,36 +701,44 @@ public sealed class WebcamStreamingService : IDisposable
             Interlocked.Increment(ref _windowReceived);
             Interlocked.Add(ref _windowBytes, seg.Count);
 
+            // Sliding session token renewal every 5 minutes during active streaming so
+            // long sessions (>30 min) can still reconnect after transient Wi-Fi drops.
+            var refreshNowTicks = Stopwatch.GetTimestamp();
+            if ((refreshNowTicks - lastExpiryRefreshTicks) >= Stopwatch.Frequency * 300L)
+            {
+                lastExpiryRefreshTicks = refreshNowTicks;
+                _registry.RefreshExpiry(session.SessionId, TimeSpan.FromMinutes(30));
+            }
+
             if (packet.IsEndOfStream)
             {
                 return;
             }
 
-            if (_decodeChannel is not null && !_decodeChannel.Writer.TryWrite(packet))
+            if (_decodeQueue is not null && !_decodeQueue.TryEnqueue(packet))
             {
                 Interlocked.Increment(ref _framesDropped);
+                if (!packet.IsCodecConfig && !packet.IsKeyFrame)
+                {
+                    RequestKeyframeThrottled(session, ref lastReceiveKeyframeReqTicks);
+                }
             }
         }
     }
 
     private void StartDecodeWorker(WebcamSessionRegistry.ActiveSession session, CancellationToken ct)
     {
-        var channel = Channel.CreateBounded<WebcamBinaryProtocol.FramePacket>(new BoundedChannelOptions(DecodeQueueCapacity)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-            SingleWriter = true
-        });
-        _decodeChannel = channel;
-        _decodeTask = Task.Run(() => DecodeWorkerLoopAsync(channel.Reader, session, ct), ct);
+        var queue = new LowLatencyFrameQueue(DecodeQueueCapacity);
+        _decodeQueue = queue;
+        _decodeTask = Task.Run(() => DecodeWorkerLoopAsync(queue, session, ct), ct);
     }
 
     private async Task StopDecodeWorkerAsync()
     {
-        _decodeChannel?.Writer.TryComplete();
+        _decodeQueue?.Complete();
         var task = _decodeTask;
         _decodeTask = null;
-        _decodeChannel = null;
+        _decodeQueue = null;
         if (task is not null)
         {
             try { await task.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
@@ -649,7 +746,7 @@ public sealed class WebcamStreamingService : IDisposable
     }
 
     private async Task DecodeWorkerLoopAsync(
-        ChannelReader<WebcamBinaryProtocol.FramePacket> reader,
+        LowLatencyFrameQueue queue,
         WebcamSessionRegistry.ActiveSession session,
         CancellationToken ct)
     {
@@ -668,147 +765,204 @@ public sealed class WebcamStreamingService : IDisposable
             var rotatedBuffer = new byte[WebcamFramePublisher.MaxPayloadBytes];
             byte[]? cachedCodecConfig = null;
             ulong currentGeneration = 0;
+            ulong lastProcessedSeq = 0;
             bool waitingForKeyFrame = true;
             long lastKeyframeReqTicks = 0;
+            long lastSeqGapLogTicks = 0;
+            long lastDecodeErrLogTicks = 0;
+            long lastStatsLogTicks = 0;
+            bool firstDecodedLogged = false;
+            long workerStartTicks = Stopwatch.GetTimestamp();
 
-            await foreach (var packet in reader.ReadAllAsync(ct))
+            while (await queue.WaitToReadAsync(ct))
             {
-                if (packet.StreamGeneration != currentGeneration)
+                while (queue.TryDequeue(out var packet))
                 {
-                    decoder.Reset();
-                    currentGeneration = packet.StreamGeneration;
-                    cachedCodecConfig = null;
-                    waitingForKeyFrame = true;
-                }
-
-                if (packet.IsCodecConfig)
-                {
-                    cachedCodecConfig = packet.Payload.ToArray();
-                    decoder.Decode(cachedCodecConfig, cachedCodecConfig.Length, packet.PresentationTimeUs * 10L, nv12Buffer, out _);
-                    continue;
-                }
-
-                if (waitingForKeyFrame && !packet.IsKeyFrame)
-                {
-                    Interlocked.Increment(ref _framesDropped);
-                    RequestKeyframeThrottled(session, ref lastKeyframeReqTicks);
-                    continue;
-                }
-
-                byte[] decodeInput;
-                if (packet.IsKeyFrame && cachedCodecConfig is not null && cachedCodecConfig.Length > 0)
-                {
-                    // Ensure SPS/PPS immediately precede the IDR frame for reliable recovery.
-                    decodeInput = new byte[cachedCodecConfig.Length + packet.Payload.Length];
-                    Buffer.BlockCopy(cachedCodecConfig, 0, decodeInput, 0, cachedCodecConfig.Length);
-                    packet.Payload.Span.CopyTo(decodeInput.AsSpan(cachedCodecConfig.Length));
-                    waitingForKeyFrame = false;
-                }
-                else
-                {
-                    decodeInput = packet.Payload.ToArray();
-                    if (packet.IsKeyFrame) waitingForKeyFrame = false;
-                }
-
-                var rc = decoder.Decode(decodeInput, decodeInput.Length, packet.PresentationTimeUs * 10L, nv12Buffer, out var frame);
-                if (rc == 1 && frame.Width > 0 && frame.Height > 0)
-                {
-                    var baseRot = _autoOrientation ? packet.RotationDegrees : 0;
-                    var rot = Nv12Transform.NormalizeRotationDegrees(baseRot + Volatile.Read(ref _manualRotationOffset));
-                    byte[] pubSource;
-                    int pubW, pubH, pubStride, pubBytes;
-                    if (rot == 0)
+                    if (packet.StreamGeneration != currentGeneration)
                     {
-                        pubSource = nv12Buffer;
-                        pubW = frame.Width;
-                        pubH = frame.Height;
-                        pubStride = frame.StrideBytes;
-                        pubBytes = frame.PayloadBytes;
+                        decoder.Reset();
+                        currentGeneration = packet.StreamGeneration;
+                        lastProcessedSeq = 0;
+                        cachedCodecConfig = null;
+                        waitingForKeyFrame = true;
                     }
-                    else if (Nv12Transform.RotateClockwise(
-                        nv12Buffer.AsSpan(0, frame.PayloadBytes),
-                        frame.Width,
-                        frame.Height,
-                        frame.StrideBytes,
-                        rot,
-                        rotatedBuffer,
-                        out pubW,
-                        out pubH,
-                        out pubStride,
-                        out pubBytes))
+
+                    if (packet.IsCodecConfig)
                     {
-                        pubSource = rotatedBuffer;
+                        lastProcessedSeq = packet.SequenceNumber;
+                        cachedCodecConfig = packet.Payload.ToArray();
+                        decoder.Decode(cachedCodecConfig, cachedCodecConfig.Length, packet.PresentationTimeUs * 10L, nv12Buffer, out _);
+                        continue;
+                    }
+
+                    // Never feed dependent P-frames into H.264 after a sequence gap / queue drop.
+                    if (!waitingForKeyFrame && !packet.IsKeyFrame && lastProcessedSeq > 0 && packet.SequenceNumber != lastProcessedSeq + 1)
+                    {
+                        Interlocked.Increment(ref _framesDropped);
+                        var gapNow = Stopwatch.GetTimestamp();
+                        if (lastSeqGapLogTicks == 0 || (gapNow - lastSeqGapLogTicks) >= Stopwatch.Frequency * 2)
+                        {
+                            lastSeqGapLogTicks = gapNow;
+                            _log?.Invoke($"[Webcam] Seq gap ({lastProcessedSeq} -> {packet.SequenceNumber}); resetting decoder and requesting keyframe.");
+                        }
+                        decoder.Reset();
+                        waitingForKeyFrame = true;
+                        RequestKeyframeThrottled(session, ref lastKeyframeReqTicks);
+                        continue;
+                    }
+
+                    if (waitingForKeyFrame && !packet.IsKeyFrame)
+                    {
+                        Interlocked.Increment(ref _framesDropped);
+                        RequestKeyframeThrottled(session, ref lastKeyframeReqTicks);
+                        continue;
+                    }
+
+                    lastProcessedSeq = packet.SequenceNumber;
+
+                    byte[] decodeInput;
+                    if (packet.IsKeyFrame && cachedCodecConfig is not null && cachedCodecConfig.Length > 0)
+                    {
+                        // Ensure SPS/PPS immediately precede the IDR frame for reliable recovery.
+                        decodeInput = new byte[cachedCodecConfig.Length + packet.Payload.Length];
+                        Buffer.BlockCopy(cachedCodecConfig, 0, decodeInput, 0, cachedCodecConfig.Length);
+                        packet.Payload.Span.CopyTo(decodeInput.AsSpan(cachedCodecConfig.Length));
+                        waitingForKeyFrame = false;
                     }
                     else
                     {
-                        pubSource = nv12Buffer;
-                        pubW = frame.Width;
-                        pubH = frame.Height;
-                        pubStride = frame.StrideBytes;
-                        pubBytes = frame.PayloadBytes;
+                        decodeInput = packet.Payload.ToArray();
+                        if (packet.IsKeyFrame) waitingForKeyFrame = false;
                     }
 
-                    if (_outputMirrorEnabled)
+                    var rc = decoder.Decode(decodeInput, decodeInput.Length, packet.PresentationTimeUs * 10L, nv12Buffer, out var frame);
+                    if (rc == 1 && frame.Width > 0 && frame.Height > 0)
                     {
-                        Nv12Transform.MirrorNv12InPlace(pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride);
+                        var baseRot = _autoOrientation ? packet.RotationDegrees : 0;
+                        var rot = Nv12Transform.NormalizeRotationDegrees(baseRot + Volatile.Read(ref _manualRotationOffset));
+                        byte[] pubSource;
+                        int pubW, pubH, pubStride, pubBytes;
+                        if (rot == 0)
+                        {
+                            pubSource = nv12Buffer;
+                            pubW = frame.Width;
+                            pubH = frame.Height;
+                            pubStride = frame.StrideBytes;
+                            pubBytes = frame.PayloadBytes;
+                        }
+                        else if (Nv12Transform.RotateClockwise(
+                            nv12Buffer.AsSpan(0, frame.PayloadBytes),
+                            frame.Width,
+                            frame.Height,
+                            frame.StrideBytes,
+                            rot,
+                            rotatedBuffer,
+                            out pubW,
+                            out pubH,
+                            out pubStride,
+                            out pubBytes))
+                        {
+                            pubSource = rotatedBuffer;
+                        }
+                        else
+                        {
+                            pubSource = nv12Buffer;
+                            pubW = frame.Width;
+                            pubH = frame.Height;
+                            pubStride = frame.StrideBytes;
+                            pubBytes = frame.PayloadBytes;
+                        }
+
+                        if (_outputMirrorEnabled)
+                        {
+                            Nv12Transform.MirrorNv12InPlace(pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride);
+                        }
+
+                        // Fill mode (default): produce a consistent 16:9 upright landscape frame
+                        // (1920x1080 for >720p sources, 1280x720 for <=720p) without downscaling 1080p.
+                        if (_fillFrameMode)
+                        {
+                            int targetW = Math.Max(pubW, pubH) >= 1920 ? 1920 : 1280;
+                            int targetH = targetW == 1920 ? 1080 : 720;
+                            if (pubW != targetW || pubH != targetH)
+                            {
+                                int targetBytes = targetW * targetH * 3 / 2;
+                                if (_fillBuffer is null || _fillBuffer.Length < targetBytes)
+                                {
+                                    _fillBuffer = new byte[targetBytes];
+                                }
+                                if (Nv12Transform.CropAndScaleFillNv12(
+                                        pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride,
+                                        _fillBuffer, targetW, targetH))
+                                {
+                                    pubSource = _fillBuffer;
+                                    pubW = targetW;
+                                    pubH = targetH;
+                                    pubStride = targetW;
+                                    pubBytes = targetBytes;
+                                }
+                            }
+                        }
+
+                        // Pixels are now upright; record rotationDegrees = 0 so downstream never double-rotates.
+                        if (_publisher.PublishNv12(
+                                pubSource.AsSpan(0, pubBytes),
+                                pubW,
+                                pubH,
+                                pubStride,
+                                packet.StreamGeneration,
+                                rotationDegrees: 0))
+                        {
+                            if (_remoteState.Paused)
+                            {
+                                StopPauseKeepAlive();
+                                _remoteState = _remoteState with { Paused = false };
+                                try { RemoteStateChanged?.Invoke(_remoteState); } catch { }
+                            }
+                            CacheLastAuthorizedFrame(pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride, pubBytes, packet.StreamGeneration);
+                            Interlocked.Increment(ref _framesDecoded);
+                            Interlocked.Increment(ref _windowDecoded);
+                            Volatile.Write(ref _lastDecodedTimestampTicks, Stopwatch.GetTimestamp());
+                            if (!_sessionStartedNotified)
+                            {
+                                _sessionStartedNotified = true;
+                                try { PhoneSessionStarted?.Invoke(session.DeviceName); } catch { }
+                            }
+                            if (!firstDecodedLogged)
+                            {
+                                firstDecodedLogged = true;
+                                var elapsedMs = (long)((Stopwatch.GetTimestamp() - workerStartTicks) * 1000.0 / Stopwatch.Frequency);
+                                _log?.Invoke($"[Webcam] First decoded frame {pubW}x{pubH} (src {frame.Width}x{frame.Height}) in {elapsedMs}ms.");
+                            }
+                            TryEmitPreviewFrame(pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride, packet.StreamGeneration);
+                        }
+                    }
+                    else if (rc < 0)
+                    {
+                        Interlocked.Increment(ref _framesDropped);
+                        var errNow = Stopwatch.GetTimestamp();
+                        if (lastDecodeErrLogTicks == 0 || (errNow - lastDecodeErrLogTicks) >= Stopwatch.Frequency * 2)
+                        {
+                            lastDecodeErrLogTicks = errNow;
+                            _log?.Invoke($"[Webcam] Decoder returned rc={rc} (seq={packet.SequenceNumber}, key={packet.IsKeyFrame}, bytes={decodeInput.Length}); resetting decoder.");
+                        }
+                        decoder.Reset();
+                        waitingForKeyFrame = true;
+                        RequestKeyframeThrottled(session, ref lastKeyframeReqTicks);
                     }
 
-                    // Fill mode (default): ALWAYS produce a consistent 1280×720 (16:9) upright landscape
-                    // frame whether the phone is held portrait or landscape (4:3 or 16:9 sensor output).
-                    if (_fillFrameMode && (pubW != 1280 || pubH != 720))
+                    UpdateBitrateWindow();
+                    var statsNow = Stopwatch.GetTimestamp();
+                    if (lastStatsLogTicks == 0)
                     {
-                        const int targetW = 1280;
-                        const int targetH = 720;
-                        const int targetBytes = targetW * targetH * 3 / 2;
-                        _fillBuffer ??= new byte[targetBytes];
-                        if (Nv12Transform.CropAndScaleFillNv12(
-                                pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride,
-                                _fillBuffer, targetW, targetH))
-                        {
-                            pubSource = _fillBuffer;
-                            pubW = targetW;
-                            pubH = targetH;
-                            pubStride = targetW;
-                            pubBytes = targetBytes;
-                        }
+                        lastStatsLogTicks = statsNow;
                     }
-
-                    // Pixels are now upright; record rotationDegrees = 0 so downstream never double-rotates.
-                    if (_publisher.PublishNv12(
-                            pubSource.AsSpan(0, pubBytes),
-                            pubW,
-                            pubH,
-                            pubStride,
-                            packet.StreamGeneration,
-                            rotationDegrees: 0))
+                    else if ((statsNow - lastStatsLogTicks) >= Stopwatch.Frequency * 5)
                     {
-                        if (_remoteState.Paused)
-                        {
-                            StopPauseKeepAlive();
-                            _remoteState = _remoteState with { Paused = false };
-                            try { RemoteStateChanged?.Invoke(_remoteState); } catch { }
-                        }
-                        CacheLastAuthorizedFrame(pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride, pubBytes, packet.StreamGeneration);
-                        Interlocked.Increment(ref _framesDecoded);
-                        Interlocked.Increment(ref _windowDecoded);
-                        Volatile.Write(ref _lastDecodedTimestampTicks, Stopwatch.GetTimestamp());
-                        if (!_sessionStartedNotified)
-                        {
-                            _sessionStartedNotified = true;
-                            try { PhoneSessionStarted?.Invoke(session.DeviceName); } catch { }
-                        }
-                        TryEmitPreviewFrame(pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride, packet.StreamGeneration);
+                        lastStatsLogTicks = statsNow;
+                        _log?.Invoke($"[Webcam] Stats: recv={Volatile.Read(ref _receivedFps):F1}fps dec={Volatile.Read(ref _decodedFps):F1}fps drop={Interlocked.Read(ref _framesDropped)} kbps={Volatile.Read(ref _bitrateKbps):F0}.");
                     }
                 }
-                else if (rc < 0)
-                {
-                    Interlocked.Increment(ref _framesDropped);
-                    decoder.Reset();
-                    waitingForKeyFrame = true;
-                    RequestKeyframeThrottled(session, ref lastKeyframeReqTicks);
-                }
-
-                UpdateBitrateWindow();
             }
         }
         catch (OperationCanceledException)
@@ -830,12 +984,14 @@ public sealed class WebcamStreamingService : IDisposable
     private void RequestKeyframeThrottled(WebcamSessionRegistry.ActiveSession session, ref long lastReqTicks)
     {
         var now = Stopwatch.GetTimestamp();
-        if (lastReqTicks == 0 || (now - lastReqTicks) > Stopwatch.Frequency)
+        if (lastReqTicks == 0 || (now - lastReqTicks) > (Stopwatch.Frequency / 2))
         {
             lastReqTicks = now;
             _sendControlMessage(session.DeviceId, WebcamProtocolConstants.KeyframeRequest, new { sessionId = session.SessionId }, null);
         }
     }
+
+    private long _lastStatusRaiseTicks;
 
     private void UpdateBitrateWindow()
     {
@@ -855,7 +1011,13 @@ public sealed class WebcamStreamingService : IDisposable
             Volatile.Write(ref _receivedFps, rec / elapsedSec);
             Volatile.Write(ref _decodedFps, dec / elapsedSec);
             Volatile.Write(ref _bitrateKbps, (bytes * 8.0 / 1000.0) / elapsedSec);
-            RaiseStatusChanged();
+
+            var lastRaise = Volatile.Read(ref _lastStatusRaiseTicks);
+            if (lastRaise == 0 || (now - lastRaise) >= (Stopwatch.Frequency / 2))
+            {
+                Volatile.Write(ref _lastStatusRaiseTicks, now);
+                RaiseStatusChanged();
+            }
 
             if (elapsedSec >= 2.0)
             {
@@ -873,6 +1035,10 @@ public sealed class WebcamStreamingService : IDisposable
         CancellationTokenSource? cts;
         lock (_sessionGate)
         {
+            _disconnectGraceTimer?.Dispose();
+            _disconnectGraceTimer = null;
+            _graceDeviceId = null;
+            _graceSessionId = null;
             prev = _registry.Current;
             _registry.Stop();
             cts = _activeSocketCts;
@@ -1028,5 +1194,113 @@ public sealed class WebcamStreamingService : IDisposable
         _disposed = true;
         StopCurrentSessionInternal(notifyPeer: false, reason: "Service disposed.");
         _publisher.Dispose();
+    }
+
+    /// <summary>
+    /// Keyframe-aware bounded video queue:
+    /// - Never drops an older P-frame silently while keeping newer P-frames (prevents macroblock smear).
+    /// - Flushes stale queued frames when a fresh KeyFrame arrives (snaps latency back to 0ms).
+    /// - On P-frame overflow, enters resync mode until the next KeyFrame.
+    /// </summary>
+    private sealed class LowLatencyFrameQueue
+    {
+        private readonly int _capacity;
+        private readonly object _lock = new();
+        private readonly Queue<WebcamBinaryProtocol.FramePacket> _queue = new();
+        private readonly SemaphoreSlim _signal = new(0);
+        private bool _completed;
+        private bool _resyncNeeded;
+
+        public LowLatencyFrameQueue(int capacity)
+        {
+            _capacity = Math.Max(2, capacity);
+        }
+
+        public bool TryEnqueue(WebcamBinaryProtocol.FramePacket packet)
+        {
+            lock (_lock)
+            {
+                if (_completed) return false;
+
+                if (packet.IsCodecConfig)
+                {
+                    var wasEmpty = _queue.Count == 0;
+                    _queue.Enqueue(packet);
+                    if (wasEmpty) _signal.Release();
+                    return true;
+                }
+
+                if (packet.IsKeyFrame)
+                {
+                    // Flush stale queued delta/old frames when a fresh keyframe arrives so latency stays near 0.
+                    if (_queue.Count >= 2)
+                    {
+                        var preservedConfigs = new List<WebcamBinaryProtocol.FramePacket>(1);
+                        while (_queue.Count > 0)
+                        {
+                            var item = _queue.Dequeue();
+                            if (item.IsCodecConfig) preservedConfigs.Add(item);
+                        }
+                        foreach (var cfg in preservedConfigs)
+                        {
+                            _queue.Enqueue(cfg);
+                        }
+                    }
+                    _resyncNeeded = false;
+                    var wasEmpty = _queue.Count == 0;
+                    _queue.Enqueue(packet);
+                    if (wasEmpty) _signal.Release();
+                    return true;
+                }
+
+                if (_resyncNeeded || _queue.Count >= _capacity)
+                {
+                    _resyncNeeded = true;
+                    return false;
+                }
+
+                var emptyBefore = _queue.Count == 0;
+                _queue.Enqueue(packet);
+                if (emptyBefore) _signal.Release();
+                return true;
+            }
+        }
+
+        public async ValueTask<bool> WaitToReadAsync(CancellationToken ct)
+        {
+            while (true)
+            {
+                lock (_lock)
+                {
+                    if (_queue.Count > 0) return true;
+                    if (_completed) return false;
+                }
+                await _signal.WaitAsync(ct).ConfigureAwait(false);
+            }
+        }
+
+        public bool TryDequeue(out WebcamBinaryProtocol.FramePacket packet)
+        {
+            lock (_lock)
+            {
+                if (_queue.Count > 0)
+                {
+                    packet = _queue.Dequeue();
+                    return true;
+                }
+                packet = default!;
+                return false;
+            }
+        }
+
+        public void Complete()
+        {
+            lock (_lock)
+            {
+                if (_completed) return;
+                _completed = true;
+                _signal.Release();
+            }
+        }
     }
 }

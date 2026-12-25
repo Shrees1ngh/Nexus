@@ -685,6 +685,7 @@ public sealed class SecureWebSocketHandler
         {
             targets = _activeSessions.Values
                 .Where(c => c.State == ConnectionState.PairedReady &&
+                            !c.NotificationsClosing &&
                             string.Equals(c.AuthenticatedDeviceId, deviceId, StringComparison.Ordinal))
                 .ToList();
             foreach (var client in targets)
@@ -883,7 +884,16 @@ public sealed class SecureWebSocketHandler
             }
 
             client.CompleteOutgoing();
-            await sendLoopTask;
+            try
+            {
+                await sendLoopTask.WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None);
+            }
+            catch
+            {
+                // Half-open or stalled TCP writes must not delay dead-session cleanup for minutes.
+                try { linkedCts.Cancel(); } catch { }
+                try { await sendLoopTask.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None); } catch { }
+            }
         }
         catch (OperationCanceledException)
         {

@@ -133,11 +133,8 @@ class WebcamCaptureEngine(
             // Disable Electronic Image Stabilization (EIS) which applies a hidden ~1.2x-1.4x
             // crop on Qualcomm/Motorola sensors and makes webcam video look zoomed-in.
             set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
-            // Hint ISP for clean, sharp webcam imagery with balanced noise reduction.
             set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
             set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-            set(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST)
-            set(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
             activeFpsRange?.let {
                 set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(it.minFps, it.maxFps))
             }
@@ -201,9 +198,10 @@ class WebcamCaptureEngine(
             }
         }
 
-        val bestFpsRange = camera.supportedFpsRanges
-            .filter { it.maxFps >= config.fps }
-            .minByOrNull { (it.maxFps - config.fps) + (config.fps - it.minFps).coerceAtLeast(0) }
+        val candidateFpsRanges = camera.supportedFpsRanges.filter { it.maxFps >= config.fps }
+        val steadyFpsRanges = candidateFpsRanges.filter { it.minFps >= minOf(20, config.fps) }
+        val bestFpsRange = (steadyFpsRanges.ifEmpty { candidateFpsRanges })
+            .minByOrNull { (it.maxFps - config.fps) * 2 + (config.fps - it.minFps).coerceAtLeast(0) }
 
         try {
             manager.openCamera(
@@ -320,6 +318,46 @@ class WebcamCaptureEngine(
         } catch (e: Exception) {
             onCameraError(generation, "Failed to create capture session: ${e.message ?: e::class.java.simpleName}")
         }
+    }
+
+    /**
+     * Fast preset/resolution reconfiguration on an ALREADY-OPEN CameraDevice (avoids closing &
+     * reopening camera hardware when switching 480p <-> 720p <-> 1080p on the same lens).
+     * Returns true if fast reconfigure was scheduled; false if full openAndStart() is required.
+     */
+    fun reconfigureOutputs(
+        generation: Long,
+        camera: CameraCapabilityInfo,
+        config: WebcamVideoConfig,
+        encoderSurface: Surface,
+        previewSurface: Surface?
+    ): Boolean {
+        val device = cameraDevice ?: return false
+        if (activeCameraInfo?.cameraId != camera.cameraId) return false
+        val camHandler = getOrCreateHandler()
+
+        activeGeneration = generation
+        activeCameraInfo = camera
+        activeEncoderSurface = encoderSurface
+        activePreviewSurface = previewSurface?.takeIf { it.isValid }
+
+        val candidateFpsRanges = camera.supportedFpsRanges.filter { it.maxFps >= config.fps }
+        val steadyFpsRanges = candidateFpsRanges.filter { it.minFps >= minOf(20, config.fps) }
+        val bestFpsRange = (steadyFpsRanges.ifEmpty { candidateFpsRanges })
+            .minByOrNull { (it.maxFps - config.fps) * 2 + (config.fps - it.minFps).coerceAtLeast(0) }
+
+        val targets = buildList {
+            add(encoderSurface)
+            activePreviewSurface?.takeIf { it.isValid }?.let { add(it) }
+        }
+        camHandler.post {
+            if (activeGeneration != generation || cameraDevice !== device) return@post
+            runCatching { captureSession?.stopRepeating() }
+            runCatching { captureSession?.close() }
+            captureSession = null
+            createSession(generation, device, camera, targets, bestFpsRange, camHandler)
+        }
+        return true
     }
 
     fun closeSessionAndDevice() {

@@ -125,7 +125,8 @@ object PinnedTlsFactory {
             .hostnameVerifier(pinnedHostnameVerifier)
             .connectTimeout(3, TimeUnit.SECONDS)
             .readTimeout(0, TimeUnit.MILLISECONDS)
-            .pingInterval(30, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .pingInterval(45, TimeUnit.SECONDS)
             .build()
     }
 }

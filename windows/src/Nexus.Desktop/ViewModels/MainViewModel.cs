@@ -1189,8 +1189,15 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             _controller.SendWebcamRemoteCommand(WebcamProtocolConstants.CmdSwitchCamera));
         SetWebcamQualityCommand = new RelayCommand<string>(preset =>
         {
-            if (!string.IsNullOrWhiteSpace(preset))
+            if (string.IsNullOrWhiteSpace(preset)) return;
+            _webcamRemoteState = _webcamRemoteState with { Preset = preset };
+            OnPropertyChanged(nameof(IsWebcamQuality480p));
+            OnPropertyChanged(nameof(IsWebcamQuality720p));
+            OnPropertyChanged(nameof(IsWebcamQuality1080p));
+            if (CanControlActiveWebcam)
+            {
                 _controller.SendWebcamRemoteCommand(WebcamProtocolConstants.CmdSetQuality, preset);
+            }
         });
         ResetWebcamZoomCommand = new RelayCommand(() =>
         {

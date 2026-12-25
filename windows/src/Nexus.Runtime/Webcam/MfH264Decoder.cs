@@ -254,6 +254,7 @@ public sealed class MfH264Decoder : IDisposable
         private IMfTransform? _decoder;
         private uint _outputWidth;
         private uint _outputHeight;
+        private uint _rawFrameHeight;
         private uint _outputStride;
         private uint _outputSampleSize;
         private MftOutputDataBuffer _outBuffer;
@@ -293,6 +294,7 @@ public sealed class MfH264Decoder : IDisposable
             _decoder.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, IntPtr.Zero);
             _outputWidth = 0;
             _outputHeight = 0;
+            _rawFrameHeight = 0;
             _outputStride = 0;
             _outputSampleSize = 0;
         }
@@ -572,6 +574,7 @@ public sealed class MfH264Decoder : IDisposable
             {
                 uint w = (uint)(packedSize >> 32);
                 uint h = (uint)(packedSize & 0xFFFF_FFFFu);
+                _rawFrameHeight = h;
                 var areaBuf = new byte[16];
                 var mtAperture = MfMtMinimumDisplayAperture;
                 if (mediaType.GetBlob(ref mtAperture, areaBuf, 16, out uint blobSize) >= 0 && blobSize == 16)
@@ -621,7 +624,10 @@ public sealed class MfH264Decoder : IDisposable
                     {
                         try
                         {
-                            return CopyPlanes(scanline0, (uint)pitch, 0, height, width, height, dst);
+                            uint sliceHeight2d = (_rawFrameHeight >= height && _rawFrameHeight <= height + 64u)
+                                ? _rawFrameHeight
+                                : height;
+                            return CopyPlanes(scanline0, (uint)pitch, 0, sliceHeight2d, width, height, dst);
                         }
                         finally
                         {
@@ -706,6 +712,7 @@ public sealed class MfH264Decoder : IDisposable
             }
             _outputWidth = 0;
             _outputHeight = 0;
+            _rawFrameHeight = 0;
             _outputStride = 0;
             _outputSampleSize = 0;
         }

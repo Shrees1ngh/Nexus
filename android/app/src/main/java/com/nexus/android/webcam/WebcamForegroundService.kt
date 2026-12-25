@@ -8,8 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.nexus.android.MainActivity
 import com.nexus.android.R
@@ -21,11 +23,55 @@ import com.nexus.android.R
  * unrelated Nexus background connectivity.
  */
 class WebcamForegroundService : Service() {
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun acquireStreamingLocks() {
+        runCatching {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                if (wm != null) {
+                    @Suppress("DEPRECATION")
+                    val mode = WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    wifiLock = wm.createWifiLock(mode, "Nexus:WebcamWifiLock").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+            }
+            if (wifiLock?.isHeld == false) {
+                wifiLock?.acquire()
+            }
+        }
+        runCatching {
+            if (wakeLock == null) {
+                val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Nexus:WebcamWakeLock")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (wakeLock?.isHeld == false) {
+                wakeLock?.acquire(4L * 60L * 60L * 1000L) // Bounded 4-hour safety timeout
+            }
+        }
+    }
+
+    private fun releaseStreamingLocks() {
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wifiLock = null
+        wakeLock = null
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                releaseStreamingLocks()
                 WebcamSessionController.getInstance(applicationContext).stopCapture()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -53,16 +99,26 @@ class WebcamForegroundService : Service() {
             }
             else -> {
                 ensureChannel()
+                acquireStreamingLocks()
                 val label = intent?.getStringExtra(EXTRA_CAMERA_LABEL) ?: "Camera active"
                 val notification = buildNotification(label)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-                    )
-                } else {
-                    startForeground(NOTIFICATION_ID, notification)
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(
+                            NOTIFICATION_ID,
+                            notification,
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                        )
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                } catch (e: Exception) {
+                    releaseStreamingLocks()
+                    WebcamSessionController.getInstance(applicationContext)
+                        .reportForegroundServiceFailure(
+                            "Could not start camera service: ${e.message ?: e::class.java.simpleName}"
+                        )
+                    stopSelf()
                 }
             }
         }
@@ -71,6 +127,7 @@ class WebcamForegroundService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Mandatory privacy requirement: swiping Nexus away from Recents terminates webcam capture immediately.
+        releaseStreamingLocks()
         WebcamSessionController.getInstance(applicationContext).stopFromSystem("Nexus removed from Recents.")
         dismissApprovalNotification(applicationContext)
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -79,6 +136,7 @@ class WebcamForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        releaseStreamingLocks()
         WebcamSessionController.getInstance(applicationContext).stopFromSystem("Webcam service stopped.")
         super.onDestroy()
     }

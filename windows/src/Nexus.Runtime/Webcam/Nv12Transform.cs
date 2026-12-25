@@ -293,14 +293,19 @@ public static class Nv12Transform
         var srcUvBase = srcStrideBytes * srcHeight;
         var dstUvBase = dstWidth * dstHeight;
 
-        // Y plane — bilinear interpolation for noticeably sharper hair, text, and edges
+        // Y plane — bilinear interpolation with 16.16 fixed-point stepping (zero inner-loop division).
         int maxSrcX = srcWidth - 1;
         int maxSrcY = srcHeight - 1;
+        long xStep = dstWidth > 1 ? (((long)(cropW - 1) << 16) / (dstWidth - 1)) : 0;
+        long yStep = dstHeight > 1 ? (((long)(cropH - 1) << 16) / (dstHeight - 1)) : 0;
+        long xBaseFp = (long)cropX << 16;
+        long yBaseFp = (long)cropY << 16;
+
         for (int dy = 0; dy < dstHeight; dy++)
         {
-            int yFp = (cropY << 8) + (int)(((long)dy * cropH * 256) / dstHeight);
-            int sy0 = yFp >> 8;
-            int fy = yFp & 0xFF;
+            long yFp = yBaseFp + dy * yStep;
+            int sy0 = (int)(yFp >> 16);
+            int fy = (int)((yFp >> 8) & 0xFF);
             int ify = 256 - fy;
             if (sy0 > maxSrcY) sy0 = maxSrcY;
             int sy1 = sy0 < maxSrcY ? sy0 + 1 : maxSrcY;
@@ -308,11 +313,11 @@ public static class Nv12Transform
             int sRow1 = sy1 * srcStrideBytes;
             int dRow = dy * dstWidth;
 
+            long xFp = xBaseFp;
             for (int dx = 0; dx < dstWidth; dx++)
             {
-                int xFp = (cropX << 8) + (int)(((long)dx * cropW * 256) / dstWidth);
-                int sx0 = xFp >> 8;
-                int fx = xFp & 0xFF;
+                int sx0 = (int)(xFp >> 16);
+                int fx = (int)((xFp >> 8) & 0xFF);
                 int ifx = 256 - fx;
                 if (sx0 > maxSrcX) sx0 = maxSrcX;
                 int sx1 = sx0 < maxSrcX ? sx0 + 1 : maxSrcX;
@@ -324,26 +329,37 @@ public static class Nv12Transform
                 int top = p00 * ifx + p10 * fx;
                 int bot = p01 * ifx + p11 * fx;
                 dst[dRow + dx] = (byte)((top * ify + bot * fy + 32768) >> 16);
+                xFp += xStep;
             }
         }
 
-        // Interleaved UV plane
+        // Interleaved UV plane (16.16 fixed-point stepping, zero inner-loop division).
         int dstUvH = dstHeight / 2;
         int dstUvW = dstWidth / 2;
         int cropUvH = cropH / 2;
         int cropUvW = cropW / 2;
         int cropUvX = cropX;
         int cropUvY = cropY / 2;
+        long uvXStep = dstUvW > 1 ? (((long)(cropUvW - 1) << 16) / (dstUvW - 1)) : 0;
+        long uvYStep = dstUvH > 1 ? (((long)(cropUvH - 1) << 16) / (dstUvH - 1)) : 0;
+        int maxSrcUvX = srcWidth / 2 - 1;
+        int maxSrcUvY = srcHeight / 2 - 1;
+
         for (int dy = 0; dy < dstUvH; dy++)
         {
-            int sy = cropUvY + (int)(((long)dy * cropUvH) / dstUvH);
+            int sy = cropUvY + (int)((dy * uvYStep) >> 16);
+            if (sy > maxSrcUvY) sy = maxSrcUvY;
             int sRow = srcUvBase + sy * srcStrideBytes + cropUvX;
             int dRow = dstUvBase + dy * dstWidth;
+            long uvXFp = 0;
             for (int dx = 0; dx < dstUvW; dx++)
             {
-                int sxPair = ((int)(((long)dx * cropUvW) / dstUvW)) * 2;
+                int sx = (int)(uvXFp >> 16);
+                if (sx > maxSrcUvX) sx = maxSrcUvX;
+                int sxPair = sx * 2;
                 dst[dRow + dx * 2] = src[sRow + sxPair];
                 dst[dRow + dx * 2 + 1] = src[sRow + sxPair + 1];
+                uvXFp += uvXStep;
             }
         }
         return true;

@@ -813,6 +813,7 @@ fun WebcamScreen(
                                 }
 
                                 override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                    keepScreenOn = false
                                     controller.attachPreviewSurface(null)
                                     previewSurface?.release()
                                     previewSurface = null
@@ -824,6 +825,7 @@ fun WebcamScreen(
                         }
                     },
                     update = { view ->
+                        view.keepScreenOn = isSessionActive && !state.isPaused
                         view.surfaceTexture?.setDefaultBufferSize(bufW, bufH)
                         applyPreviewTransform(view, bufW, bufH, state.activeFacing)
                     },

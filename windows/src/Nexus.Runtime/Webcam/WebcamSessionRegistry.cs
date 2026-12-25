@@ -117,6 +117,28 @@ public sealed class WebcamSessionRegistry
         }
     }
 
+    /// <summary>
+    /// Extends the active session's token expiry while valid packets are actively flowing,
+    /// so long calls (>30 min) can recover cleanly after transient Wi-Fi reconnects while
+    /// idle/unused tokens remain short-lived.
+    /// </summary>
+    public void RefreshExpiry(string sessionId, TimeSpan ttl)
+    {
+        lock (_gate)
+        {
+            var cur = _current;
+            if (cur is null || !string.Equals(cur.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+            var candidate = DateTimeOffset.UtcNow.Add(ttl);
+            if (candidate > cur.ExpiresAtUtc)
+            {
+                _current = cur with { ExpiresAtUtc = candidate };
+            }
+        }
+    }
+
     public void Stop(string? sessionId = null)
     {
         lock (_gate)

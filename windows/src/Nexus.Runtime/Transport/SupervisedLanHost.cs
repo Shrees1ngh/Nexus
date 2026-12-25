@@ -222,6 +222,24 @@ public sealed class SupervisedLanHost : IDisposable
                 return;
             }
 
+            // Do not tear down Kestrel (killing active phone connections) when a secondary virtual
+            // adapter such as Windows Wi-Fi Direct (192.168.137.1) flaps while an existing bound IP
+            // is still active and serving authenticated sessions.
+            if (!isInitialStart && _currentApp is not null && _wsHandler.GetAuthenticatedSessions().Count > 0)
+            {
+                var currentIps = _currentUrls
+                    .Select(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) && IPAddress.TryParse(uri.Host, out var ip) ? ip : null)
+                    .Where(ip => ip is not null)
+                    .Select(ip => ip!.ToString())
+                    .ToHashSet(StringComparer.Ordinal);
+                var activeIps = lanIps.Select(ip => ip.ToString()).ToHashSet(StringComparer.Ordinal);
+                if (currentIps.Overlaps(activeIps))
+                {
+                    _log?.Invoke("[Host] Secondary LAN adapter changed while an authenticated session is active; keeping listener bound.");
+                    return;
+                }
+            }
+
             if (!isInitialStart)
             {
                 _log?.Invoke("[Host] LAN address change detected; rebinding listener...");

@@ -285,6 +285,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 override fun activeHostName(): String? = wsClient.activeHostName()
                 override fun activeEndpointUrl(): String? = wsClient.activeEndpointUrl()
                 override fun activePinnedClient(): okhttp3.OkHttpClient? = wsClient.activePinnedOkHttpClient()
+                override fun createDedicatedVideoClient(): okhttp3.OkHttpClient? =
+                    wsClient.createDedicatedPinnedOkHttpClient()
                 override fun sendControlMessage(type: String, payload: kotlinx.serialization.json.JsonElement): Boolean =
                     wsClient.sendWebcamControlMessage(type, payload)
             })

@@ -82,24 +82,24 @@ public sealed class HostAnnouncementBroadcaster : IDisposable
             instanceId = _instanceId
         });
 
-        var loggedFailure = false;
+        var failedIps = new HashSet<string>(StringComparer.Ordinal);
         while (!ct.IsCancellationRequested)
         {
             foreach (var (localIp, broadcastIp) in targets)
             {
                 if (ct.IsCancellationRequested) break;
+                var ipKey = localIp.ToString();
                 try
                 {
                     using var udp = new UdpClient(new IPEndPoint(localIp, 0));
                     udp.EnableBroadcast = true;
                     await udp.SendAsync(payload, payload.Length, new IPEndPoint(broadcastIp, AnnouncementPort));
-                    loggedFailure = false;
+                    failedIps.Remove(ipKey);
                 }
                 catch (Exception ex)
                 {
-                    if (!loggedFailure)
+                    if (failedIps.Add(ipKey))
                     {
-                        loggedFailure = true;
                         _log?.Invoke($"[Discovery] UDP announcement send error on {localIp}: {ex.Message}");
                     }
                 }

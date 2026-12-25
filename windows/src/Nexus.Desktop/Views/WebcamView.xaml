@@ -558,7 +558,6 @@
                                          IsChecked="{Binding IsWebcamQuality480p, Mode=OneWay}"
                                          Command="{Binding SetWebcamQualityCommand}"
                                          CommandParameter="data_saver"
-                                         IsEnabled="{Binding CanControlActiveWebcam}"
                                          Style="{StaticResource WebcamQualityPill}"
                                          Margin="0,0,6,0" />
                             <RadioButton Content="720p"
@@ -566,7 +565,6 @@
                                          IsChecked="{Binding IsWebcamQuality720p, Mode=OneWay}"
                                          Command="{Binding SetWebcamQualityCommand}"
                                          CommandParameter="balanced"
-                                         IsEnabled="{Binding CanControlActiveWebcam}"
                                          Style="{StaticResource WebcamQualityPill}"
                                          Margin="0,0,6,0" />
                             <RadioButton Content="1080p"
@@ -574,7 +572,6 @@
                                          IsChecked="{Binding IsWebcamQuality1080p, Mode=OneWay}"
                                          Command="{Binding SetWebcamQualityCommand}"
                                          CommandParameter="high_quality"
-                                         IsEnabled="{Binding CanControlActiveWebcam}"
                                          Style="{StaticResource WebcamQualityPill}" />
                         </UniformGrid>
                     </StackPanel>
