@@ -114,7 +114,10 @@ public sealed record PhoneGalleryAlbumPayload(
     string Name,
     int ItemCount,
     string? CoverItemId,
-    string? CoverMediaType);
+    string? CoverMediaType)
+{
+    public override string ToString() => Name;
+}
 
 public sealed record PhoneGalleryAlbumsResponsePayload(
     IReadOnlyList<PhoneGalleryAlbumPayload> Albums,

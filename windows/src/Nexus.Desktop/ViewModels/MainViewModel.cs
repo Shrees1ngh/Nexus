@@ -677,7 +677,10 @@ public sealed record TransferHistoryViewItem(
     string? SavedFilePath,
     string? ErrorMessage,
     string RelativeTimestamp = "",
-    string FileGlyph = "\uE7C3");
+    string FileGlyph = "\uE7C3")
+{
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+}
 
 public sealed record FileTransferViewItem(
     string TransferId,
@@ -703,6 +706,11 @@ public sealed record FileTransferViewItem(
     string? ErrorMessage)
 {
     public bool CanOpenFile => IsCompleted && !string.IsNullOrEmpty(FinalFilePath);
+    public bool HasSpeedAndEta => !string.IsNullOrWhiteSpace(SpeedAndEtaText);
+    public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool CanCancel => IsActive || State is FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering;
+    public bool IsWarningState => State is FileTransferState.Paused or FileTransferState.Disconnected or FileTransferState.Interrupted or FileTransferState.Recovering;
+    public bool IsErrorState => State is FileTransferState.Failed or FileTransferState.Rejected;
 }
 
 public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
@@ -893,6 +901,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         PhoneStorageDownloadSelectedCommand = new RelayCommand(DownloadSelectedPhoneStorageItems, () => HasPhoneStorageSelection && _selectedDevice is { IsAuthenticatedOnline: true });
         PhoneStorageCopySelectedCommand = new RelayCommand(CopySelectedPhoneStorageItems, () => HasPhoneStorageSelection && _selectedDevice is { IsAuthenticatedOnline: true });
         PhoneStorageClearSearchCommand = new RelayCommand(() => PhoneStorageSearchQuery = string.Empty, () => !string.IsNullOrEmpty(_phoneStorageSearchQuery));
+        PickFolderSyncLocalPathCommand = new RelayCommand(PickFolderSyncLocalPath);
+        UseCurrentPhoneFolderForSyncCommand = new RelayCommand(UseCurrentPhoneFolderForSync);
+        AddFolderSyncPairCommand = new RelayCommand(AddFolderSyncPair);
+        SyncFolderPairNowCommand = new RelayCommand<string>(id => _ = SyncFolderPairByIdAsync(id));
+        SyncAllFolderPairsCommand = new RelayCommand(() => _ = SyncAllFolderPairsAsync(), () => FolderSyncPairs.Count > 0);
+        RemoveFolderSyncPairCommand = new RelayCommand<string>(RemoveFolderSyncPair);
+        OpenFolderSyncLocalPathCommand = new RelayCommand<string>(OpenFolderSyncLocalPath);
+        ToggleFolderSyncAutoCommand = new RelayCommand<string>(ToggleFolderSyncAuto);
         PhoneGalleryRefreshCommand = new RelayCommand(RefreshPhoneGallery, () => _selectedDevice is { IsAuthenticatedOnline: true } && _phoneGallerySnapshot.IsSupported);
         PhoneGalleryCheckAccessCommand = new RelayCommand(CheckPhoneGalleryAccess, () => _selectedDevice is { IsAuthenticatedOnline: true } && _phoneGallerySnapshot.IsSupported);
         PhoneGalleryLoadMoreCommand = new RelayCommand(LoadMorePhoneGallery, () => _selectedDevice is { IsAuthenticatedOnline: true } && _phoneGallerySnapshot.HasMore && !_phoneGallerySnapshot.IsLoading);
@@ -1334,6 +1350,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         ApplyScreenMirrorStatus(_controller.GetScreenMirrorStatus());
         ApplyPcDisplayStatus(_controller.GetPcDisplayStatus());
         RefreshTransferQueueAndHistory();
+        RefreshFolderSyncPairs();
     }
 
     public ObservableCollection<DeviceViewItem> Devices { get; } = [];
@@ -1351,6 +1368,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public ObservableCollection<MessageTreeNodeView> MessageTreeNodes { get; } = [];
     public ObservableCollection<MediaSessionChoiceView> ActiveMediaSessions { get; } = [];
     public ObservableCollection<SettingsSearchItem> SettingsSearchResults { get; } = [];
+    public ObservableCollection<FolderSyncPairView> FolderSyncPairs { get; } = [];
+    public IReadOnlyList<FolderSyncDirectionOption> FolderSyncDirectionOptions { get; } =
+    [
+        new(FolderSyncDirection.TwoWay, "Two-way"),
+        new(FolderSyncDirection.PcToPhone, "PC → Phone"),
+        new(FolderSyncDirection.PhoneToPc, "Phone → PC")
+    ];
 
     public AsyncRelayCommand StartHostCommand { get; }
     public AsyncRelayCommand StopHostCommand { get; }
@@ -1425,6 +1449,14 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand PhoneStorageDownloadSelectedCommand { get; }
     public RelayCommand PhoneStorageCopySelectedCommand { get; }
     public RelayCommand PhoneStorageClearSearchCommand { get; }
+    public RelayCommand PickFolderSyncLocalPathCommand { get; }
+    public RelayCommand UseCurrentPhoneFolderForSyncCommand { get; }
+    public RelayCommand AddFolderSyncPairCommand { get; }
+    public RelayCommand<string> SyncFolderPairNowCommand { get; }
+    public RelayCommand SyncAllFolderPairsCommand { get; }
+    public RelayCommand<string> RemoveFolderSyncPairCommand { get; }
+    public RelayCommand<string> OpenFolderSyncLocalPathCommand { get; }
+    public RelayCommand<string> ToggleFolderSyncAutoCommand { get; }
     public RelayCommand PhoneGalleryRefreshCommand { get; }
     public RelayCommand PhoneGalleryCheckAccessCommand { get; }
     public RelayCommand PhoneGalleryLoadMoreCommand { get; }
@@ -6090,6 +6122,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         SyncAutoAcceptToController();
         RefreshClipboardMonitoring();
         RefreshDeviceTelemetryPresentation();
+        RefreshFolderSyncPairs();
+        TriggerAutoSyncForNewlyConnectedDevices(onlineIds);
     }
 
     private void UpdateCountdownTick()
@@ -8168,13 +8202,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         var pct = q.TotalBytes > 0
             ? Math.Clamp(q.BytesTransferred * 100.0 / q.TotalBytes, 0.0, 100.0)
             : (q.State == FileTransferState.Completed ? 100.0 : 0.0);
-        var dirLabel = q.Direction == FileTransferDirection.WindowsToAndroid ? $"To {q.PeerDeviceName}" : $"From {q.PeerDeviceName}";
+        var dirLabel = q.Direction == FileTransferDirection.WindowsToAndroid ? "To" : "From";
         var ext = Path.GetExtension(q.FileName).TrimStart('.').ToUpperInvariant();
         var fileType = string.IsNullOrEmpty(ext) ? "FILE" : ext;
         var progressText = $"{FormatBytes(q.BytesTransferred)} / {FormatBytes(q.TotalBytes)} ({pct:F1}%)";
         var speedText = q.SmoothedSpeedBytesPerSec > 0
-            ? $"{FormatBytes(q.SmoothedSpeedBytesPerSec)}/s" + (q.EtaSeconds is > 0 ? $" • ETA {q.EtaSeconds}s" : "")
-            : q.State.ToString();
+            ? $"{FormatBytes(q.SmoothedSpeedBytesPerSec)}/s" + (q.EtaSeconds is > 0 ? $" · ETA {q.EtaSeconds}s" : "")
+            : string.Empty;
         var isIncomingOffer = q.Direction == FileTransferDirection.AndroidToWindows && q.State == FileTransferState.Offered;
         var isQueued = q.State == FileTransferState.Queued;
         var isActive = q.State is FileTransferState.Offered or FileTransferState.Accepted or FileTransferState.Transferring or FileTransferState.Verifying;
@@ -8463,11 +8497,455 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         _dispatcher.Invoke(() =>
         {
+            var snap = _controller.GetPhoneStorageSnapshot(deviceId);
+            NotifyFolderSyncWaiters(deviceId, snap);
             if (_selectedDevice?.DeviceId == deviceId || string.IsNullOrEmpty(deviceId))
             {
                 ApplyPhoneStorageSnapshot(_controller.GetPhoneStorageSnapshot(_selectedDevice?.DeviceId));
             }
         });
+    }
+
+    // ---- Folder Sync (Real LAN Diffing via PhoneStorage + TransferQueue) ----
+    private readonly Dictionary<string, TaskCompletionSource<PhoneStorageDeviceSnapshot>> _folderSyncWaiters = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _syncingPairIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _autoSyncedOnlineDeviceIds = new(StringComparer.Ordinal);
+    private string _newSyncLocalPath = string.Empty;
+    private string _newSyncRemotePath = "Download";
+    private FolderSyncDirection _newSyncDirection = FolderSyncDirection.TwoWay;
+    private bool _newSyncAutoSyncOnConnect;
+    private string? _folderSyncStatusMessage;
+    private bool _folderSyncStatusIsError;
+
+    public string NewSyncLocalPath
+    {
+        get => _newSyncLocalPath;
+        set => SetProperty(ref _newSyncLocalPath, value ?? string.Empty);
+    }
+
+    public string NewSyncRemotePath
+    {
+        get => _newSyncRemotePath;
+        set => SetProperty(ref _newSyncRemotePath, value ?? string.Empty);
+    }
+
+    public FolderSyncDirection NewSyncDirection
+    {
+        get => _newSyncDirection;
+        set => SetProperty(ref _newSyncDirection, value);
+    }
+
+    public bool NewSyncAutoSyncOnConnect
+    {
+        get => _newSyncAutoSyncOnConnect;
+        set => SetProperty(ref _newSyncAutoSyncOnConnect, value);
+    }
+
+    public string? FolderSyncStatusMessage
+    {
+        get => _folderSyncStatusMessage;
+        private set
+        {
+            if (SetProperty(ref _folderSyncStatusMessage, value))
+            {
+                OnPropertyChanged(nameof(HasFolderSyncStatus));
+            }
+        }
+    }
+
+    public bool FolderSyncStatusIsError
+    {
+        get => _folderSyncStatusIsError;
+        private set => SetProperty(ref _folderSyncStatusIsError, value);
+    }
+
+    public bool HasFolderSyncStatus => !string.IsNullOrWhiteSpace(_folderSyncStatusMessage);
+    public bool HasFolderSyncPairs => FolderSyncPairs.Count > 0;
+    public bool HasNoFolderSyncPairs => FolderSyncPairs.Count == 0;
+
+    private void PickFolderSyncLocalPath()
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "Choose PC folder to sync"
+        };
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            NewSyncLocalPath = dialog.FolderName;
+        }
+    }
+
+    private void UseCurrentPhoneFolderForSync()
+    {
+        var path = _phoneStorageSnapshot.CurrentPath ?? string.Empty;
+        NewSyncRemotePath = string.IsNullOrWhiteSpace(path) ? string.Empty : path.Trim().TrimStart('/');
+    }
+
+    private void AddFolderSyncPair()
+    {
+        var dev = _selectedDevice;
+        if (dev is null || dev.IsRevoked)
+        {
+            SetFolderSyncStatus("Select a paired Android phone first.", isError: true);
+            return;
+        }
+        var local = _newSyncLocalPath.Trim();
+        if (string.IsNullOrWhiteSpace(local) || !Directory.Exists(local))
+        {
+            SetFolderSyncStatus("Choose an existing folder on this PC.", isError: true);
+            return;
+        }
+        var remote = NormalizeRemoteSyncPath(_newSyncRemotePath);
+        var existing = (_desktopSettings.FolderSyncPairs ?? []).ToList();
+        if (existing.Any(p =>
+            string.Equals(p.DeviceId, dev.DeviceId, StringComparison.Ordinal) &&
+            string.Equals(Path.GetFullPath(p.LocalPath), Path.GetFullPath(local), StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(p.RemotePath, remote, StringComparison.OrdinalIgnoreCase)))
+        {
+            SetFolderSyncStatus("That folder pair is already configured.", isError: true);
+            return;
+        }
+
+        existing.Add(new FolderSyncPairRecord(
+            Id: Guid.NewGuid().ToString("N"),
+            DeviceId: dev.DeviceId,
+            LocalPath: Path.GetFullPath(local),
+            RemotePath: remote,
+            Direction: _newSyncDirection,
+            AutoSyncOnConnect: _newSyncAutoSyncOnConnect,
+            LastSyncedUtc: null,
+            LastSummary: "Ready to sync"));
+
+        _desktopSettings = _desktopSettings with { FolderSyncPairs = existing };
+        _settingsStore.Save(_desktopSettings);
+        NewSyncLocalPath = string.Empty;
+        SetFolderSyncStatus($"Added folder pair for {dev.DeviceName}.", isError: false);
+        RefreshFolderSyncPairs();
+    }
+
+    private void RemoveFolderSyncPair(string? pairId)
+    {
+        if (string.IsNullOrWhiteSpace(pairId)) return;
+        var list = (_desktopSettings.FolderSyncPairs ?? []).Where(p => !string.Equals(p.Id, pairId, StringComparison.Ordinal)).ToList();
+        _desktopSettings = _desktopSettings with { FolderSyncPairs = list };
+        _settingsStore.Save(_desktopSettings);
+        RefreshFolderSyncPairs();
+    }
+
+    private void ToggleFolderSyncAuto(string? pairId)
+    {
+        if (string.IsNullOrWhiteSpace(pairId)) return;
+        var list = (_desktopSettings.FolderSyncPairs ?? []).Select(p =>
+            string.Equals(p.Id, pairId, StringComparison.Ordinal)
+                ? p with { AutoSyncOnConnect = !p.AutoSyncOnConnect }
+                : p).ToList();
+        _desktopSettings = _desktopSettings with { FolderSyncPairs = list };
+        _settingsStore.Save(_desktopSettings);
+        RefreshFolderSyncPairs();
+    }
+
+    private void OpenFolderSyncLocalPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+        try { Process.Start(new ProcessStartInfo("explorer.exe", path) { UseShellExecute = true }); } catch { }
+    }
+
+    private void RefreshFolderSyncPairs()
+    {
+        var pairs = _desktopSettings.FolderSyncPairs ?? [];
+        var devMap = Devices.ToDictionary(d => d.DeviceId, d => d.DeviceName, StringComparer.Ordinal);
+
+        FolderSyncPairs.Clear();
+        foreach (var p in pairs)
+        {
+            var devName = devMap.TryGetValue(p.DeviceId, out var n) ? n : "Paired phone";
+            var dirLabel = p.Direction switch
+            {
+                FolderSyncDirection.PcToPhone => "PC → Phone",
+                FolderSyncDirection.PhoneToPc => "Phone → PC",
+                _ => "Two-way"
+            };
+            var lastSyncDisplay = p.LastSyncedUtc.HasValue
+                ? $"Last synced {p.LastSyncedUtc.Value.ToLocalTime():g}"
+                : "Not synced yet";
+            var isSyncing = _syncingPairIds.Contains(p.Id);
+            FolderSyncPairs.Add(new FolderSyncPairView(
+                p.Id,
+                p.DeviceId,
+                devName,
+                p.LocalPath,
+                p.RemotePath,
+                string.IsNullOrWhiteSpace(p.RemotePath) ? "Internal storage (Root)" : p.RemotePath,
+                p.Direction,
+                dirLabel,
+                p.AutoSyncOnConnect,
+                lastSyncDisplay,
+                p.LastSummary ?? "Ready",
+                isSyncing,
+                p.LastSummary?.StartsWith("Error:", StringComparison.OrdinalIgnoreCase) == true));
+        }
+
+        OnPropertyChanged(nameof(HasFolderSyncPairs));
+        OnPropertyChanged(nameof(HasNoFolderSyncPairs));
+        SyncAllFolderPairsCommand.RaiseCanExecuteChanged();
+    }
+
+    private void SetFolderSyncStatus(string message, bool isError)
+    {
+        FolderSyncStatusIsError = isError;
+        FolderSyncStatusMessage = message;
+    }
+
+    private void TriggerAutoSyncForNewlyConnectedDevices(HashSet<string> onlineIds)
+    {
+        _autoSyncedOnlineDeviceIds.RemoveWhere(id => !onlineIds.Contains(id));
+        var pairs = _desktopSettings.FolderSyncPairs ?? [];
+        foreach (var id in onlineIds)
+        {
+            if (!_autoSyncedOnlineDeviceIds.Add(id)) continue;
+            var autoPairs = pairs.Where(p => p.AutoSyncOnConnect && string.Equals(p.DeviceId, id, StringComparison.Ordinal)).Select(p => p.Id).ToList();
+            if (autoPairs.Count > 0)
+            {
+                _ = Task.Run(() =>
+                {
+                    foreach (var pid in autoPairs)
+                    {
+                        _dispatcher.Invoke(() => _ = SyncFolderPairByIdAsync(pid));
+                    }
+                });
+            }
+        }
+    }
+
+    private async Task SyncAllFolderPairsAsync()
+    {
+        var pairs = (_desktopSettings.FolderSyncPairs ?? []).Select(p => p.Id).ToList();
+        foreach (var id in pairs)
+        {
+            await SyncFolderPairByIdAsync(id);
+        }
+    }
+
+    private async Task SyncFolderPairByIdAsync(string? pairId)
+    {
+        if (string.IsNullOrWhiteSpace(pairId)) return;
+        var pair = (_desktopSettings.FolderSyncPairs ?? []).FirstOrDefault(p => string.Equals(p.Id, pairId, StringComparison.Ordinal));
+        if (pair is null || !_syncingPairIds.Add(pair.Id)) return;
+
+        RefreshFolderSyncPairs();
+        try
+        {
+            var dev = Devices.FirstOrDefault(d => string.Equals(d.DeviceId, pair.DeviceId, StringComparison.Ordinal));
+            if (dev is not { IsAuthenticatedOnline: true })
+            {
+                UpdatePairResult(pair.Id, null, "Error: Phone is offline.");
+                SetFolderSyncStatus("Connect your paired phone on Wi-Fi to sync.", isError: true);
+                return;
+            }
+            if (!Directory.Exists(pair.LocalPath))
+            {
+                UpdatePairResult(pair.Id, null, "Error: Local PC folder not found.");
+                SetFolderSyncStatus($"Folder not found: {pair.LocalPath}", isError: true);
+                return;
+            }
+
+            var currentSnap = _controller.GetPhoneStorageSnapshot(pair.DeviceId);
+            if (!currentSnap.IsSupportedByPeer)
+            {
+                UpdatePairResult(pair.Id, null, "Error: Phone app does not support Phone storage.");
+                SetFolderSyncStatus("Update the Nexus Android app on your phone so it supports phone.storage.v1.", isError: true);
+                return;
+            }
+            if (!currentSnap.AccessGranted)
+            {
+                _controller.RequestPhoneStorageAccessStatus(pair.DeviceId);
+                UpdatePairResult(pair.Id, null, "Error: Enable Phone storage access on Android.");
+                SetFolderSyncStatus("Enable Phone storage access in Nexus Settings on your phone first.", isError: true);
+                return;
+            }
+
+            SetFolderSyncStatus($"Scanning phone folder '{(string.IsNullOrWhiteSpace(pair.RemotePath) ? "Root" : pair.RemotePath)}'…", isError: false);
+            var remoteSnap = await ListRemoteDirectoryWithTimeoutAsync(pair.DeviceId, pair.RemotePath, TimeSpan.FromSeconds(12));
+            if (remoteSnap is null)
+            {
+                UpdatePairResult(pair.Id, null, "Error: Timed out reading phone folder.");
+                SetFolderSyncStatus("Timed out reading folder on phone.", isError: true);
+                return;
+            }
+            if (!remoteSnap.AccessGranted)
+            {
+                UpdatePairResult(pair.Id, null, "Error: Enable Phone storage access on Android.");
+                SetFolderSyncStatus("Enable Phone storage access in Nexus on your phone first.", isError: true);
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(remoteSnap.ErrorMessage))
+            {
+                UpdatePairResult(pair.Id, null, $"Error: {remoteSnap.ErrorMessage}");
+                SetFolderSyncStatus(remoteSnap.ErrorMessage, isError: true);
+                return;
+            }
+
+            var localFiles = Directory.EnumerateFiles(pair.LocalPath, "*", SearchOption.TopDirectoryOnly)
+                .Select(path => new FileInfo(path))
+                .ToList();
+            var (toUpload, toDownload) = ComputeFolderSyncDiff(localFiles, remoteSnap.Entries, pair.Direction);
+
+            var upCount = 0;
+            var downCount = 0;
+            var errs = new List<string>();
+
+            if (toUpload.Count > 0)
+            {
+                var (queued, uploadErrs) = _controller.EnqueueFiles(pair.DeviceId, toUpload);
+                upCount = queued;
+                errs.AddRange(uploadErrs);
+            }
+            if (toDownload.Count > 0)
+            {
+                var (sent, dlErr) = _controller.DownloadFromPhoneStorage(pair.DeviceId, toDownload, pair.LocalPath, isClipboardCopy: false);
+                if (sent) downCount = toDownload.Count;
+                else if (!string.IsNullOrWhiteSpace(dlErr)) errs.Add(dlErr);
+            }
+
+            var summary = errs.Count > 0
+                ? $"Error: {errs[0]}"
+                : (upCount == 0 && downCount == 0
+                    ? $"Up to date ({localFiles.Count} local / {remoteSnap.Entries.Count(e => !e.IsDirectory)} phone files)"
+                    : $"Queued {upCount} upload{(upCount == 1 ? "" : "s")}, {downCount} download{(downCount == 1 ? "" : "s")}");
+
+            UpdatePairResult(pair.Id, errs.Count > 0 ? null : DateTimeOffset.UtcNow, summary);
+            SetFolderSyncStatus(summary, isError: errs.Count > 0);
+        }
+        finally
+        {
+            _syncingPairIds.Remove(pair.Id);
+            RefreshFolderSyncPairs();
+        }
+    }
+
+    private async Task<PhoneStorageDeviceSnapshot?> ListRemoteDirectoryWithTimeoutAsync(string deviceId, string remotePath, TimeSpan timeout)
+    {
+        var key = $"{deviceId}|{NormalizeRemoteSyncPath(remotePath)}";
+        var tcs = new TaskCompletionSource<PhoneStorageDeviceSnapshot>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _folderSyncWaiters[key] = tcs;
+        try
+        {
+            if (!_controller.ListPhoneStorageDirectory(deviceId, NormalizeRemoteSyncPath(remotePath), forceRefresh: true))
+            {
+                return null;
+            }
+            using var cts = new CancellationTokenSource(timeout);
+            using var reg = cts.Token.Register(() => tcs.TrySetCanceled());
+            return await tcs.Task;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        finally
+        {
+            _folderSyncWaiters.Remove(key);
+        }
+    }
+
+    private void NotifyFolderSyncWaiters(string deviceId, PhoneStorageDeviceSnapshot snap)
+    {
+        if (snap.IsLoading) return;
+        if (!snap.HasLoadedListing && snap.AccessGranted && string.IsNullOrWhiteSpace(snap.ErrorMessage)) return;
+
+        var normalized = NormalizeRemoteSyncPath(snap.CurrentPath);
+        var exactKey = $"{deviceId}|{normalized}";
+        if (_folderSyncWaiters.TryGetValue(exactKey, out var exact))
+        {
+            exact.TrySetResult(snap);
+            return;
+        }
+
+        if (!snap.AccessGranted || !string.IsNullOrWhiteSpace(snap.ErrorMessage))
+        {
+            foreach (var kv in _folderSyncWaiters.Where(x => x.Key.StartsWith(deviceId + "|", StringComparison.Ordinal)).ToList())
+            {
+                kv.Value.TrySetResult(snap);
+            }
+        }
+    }
+
+    private void UpdatePairResult(string pairId, DateTimeOffset? lastSyncedUtc, string summary)
+    {
+        var list = (_desktopSettings.FolderSyncPairs ?? []).Select(p =>
+            string.Equals(p.Id, pairId, StringComparison.Ordinal)
+                ? p with { LastSyncedUtc = lastSyncedUtc ?? p.LastSyncedUtc, LastSummary = summary }
+                : p).ToList();
+        _desktopSettings = _desktopSettings with { FolderSyncPairs = list };
+        _settingsStore.Save(_desktopSettings);
+    }
+
+    private static string NormalizeRemoteSyncPath(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+        return raw.Trim().Replace('\\', '/').Trim('/');
+    }
+
+    public static (List<string> ToUpload, List<string> ToDownload) ComputeFolderSyncDiff(
+        IReadOnlyList<FileInfo> localFiles,
+        IReadOnlyList<PhoneStorageEntryPayload> remoteEntries,
+        FolderSyncDirection direction)
+    {
+        var remoteFiles = remoteEntries
+            .Where(e => !e.IsDirectory && !string.IsNullOrWhiteSpace(e.Name))
+            .GroupBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var localMap = localFiles
+            .GroupBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var toUpload = new List<string>();
+        var toDownload = new List<string>();
+
+        if (direction is FolderSyncDirection.PcToPhone or FolderSyncDirection.TwoWay)
+        {
+            foreach (var local in localFiles)
+            {
+                if (!remoteFiles.TryGetValue(local.Name, out var remote))
+                {
+                    toUpload.Add(local.FullName);
+                }
+                else if (local.Length != remote.SizeBytes)
+                {
+                    var remoteMod = remote.LastModified > 0
+                        ? DateTimeOffset.FromUnixTimeMilliseconds(remote.LastModified)
+                        : DateTimeOffset.MinValue;
+                    if (direction == FolderSyncDirection.PcToPhone || local.LastWriteTimeUtc > remoteMod.AddSeconds(2))
+                    {
+                        toUpload.Add(local.FullName);
+                    }
+                }
+            }
+        }
+
+        if (direction is FolderSyncDirection.PhoneToPc or FolderSyncDirection.TwoWay)
+        {
+            foreach (var remote in remoteFiles.Values)
+            {
+                if (!localMap.TryGetValue(remote.Name, out var local))
+                {
+                    toDownload.Add(remote.Path);
+                }
+                else if (remote.SizeBytes != local.Length)
+                {
+                    var remoteMod = remote.LastModified > 0
+                        ? DateTimeOffset.FromUnixTimeMilliseconds(remote.LastModified)
+                        : DateTimeOffset.MinValue;
+                    if (direction == FolderSyncDirection.PhoneToPc || remoteMod > local.LastWriteTimeUtc.AddSeconds(2))
+                    {
+                        toDownload.Add(remote.Path);
+                    }
+                }
+            }
+        }
+
+        return (toUpload, toDownload);
     }
 
     private void OnPhoneStorageClipboardCopyReady(ClipboardCopyReadyEvent evt)
@@ -8583,6 +9061,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool IsPhoneGallerySupported => _phoneGallerySnapshot.IsSupported;
     public bool HasPhoneGalleryAccess => _phoneGallerySnapshot.AccessGranted;
     public bool NeedsPhoneGalleryAccess => IsPhoneGallerySupported && !HasPhoneGalleryAccess;
+    public bool NeedsPhoneGalleryUnsupported => !IsPhoneGallerySupported;
+    public string PhoneGalleryUnsupportedTitle => SelectedDeviceIsOnline
+        ? "Update Nexus on your phone to use Gallery"
+        : "Connect your phone to browse Gallery";
+    public string PhoneGalleryUnsupportedDescription => SelectedDeviceIsOnline
+        ? "The connected Android app does not advertise phone.gallery.v1 yet. Rebuild and install the latest Nexus APK on your phone, then click Refresh."
+        : "Pair or connect your Android phone on the same Wi-Fi network to view photos and videos.";
     public bool IsPhoneGalleryLoading => _phoneGallerySnapshot.IsLoading;
     public bool HasPhoneGalleryError => !string.IsNullOrWhiteSpace(_phoneGallerySnapshot.ErrorMessage);
     public string PhoneGalleryErrorText => _phoneGallerySnapshot.ErrorMessage ?? string.Empty;
@@ -8866,6 +9351,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
         else
         {
+            if (_phoneGallerySnapshot.Albums.Count == 0)
+            {
+                _controller.RequestPhoneGalleryAlbums(device.DeviceId);
+            }
             RequestPhoneGalleryMedia(_phoneGalleryCollection, _selectedPhoneGalleryAlbumId);
         }
         OnPropertyChanged(nameof(PhoneGalleryStatusText));
@@ -8885,10 +9374,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         if (_selectedDevice is not { IsAuthenticatedOnline: true } device) return;
         _phoneGalleryBannerNotice = null;
+        var normalizedAlbumId = string.IsNullOrWhiteSpace(albumId) ? null : albumId;
         _controller.ListPhoneGalleryMedia(
             device.DeviceId,
             collection,
-            albumId,
+            normalizedAlbumId,
             null,
             _phoneGallerySortOrder);
         OnPropertyChanged(nameof(PhoneGalleryStatusText));
@@ -9370,6 +9860,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(IsPhoneGallerySupported));
         OnPropertyChanged(nameof(HasPhoneGalleryAccess));
         OnPropertyChanged(nameof(NeedsPhoneGalleryAccess));
+        OnPropertyChanged(nameof(NeedsPhoneGalleryUnsupported));
+        OnPropertyChanged(nameof(PhoneGalleryUnsupportedTitle));
+        OnPropertyChanged(nameof(PhoneGalleryUnsupportedDescription));
         OnPropertyChanged(nameof(IsPhoneGalleryLoading));
         OnPropertyChanged(nameof(HasPhoneGalleryError));
         OnPropertyChanged(nameof(PhoneGalleryErrorText));
@@ -9466,6 +9959,32 @@ public sealed record CallRecentViewItem(
     bool IsOutgoing,
     bool IsMissed,
     bool HasCallableNumber);
+
+public sealed record FolderSyncDirectionOption(
+    FolderSyncDirection Value,
+    string Label)
+{
+    public override string ToString() => Label;
+}
+
+public sealed record FolderSyncPairView(
+    string Id,
+    string DeviceId,
+    string DeviceName,
+    string LocalPath,
+    string RemotePath,
+    string RemoteDisplayPath,
+    FolderSyncDirection Direction,
+    string DirectionLabel,
+    bool AutoSyncOnConnect,
+    string LastSyncedDisplay,
+    string LastSummary,
+    bool IsSyncing,
+    bool HasError)
+{
+    public bool CanSyncNow => !IsSyncing;
+    public string SyncButtonLabel => IsSyncing ? "Syncing…" : "Sync now";
+}
 
 public sealed record CallContactViewItem(
     string Id,

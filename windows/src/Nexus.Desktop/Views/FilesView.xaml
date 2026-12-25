@@ -4,6 +4,43 @@
              xmlns:controls="clr-namespace:Nexus.Desktop.Controls">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+        <!-- Subtle File Type Pill Badge -->
+        <Style x:Key="FileTypePillStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="6,1" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+
+        <!-- Transfer Status Pill -->
+        <Style x:Key="TransferStatePillStyle" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource OfflineSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsWarningState}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource WarningSurfaceBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsErrorState}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource ErrorSurfaceBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource SuccessSurfaceBrush}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
     <StackPanel AllowDrop="True" DragOver="OnFilesDragOver" Drop="OnFilesDrop">
@@ -155,41 +192,98 @@
                             <ItemsControl ItemsSource="{Binding FileTransfers}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,0,0,8">
+                                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="13,11" Margin="0,0,0,8">
                                             <StackPanel>
-                                                <DockPanel>
-                                                    <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                                                        <Button Content="Accept" Command="{Binding DataContext.AcceptFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Reject" Command="{Binding DataContext.RejectFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Pause" Command="{Binding DataContext.PauseTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Resume" Command="{Binding DataContext.ResumeTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Cancel" Command="{Binding DataContext.CancelFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsActive, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Remove" Command="{Binding DataContext.RemoveQueuedTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsQueued, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Retry" Command="{Binding DataContext.RetryTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Open" Command="{Binding DataContext.OpenReceivedFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FinalFilePath}" Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                        <Button Content="Folder" Command="{Binding DataContext.OpenReceivedLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FinalFilePath}" Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Padding="10,4" />
-                                                    </WrapPanel>
-                                                    <StackPanel>
-                                                        <TextBlock FontWeight="SemiBold" TextTrimming="CharacterEllipsis">
-                                                            <Run Text="{Binding FileName, Mode=OneWay}" />
-                                                            <Run Text=" (" Foreground="{DynamicResource SecondaryTextBrush}" />
-                                                            <Run Text="{Binding FileTypeLabel, Mode=OneWay}" Foreground="{DynamicResource SecondaryTextBrush}" />
-                                                            <Run Text=")" Foreground="{DynamicResource SecondaryTextBrush}" />
-                                                        </TextBlock>
-                                                        <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}">
-                                                            <Run Text="{Binding DirectionLabel, Mode=OneWay}" />
-                                                            <Run Text=" · " />
-                                                            <Run Text="{Binding PeerDeviceName, Mode=OneWay}" />
-                                                            <Run Text=" · " />
-                                                            <Run Text="{Binding StateLabel, Mode=OneWay}" />
-                                                            <Run Text=" · " />
-                                                            <Run Text="{Binding SpeedAndEtaText, Mode=OneWay}" />
-                                                        </TextBlock>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <!-- Left: File name, type pill & clean deduplicated metadata -->
+                                                    <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0"
+                                                                       Text="{Binding FileName, Mode=OneWay}"
+                                                                       FontWeight="SemiBold"
+                                                                       FontSize="{StaticResource FontSizeSecondary}"
+                                                                       Foreground="{DynamicResource PrimaryTextBrush}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       ToolTip="{Binding FileName}"
+                                                                       VerticalAlignment="Center" />
+                                                            <Border Grid.Column="1" Style="{StaticResource FileTypePillStyle}">
+                                                                <TextBlock Text="{Binding FileTypeLabel, Mode=OneWay}"
+                                                                           FontSize="10"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource SecondaryTextBrush}" />
+                                                            </Border>
+                                                        </Grid>
+
+                                                        <WrapPanel Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
+                                                            <Border Style="{StaticResource TransferStatePillStyle}" Margin="0,0,8,0">
+                                                                <TextBlock Text="{Binding StateLabel, Mode=OneWay}" FontSize="10" FontWeight="SemiBold">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock">
+                                                                            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding IsWarningState}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding IsErrorState}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                                                </DataTrigger>
+                                                                                <DataTrigger Binding="{Binding IsCompleted}" Value="True">
+                                                                                    <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
+                                                            </Border>
+                                                            <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center">
+                                                                <Run Text="{Binding DirectionLabel, Mode=OneWay}" />
+                                                                <Run Text=" " />
+                                                                <Run Text="{Binding PeerDeviceName, Mode=OneWay}" />
+                                                            </TextBlock>
+                                                            <TextBlock FontSize="{StaticResource FontSizeCaption}"
+                                                                       Foreground="{DynamicResource PrimaryAccentBrush}"
+                                                                       VerticalAlignment="Center"
+                                                                       Visibility="{Binding HasSpeedAndEta, Converter={StaticResource BoolToVis}}">
+                                                                <Run Text=" · " Foreground="{DynamicResource MutedTextBrush}" />
+                                                                <Run Text="{Binding SpeedAndEtaText, Mode=OneWay}" />
+                                                            </TextBlock>
+                                                        </WrapPanel>
                                                     </StackPanel>
-                                                </DockPanel>
-                                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}" Height="5" Margin="0,8,0,4" />
+
+                                                    <!-- Right: Action buttons cleanly separated from filename -->
+                                                    <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                        <Button Content="Accept" Command="{Binding DataContext.AcceptFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Reject" Command="{Binding DataContext.RejectFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsIncomingOffer, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Pause" Command="{Binding DataContext.PauseTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanPause, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Resume" Command="{Binding DataContext.ResumeTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanResume, Converter={StaticResource BoolToVis}}" Margin="0,0,6,0" MinHeight="28" Padding="11,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Cancel" Command="{Binding DataContext.CancelFileTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Remove" Command="{Binding DataContext.RemoveQueuedTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding IsQueued, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Retry" Command="{Binding DataContext.RetryTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Open" Command="{Binding DataContext.OpenReceivedFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FinalFilePath}" Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                        <Button Content="Folder" Command="{Binding DataContext.OpenReceivedLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding FinalFilePath}" Visibility="{Binding IsCompleted, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                    </WrapPanel>
+                                                </Grid>
+
+                                                <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent, Mode=OneWay}" Height="5" Margin="0,9,0,5" />
                                                 <TextBlock Text="{Binding ProgressText}" Style="{StaticResource CaptionTextStyle}" />
-                                                <TextBlock Text="{Binding ErrorMessage}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding ErrorMessage}"
+                                                           Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource DangerBrush}"
+                                                           TextWrapping="Wrap"
+                                                           Margin="0,3,0,0" />
                                             </StackPanel>
                                         </Border>
                                     </DataTemplate>
@@ -223,16 +317,19 @@
                             <ItemsControl ItemsSource="{Binding TransferHistory}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="10" Margin="0,0,0,6">
-                                            <DockPanel>
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-                                                    <Button Content="Retry" Command="{Binding DataContext.RetryTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                    <Button Content="Open" Command="{Binding DataContext.OpenReceivedFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding SavedFilePath}" Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" />
-                                                    <Button Content="Folder" Command="{Binding DataContext.OpenReceivedLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding SavedFilePath}" Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Padding="10,4" />
-                                                </StackPanel>
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}">
+                                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,6">
+                                            <Grid>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Margin="0,0,12,0" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding FileName}"
+                                                               FontWeight="SemiBold"
+                                                               FontSize="{StaticResource FontSizeSecondary}"
+                                                               TextTrimming="CharacterEllipsis"
+                                                               ToolTip="{Binding FileName}" />
+                                                    <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,2,0,0" TextTrimming="CharacterEllipsis">
                                                         <Run Text="{Binding DirectionLabel, Mode=OneWay}" />
                                                         <Run Text=" · " />
                                                         <Run Text="{Binding PeerDeviceName, Mode=OneWay}" />
@@ -241,9 +338,19 @@
                                                         <Run Text=" · " />
                                                         <Run Text="{Binding FinalStatusLabel, Mode=OneWay}" />
                                                     </TextBlock>
-                                                    <TextBlock Text="{Binding ErrorMessage}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding ErrorMessage}"
+                                                               Visibility="{Binding HasError, Converter={StaticResource BoolToVis}}"
+                                                               FontSize="{StaticResource FontSizeCaption}"
+                                                               Foreground="{DynamicResource DangerBrush}"
+                                                               TextWrapping="Wrap"
+                                                               Margin="0,3,0,0" />
                                                 </StackPanel>
-                                            </DockPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                                    <Button Content="Retry" Command="{Binding DataContext.RetryTransferCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding TransferId}" Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                    <Button Content="Open" Command="{Binding DataContext.OpenReceivedFileCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding SavedFilePath}" Visibility="{Binding CanOpenFile, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,0" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                    <Button Content="Folder" Command="{Binding DataContext.OpenReceivedLocationCommand, RelativeSource={RelativeSource AncestorType=Window}}" CommandParameter="{Binding SavedFilePath}" Visibility="{Binding CanOpenFolder, Converter={StaticResource BoolToVis}}" Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
+                                                </StackPanel>
+                                            </Grid>
                                         </Border>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -342,15 +449,15 @@
 
                     <!-- Error Banner -->
                     <Border Visibility="{Binding HasPhoneStorageError, Converter={StaticResource BoolToVis}}"
-                            Background="{DynamicResource SecondarySurfaceBrush}"
-                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            Background="{DynamicResource ErrorSurfaceBrush}"
+                            BorderBrush="{DynamicResource DangerBrush}"
                             BorderThickness="1"
                             CornerRadius="8"
                             Padding="12,8"
                             Margin="0,0,0,10">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Retry" Command="{Binding PhoneStorageRefreshCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" />
-                            <TextBlock Text="{Binding PhoneStorageErrorText}" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Button DockPanel.Dock="Right" Content="Retry" Command="{Binding PhoneStorageRefreshCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" MinHeight="28" Margin="10,0,0,0" />
+                            <TextBlock Text="{Binding PhoneStorageErrorText}" Foreground="{DynamicResource DangerBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
                         </DockPanel>
                     </Border>
 
@@ -538,11 +645,30 @@
                     </ListView>
 
                     <!-- Empty Folder State -->
-                    <TextBlock Text="This folder is empty (or no items match your search)."
-                               Visibility="{Binding IsPhoneStorageEmpty, Converter={StaticResource BoolToVis}}"
-                               Style="{StaticResource SecondaryTextStyle}"
-                               HorizontalAlignment="Center"
-                               Margin="0,12,0,4" />
+                    <Border Visibility="{Binding IsPhoneStorageEmpty, Converter={StaticResource BoolToVis}}"
+                            Background="{DynamicResource SecondarySurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="28"
+                            Margin="0,8,0,4">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Viewbox Width="28" Height="28" Margin="0,0,0,10" HorizontalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="{StaticResource IconFolderOpen}"
+                                          Stroke="{DynamicResource MutedTextBrush}"
+                                          StrokeThickness="1.7"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
+                            <TextBlock Text="This folder is empty" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock Text="No files or subfolders match your current view or search."
+                                       Style="{StaticResource CaptionTextStyle}"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,4,0,0" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
         </StackPanel>
@@ -598,6 +724,29 @@
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="1"
                     CornerRadius="12"
+                    Padding="24"
+                    Visibility="{Binding NeedsPhoneGalleryUnsupported, Converter={StaticResource BoolToVis}}"
+                    Margin="0,0,0,10">
+                <StackPanel HorizontalAlignment="Center" MaxWidth="460">
+                    <TextBlock Text="{Binding PhoneGalleryUnsupportedTitle}"
+                               FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock Text="{Binding PhoneGalleryUnsupportedDescription}"
+                               Style="{StaticResource SecondaryTextStyle}"
+                               TextAlignment="Center"
+                               TextWrapping="Wrap"
+                               Margin="0,6,0,12" />
+                    <Button Content="Refresh"
+                            Command="{Binding PhoneGalleryRefreshCommand}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            HorizontalAlignment="Center" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                    BorderThickness="1"
+                    CornerRadius="12"
                     Padding="20"
                     Visibility="{Binding NeedsPhoneGalleryAccess, Converter={StaticResource BoolToVis}}">
                 <StackPanel HorizontalAlignment="Center">
@@ -628,16 +777,21 @@
                                  GroupName="PhoneGalleryCollectionFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
                     <RadioButton Content="Screenshots" IsChecked="{Binding IsPhoneGalleryScreenshotsSelected, Mode=OneWay}" Command="{Binding PhoneGallerySelectCollectionCommand}" CommandParameter="screenshots"
                                  GroupName="PhoneGalleryCollectionFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,12,6" />
-                    <ComboBox Width="180"
-                              Height="34"
+                    <ComboBox Width="188"
+                              MinHeight="34"
                               Margin="0,0,8,6"
                               ItemsSource="{Binding PhoneGalleryAlbums}"
-                              DisplayMemberPath="Name"
                               SelectedValuePath="AlbumId"
                               SelectedValue="{Binding SelectedPhoneGalleryAlbumId, Mode=TwoWay}"
-                              ToolTip="Filter by album" />
+                              ToolTip="Filter by album">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
                     <ComboBox Width="150"
-                              Height="34"
+                              MinHeight="34"
                               Margin="0,0,0,6"
                               SelectedValue="{Binding PhoneGallerySortOrder, Mode=TwoWay}"
                               SelectedValuePath="Tag">
@@ -725,6 +879,20 @@
                                                               Margin="8"
                                                               ToolTip="Select media"
                                                               Background="#CC101215" />
+                                                    <Border Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}"
+                                                            Background="#CC141617"
+                                                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                                            BorderThickness="1"
+                                                            CornerRadius="6"
+                                                            Padding="6,2"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Bottom"
+                                                            Margin="7">
+                                                        <TextBlock Text="VIDEO"
+                                                                   FontSize="9.5"
+                                                                   FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                                    </Border>
                                                 </Grid>
                                             </Border>
                                         </DataTemplate>
@@ -735,33 +903,298 @@
                     </ListBox>
                 </Grid>
 
-                <TextBlock Text="No media found."
-                           Style="{StaticResource SecondaryTextStyle}"
-                           Margin="8"
-                           Visibility="{Binding IsPhoneGalleryEmpty, Converter={StaticResource BoolToVis}}" />
+                <Border Visibility="{Binding IsPhoneGalleryEmpty, Converter={StaticResource BoolToVis}}"
+                        Background="{DynamicResource SecondarySurfaceBrush}"
+                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                        BorderThickness="1"
+                        CornerRadius="12"
+                        Padding="28"
+                        Margin="0,8,0,0">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="No media found" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                        <TextBlock Text="Try switching the collection filter, album, or refreshing."
+                                   Style="{StaticResource CaptionTextStyle}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,4,0,0" />
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </StackPanel>
 
-        <!-- TAB 4: FOLDER SYNC (Planned) -->
+        <!-- TAB 4: FOLDER SYNC (Real LAN Folder Diff & Queue Sync) -->
         <StackPanel Visibility="{Binding IsFilesFolderSyncSelected, Converter={StaticResource BoolToVis}}">
-            <controls:CapabilityBanner Descriptor="{Binding FolderSyncCapability}" />
+            <!-- Add Folder Sync Pair Card -->
+            <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,14">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,14">
+                        <Button DockPanel.Dock="Right"
+                                Content="Add pair"
+                                Command="{Binding AddFolderSyncPairCommand}"
+                                Padding="16,7"
+                                VerticalAlignment="Center" />
+                        <StackPanel>
+                            <TextBlock Text="Add folder sync pair" Style="{StaticResource SectionHeadingStyle}" />
+                            <TextBlock Text="Compare a PC folder and a phone folder over encrypted LAN and sync only missing or changed files."
+                                       Style="{StaticResource CaptionTextStyle}"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.25*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="1*" />
+                            <ColumnDefinition Width="14" />
+                            <ColumnDefinition Width="156" />
+                        </Grid.ColumnDefinitions>
+
+                        <!-- PC Folder -->
+                        <StackPanel Grid.Column="0">
+                            <TextBlock Text="PC folder" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,5" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{Binding NewSyncLocalPath, UpdateSourceTrigger=PropertyChanged}"
+                                         Margin="0,0,6,0"
+                                         VerticalContentAlignment="Center"
+                                         ToolTip="Local Windows folder path" />
+                                <Button Grid.Column="1"
+                                        Content="Browse…"
+                                        Command="{Binding PickFolderSyncLocalPathCommand}"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="10,6" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- Phone Folder -->
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Phone folder (relative path)" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,5" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Text="{Binding NewSyncRemotePath, UpdateSourceTrigger=PropertyChanged}"
+                                         Margin="0,0,6,0"
+                                         VerticalContentAlignment="Center"
+                                         ToolTip="Relative Android folder, e.g. Download, DCIM/Camera, Documents" />
+                                <Button Grid.Column="1"
+                                        Content="Use current"
+                                        Command="{Binding UseCurrentPhoneFolderForSyncCommand}"
+                                        Style="{StaticResource SecondaryButtonStyle}"
+                                        Padding="10,6"
+                                        ToolTip="Use the folder currently open in Phone storage" />
+                            </Grid>
+                        </StackPanel>
+
+                        <!-- Direction -->
+                        <StackPanel Grid.Column="4">
+                            <TextBlock Text="Direction" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,5" />
+                            <ComboBox ItemsSource="{Binding FolderSyncDirectionOptions}"
+                                      SelectedValuePath="Value"
+                                      SelectedValue="{Binding NewSyncDirection, Mode=TwoWay}"
+                                      MinHeight="34"
+                                      FontSize="{StaticResource FontSizeSecondary}">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                        </StackPanel>
+                    </Grid>
+
+                    <DockPanel>
+                        <TextBlock DockPanel.Dock="Right"
+                                   Text="Downloads save directly into your PC folder; uploads deliver to your phone's Nexus folder."
+                                   Style="{StaticResource CaptionTextStyle}"
+                                   Foreground="{DynamicResource MutedTextBrush}"
+                                   VerticalAlignment="Center" />
+                        <CheckBox Content="Auto-sync when phone connects"
+                                  IsChecked="{Binding NewSyncAutoSyncOnConnect}"
+                                  Style="{StaticResource ToggleSwitchStyle}"
+                                  VerticalAlignment="Center" />
+                    </DockPanel>
+
+                    <TextBlock Text="{Binding FolderSyncStatusMessage}"
+                               Visibility="{Binding HasFolderSyncStatus, Converter={StaticResource BoolToVis}}"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               TextWrapping="Wrap"
+                               Margin="0,10,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding FolderSyncStatusIsError}" Value="True">
+                                        <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </StackPanel>
+            </Border>
+
+            <!-- Configured Pairs List -->
             <Border Style="{DynamicResource CardBorderStyle}">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,14">
-                        <Button DockPanel.Dock="Right" Content="Add folder pair" IsEnabled="False" />
-                        <TextBlock Text="Synchronized folders" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
+                        <Button DockPanel.Dock="Right"
+                                Content="Sync all"
+                                Command="{Binding SyncAllFolderPairsCommand}"
+                                Style="{StaticResource SecondaryButtonStyle}"
+                                Padding="12,6"
+                                VerticalAlignment="Center" />
+                        <StackPanel>
+                            <TextBlock Text="Synchronized folders" Style="{StaticResource SectionHeadingStyle}" />
+                            <TextBlock Text="Changes sync locally over Wi-Fi with zero cloud uploads."
+                                       Style="{StaticResource CaptionTextStyle}"
+                                       Margin="0,2,0,0" />
+                        </StackPanel>
                     </DockPanel>
-                    <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="28">
+
+                    <!-- Empty State -->
+                    <Border Visibility="{Binding HasNoFolderSyncPairs, Converter={StaticResource BoolToVis}}"
+                            Background="{DynamicResource SecondarySurfaceBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}"
+                            BorderThickness="1"
+                            CornerRadius="12"
+                            Padding="26">
                         <StackPanel HorizontalAlignment="Center">
-                            <Viewbox Width="32" Height="32" Margin="0,0,0,10">
-                                <Canvas Width="24" Height="24">
-                                    <Path Data="{StaticResource IconSync}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
-                                </Canvas>
-                            </Viewbox>
-                            <TextBlock Text="No folder sync pairs configured" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                            <TextBlock Text="Automated folder synchronization between Windows and Android folders is planned." Style="{StaticResource SecondaryTextStyle}" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="420" Margin="0,4,0,0" />
+                            <Border Width="44" Height="44" CornerRadius="12"
+                                    Background="{DynamicResource PrimarySurfaceBrush}"
+                                    BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                    BorderThickness="1"
+                                    HorizontalAlignment="Center"
+                                    Margin="0,0,0,10">
+                                <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Canvas Width="24" Height="24">
+                                        <Path Data="{StaticResource IconSync}"
+                                              Stroke="{DynamicResource PrimaryAccentBrush}"
+                                              StrokeThickness="1.7"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round" />
+                                    </Canvas>
+                                </Viewbox>
+                            </Border>
+                            <TextBlock Text="No folder sync pairs yet" FontWeight="SemiBold" HorizontalAlignment="Center" />
+                            <TextBlock Text="Pick a PC folder and phone folder above, then click Add pair."
+                                       Style="{StaticResource CaptionTextStyle}"
+                                       HorizontalAlignment="Center"
+                                       Margin="0,4,0,0" />
                         </StackPanel>
                     </Border>
+
+                    <!-- Pairs List -->
+                    <ItemsControl ItemsSource="{Binding FolderSyncPairs}"
+                                  Visibility="{Binding HasFolderSyncPairs, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{DynamicResource SecondarySurfaceBrush}"
+                                        BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="12"
+                                        Padding="14,12"
+                                        Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0" Margin="0,0,14,0" VerticalAlignment="Center">
+                                            <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding LocalPath}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="{StaticResource FontSizeSecondary}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           ToolTip="{Binding LocalPath}" />
+                                                <TextBlock Text="  ↔  "
+                                                           Foreground="{DynamicResource MutedTextBrush}"
+                                                           FontSize="{StaticResource FontSizeCaption}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding RemoteDisplayPath}"
+                                                           FontWeight="SemiBold"
+                                                           FontSize="{StaticResource FontSizeSecondary}"
+                                                           Foreground="{DynamicResource PrimaryAccentBrush}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <Border Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                                                        CornerRadius="5"
+                                                        Padding="6,1"
+                                                        Margin="8,0,0,0"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding DirectionLabel}"
+                                                               FontSize="10"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{DynamicResource SecondaryTextBrush}" />
+                                                </Border>
+                                            </WrapPanel>
+
+                                            <TextBlock FontSize="{StaticResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource SecondaryTextBrush}"
+                                                       Margin="0,4,0,0">
+                                                <Run Text="{Binding DeviceName, Mode=OneWay}" />
+                                                <Run Text=" · " />
+                                                <Run Text="{Binding LastSyncedDisplay, Mode=OneWay}" />
+                                            </TextBlock>
+
+                                            <TextBlock Text="{Binding LastSummary}"
+                                                       FontSize="{StaticResource FontSizeCaption}"
+                                                       TextWrapping="Wrap"
+                                                       Margin="0,2,0,0">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding HasError}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </StackPanel>
+
+                                        <WrapPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                            <CheckBox Content="Auto"
+                                                      IsChecked="{Binding AutoSyncOnConnect, Mode=OneWay}"
+                                                      Command="{Binding DataContext.ToggleFolderSyncAutoCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      CommandParameter="{Binding Id}"
+                                                      Style="{StaticResource ToggleSwitchStyle}"
+                                                      Margin="0,0,10,0"
+                                                      ToolTip="Auto-sync when this phone connects" />
+                                            <Button Content="{Binding SyncButtonLabel}"
+                                                    IsEnabled="{Binding CanSyncNow}"
+                                                    Command="{Binding DataContext.SyncFolderPairNowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding Id}"
+                                                    MinHeight="28"
+                                                    Padding="11,4"
+                                                    FontSize="{StaticResource FontSizeCaption}"
+                                                    Margin="0,0,6,0" />
+                                            <Button Content="Open"
+                                                    Command="{Binding DataContext.OpenFolderSyncLocalPathCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding LocalPath}"
+                                                    Style="{StaticResource SecondaryButtonStyle}"
+                                                    MinHeight="28"
+                                                    Padding="10,4"
+                                                    FontSize="{StaticResource FontSizeCaption}"
+                                                    Margin="0,0,6,0" />
+                                            <Button Content="Remove"
+                                                    Command="{Binding DataContext.RemoveFolderSyncPairCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    CommandParameter="{Binding Id}"
+                                                    Style="{StaticResource DangerButtonStyle}"
+                                                    MinHeight="28"
+                                                    Padding="10,4"
+                                                    FontSize="{StaticResource FontSizeCaption}" />
+                                        </WrapPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </StackPanel>
             </Border>
         </StackPanel>

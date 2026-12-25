@@ -144,8 +144,9 @@ public sealed class FeatureCapabilityRegistry
                 string.Empty),
             [FeatureCapabilityId.FolderSync] = new(
                 FeatureCapabilityId.FolderSync, "Folder synchronization", "Files",
-                false, false, true, string.Empty,
-                "Automated two-way folder synchronization is planned."),
+                true, false, true,
+                "Sync paired Windows and Android folders over encrypted LAN with size/timestamp diffing, manual Sync now, and optional auto-sync on connect.",
+                string.Empty),
             [FeatureCapabilityId.WirelessInput] = new(
                 FeatureCapabilityId.WirelessInput, "Wireless keyboard & trackpad", "Tools",
                 true, false, true,

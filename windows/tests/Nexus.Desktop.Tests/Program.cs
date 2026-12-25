@@ -1877,6 +1877,55 @@ try
     }
     Pass("Phone Gallery filters, selection, and centered five-column virtualized grid stay consistent");
 
+    // Folder Sync diffing & persistence
+    {
+        var fsDir = Path.Combine(tempRoot, "foldersync-diff-test");
+        Directory.CreateDirectory(fsDir);
+        var onlyLocalPath = Path.Combine(fsDir, "only-local.txt");
+        var sameFilePath = Path.Combine(fsDir, "same.txt");
+        var newerLocalPath = Path.Combine(fsDir, "newer-local.txt");
+        var newerRemotePath = Path.Combine(fsDir, "newer-remote.txt");
+        File.WriteAllText(onlyLocalPath, "abc");
+        File.WriteAllText(sameFilePath, "12345");
+        File.WriteAllText(newerLocalPath, "new-local-content");
+        File.WriteAllText(newerRemotePath, "old");
+
+        var baseTime = DateTimeOffset.UtcNow.AddMinutes(-10);
+        File.SetLastWriteTimeUtc(sameFilePath, baseTime.UtcDateTime);
+        File.SetLastWriteTimeUtc(newerLocalPath, baseTime.AddMinutes(5).UtcDateTime);
+        File.SetLastWriteTimeUtc(newerRemotePath, baseTime.UtcDateTime);
+
+        var localInfos = Directory.EnumerateFiles(fsDir).Select(p => new FileInfo(p)).ToList();
+        var remoteEntries = new List<PhoneStorageEntryPayload>
+        {
+            new("same.txt", "Download/same.txt", false, 5, baseTime.ToUnixTimeMilliseconds()),
+            new("newer-local.txt", "Download/newer-local.txt", false, 4, baseTime.ToUnixTimeMilliseconds()),
+            new("newer-remote.txt", "Download/newer-remote.txt", false, 99, baseTime.AddMinutes(6).ToUnixTimeMilliseconds()),
+            new("only-remote.txt", "Download/only-remote.txt", false, 12, baseTime.ToUnixTimeMilliseconds()),
+            new("Subfolder", "Download/Subfolder", true, 0, baseTime.ToUnixTimeMilliseconds())
+        };
+
+        var (twoWayUp, twoWayDown) = MainViewModel.ComputeFolderSyncDiff(localInfos, remoteEntries, FolderSyncDirection.TwoWay);
+        Assert(twoWayUp.Count == 2 && twoWayUp.Any(p => p.EndsWith("only-local.txt")) && twoWayUp.Any(p => p.EndsWith("newer-local.txt")),
+            "Two-way sync must upload missing and newer local files only");
+        Assert(twoWayDown.Count == 2 && twoWayDown.Contains("Download/only-remote.txt") && twoWayDown.Contains("Download/newer-remote.txt"),
+            "Two-way sync must download missing and newer remote files only");
+
+        var (pcUp, pcDown) = MainViewModel.ComputeFolderSyncDiff(localInfos, remoteEntries, FolderSyncDirection.PcToPhone);
+        Assert(pcUp.Count == 3 && pcDown.Count == 0, "PC->Phone sync must only upload differing/missing local files");
+
+        var (phUp, phDown) = MainViewModel.ComputeFolderSyncDiff(localInfos, remoteEntries, FolderSyncDirection.PhoneToPc);
+        Assert(phUp.Count == 0 && phDown.Count == 3, "Phone->PC sync must only download differing/missing remote files");
+
+        var syncStore = new DesktopSettingsStore(Path.Combine(fsDir, "settings.json"));
+        var savedPair = new FolderSyncPairRecord("pair-1", "dev-1", fsDir, "Download", FolderSyncDirection.TwoWay, true, null, "Ready");
+        syncStore.Save(new DesktopSettings(FolderSyncPairs: [savedPair]));
+        var (loaded, _) = syncStore.Load();
+        Assert(loaded.FolderSyncPairs is { Count: 1 } && loaded.FolderSyncPairs[0].RemotePath == "Download" && loaded.FolderSyncPairs[0].AutoSyncOnConnect,
+            "FolderSyncPairRecord must round-trip cleanly in DesktopSettingsStore");
+    }
+    Pass("Folder Sync two-way/one-way diffing and settings persistence verified");
+
     // 27. Notification Direct Reply (protocol, sync engine, ACK/timeout/redaction, MainViewModel composer & long text collapse)
     {
         var validReply = new NotificationReplyPayload("0|com.whatsapp|50", "Be there soon");

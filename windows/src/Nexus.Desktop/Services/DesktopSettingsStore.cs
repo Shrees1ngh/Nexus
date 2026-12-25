@@ -10,6 +10,23 @@ public enum AppThemePreference
     Dark
 }
 
+public enum FolderSyncDirection
+{
+    TwoWay,
+    PcToPhone,
+    PhoneToPc
+}
+
+public sealed record FolderSyncPairRecord(
+    string Id,
+    string DeviceId,
+    string LocalPath,
+    string RemotePath,
+    FolderSyncDirection Direction = FolderSyncDirection.TwoWay,
+    bool AutoSyncOnConnect = false,
+    DateTimeOffset? LastSyncedUtc = null,
+    string? LastSummary = null);
+
 public sealed record DesktopSettings(
     bool StartWithWindows = false,
     bool StartMinimized = false,
@@ -42,7 +59,8 @@ public sealed record DesktopSettings(
     IReadOnlyList<string>? PcRemotePowerDisabledDeviceIds = null,
     IReadOnlyList<string>? CallsDeviceIds = null,
     string? PreferredCallSpeakerEndpointId = null,
-    string? PreferredCallMicrophoneEndpointId = null
+    string? PreferredCallMicrophoneEndpointId = null,
+    IReadOnlyList<FolderSyncPairRecord>? FolderSyncPairs = null
 )
 {
     public const int CurrentSettingsVersion = 3;

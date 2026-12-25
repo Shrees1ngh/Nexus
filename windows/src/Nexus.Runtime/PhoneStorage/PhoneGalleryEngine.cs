@@ -856,7 +856,8 @@ public sealed class PhoneGalleryEngine : IDisposable
             }
             peer.StatusMessage = response.Message;
             peer.ErrorMessage = response.Accepted ? null : response.Message ?? "Phone could not start the media transfer.";
-            if (!response.Accepted && response.ErrorCode == ItemUnavailableErrorCode)
+            if (!response.Accepted && response.ErrorCode == ItemUnavailableErrorCode &&
+                rejectedTarget?.Purpose != "preview")
             {
                 refreshCollection = peer.Collection;
                 refreshAlbumId = peer.AlbumId;

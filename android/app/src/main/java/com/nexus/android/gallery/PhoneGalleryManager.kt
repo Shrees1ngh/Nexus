@@ -542,7 +542,7 @@ class PhoneGalleryManager(
             args,
             null
         ) ?: return null
-        return cursor.use { if (it.moveToFirst()) readMediaRows(it).firstOrNull() else null }
+        return cursor.use { readMediaRows(it).firstOrNull() }
     }
 
     private fun mediaUri(id: Long, mediaType: String): Uri {
