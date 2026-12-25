@@ -2,7 +2,10 @@ using System.Runtime.Versioning;
 
 namespace Nexus.Runtime.Calls;
 
-public sealed record AudioDeviceOption(string Id, string Name);
+public sealed record AudioDeviceOption(string Id, string Name)
+{
+    public override string ToString() => Name;
+}
 
 public sealed record CallsAudioState(
     bool IsBluetoothPaired,
@@ -238,7 +241,7 @@ public sealed class CallsAudioCoordinator : IDisposable
                     if (_audioService.StartHfpAudioRelay(hfpCap.Id, spk.Id, mic.Id, hfpRen.Id, out var relayErr))
                     {
                         relayActive = true;
-                        summary = "Bluetooth HFP call audio active on PC";
+                        summary = "Call audio ready on this PC";
                         _log?.Invoke("[CallsHFP] Started two-way HFP audio relay.");
                     }
                     else
@@ -250,15 +253,15 @@ public sealed class CallsAudioCoordinator : IDisposable
                 else
                 {
                     relayActive = true;
-                    summary = "Bluetooth HFP call audio active on PC";
+                    summary = "Call audio ready on this PC";
                 }
             }
             else
             {
                 _audioService.StopHfpAudioRelay();
                 summary = hasEndpoints
-                    ? "Bluetooth HFP audio endpoints inactive — keep phone Calls audio enabled"
-                    : "No Windows HFP audio endpoint yet — bind Calls in Phone Link once or pair Bluetooth HFP";
+                    ? "Bluetooth connected — call audio activates during calls"
+                    : "Call audio needs one-time setup on this PC";
             }
         }
         else

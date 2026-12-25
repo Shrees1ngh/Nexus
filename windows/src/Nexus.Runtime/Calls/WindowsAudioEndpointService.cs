@@ -372,12 +372,12 @@ public sealed class WindowsAudioEndpointService : IDisposable
         var isMuted = _softMuteActive || (canMute && hwMuted);
 
         var summary = hfpReady
-            ? "Bluetooth HFP call audio ready"
+            ? "Call audio ready on this PC"
             : (hfpEndpointPresent
-                ? "Phone Bluetooth HFP paired (activates during active call)"
+                ? "Bluetooth connected — call audio activates during calls"
                 : (phoneContainerId.HasValue
-                    ? "Bluetooth paired, but Windows HFP audio endpoints are inactive (set up Calls in Phone Link once to bind Windows HFP)"
-                    : "Pair this phone via Windows Bluetooth for PC call audio"));
+                    ? "Call audio needs one-time setup on this PC"
+                    : "Pair your phone over Bluetooth for PC call audio"));
 
         return new VerifiedCallAudioRoute(
             hfpReady,
