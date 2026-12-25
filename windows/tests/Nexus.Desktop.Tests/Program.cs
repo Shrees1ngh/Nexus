@@ -1926,6 +1926,31 @@ try
     }
     Pass("Folder Sync two-way/one-way diffing and settings persistence verified");
 
+    // 26b. Workspace (Shared workspace, Automation rules, Cross-device search, FeatureCapabilityRegistry)
+    {
+        var wsDir = Path.Combine(tempRoot, "workspace-tests");
+        Directory.CreateDirectory(wsDir);
+        var wsStore = new DesktopSettingsStore(wsDir);
+        var note = new SharedWorkspaceItemRecord("n1", "Docs", "https://example.com/nexus", true, DateTimeOffset.UtcNow);
+        var rule = new AutomationRuleRecord("r1", "Auto sync", AutomationTriggerKind.PhoneConnected, AutomationActionKind.SyncFolders, true, null, "Ready");
+        wsStore.Save(new DesktopSettings(SharedWorkspaceItems: [note], AutomationRules: [rule]));
+        var (loadedWs, _) = wsStore.Load();
+        Assert(loadedWs.SharedWorkspaceItems is { Count: 1 } && loadedWs.SharedWorkspaceItems[0].IsLink,
+            "SharedWorkspaceItemRecord must round-trip cleanly");
+        Assert(loadedWs.AutomationRules is { Count: 1 } && loadedWs.AutomationRules[0].Trigger == AutomationTriggerKind.PhoneConnected,
+            "AutomationRuleRecord must round-trip cleanly");
+
+        Assert(MainViewModel.MatchesCrossDeviceQuery("", "anything"), "Empty search query must match");
+        Assert(MainViewModel.MatchesCrossDeviceQuery("NEXUS", "https://example.com/nexus"), "Search must be case-insensitive");
+        Assert(!MainViewModel.MatchesCrossDeviceQuery("missing", "Photo.jpg", "Phone gallery"), "Non-matching query must return false");
+
+        var wsRegistry = new FeatureCapabilityRegistry();
+        Assert(wsRegistry.Resolve(FeatureCapabilityId.WorkspaceContinuity, true, true).IsImplemented, "WorkspaceContinuity must be marked implemented");
+        Assert(wsRegistry.Resolve(FeatureCapabilityId.CrossDeviceSearch, true, true).IsImplemented, "CrossDeviceSearch must be marked implemented");
+        Assert(wsRegistry.Resolve(FeatureCapabilityId.SmartAutomation, true, true).IsImplemented, "SmartAutomation must be marked implemented");
+    }
+    Pass("Workspace shared items, automation rules, cross-device search, and capability flags verified");
+
     // 27. Notification Direct Reply (protocol, sync engine, ACK/timeout/redaction, MainViewModel composer & long text collapse)
     {
         var validReply = new NotificationReplyPayload("0|com.whatsapp|50", "Be there soon");

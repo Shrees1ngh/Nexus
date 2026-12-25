@@ -960,6 +960,26 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OpenCallsCommand = new RelayCommand(() => SelectedSection = NavSection.Calls);
         OpenToolsCommand = new RelayCommand(() => SelectedSection = NavSection.Tools);
         OpenWorkspaceCommand = new RelayCommand(() => SelectedSection = NavSection.Workspace);
+        SendContinuityTextCommand = new RelayCommand(SendContinuityText);
+        OpenDiagnosticsCommand = new RelayCommand(() =>
+        {
+            SelectedSettingsCategory = SettingsCategory.AboutNexus;
+            IsTroubleshootingExpanded = true;
+            TroubleshootingRequested?.Invoke();
+            SelectedSection = NavSection.Settings;
+        });
+        AddSharedWorkspaceItemCommand = new RelayCommand(AddSharedWorkspaceItem);
+        CopySharedWorkspaceItemCommand = new RelayCommand<string>(CopySharedWorkspaceItem);
+        OpenSharedWorkspaceItemCommand = new RelayCommand<string>(OpenSharedWorkspaceItem);
+        SendSharedWorkspaceItemToPhoneCommand = new RelayCommand<string>(SendSharedWorkspaceItemToPhone);
+        DeleteSharedWorkspaceItemCommand = new RelayCommand<string>(DeleteSharedWorkspaceItem);
+        SelectCrossDeviceSearchFilterCommand = new RelayCommand<string>(SelectCrossDeviceSearchFilter);
+        ClearCrossDeviceSearchCommand = new RelayCommand(() => CrossDeviceSearchQuery = string.Empty);
+        OpenCrossDeviceSearchResultCommand = new RelayCommand<CrossDeviceSearchResultView>(OpenCrossDeviceSearchResult);
+        AddAutomationRuleCommand = new RelayCommand(AddAutomationRule);
+        ToggleAutomationRuleCommand = new RelayCommand<string>(ToggleAutomationRule);
+        RunAutomationRuleNowCommand = new RelayCommand<string>(RunAutomationRuleNow);
+        RemoveAutomationRuleCommand = new RelayCommand<string>(RemoveAutomationRule);
         OpenPhoneControlsCommand = new RelayCommand(OpenPhoneControls);
         TriggerFindPhoneCommand = new RelayCommand(TriggerFindPhone, () => CanTriggerFindPhone);
         DialDigitCommand = new RelayCommand<string>(d => { if (!string.IsNullOrEmpty(d)) DialPadInput += d; });
@@ -1351,6 +1371,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         ApplyPcDisplayStatus(_controller.GetPcDisplayStatus());
         RefreshTransferQueueAndHistory();
         RefreshFolderSyncPairs();
+        RefreshWorkspaceAll();
     }
 
     public ObservableCollection<DeviceViewItem> Devices { get; } = [];
@@ -1369,6 +1390,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public ObservableCollection<MediaSessionChoiceView> ActiveMediaSessions { get; } = [];
     public ObservableCollection<SettingsSearchItem> SettingsSearchResults { get; } = [];
     public ObservableCollection<FolderSyncPairView> FolderSyncPairs { get; } = [];
+    public ObservableCollection<ContinuityActivityItem> ContinuityActivityItems { get; } = [];
+    public ObservableCollection<SharedWorkspaceItemView> SharedWorkspaceItems { get; } = [];
+    public ObservableCollection<CrossDeviceSearchResultView> CrossDeviceSearchResults { get; } = [];
+    public ObservableCollection<AutomationRuleView> AutomationRules { get; } = [];
     public IReadOnlyList<FolderSyncDirectionOption> FolderSyncDirectionOptions { get; } =
     [
         new(FolderSyncDirection.TwoWay, "Two-way"),
@@ -1503,6 +1528,20 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenCallsCommand { get; }
     public RelayCommand OpenToolsCommand { get; }
     public RelayCommand OpenWorkspaceCommand { get; }
+    public RelayCommand SendContinuityTextCommand { get; }
+    public RelayCommand OpenDiagnosticsCommand { get; }
+    public RelayCommand AddSharedWorkspaceItemCommand { get; }
+    public RelayCommand<string> CopySharedWorkspaceItemCommand { get; }
+    public RelayCommand<string> OpenSharedWorkspaceItemCommand { get; }
+    public RelayCommand<string> SendSharedWorkspaceItemToPhoneCommand { get; }
+    public RelayCommand<string> DeleteSharedWorkspaceItemCommand { get; }
+    public RelayCommand<string> SelectCrossDeviceSearchFilterCommand { get; }
+    public RelayCommand ClearCrossDeviceSearchCommand { get; }
+    public RelayCommand<CrossDeviceSearchResultView> OpenCrossDeviceSearchResultCommand { get; }
+    public RelayCommand AddAutomationRuleCommand { get; }
+    public RelayCommand<string> ToggleAutomationRuleCommand { get; }
+    public RelayCommand<string> RunAutomationRuleNowCommand { get; }
+    public RelayCommand<string> RemoveAutomationRuleCommand { get; }
     public RelayCommand<string> DialDigitCommand { get; }
     public RelayCommand AppendPlusCommand { get; }
     public RelayCommand DialBackspaceCommand { get; }
@@ -3041,6 +3080,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 OnPropertyChanged(nameof(IsWorkspaceSearchSelected));
                 OnPropertyChanged(nameof(IsWorkspaceAutomationSelected));
                 OnPropertyChanged(nameof(IsWorkspaceHealthSelected));
+                RefreshWorkspaceAll();
             }
         }
     }
@@ -4141,6 +4181,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             UpdateDeviceTelemetrySummariesInPlace();
             RefreshDeviceTelemetryPresentation();
+            EvaluateAutomationForTelemetry();
+            if (_selectedSection == NavSection.Workspace)
+            {
+                RefreshWorkspaceHealthExtras();
+            }
         });
 
     private void OnMediaStateChanged() =>
@@ -6124,6 +6169,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshDeviceTelemetryPresentation();
         RefreshFolderSyncPairs();
         TriggerAutoSyncForNewlyConnectedDevices(onlineIds);
+        EvaluateAutomationForConnectivity(onlineIds);
+        if (_selectedSection == NavSection.Workspace)
+        {
+            RefreshWorkspaceAll();
+        }
     }
 
     private void UpdateCountdownTick()
@@ -9926,6 +9976,728 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         return orderChanged;
     }
 
+    // ---- Workspace (Continuity, Shared Workspace, Cross-Device Search, Automation, Device Health) ----
+    private string _continuityHandoffText = string.Empty;
+    private string? _continuityFeedbackText;
+    private bool _continuityFeedbackIsError;
+    private string _newSharedItemTitle = string.Empty;
+    private string _newSharedItemContent = string.Empty;
+    private string? _sharedWorkspaceFeedbackText;
+    private bool _sharedWorkspaceFeedbackIsError;
+    private string _crossDeviceSearchQuery = string.Empty;
+    private string _crossDeviceSearchFilter = "all";
+    private string _newAutomationRuleName = string.Empty;
+    private AutomationTriggerKind _newAutomationTrigger = AutomationTriggerKind.PhoneConnected;
+    private AutomationActionKind _newAutomationAction = AutomationActionKind.ShowDesktopAlert;
+    private string? _automationFeedbackText;
+    private bool _automationFeedbackIsError;
+    private readonly HashSet<string> _lastOnlineDevicesForAutomation = new(StringComparer.Ordinal);
+    private bool _automationConnectivityInitialized;
+    private readonly Dictionary<string, (int? Battery, bool? IsCharging)> _lastTelemetryForAutomation = new(StringComparer.Ordinal);
+
+    public IReadOnlyList<AutomationOption<AutomationTriggerKind>> AutomationTriggerOptions { get; } =
+    [
+        new(AutomationTriggerKind.PhoneConnected, "Phone connects"),
+        new(AutomationTriggerKind.PhoneDisconnected, "Phone disconnects"),
+        new(AutomationTriggerKind.BatteryLow, "Battery low (≤ 20%)"),
+        new(AutomationTriggerKind.ChargingStarted, "Charging started")
+    ];
+
+    public IReadOnlyList<AutomationOption<AutomationActionKind>> AutomationActionOptions { get; } =
+    [
+        new(AutomationActionKind.ShowDesktopAlert, "Show status alert"),
+        new(AutomationActionKind.SyncFolders, "Sync configured folders"),
+        new(AutomationActionKind.RefreshTelemetry, "Refresh phone telemetry"),
+        new(AutomationActionKind.PauseMediaDisplay, "Pause media display locally")
+    ];
+
+    public string ContinuityHandoffText
+    {
+        get => _continuityHandoffText;
+        set => SetProperty(ref _continuityHandoffText, value ?? string.Empty);
+    }
+
+    public string? ContinuityFeedbackText
+    {
+        get => _continuityFeedbackText;
+        private set
+        {
+            if (SetProperty(ref _continuityFeedbackText, value))
+                OnPropertyChanged(nameof(HasContinuityFeedback));
+        }
+    }
+
+    public bool ContinuityFeedbackIsError
+    {
+        get => _continuityFeedbackIsError;
+        private set => SetProperty(ref _continuityFeedbackIsError, value);
+    }
+
+    public bool HasContinuityFeedback => !string.IsNullOrWhiteSpace(_continuityFeedbackText);
+    public bool HasContinuityActivity => ContinuityActivityItems.Count > 0;
+    public bool HasNoContinuityActivity => ContinuityActivityItems.Count == 0;
+
+    public string NewSharedItemTitle
+    {
+        get => _newSharedItemTitle;
+        set => SetProperty(ref _newSharedItemTitle, value ?? string.Empty);
+    }
+
+    public string NewSharedItemContent
+    {
+        get => _newSharedItemContent;
+        set => SetProperty(ref _newSharedItemContent, value ?? string.Empty);
+    }
+
+    public string? SharedWorkspaceFeedbackText
+    {
+        get => _sharedWorkspaceFeedbackText;
+        private set
+        {
+            if (SetProperty(ref _sharedWorkspaceFeedbackText, value))
+                OnPropertyChanged(nameof(HasSharedWorkspaceFeedback));
+        }
+    }
+
+    public bool SharedWorkspaceFeedbackIsError
+    {
+        get => _sharedWorkspaceFeedbackIsError;
+        private set => SetProperty(ref _sharedWorkspaceFeedbackIsError, value);
+    }
+
+    public bool HasSharedWorkspaceFeedback => !string.IsNullOrWhiteSpace(_sharedWorkspaceFeedbackText);
+    public bool HasSharedWorkspaceItems => SharedWorkspaceItems.Count > 0;
+    public bool HasNoSharedWorkspaceItems => SharedWorkspaceItems.Count == 0;
+
+    public string CrossDeviceSearchQuery
+    {
+        get => _crossDeviceSearchQuery;
+        set
+        {
+            if (SetProperty(ref _crossDeviceSearchQuery, value ?? string.Empty))
+            {
+                RebuildCrossDeviceSearchResults();
+                OnPropertyChanged(nameof(HasCrossDeviceSearchQuery));
+            }
+        }
+    }
+
+    public bool HasCrossDeviceSearchQuery => !string.IsNullOrWhiteSpace(_crossDeviceSearchQuery);
+    public string CrossDeviceSearchFilter => _crossDeviceSearchFilter;
+    public bool IsSearchFilterAll => _crossDeviceSearchFilter == "all";
+    public bool IsSearchFilterFiles => _crossDeviceSearchFilter == "files";
+    public bool IsSearchFilterGallery => _crossDeviceSearchFilter == "gallery";
+    public bool IsSearchFilterNotes => _crossDeviceSearchFilter == "notes";
+    public bool IsSearchFilterMessages => _crossDeviceSearchFilter == "messages";
+    public bool IsSearchFilterClipboard => _crossDeviceSearchFilter == "clipboard";
+    public bool HasCrossDeviceSearchResults => CrossDeviceSearchResults.Count > 0;
+    public bool HasNoCrossDeviceSearchResults => CrossDeviceSearchResults.Count == 0;
+    public string CrossDeviceSearchSummaryText =>
+        string.IsNullOrWhiteSpace(_crossDeviceSearchQuery)
+            ? $"{CrossDeviceSearchResults.Count} indexed item{(CrossDeviceSearchResults.Count == 1 ? "" : "s")} available across connected & local sources."
+            : $"{CrossDeviceSearchResults.Count} result{(CrossDeviceSearchResults.Count == 1 ? "" : "s")} for \"{_crossDeviceSearchQuery.Trim()}\"";
+
+    public string NewAutomationRuleName
+    {
+        get => _newAutomationRuleName;
+        set => SetProperty(ref _newAutomationRuleName, value ?? string.Empty);
+    }
+
+    public AutomationTriggerKind NewAutomationTrigger
+    {
+        get => _newAutomationTrigger;
+        set => SetProperty(ref _newAutomationTrigger, value);
+    }
+
+    public AutomationActionKind NewAutomationAction
+    {
+        get => _newAutomationAction;
+        set => SetProperty(ref _newAutomationAction, value);
+    }
+
+    public string? AutomationFeedbackText
+    {
+        get => _automationFeedbackText;
+        private set
+        {
+            if (SetProperty(ref _automationFeedbackText, value))
+                OnPropertyChanged(nameof(HasAutomationFeedback));
+        }
+    }
+
+    public bool AutomationFeedbackIsError
+    {
+        get => _automationFeedbackIsError;
+        private set => SetProperty(ref _automationFeedbackIsError, value);
+    }
+
+    public bool HasAutomationFeedback => !string.IsNullOrWhiteSpace(_automationFeedbackText);
+    public bool HasAutomationRules => AutomationRules.Count > 0;
+    public bool HasNoAutomationRules => AutomationRules.Count == 0;
+
+    public string HealthChargingValueText
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null || !dev.IsAuthenticatedOnline) return "—";
+            var telemetry = _controller.GetDeviceTelemetrySnapshot(dev.DeviceId)?.LatestTelemetry;
+            if (telemetry is null) return "Unknown";
+            return telemetry.ChargingState switch
+            {
+                DeviceChargingStates.Charging => "Charging",
+                DeviceChargingStates.Full => "Full",
+                DeviceChargingStates.Discharging => "On battery",
+                DeviceChargingStates.NotCharging => "Not charging",
+                _ => "Unknown"
+            };
+        }
+    }
+
+    public string HealthChargingSubtext
+    {
+        get
+        {
+            var dev = _selectedDevice;
+            if (dev is null) return "No paired phone selected";
+            if (!dev.IsAuthenticatedOnline) return "Phone is offline";
+            var snap = _controller.GetDeviceTelemetrySnapshot(dev.DeviceId);
+            if (snap is null || !snap.SupportedByPeer) return "Telemetry unavailable";
+            if (snap.RemoteSharingDisabled) return "Sharing paused on phone";
+            var telemetry = snap.LatestTelemetry;
+            if (telemetry is null) return "Waiting for telemetry";
+            return telemetry.PowerSaveMode == true ? "Power-saving mode is active" : "Normal power mode";
+        }
+    }
+
+    public string HealthStorageReadinessValueText
+    {
+        get
+        {
+            var syncCount = _desktopSettings.FolderSyncPairs?.Count ?? 0;
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev)
+                return syncCount == 0 ? "Offline" : $"{syncCount} sync pair{(syncCount == 1 ? "" : "s")}";
+            var storageSnap = _controller.GetPhoneStorageSnapshot(dev.DeviceId);
+            var gallerySnap = _controller.GetPhoneGallerySnapshot(dev.DeviceId);
+            if (storageSnap.AccessGranted && gallerySnap.AccessGranted) return "Ready";
+            if (storageSnap.AccessGranted || gallerySnap.AccessGranted) return "Partial";
+            return "Needs access";
+        }
+    }
+
+    public string HealthStorageReadinessSubtext
+    {
+        get
+        {
+            var syncCount = _desktopSettings.FolderSyncPairs?.Count ?? 0;
+            if (_selectedDevice is not { IsAuthenticatedOnline: true } dev)
+                return $"{syncCount} folder sync pair{(syncCount == 1 ? "" : "s")} configured";
+            var storageSnap = _controller.GetPhoneStorageSnapshot(dev.DeviceId);
+            var gallerySnap = _controller.GetPhoneGallerySnapshot(dev.DeviceId);
+            var s = storageSnap.AccessGranted ? "Storage OK" : "Storage off";
+            var g = gallerySnap.AccessGranted ? "Gallery OK" : "Gallery off";
+            return $"{s} · {g} · {syncCount} sync pair{(syncCount == 1 ? "" : "s")}";
+        }
+    }
+
+    private void RefreshWorkspaceAll()
+    {
+        RefreshContinuityActivity();
+        RefreshSharedWorkspaceItems();
+        RebuildCrossDeviceSearchResults();
+        RefreshAutomationRules();
+        RefreshWorkspaceHealthExtras();
+    }
+
+    private void RefreshWorkspaceHealthExtras()
+    {
+        OnPropertyChanged(nameof(HealthChargingValueText));
+        OnPropertyChanged(nameof(HealthChargingSubtext));
+        OnPropertyChanged(nameof(HealthStorageReadinessValueText));
+        OnPropertyChanged(nameof(HealthStorageReadinessSubtext));
+    }
+
+    private void SendContinuityText()
+    {
+        var text = _continuityHandoffText.Trim();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            ContinuityFeedbackIsError = true;
+            ContinuityFeedbackText = "Enter a link or note to send.";
+            return;
+        }
+        try { System.Windows.Clipboard.SetText(text); } catch { }
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev)
+        {
+            ContinuityFeedbackIsError = true;
+            ContinuityFeedbackText = "Copied locally. Connect your phone to send it over Wi-Fi.";
+            return;
+        }
+        var (sent, msg) = _controller.PublishClipboard(dev.DeviceId, text, isSensitive: false, requireAutoSyncEnabled: false);
+        ContinuityFeedbackIsError = !sent;
+        ContinuityFeedbackText = sent
+            ? $"Sent to {dev.DeviceName} clipboard."
+            : (msg ?? "Copied locally, but could not send to phone clipboard.");
+        if (sent) ContinuityHandoffText = string.Empty;
+        RefreshContinuityActivity();
+    }
+
+    private void RefreshContinuityActivity()
+    {
+        ContinuityActivityItems.Clear();
+        foreach (var t in FileTransfers.Take(3))
+        {
+            ContinuityActivityItems.Add(new ContinuityActivityItem(
+                "Transfer", t.FileName, $"{t.DirectionLabel} {t.PeerDeviceName} · {t.StateLabel}", "Active", "Files"));
+        }
+        foreach (var h in TransferHistory.Take(4))
+        {
+            ContinuityActivityItems.Add(new ContinuityActivityItem(
+                "File", h.FileName, $"{h.DirectionLabel} {h.PeerDeviceName} · {h.FinalStatusLabel}", h.RelativeTimestamp, "Files"));
+        }
+        foreach (var c in ClipboardHistoryEntries.Take(4))
+        {
+            var preview = c.Text.ReplaceLineEndings(" ");
+            if (preview.Length > 72) preview = preview[..72] + "…";
+            ContinuityActivityItems.Add(new ContinuityActivityItem(
+                "Clipboard", preview, c.Direction, c.CreatedAtUtc.ToLocalTime().ToString("t"), "Clipboard"));
+        }
+        foreach (var n in Notifications.Take(3))
+        {
+            ContinuityActivityItems.Add(new ContinuityActivityItem(
+                "Message", string.IsNullOrWhiteSpace(n.TitleDisplay) ? n.AppName : n.TitleDisplay, n.AppName, n.TimestampDisplay, "Messages"));
+        }
+        OnPropertyChanged(nameof(HasContinuityActivity));
+        OnPropertyChanged(nameof(HasNoContinuityActivity));
+    }
+
+    private void AddSharedWorkspaceItem()
+    {
+        var content = _newSharedItemContent.Trim();
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            SharedWorkspaceFeedbackIsError = true;
+            SharedWorkspaceFeedbackText = "Enter a note or URL before pinning.";
+            return;
+        }
+        var isLink = IsValidHttpUrl(content);
+        var title = _newSharedItemTitle.Trim();
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = isLink && Uri.TryCreate(content, UriKind.Absolute, out var uri)
+                ? uri.Host
+                : (content.Length > 40 ? content[..40] + "…" : content);
+        }
+        var list = (_desktopSettings.SharedWorkspaceItems ?? []).ToList();
+        list.Insert(0, new SharedWorkspaceItemRecord(
+            Guid.NewGuid().ToString("N"),
+            title,
+            content,
+            isLink,
+            DateTimeOffset.UtcNow));
+        _desktopSettings = _desktopSettings with { SharedWorkspaceItems = list };
+        _settingsStore.Save(_desktopSettings);
+        NewSharedItemTitle = string.Empty;
+        NewSharedItemContent = string.Empty;
+        SharedWorkspaceFeedbackIsError = false;
+        SharedWorkspaceFeedbackText = isLink ? "Pinned link to shared workspace." : "Pinned note to shared workspace.";
+        RefreshSharedWorkspaceItems();
+        RebuildCrossDeviceSearchResults();
+    }
+
+    private void CopySharedWorkspaceItem(string? id)
+    {
+        var item = (_desktopSettings.SharedWorkspaceItems ?? []).FirstOrDefault(x => x.Id == id);
+        if (item is null) return;
+        try
+        {
+            System.Windows.Clipboard.SetText(item.Content);
+            SharedWorkspaceFeedbackIsError = false;
+            SharedWorkspaceFeedbackText = $"Copied \"{item.Title}\" to clipboard.";
+        }
+        catch { }
+    }
+
+    private void OpenSharedWorkspaceItem(string? id)
+    {
+        var item = (_desktopSettings.SharedWorkspaceItems ?? []).FirstOrDefault(x => x.Id == id);
+        if (item is null || !IsValidHttpUrl(item.Content)) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(item.Content) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void SendSharedWorkspaceItemToPhone(string? id)
+    {
+        var item = (_desktopSettings.SharedWorkspaceItems ?? []).FirstOrDefault(x => x.Id == id);
+        if (item is null) return;
+        if (_selectedDevice is not { IsAuthenticatedOnline: true } dev)
+        {
+            SharedWorkspaceFeedbackIsError = true;
+            SharedWorkspaceFeedbackText = "Connect your paired phone first to send.";
+            return;
+        }
+        var (sent, msg) = _controller.PublishClipboard(dev.DeviceId, item.Content, isSensitive: false, requireAutoSyncEnabled: false);
+        SharedWorkspaceFeedbackIsError = !sent;
+        SharedWorkspaceFeedbackText = sent ? $"Sent \"{item.Title}\" to {dev.DeviceName}." : (msg ?? "Could not send item.");
+    }
+
+    private void DeleteSharedWorkspaceItem(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        var list = (_desktopSettings.SharedWorkspaceItems ?? []).Where(x => x.Id != id).ToList();
+        _desktopSettings = _desktopSettings with { SharedWorkspaceItems = list };
+        _settingsStore.Save(_desktopSettings);
+        RefreshSharedWorkspaceItems();
+        RebuildCrossDeviceSearchResults();
+    }
+
+    private void RefreshSharedWorkspaceItems()
+    {
+        SharedWorkspaceItems.Clear();
+        foreach (var item in _desktopSettings.SharedWorkspaceItems ?? [])
+        {
+            SharedWorkspaceItems.Add(new SharedWorkspaceItemView(
+                item.Id,
+                item.Title,
+                item.Content,
+                item.IsLink,
+                item.IsLink ? "Link" : "Note",
+                item.CreatedAtUtc.ToLocalTime().ToString("g")));
+        }
+        OnPropertyChanged(nameof(HasSharedWorkspaceItems));
+        OnPropertyChanged(nameof(HasNoSharedWorkspaceItems));
+    }
+
+    private void SelectCrossDeviceSearchFilter(string? filter)
+    {
+        var next = (filter ?? "all").ToLowerInvariant();
+        if (next is not ("all" or "files" or "gallery" or "notes" or "messages" or "clipboard")) return;
+        _crossDeviceSearchFilter = next;
+        OnPropertyChanged(nameof(CrossDeviceSearchFilter));
+        OnPropertyChanged(nameof(IsSearchFilterAll));
+        OnPropertyChanged(nameof(IsSearchFilterFiles));
+        OnPropertyChanged(nameof(IsSearchFilterGallery));
+        OnPropertyChanged(nameof(IsSearchFilterNotes));
+        OnPropertyChanged(nameof(IsSearchFilterMessages));
+        OnPropertyChanged(nameof(IsSearchFilterClipboard));
+        RebuildCrossDeviceSearchResults();
+    }
+
+    public static bool MatchesCrossDeviceQuery(string? query, params string?[] fields)
+    {
+        if (string.IsNullOrWhiteSpace(query)) return true;
+        var trimmed = query.Trim();
+        return fields.Any(f => !string.IsNullOrWhiteSpace(f) && f.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void RebuildCrossDeviceSearchResults()
+    {
+        var q = _crossDeviceSearchQuery;
+        var filter = _crossDeviceSearchFilter;
+        var results = new List<CrossDeviceSearchResultView>();
+
+        if (filter is "all" or "notes")
+        {
+            foreach (var n in _desktopSettings.SharedWorkspaceItems ?? [])
+            {
+                if (!MatchesCrossDeviceQuery(q, n.Title, n.Content)) continue;
+                results.Add(new CrossDeviceSearchResultView(
+                    n.IsLink ? "Link" : "Note", "notes", n.Title, n.Content,
+                    n.IsLink ? "Open" : "Copy", n.Content, n.IsLink ? "url" : "copy"));
+            }
+        }
+        if (filter is "all" or "files")
+        {
+            foreach (var f in PhoneStorageItems)
+            {
+                if (!MatchesCrossDeviceQuery(q, f.Name, f.Path, f.TypeDisplay)) continue;
+                results.Add(new CrossDeviceSearchResultView(
+                    "Phone file", "files", f.Name, $"{f.TypeDisplay} · {f.SizeDisplay} · {f.Path}",
+                    "Show", f.Path, "phone_storage"));
+            }
+            foreach (var h in TransferHistory)
+            {
+                if (!MatchesCrossDeviceQuery(q, h.FileName, h.PeerDeviceName, h.SavedFilePath)) continue;
+                results.Add(new CrossDeviceSearchResultView(
+                    "Transfer", "files", h.FileName, $"{h.DirectionLabel} {h.PeerDeviceName} · {h.FinalStatusLabel}",
+                    h.CanOpenFile ? "Open" : "Show", h.SavedFilePath ?? string.Empty, h.CanOpenFile ? "open_file" : "transfers"));
+            }
+        }
+        if (filter is "all" or "gallery")
+        {
+            foreach (var g in PhoneGalleryItems)
+            {
+                if (!MatchesCrossDeviceQuery(q, g.DisplayName, g.MediaType)) continue;
+                results.Add(new CrossDeviceSearchResultView(
+                    g.IsVideo ? "Video" : "Photo", "gallery", g.DisplayName, "Phone gallery",
+                    "View", g.ItemId, "gallery"));
+            }
+        }
+        if (filter is "all" or "messages")
+        {
+            foreach (var m in Notifications)
+            {
+                if (!MatchesCrossDeviceQuery(q, m.TitleDisplay, m.TextDisplay, m.AppName)) continue;
+                results.Add(new CrossDeviceSearchResultView(
+                    m.AppName, "messages", string.IsNullOrWhiteSpace(m.TitleDisplay) ? m.AppName : m.TitleDisplay, m.TextDisplay,
+                    "Open", m.Id, "messages"));
+            }
+        }
+        if (filter is "all" or "clipboard")
+        {
+            foreach (var c in ClipboardHistoryEntries)
+            {
+                if (!MatchesCrossDeviceQuery(q, c.Text, c.DetectedValue, c.Direction)) continue;
+                var title = c.Text.ReplaceLineEndings(" ");
+                if (title.Length > 60) title = title[..60] + "…";
+                results.Add(new CrossDeviceSearchResultView(
+                    "Clipboard", "clipboard", title, $"{c.Direction} · {c.CreatedAtUtc.ToLocalTime():g}",
+                    "Copy", c.Text, "copy"));
+            }
+        }
+
+        CrossDeviceSearchResults.Clear();
+        foreach (var r in results.Take(80)) CrossDeviceSearchResults.Add(r);
+        OnPropertyChanged(nameof(HasCrossDeviceSearchResults));
+        OnPropertyChanged(nameof(HasNoCrossDeviceSearchResults));
+        OnPropertyChanged(nameof(CrossDeviceSearchSummaryText));
+    }
+
+    private void OpenCrossDeviceSearchResult(CrossDeviceSearchResultView? result)
+    {
+        if (result is null) return;
+        switch (result.TargetKey)
+        {
+            case "url":
+                if (IsValidHttpUrl(result.Payload))
+                {
+                    try { Process.Start(new ProcessStartInfo(result.Payload) { UseShellExecute = true }); } catch { }
+                }
+                break;
+            case "copy":
+                if (!string.IsNullOrEmpty(result.Payload))
+                {
+                    try { System.Windows.Clipboard.SetText(result.Payload); } catch { }
+                }
+                break;
+            case "open_file":
+                if (!string.IsNullOrWhiteSpace(result.Payload) && File.Exists(result.Payload))
+                {
+                    try { Process.Start(new ProcessStartInfo(result.Payload) { UseShellExecute = true }); } catch { }
+                }
+                break;
+            case "phone_storage":
+                SelectedSection = NavSection.Files;
+                SelectedFilesTab = FilesTab.PhoneStorage;
+                break;
+            case "transfers":
+                SelectedSection = NavSection.Files;
+                SelectedFilesTab = FilesTab.Transfers;
+                break;
+            case "gallery":
+                SelectedSection = NavSection.Files;
+                SelectedFilesTab = FilesTab.Gallery;
+                break;
+            case "messages":
+                SelectedSection = NavSection.Messages;
+                break;
+        }
+    }
+
+    private void AddAutomationRule()
+    {
+        var name = _newAutomationRuleName.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = $"{FormatAutomationTrigger(_newAutomationTrigger)} → {FormatAutomationAction(_newAutomationAction)}";
+        }
+        var list = (_desktopSettings.AutomationRules ?? []).ToList();
+        list.Insert(0, new AutomationRuleRecord(
+            Guid.NewGuid().ToString("N"),
+            name,
+            _newAutomationTrigger,
+            _newAutomationAction,
+            IsEnabled: true,
+            LastTriggeredUtc: null,
+            LastResult: "Ready"));
+        _desktopSettings = _desktopSettings with { AutomationRules = list };
+        _settingsStore.Save(_desktopSettings);
+        NewAutomationRuleName = string.Empty;
+        AutomationFeedbackIsError = false;
+        AutomationFeedbackText = $"Added rule \"{name}\".";
+        RefreshAutomationRules();
+    }
+
+    private void ToggleAutomationRule(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        var list = (_desktopSettings.AutomationRules ?? []).Select(r =>
+            r.Id == id ? r with { IsEnabled = !r.IsEnabled } : r).ToList();
+        _desktopSettings = _desktopSettings with { AutomationRules = list };
+        _settingsStore.Save(_desktopSettings);
+        RefreshAutomationRules();
+    }
+
+    private void RemoveAutomationRule(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        var list = (_desktopSettings.AutomationRules ?? []).Where(r => r.Id != id).ToList();
+        _desktopSettings = _desktopSettings with { AutomationRules = list };
+        _settingsStore.Save(_desktopSettings);
+        RefreshAutomationRules();
+    }
+
+    private void RunAutomationRuleNow(string? id)
+    {
+        var rule = (_desktopSettings.AutomationRules ?? []).FirstOrDefault(r => r.Id == id);
+        if (rule is null) return;
+        ExecuteAutomationRule(rule, "Manual test");
+    }
+
+    private void EvaluateAutomationForConnectivity(HashSet<string> onlineIds)
+    {
+        if (!_automationConnectivityInitialized)
+        {
+            _lastOnlineDevicesForAutomation.Clear();
+            foreach (var id in onlineIds) _lastOnlineDevicesForAutomation.Add(id);
+            _automationConnectivityInitialized = true;
+            return;
+        }
+        var connected = onlineIds.Where(id => !_lastOnlineDevicesForAutomation.Contains(id)).ToList();
+        var disconnected = _lastOnlineDevicesForAutomation.Where(id => !onlineIds.Contains(id)).ToList();
+        _lastOnlineDevicesForAutomation.Clear();
+        foreach (var id in onlineIds) _lastOnlineDevicesForAutomation.Add(id);
+
+        var rules = (_desktopSettings.AutomationRules ?? []).Where(r => r.IsEnabled).ToList();
+        if (connected.Count > 0)
+        {
+            foreach (var rule in rules.Where(r => r.Trigger == AutomationTriggerKind.PhoneConnected))
+                ExecuteAutomationRule(rule, "Phone connected");
+        }
+        if (disconnected.Count > 0)
+        {
+            foreach (var rule in rules.Where(r => r.Trigger == AutomationTriggerKind.PhoneDisconnected))
+                ExecuteAutomationRule(rule, "Phone disconnected");
+        }
+    }
+
+    private void EvaluateAutomationForTelemetry()
+    {
+        var rules = (_desktopSettings.AutomationRules ?? []).Where(r => r.IsEnabled).ToList();
+        if (rules.Count == 0) return;
+
+        foreach (var dev in ActiveDevices)
+        {
+            if (!dev.IsAuthenticatedOnline) continue;
+            var snap = _controller.GetDeviceTelemetrySnapshot(dev.DeviceId);
+            if (snap is null || !snap.SupportedByPeer || snap.RemoteSharingDisabled) continue;
+            var telemetry = snap.LatestTelemetry;
+            if (telemetry is null) continue;
+            var isCharging = string.Equals(telemetry.ChargingState, DeviceChargingStates.Charging, StringComparison.Ordinal);
+            _lastTelemetryForAutomation.TryGetValue(dev.DeviceId, out var prev);
+            _lastTelemetryForAutomation[dev.DeviceId] = (telemetry.BatteryPercent, isCharging);
+
+            if (telemetry.BatteryPercent is <= 20 && (prev.Battery is null || prev.Battery > 20))
+            {
+                foreach (var rule in rules.Where(r => r.Trigger == AutomationTriggerKind.BatteryLow))
+                    ExecuteAutomationRule(rule, $"{dev.DeviceName} battery at {telemetry.BatteryPercent}%");
+            }
+            if (isCharging && prev.IsCharging == false)
+            {
+                foreach (var rule in rules.Where(r => r.Trigger == AutomationTriggerKind.ChargingStarted))
+                    ExecuteAutomationRule(rule, $"{dev.DeviceName} started charging");
+            }
+        }
+    }
+
+    private void ExecuteAutomationRule(AutomationRuleRecord rule, string reason)
+    {
+        var resultMessage = reason;
+        switch (rule.Action)
+        {
+            case AutomationActionKind.ShowDesktopAlert:
+                ShowHomeFeedback($"Automation: {rule.Name} ({reason})");
+                resultMessage = $"Alert shown ({reason})";
+                break;
+            case AutomationActionKind.SyncFolders:
+                _ = SyncAllFolderPairsAsync();
+                resultMessage = $"Started folder sync ({reason})";
+                break;
+            case AutomationActionKind.RefreshTelemetry:
+                if (_selectedDevice is { IsAuthenticatedOnline: true } dev)
+                {
+                    _controller.RequestDeviceTelemetryRefresh(dev.DeviceId);
+                    resultMessage = $"Refreshed telemetry ({reason})";
+                }
+                else
+                {
+                    resultMessage = "Skipped (phone offline)";
+                }
+                break;
+            case AutomationActionKind.PauseMediaDisplay:
+                IsMediaDisplayPausedLocally = true;
+                resultMessage = $"Paused media display ({reason})";
+                break;
+        }
+        var updated = (_desktopSettings.AutomationRules ?? []).Select(r =>
+            r.Id == rule.Id
+                ? r with { LastTriggeredUtc = DateTimeOffset.UtcNow, LastResult = resultMessage }
+                : r).ToList();
+        _desktopSettings = _desktopSettings with { AutomationRules = updated };
+        _settingsStore.Save(_desktopSettings);
+        AutomationFeedbackIsError = false;
+        AutomationFeedbackText = $"Ran \"{rule.Name}\": {resultMessage}.";
+        RefreshAutomationRules();
+    }
+
+    private void RefreshAutomationRules()
+    {
+        AutomationRules.Clear();
+        foreach (var r in _desktopSettings.AutomationRules ?? [])
+        {
+            var lastRun = r.LastTriggeredUtc.HasValue
+                ? $"Last run {r.LastTriggeredUtc.Value.ToLocalTime():g}"
+                : "Not run yet";
+            AutomationRules.Add(new AutomationRuleView(
+                r.Id,
+                r.Name,
+                r.Trigger,
+                FormatAutomationTrigger(r.Trigger),
+                r.Action,
+                FormatAutomationAction(r.Action),
+                r.IsEnabled,
+                lastRun,
+                r.LastResult ?? "Ready"));
+        }
+        OnPropertyChanged(nameof(HasAutomationRules));
+        OnPropertyChanged(nameof(HasNoAutomationRules));
+    }
+
+    private static string FormatAutomationTrigger(AutomationTriggerKind trigger) => trigger switch
+    {
+        AutomationTriggerKind.PhoneConnected => "Phone connects",
+        AutomationTriggerKind.PhoneDisconnected => "Phone disconnects",
+        AutomationTriggerKind.BatteryLow => "Battery ≤ 20%",
+        AutomationTriggerKind.ChargingStarted => "Charging started",
+        _ => trigger.ToString()
+    };
+
+    private static string FormatAutomationAction(AutomationActionKind action) => action switch
+    {
+        AutomationActionKind.ShowDesktopAlert => "Show alert",
+        AutomationActionKind.SyncFolders => "Sync folders",
+        AutomationActionKind.RefreshTelemetry => "Refresh telemetry",
+        AutomationActionKind.PauseMediaDisplay => "Pause media display",
+        _ => action.ToString()
+    };
+
+    private static bool IsValidHttpUrl(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+
     private static string FormatBytes(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";
@@ -9995,3 +10767,43 @@ public sealed record CallContactViewItem(
     string AvatarBackgroundHex,
     string AvatarForegroundHex,
     bool HasCallableNumber);
+
+public sealed record ContinuityActivityItem(
+    string Category,
+    string Title,
+    string Subtitle,
+    string TimeDisplay,
+    string TargetSection);
+
+public sealed record SharedWorkspaceItemView(
+    string Id,
+    string Title,
+    string Content,
+    bool IsLink,
+    string KindLabel,
+    string CreatedDisplay);
+
+public sealed record CrossDeviceSearchResultView(
+    string Category,
+    string CategoryKey,
+    string Title,
+    string Subtitle,
+    string ActionLabel,
+    string Payload,
+    string TargetKey);
+
+public sealed record AutomationOption<T>(T Value, string Label)
+{
+    public override string ToString() => Label;
+}
+
+public sealed record AutomationRuleView(
+    string Id,
+    string Name,
+    AutomationTriggerKind Trigger,
+    string TriggerLabel,
+    AutomationActionKind Action,
+    string ActionLabel,
+    bool IsEnabled,
+    string LastRunDisplay,
+    string StatusText);

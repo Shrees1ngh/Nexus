@@ -188,16 +188,19 @@ public sealed class FeatureCapabilityRegistry
                 "Simultaneous active connections to multiple devices is planned."),
             [FeatureCapabilityId.WorkspaceContinuity] = new(
                 FeatureCapabilityId.WorkspaceContinuity, "Cross-device continuity", "Workspace",
-                false, false, true, string.Empty,
-                "Task handoff and shared workspace items are planned."),
+                true, false, false,
+                "Quick handoff to your phone clipboard, live activity timeline, and pinned local notes & links.",
+                string.Empty),
             [FeatureCapabilityId.CrossDeviceSearch] = new(
                 FeatureCapabilityId.CrossDeviceSearch, "Cross-device search", "Workspace",
-                false, false, true, string.Empty,
-                "Unified search across paired devices is planned."),
+                true, false, false,
+                "Search live across loaded phone files, gallery items, notes & links, transfers, messages, and clipboard history.",
+                string.Empty),
             [FeatureCapabilityId.SmartAutomation] = new(
                 FeatureCapabilityId.SmartAutomation, "Smart automation", "Workspace",
-                false, false, true, string.Empty,
-                "Trigger-based cross-device automation rules are planned."),
+                true, false, false,
+                "Run local trigger-based rules when your phone connects, disconnects, starts charging, or drops below 20% battery.",
+                string.Empty),
             [FeatureCapabilityId.DeviceHealth] = new(
                 FeatureCapabilityId.DeviceHealth, "Device health", "Workspace",
                 true, false, true,

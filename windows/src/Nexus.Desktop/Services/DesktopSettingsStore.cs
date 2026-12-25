@@ -27,6 +27,38 @@ public sealed record FolderSyncPairRecord(
     DateTimeOffset? LastSyncedUtc = null,
     string? LastSummary = null);
 
+public sealed record SharedWorkspaceItemRecord(
+    string Id,
+    string Title,
+    string Content,
+    bool IsLink,
+    DateTimeOffset CreatedAtUtc);
+
+public enum AutomationTriggerKind
+{
+    PhoneConnected,
+    PhoneDisconnected,
+    BatteryLow,
+    ChargingStarted
+}
+
+public enum AutomationActionKind
+{
+    SyncFolders,
+    ShowDesktopAlert,
+    RefreshTelemetry,
+    PauseMediaDisplay
+}
+
+public sealed record AutomationRuleRecord(
+    string Id,
+    string Name,
+    AutomationTriggerKind Trigger,
+    AutomationActionKind Action,
+    bool IsEnabled = true,
+    DateTimeOffset? LastTriggeredUtc = null,
+    string? LastResult = null);
+
 public sealed record DesktopSettings(
     bool StartWithWindows = false,
     bool StartMinimized = false,
@@ -60,7 +92,9 @@ public sealed record DesktopSettings(
     IReadOnlyList<string>? CallsDeviceIds = null,
     string? PreferredCallSpeakerEndpointId = null,
     string? PreferredCallMicrophoneEndpointId = null,
-    IReadOnlyList<FolderSyncPairRecord>? FolderSyncPairs = null
+    IReadOnlyList<FolderSyncPairRecord>? FolderSyncPairs = null,
+    IReadOnlyList<SharedWorkspaceItemRecord>? SharedWorkspaceItems = null,
+    IReadOnlyList<AutomationRuleRecord>? AutomationRules = null
 )
 {
     public const int CurrentSettingsVersion = 3;
