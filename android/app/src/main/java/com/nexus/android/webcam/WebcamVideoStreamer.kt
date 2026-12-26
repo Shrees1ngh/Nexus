@@ -24,18 +24,21 @@ class WebcamVideoStreamer(
     private val ownsClient: Boolean = false,
     private val maxQueuedBytes: Long = 256L * 1024L,
     private val onQueueSample: (queuedBytes: Long) -> Unit = {},
+    private val onKeyframeNeeded: () -> Unit = {},
     private val onStateChanged: (connected: Boolean, error: String?) -> Unit = { _, _ -> }
 ) : EncodedFrameConsumer {
     constructor(
         client: OkHttpClient,
         maxQueuedBytes: Long = 256L * 1024L,
         onQueueSample: (queuedBytes: Long) -> Unit = {},
+        onKeyframeNeeded: () -> Unit = {},
         onStateChanged: (connected: Boolean, error: String?) -> Unit = { _, _ -> }
     ) : this(
         clientProvider = { client },
         ownsClient = false,
         maxQueuedBytes = maxQueuedBytes,
         onQueueSample = onQueueSample,
+        onKeyframeNeeded = onKeyframeNeeded,
         onStateChanged = onStateChanged
     )
 
@@ -45,6 +48,7 @@ class WebcamVideoStreamer(
     @Volatile
     private var ownedVideoClient: OkHttpClient? = null
     private val connected = AtomicBoolean(false)
+    private val awaitingKeyFrame = AtomicBoolean(false)
     private val packetsSent = AtomicLong(0)
     private val bytesSent = AtomicLong(0)
     private val closeExecutor = Executors.newCachedThreadPool { r ->
@@ -68,8 +72,8 @@ class WebcamVideoStreamer(
             .build()
 
         val videoClient = baseClient.newBuilder()
-            .pingInterval(45, TimeUnit.SECONDS)
-            .writeTimeout(10, TimeUnit.SECONDS)
+            .pingInterval(15, TimeUnit.SECONDS)
+            .writeTimeout(0, TimeUnit.SECONDS)
             .build()
 
         var createdSocket: WebSocket? = null
@@ -77,6 +81,7 @@ class WebcamVideoStreamer(
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 if (this@WebcamVideoStreamer.webSocket !== webSocket) return
                 connected.set(true)
+                awaitingKeyFrame.set(true)
                 android.util.Log.i("Nexus", "[Webcam] Video socket connected.")
                 onStateChanged(true, null)
             }
@@ -87,6 +92,13 @@ class WebcamVideoStreamer(
                 val msg = t.message ?: "Video stream connection failed."
                 android.util.Log.i("Nexus", "[Webcam] Video socket failure: $msg")
                 onStateChanged(false, msg)
+            }
+
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                // Answer the PC's close frame; without this OkHttp never calls onClosed.
+                webSocket.close(1000, null)
+                if (this@WebcamVideoStreamer.webSocket !== webSocket) return
+                connected.set(false)
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -111,12 +123,30 @@ class WebcamVideoStreamer(
         val queued = ws.queueSize()
         onQueueSample(queued)
 
-        // Prevent head-of-line latency growth on slow LAN links, giving keyframes/SPS/PPS slight headroom.
-        val limit = if (frame.isCodecConfig || frame.isKeyFrame) maxQueuedBytes + 128L * 1024L else maxQueuedBytes
+        // Never drop codec config (SPS/PPS).
+        if (frame.isCodecConfig) {
+            return sendPacket(ws, frame)
+        }
+
+        // After any drop, skip dependent P-frames until a fresh KeyFrame arrives.
+        if (awaitingKeyFrame.get()) {
+            if (!frame.isKeyFrame) return false
+            awaitingKeyFrame.set(false)
+        }
+
+        // Prevent head-of-line latency growth on slow LAN links, giving keyframes slight headroom.
+        val limit = if (frame.isKeyFrame) maxQueuedBytes + 128L * 1024L else maxQueuedBytes
         if (queued > limit) {
+            if (awaitingKeyFrame.compareAndSet(false, true)) {
+                onKeyframeNeeded()
+            }
             return false
         }
 
+        return sendPacket(ws, frame)
+    }
+
+    private fun sendPacket(ws: WebSocket, frame: EncodedVideoAccessUnit): Boolean {
         val packet = WebcamBinaryProtocol.encode(frame)
         val sent = ws.send(packet.toByteString())
         if (sent) {

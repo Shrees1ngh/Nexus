@@ -276,6 +276,8 @@ public partial class App : System.Windows.Application
             _dispatcher = dispatcher;
         }
 
+        public void Post(Action action) => _dispatcher.BeginInvoke(action);
+
         public void Invoke(Action action)
         {
             if (_dispatcher.CheckAccess())

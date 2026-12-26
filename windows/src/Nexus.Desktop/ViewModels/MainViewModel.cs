@@ -2376,7 +2376,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _webcamPreviewH = height;
         _webcamPreviewGeneration = generation;
 
-        _dispatcher.Invoke(() =>
+        // Post, not Invoke: this runs on the video decode thread, which must never wait for the UI.
+        _dispatcher.Post(() =>
         {
             try
             {

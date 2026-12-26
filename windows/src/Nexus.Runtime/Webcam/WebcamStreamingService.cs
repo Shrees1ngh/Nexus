@@ -62,6 +62,9 @@ public sealed class WebcamStreamingService : IDisposable
     private LowLatencyFrameQueue? _decodeQueue;
     private Task? _decodeTask;
     private System.Threading.Timer? _disconnectGraceTimer;
+    private System.Threading.Timer? _startRequestTimer;
+    private string? _startRequestId;
+    private string? _startRequestDeviceId;
     private string? _graceDeviceId;
     private string? _graceSessionId;
 
@@ -146,10 +149,38 @@ public sealed class WebcamStreamingService : IDisposable
         var expiresAt = DateTimeOffset.UtcNow.AddSeconds(45);
         lock (_sessionGate)
         {
+            _startRequestTimer?.Dispose();
+            _startRequestId = reqId;
+            _startRequestDeviceId = deviceId;
             _state = WebcamSessionState.WaitingForStream;
             _lastError = null;
+            _startRequestTimer = new System.Threading.Timer(_ =>
+            {
+                bool timedOut = false;
+                lock (_sessionGate)
+                {
+                    if (string.Equals(_startRequestId, reqId, StringComparison.Ordinal) &&
+                        _registry.Current is null &&
+                        _state == WebcamSessionState.WaitingForStream)
+                    {
+                        _state = WebcamSessionState.Standby;
+                        _lastError = "Phone did not respond to webcam start request.";
+                        _startRequestId = null;
+                        _startRequestDeviceId = null;
+                        timedOut = true;
+                    }
+                    _startRequestTimer?.Dispose();
+                    _startRequestTimer = null;
+                }
+                if (timedOut)
+                {
+                    _log?.Invoke($"[Webcam] Start request {reqId[..8]} timed out after 45s.");
+                    RaiseStatusChanged();
+                }
+            }, null, dueTime: TimeSpan.FromSeconds(45), period: Timeout.InfiniteTimeSpan);
         }
         RaiseStatusChanged();
+        _log?.Invoke($"[Webcam] Sent start request {reqId[..8]} to '{deviceId}' ({preset}/{facing}).");
         var sent = _sendControlMessage(
             deviceId,
             WebcamProtocolConstants.StartRequest,
@@ -159,6 +190,10 @@ public sealed class WebcamStreamingService : IDisposable
         {
             lock (_sessionGate)
             {
+                _startRequestTimer?.Dispose();
+                _startRequestTimer = null;
+                _startRequestId = null;
+                _startRequestDeviceId = null;
                 _state = WebcamSessionState.Standby;
                 _lastError = "Could not reach phone. Check connection and try again.";
             }
@@ -257,6 +292,10 @@ public sealed class WebcamStreamingService : IDisposable
         }
         lock (_sessionGate)
         {
+            _startRequestTimer?.Dispose();
+            _startRequestTimer = null;
+            _startRequestId = null;
+            _startRequestDeviceId = null;
             _state = WebcamSessionState.Standby;
             _lastError = reason;
         }
@@ -424,6 +463,27 @@ public sealed class WebcamStreamingService : IDisposable
         var cur = _registry.Current;
         if (cur is null || !string.Equals(cur.DeviceId, deviceId, StringComparison.Ordinal))
         {
+            bool resetPending = false;
+            lock (_sessionGate)
+            {
+                if (_registry.Current is null &&
+                    _state == WebcamSessionState.WaitingForStream &&
+                    string.Equals(_startRequestDeviceId, deviceId, StringComparison.Ordinal))
+                {
+                    _startRequestTimer?.Dispose();
+                    _startRequestTimer = null;
+                    _startRequestId = null;
+                    _startRequestDeviceId = null;
+                    _state = WebcamSessionState.Standby;
+                    _lastError = "Phone disconnected.";
+                    resetPending = true;
+                }
+            }
+            if (resetPending)
+            {
+                _log?.Invoke($"[Webcam] Cleared pending start request because '{deviceId}' disconnected.");
+                RaiseStatusChanged();
+            }
             return;
         }
 
@@ -771,6 +831,8 @@ public sealed class WebcamStreamingService : IDisposable
             long lastSeqGapLogTicks = 0;
             long lastDecodeErrLogTicks = 0;
             long lastStatsLogTicks = 0;
+            long decTimeTicks = 0, xformTimeTicks = 0, prevTimeTicks = 0;
+            int timingSamples = 0;
             bool firstDecodedLogged = false;
             long workerStartTicks = Stopwatch.GetTimestamp();
 
@@ -835,7 +897,10 @@ public sealed class WebcamStreamingService : IDisposable
                         if (packet.IsKeyFrame) waitingForKeyFrame = false;
                     }
 
+                    var t0 = Stopwatch.GetTimestamp();
                     var rc = decoder.Decode(decodeInput, decodeInput.Length, packet.PresentationTimeUs * 10L, nv12Buffer, out var frame);
+                    var t1 = Stopwatch.GetTimestamp();
+                    decTimeTicks += (t1 - t0);
                     if (rc == 1 && frame.Width > 0 && frame.Height > 0)
                     {
                         var baseRot = _autoOrientation ? packet.RotationDegrees : 0;
@@ -851,7 +916,7 @@ public sealed class WebcamStreamingService : IDisposable
                             pubBytes = frame.PayloadBytes;
                         }
                         else if (Nv12Transform.RotateClockwise(
-                            nv12Buffer.AsSpan(0, frame.PayloadBytes),
+                            nv12Buffer,
                             frame.Width,
                             frame.Height,
                             frame.StrideBytes,
@@ -892,7 +957,7 @@ public sealed class WebcamStreamingService : IDisposable
                                     _fillBuffer = new byte[targetBytes];
                                 }
                                 if (Nv12Transform.CropAndScaleFillNv12(
-                                        pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride,
+                                        pubSource, pubW, pubH, pubStride,
                                         _fillBuffer, targetW, targetH))
                                 {
                                     pubSource = _fillBuffer;
@@ -934,7 +999,11 @@ public sealed class WebcamStreamingService : IDisposable
                                 var elapsedMs = (long)((Stopwatch.GetTimestamp() - workerStartTicks) * 1000.0 / Stopwatch.Frequency);
                                 _log?.Invoke($"[Webcam] First decoded frame {pubW}x{pubH} (src {frame.Width}x{frame.Height}) in {elapsedMs}ms.");
                             }
+                            var tPrev0 = Stopwatch.GetTimestamp();
+                            xformTimeTicks += (tPrev0 - t1);
                             TryEmitPreviewFrame(pubSource.AsSpan(0, pubBytes), pubW, pubH, pubStride, packet.StreamGeneration);
+                            prevTimeTicks += (Stopwatch.GetTimestamp() - tPrev0);
+                            timingSamples++;
                         }
                     }
                     else if (rc < 0)
@@ -960,7 +1029,9 @@ public sealed class WebcamStreamingService : IDisposable
                     else if ((statsNow - lastStatsLogTicks) >= Stopwatch.Frequency * 5)
                     {
                         lastStatsLogTicks = statsNow;
-                        _log?.Invoke($"[Webcam] Stats: recv={Volatile.Read(ref _receivedFps):F1}fps dec={Volatile.Read(ref _decodedFps):F1}fps drop={Interlocked.Read(ref _framesDropped)} kbps={Volatile.Read(ref _bitrateKbps):F0}.");
+                        double inv = timingSamples > 0 ? 1000.0 / (Stopwatch.Frequency * timingSamples) : 0.0;
+                        _log?.Invoke($"[Webcam] Stats: recv={Volatile.Read(ref _receivedFps):F1}fps dec={Volatile.Read(ref _decodedFps):F1}fps drop={Interlocked.Read(ref _framesDropped)} kbps={Volatile.Read(ref _bitrateKbps):F0} avgMs(dec={decTimeTicks * inv:F1} xform={xformTimeTicks * inv:F1} prev={prevTimeTicks * inv:F1}).");
+                        decTimeTicks = 0; xformTimeTicks = 0; prevTimeTicks = 0; timingSamples = 0;
                     }
                 }
             }
@@ -1037,6 +1108,10 @@ public sealed class WebcamStreamingService : IDisposable
         {
             _disconnectGraceTimer?.Dispose();
             _disconnectGraceTimer = null;
+            _startRequestTimer?.Dispose();
+            _startRequestTimer = null;
+            _startRequestId = null;
+            _startRequestDeviceId = null;
             _graceDeviceId = null;
             _graceSessionId = null;
             prev = _registry.Current;
@@ -1141,8 +1216,8 @@ public sealed class WebcamStreamingService : IDisposable
 
         var now = Stopwatch.GetTimestamp();
         var last = Volatile.Read(ref _lastPreviewTick);
-        // Throttle desktop preview to ~20 fps to minimize UI-thread & CPU usage.
-        if (last > 0 && (now - last) < (Stopwatch.Frequency / 20)) return;
+        // Throttle desktop preview to ~15 fps to minimize UI-thread & CPU usage on 1080p.
+        if (last > 0 && (now - last) < (Stopwatch.Frequency / 15)) return;
         Volatile.Write(ref _lastPreviewTick, now);
 
         var requiredBytes = width * height * 4;

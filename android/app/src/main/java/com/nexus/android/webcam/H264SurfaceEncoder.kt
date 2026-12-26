@@ -90,6 +90,12 @@ class H264SurfaceEncoder(
                 setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
                 setInteger(MediaFormat.KEY_LATENCY, 1)
             }
+            if (includeLowLatency) {
+                setInteger(
+                    MediaFormat.KEY_BITRATE_MODE,
+                    MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+                )
+            }
             setInteger(MediaFormat.KEY_PRIORITY, 0) // Realtime priority hint
         }
 

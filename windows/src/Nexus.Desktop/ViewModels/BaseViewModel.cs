@@ -7,6 +7,9 @@ namespace Nexus.Desktop.ViewModels;
 public interface IUiDispatcher
 {
     void Invoke(Action action);
+
+    /// <summary>Queues work on the UI thread without blocking the caller.</summary>
+    void Post(Action action) => Invoke(action);
 }
 
 public abstract class BaseViewModel : INotifyPropertyChanged

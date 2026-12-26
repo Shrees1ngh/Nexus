@@ -416,12 +416,18 @@ class NexusWebSocketClient(
 
     fun setConnectivityActive(active: Boolean) = setForeground(active)
 
+    @Volatile
+    var keepAliveForActiveSession: () -> Boolean = { false }
+
     fun setForeground(foreground: Boolean) {
         var socketToClose: WebSocket? = null
         var clientToShutdown: OkHttpClient? = null
         synchronized(stateLock) {
             isForeground = foreground
             if (!foreground) {
+                if (keepAliveForActiveSession()) {
+                    return
+                }
                 sessionGeneration.incrementAndGet()
                 cancelTimersLocked()
                 socketToClose = activeWebSocket

@@ -865,13 +865,18 @@ public sealed class SecureWebSocketHandler
 
         WebSocket? socket = null;
         SessionClient? client = null;
+        var remoteIp = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
 
         try
         {
             socket = await context.WebSockets.AcceptWebSocketAsync();
             var sessionId = Guid.NewGuid().ToString("N");
-            client = new SessionClient(sessionId, socket, linkedCts);
+            client = new SessionClient(sessionId, socket, linkedCts)
+            {
+                LastMessageReceivedUtc = _utcNow()
+            };
             _activeSessions[sessionId] = client;
+            _log?.Invoke($"[WS] Connected id={ShortId(sessionId)} remote={remoteIp}.");
 
             var ct = linkedCts.Token;
             var sendLoopTask = client.RunSendLoopAsync(ct);
@@ -888,8 +893,9 @@ public sealed class SecureWebSocketHandler
             {
                 await sendLoopTask.WaitAsync(TimeSpan.FromSeconds(2), CancellationToken.None);
             }
-            catch
+            catch (Exception sendEx)
             {
+                _log?.Invoke($"[WS] SendLoop wait error id={ShortId(sessionId)} state={socket.State} ex={sendEx.GetType().Name} lastMsg={FormatLastMsg(client)}.");
                 // Half-open or stalled TCP writes must not delay dead-session cleanup for minutes.
                 try { linkedCts.Cancel(); } catch { }
                 try { await sendLoopTask.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken.None); } catch { }
@@ -897,10 +903,12 @@ public sealed class SecureWebSocketHandler
         }
         catch (OperationCanceledException)
         {
+            _log?.Invoke($"[WS] Canceled id={ShortId(client?.SessionId)} state={socket?.State} aborted={context.RequestAborted.IsCancellationRequested} stopping={appStoppingToken.IsCancellationRequested} lastMsg={FormatLastMsg(client)}.");
             // Expected on disconnect, timeout, revocation, or shutdown.
         }
-        catch (WebSocketException)
+        catch (WebSocketException wsEx)
         {
+            _log?.Invoke($"[WS] WebSocketException id={ShortId(client?.SessionId)} errCode={wsEx.WebSocketErrorCode} state={socket?.State} msg={wsEx.Message} lastMsg={FormatLastMsg(client)}.");
             // Expected on abrupt client disconnect.
         }
         finally
@@ -927,6 +935,10 @@ public sealed class SecureWebSocketHandler
 
             if (socket is not null)
             {
+                var closeStatusText = socket.CloseStatus?.ToString() ?? "none";
+                var closeCodeText = socket.CloseStatus.HasValue ? ((int)socket.CloseStatus.Value).ToString() : "none";
+                var closeDescText = string.IsNullOrEmpty(socket.CloseStatusDescription) ? "" : socket.CloseStatusDescription;
+                _log?.Invoke($"[WS] Closed id={ShortId(client?.SessionId)} state={socket.State} code={closeCodeText}({closeStatusText}) desc='{closeDescText}' lastMsg={FormatLastMsg(client)}.");
                 if (socket.State == WebSocketState.Open || socket.State == WebSocketState.CloseReceived)
                 {
                     try
@@ -955,6 +967,7 @@ public sealed class SecureWebSocketHandler
         var timeoutTask = Task.Delay(HelloTimeout, ct);
         if (await Task.WhenAny(receiveTask, timeoutTask) == timeoutTask)
         {
+            _log?.Invoke($"[WS] Hello timeout id={ShortId(client.SessionId)} state={client.Socket.State} lastMsg={FormatLastMsg(client)}.");
             await CloseSafelyAsync(client.Socket, WebSocketCloseStatus.PolicyViolation, "Hello negotiation timeout.", ct);
             _ = receiveTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
             return false;
@@ -963,9 +976,11 @@ public sealed class SecureWebSocketHandler
         var outcome = await receiveTask;
         if (outcome.Status != ReceiveStatus.Text || outcome.Text is null)
         {
+            _log?.Invoke($"[WS] Receive ended (hello) id={ShortId(client.SessionId)} status={outcome.Status} code={(client.Socket.CloseStatus.HasValue ? ((int)client.Socket.CloseStatus.Value).ToString() : "none")} desc='{client.Socket.CloseStatusDescription}' lastMsg={FormatLastMsg(client)}.");
             await CloseForBadReceiveAsync(client.Socket, outcome, ct);
             return false;
         }
+        client.LastMessageReceivedUtc = _utcNow();
 
         ProtocolEnvelope? env;
         try
@@ -1094,7 +1109,10 @@ public sealed class SecureWebSocketHandler
             var idleTask = Task.Delay(IdleTimeout, ct);
             if (await Task.WhenAny(receiveTask, idleTask) == idleTask)
             {
-                await CloseSafelyAsync(client.Socket, WebSocketCloseStatus.NormalClosure, "Idle timeout.", ct);
+                _log?.Invoke($"[WS] Idle timeout id={ShortId(client.SessionId)} state={client.Socket.State} lastMsg={FormatLastMsg(client)}.");
+                // Dead/half-open links can hang CloseAsync for minutes; abort and cancel immediately.
+                try { client.Socket.Abort(); } catch { }
+                try { client.SessionCts.Cancel(); } catch (ObjectDisposedException) { }
                 _ = receiveTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
                 break;
             }
@@ -1102,9 +1120,11 @@ public sealed class SecureWebSocketHandler
             var outcome = await receiveTask;
             if (outcome.Status != ReceiveStatus.Text || outcome.Text is null)
             {
+                _log?.Invoke($"[WS] Receive ended id={ShortId(client.SessionId)} status={outcome.Status} code={(client.Socket.CloseStatus.HasValue ? ((int)client.Socket.CloseStatus.Value).ToString() : "none")} desc='{client.Socket.CloseStatusDescription}' lastMsg={FormatLastMsg(client)}.");
                 await CloseForBadReceiveAsync(client.Socket, outcome, ct);
                 break;
             }
+            client.LastMessageReceivedUtc = _utcNow();
 
             ProtocolEnvelope? env;
             try
@@ -2037,6 +2057,16 @@ public sealed class SecureWebSocketHandler
         public bool Consumed { get; set; }
     }
 
+    private static string ShortId(string? sessionId) =>
+        string.IsNullOrEmpty(sessionId) ? "none" : (sessionId.Length <= 8 ? sessionId : sessionId[..8]);
+
+    private string FormatLastMsg(SessionClient? client)
+    {
+        if (client is null || client.LastMessageReceivedUtc == default) return "none";
+        var ageSec = Math.Max(0, (_utcNow() - client.LastMessageReceivedUtc).TotalSeconds);
+        return $"{client.LastMessageReceivedUtc:HH:mm:ss.fff}({ageSec:F1}s_ago)";
+    }
+
     private sealed class SessionClient
     {
         private readonly Channel<string> _outgoing = Channel.CreateBounded<string>(
@@ -2066,6 +2096,7 @@ public sealed class SecureWebSocketHandler
         public string? AuthenticatedDeviceName { get; set; }
         public string? AuthenticatedDeviceKind { get; set; }
         public DateTimeOffset AuthenticatedAtUtc { get; set; }
+        public DateTimeOffset LastMessageReceivedUtc { get; set; }
         public PendingAuthChallenge? PendingChallenge { get; set; }
         public bool ClipboardClosing { get; set; }
         public bool NotificationsClosing { get; set; }

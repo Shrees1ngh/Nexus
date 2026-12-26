@@ -94,10 +94,15 @@ class WebcamSessionController private constructor(private val appContext: Contex
     private var transportBridge: WebcamTransportBridge? = null
     private var videoStreamer: WebcamVideoStreamer? = null
     private var userStopped: Boolean = false
+    @Volatile
+    private var lastVideoEndpoint: String? = null
 
     private val prefs = appContext.getSharedPreferences("nexus_webcam_prefs", Context.MODE_PRIVATE)
     private val recoveryScheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "NexusWebcamRecovery").apply { isDaemon = true }
+    }
+    private val pipelineExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NexusWebcamPipeline").apply { isDaemon = true }
     }
     @Volatile
     private var recoveryFuture: java.util.concurrent.ScheduledFuture<*>? = null
@@ -267,7 +272,12 @@ class WebcamSessionController private constructor(private val appContext: Contex
         recoveryFuture?.cancel(false)
         recoveryFuture = recoveryScheduler.schedule({
             if (userStopped || activeSessionId.isEmpty() || activeStreamToken.isEmpty()) return@schedule
-            val endpoint = transportBridge?.activeEndpointUrl()
+            if (videoStreamer?.isConnected() == true) {
+                cancelPendingRecovery()
+                return@schedule
+            }
+            // Video has its own socket: it can reconnect while the control channel is still down.
+            val endpoint = transportBridge?.activeEndpointUrl() ?: lastVideoEndpoint
             val hasClient = transportBridge?.createDedicatedVideoClient() != null
             if (endpoint != null && hasClient && android.os.SystemClock.elapsedRealtime() < recoveryDeadlineMs) {
                 videoStreamer?.connect(endpoint, activeSessionId, activeStreamToken)
@@ -326,7 +336,8 @@ class WebcamSessionController private constructor(private val appContext: Contex
         val minBps = (maxBps / 3).coerceAtLeast(1_000_000)
         val nowNs = System.nanoTime()
 
-        if (queuedBytes > 256L * 1024L) {
+        // Step down well before the streamer's 256 KB drop limit, otherwise frames drop first.
+        if (queuedBytes > 128L * 1024L) {
             consecutiveHighQueueSamples++
             lastCongestionNs = nowNs
             if (consecutiveHighQueueSamples >= 3 &&
@@ -394,7 +405,8 @@ class WebcamSessionController private constructor(private val appContext: Contex
                 )
             }
         }
-        if (hostName == null && activeSessionId.isNotEmpty() && !userStopped) {
+        // A control-channel blip must not tear down a video socket that is still healthy.
+        if (hostName == null && activeSessionId.isNotEmpty() && !userStopped && videoStreamer?.isConnected() != true) {
             // Transient control disconnect -> enter bounded 15s recovery lease instead of instant kill.
             scheduleVideoRecovery("Connection lost — attempting recovery…")
         }
@@ -420,6 +432,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
                     clientProvider = { transportBridge?.createDedicatedVideoClient() },
                     ownsClient = true,
                     onQueueSample = ::handleVideoQueuePressure,
+                    onKeyframeNeeded = { encoder?.requestSyncFrame() },
                     onStateChanged = { connected, error ->
                         if (connected) {
                             cancelPendingRecovery()
@@ -438,6 +451,7 @@ class WebcamSessionController private constructor(private val appContext: Contex
                 )
                 videoStreamer = streamer
                 dispatcher.consumer = streamer
+                lastVideoEndpoint = endpoint
                 streamer.connect(endpoint, sid, tok)
 
                 val snap = _uiState.value
@@ -465,7 +479,11 @@ class WebcamSessionController private constructor(private val appContext: Contex
                         statusNote = "Connecting video stream to ${it.connectedPcName ?: "Windows PC"}…"
                     )
                 }
-                startPipeline(gen, camera, config)
+                // Start encoder/camera off OkHttp's WebSocket reader thread so heartbeats & STOP stay responsive.
+                pipelineExecutor.execute {
+                    if (userStopped || activeSessionId != sid) return@execute
+                    startPipeline(gen, camera, config)
+                }
             }
             WebcamBinaryProtocol.MSG_SESSION_REJECT,
             WebcamBinaryProtocol.MSG_SESSION_ERROR -> {

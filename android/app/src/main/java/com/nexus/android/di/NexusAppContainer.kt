@@ -277,7 +277,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onPcStorageMessage = { peerId, type, payload ->
             pcStorageBrowserManager.handleIncomingMessage(peerId, type, payload)
         }
-    )
+    ).also { client ->
+        client.keepAliveForActiveSession = {
+            com.nexus.android.webcam.WebcamSessionController.getInstance(context).isSessionActive()
+        }
+    }
 
     private val webcamController: com.nexus.android.webcam.WebcamSessionController by lazy {
         com.nexus.android.webcam.WebcamSessionController.getInstance(context).also { ctrl ->

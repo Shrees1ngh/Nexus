@@ -5,6 +5,7 @@
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <thread>
 
 #include <windows.h>
 #include <mfapi.h>
@@ -91,39 +92,46 @@ public:
             return -1;
         }
 
-        // Build input sample containing the Annex B access unit.
-        ComPtr<IMFSample> inputSample;
-        HRESULT hr = MFCreateSample(&inputSample);
-        if (FAILED(hr)) return -1;
-
-        ComPtr<IMFMediaBuffer> inputBuf;
-        hr = MFCreateMemoryBuffer(annexBSize, &inputBuf);
-        if (FAILED(hr)) return -1;
+        // Reuse input sample/buffer across frames to avoid per-frame allocations at 1080p30.
+        if (!inputSample_ || !inputBuf_ || inputBufCapacity_ < annexBSize) {
+            inputSample_.Reset();
+            inputBuf_.Reset();
+            inputBufCapacity_ = 0;
+            HRESULT hrAlloc = MFCreateSample(&inputSample_);
+            if (FAILED(hrAlloc)) return -1;
+            const DWORD allocCap = std::max<uint32_t>(annexBSize, 256 * 1024);
+            hrAlloc = MFCreateMemoryBuffer(allocCap, &inputBuf_);
+            if (FAILED(hrAlloc)) {
+                inputSample_.Reset();
+                return -1;
+            }
+            inputBufCapacity_ = allocCap;
+            inputSample_->AddBuffer(inputBuf_.Get());
+        }
 
         BYTE* ptr = nullptr;
-        hr = inputBuf->Lock(&ptr, nullptr, nullptr);
+        HRESULT hr = inputBuf_->Lock(&ptr, nullptr, nullptr);
         if (FAILED(hr) || !ptr) return -1;
         std::memcpy(ptr, annexBData, annexBSize);
-        inputBuf->Unlock();
-        inputBuf->SetCurrentLength(annexBSize);
-        inputSample->AddBuffer(inputBuf.Get());
-        inputSample->SetSampleTime(timestampHns);
+        inputBuf_->Unlock();
+        inputBuf_->SetCurrentLength(annexBSize);
+        inputSample_->SetSampleTime(timestampHns);
 
         // Submit input; if MF_E_NOTACCEPTING, drain output first then retry once.
         bool gotOutput = false;
         int32_t lastDrainResult = 0;
-        hr = decoder_->ProcessInput(0, inputSample.Get(), 0);
+        hr = decoder_->ProcessInput(0, inputSample_.Get(), 0);
         if (hr == MF_E_NOTACCEPTING) {
             lastDrainResult = DrainOutput(outNv12, outCapacityBytes, outInfo, gotOutput);
             if (lastDrainResult == -2) return -2;
-            hr = decoder_->ProcessInput(0, inputSample.Get(), 0);
+            hr = decoder_->ProcessInput(0, inputSample_.Get(), 0);
         }
 
         if (FAILED(hr)) {
             // Try recovering by recreating the decoder once.
             ReleaseDecoder();
             if (!CreateAndConfigureDecoder()) return -1;
-            hr = decoder_->ProcessInput(0, inputSample.Get(), 0);
+            hr = decoder_->ProcessInput(0, inputSample_.Get(), 0);
             if (FAILED(hr)) return -1;
         }
 
@@ -140,6 +148,12 @@ private:
             decoder_->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
             decoder_.Reset();
         }
+        inputSample_.Reset();
+        inputBuf_.Reset();
+        inputBufCapacity_ = 0;
+        outputSample_.Reset();
+        outputBuf_.Reset();
+        outputBufCapacity_ = 0;
         providesSamples_ = false;
         outputWidth_ = 0;
         outputHeight_ = 0;
@@ -159,10 +173,19 @@ private:
             return false;
         }
 
-        // Enable low-latency decoding when supported by the MFT.
+        // Enable low-latency + multi-threaded decoding when supported by the MFT.
+        const uint32_t workerThreads = std::clamp<uint32_t>(std::thread::hardware_concurrency(), 2u, 8u);
         ComPtr<IMFAttributes> attrs;
         if (SUCCEEDED(mft->GetAttributes(&attrs)) && attrs) {
             (void)attrs->SetUINT32(CODECAPI_AVLowLatencyMode, TRUE);
+            (void)attrs->SetUINT32(CODECAPI_AVDecNumWorkerThreads, workerThreads);
+        }
+        ComPtr<ICodecAPI> codecApi;
+        if (SUCCEEDED(mft.As(&codecApi)) && codecApi) {
+            VARIANT v{};
+            v.vt = VT_UI4;
+            v.ulVal = workerThreads;
+            (void)codecApi->SetValue(&CODECAPI_AVDecNumWorkerThreads, &v);
         }
 
         // Configure H.264 input type.
@@ -262,16 +285,27 @@ private:
             outData.dwStreamID = 0;
 
             if (!mftProvides) {
-                HRESULT hr = MFCreateSample(&outputSample);
-                if (FAILED(hr)) return -1;
                 DWORD allocSize = std::max<DWORD>(streamInfo.cbSize, outputSampleSize_);
                 if (allocSize == 0) {
                     allocSize = kMaxSupportedWidth * kMaxSupportedHeight * 3 / 2;
                 }
-                ComPtr<IMFMediaBuffer> outBuf;
-                hr = MFCreateMemoryBuffer(allocSize, &outBuf);
-                if (FAILED(hr)) return -1;
-                outputSample->AddBuffer(outBuf.Get());
+                if (!outputSample_ || !outputBuf_ || outputBufCapacity_ < allocSize) {
+                    outputSample_.Reset();
+                    outputBuf_.Reset();
+                    outputBufCapacity_ = 0;
+                    HRESULT hrAlloc = MFCreateSample(&outputSample_);
+                    if (FAILED(hrAlloc)) return -1;
+                    hrAlloc = MFCreateMemoryBuffer(allocSize, &outputBuf_);
+                    if (FAILED(hrAlloc)) {
+                        outputSample_.Reset();
+                        return -1;
+                    }
+                    outputBufCapacity_ = allocSize;
+                    outputSample_->AddBuffer(outputBuf_.Get());
+                } else {
+                    outputBuf_->SetCurrentLength(0);
+                }
+                outputSample = outputSample_;
                 outData.pSample = outputSample.Get();
             }
 
@@ -425,6 +459,12 @@ private:
     bool mfStarted_ = false;
     bool providesSamples_ = false;
     ComPtr<IMFTransform> decoder_;
+    ComPtr<IMFSample> inputSample_;
+    ComPtr<IMFMediaBuffer> inputBuf_;
+    uint32_t inputBufCapacity_ = 0;
+    ComPtr<IMFSample> outputSample_;
+    ComPtr<IMFMediaBuffer> outputBuf_;
+    uint32_t outputBufCapacity_ = 0;
     uint32_t outputWidth_ = 0;
     uint32_t outputHeight_ = 0;
     uint32_t rawFrameHeight_ = 0;

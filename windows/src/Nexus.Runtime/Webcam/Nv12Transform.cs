@@ -1,3 +1,5 @@
+using System.Threading.Tasks;
+
 namespace Nexus.Runtime.Webcam;
 
 /// <summary>
@@ -362,6 +364,278 @@ public static class Nv12Transform
                 uvXFp += uvXStep;
             }
         }
+        return true;
+    }
+
+    /// <summary>
+    /// Fast multi-threaded cache-tiled rotation for array-backed NV12 buffers.
+    /// Avoids cache thrashing at 1080p30 while keeping exact 4:2:0 chroma alignment.
+    /// </summary>
+    public static bool RotateClockwise(
+        byte[] src,
+        int srcWidth,
+        int srcHeight,
+        int srcStrideBytes,
+        int rotationDegrees,
+        byte[] dst,
+        out int outWidth,
+        out int outHeight,
+        out int outStrideBytes,
+        out int outPayloadBytes)
+    {
+        outWidth = 0;
+        outHeight = 0;
+        outStrideBytes = 0;
+        outPayloadBytes = 0;
+
+        if (srcWidth <= 0 || srcHeight <= 0 || (srcWidth & 1) != 0 || (srcHeight & 1) != 0) return false;
+        if (srcStrideBytes < srcWidth) return false;
+        var srcRequired = srcStrideBytes * srcHeight * 3 / 2;
+        if (src.Length < srcRequired) return false;
+
+        var rot = NormalizeRotationDegrees(rotationDegrees);
+        (outWidth, outHeight) = GetRotatedDimensions(srcWidth, srcHeight, rot);
+        outStrideBytes = outWidth;
+        outPayloadBytes = outWidth * outHeight * 3 / 2;
+        if (dst.Length < outPayloadBytes) return false;
+
+        if (rot == 0)
+        {
+            return RotateClockwise(src.AsSpan(0, srcRequired), srcWidth, srcHeight, srcStrideBytes, 0, dst, out outWidth, out outHeight, out outStrideBytes, out outPayloadBytes);
+        }
+
+        var srcUvOffset = srcStrideBytes * srcHeight;
+        var dstUvOffset = outWidth * outHeight;
+        var srcUvW = srcWidth / 2;
+        var srcUvH = srcHeight / 2;
+        int ow = outWidth;
+        const int Tile = 32;
+
+        switch (rot)
+        {
+            case 90:
+            {
+                int tilesY = (srcHeight + Tile - 1) / Tile;
+                Parallel.For(0, tilesY, ty =>
+                {
+                    int syStart = ty * Tile;
+                    int syEnd = Math.Min(syStart + Tile, srcHeight);
+                    for (int sxStart = 0; sxStart < srcWidth; sxStart += Tile)
+                    {
+                        int sxEnd = Math.Min(sxStart + Tile, srcWidth);
+                        for (int sy = syStart; sy < syEnd; sy++)
+                        {
+                            int sRow = sy * srcStrideBytes;
+                            int dx = srcHeight - 1 - sy;
+                            for (int sx = sxStart; sx < sxEnd; sx++)
+                            {
+                                dst[sx * ow + dx] = src[sRow + sx];
+                            }
+                        }
+                    }
+                });
+                int uvTilesY = (srcUvH + Tile - 1) / Tile;
+                Parallel.For(0, uvTilesY, ty =>
+                {
+                    int syStart = ty * Tile;
+                    int syEnd = Math.Min(syStart + Tile, srcUvH);
+                    for (int sxStart = 0; sxStart < srcUvW; sxStart += Tile)
+                    {
+                        int sxEnd = Math.Min(sxStart + Tile, srcUvW);
+                        for (int sy = syStart; sy < syEnd; sy++)
+                        {
+                            int sRow = srcUvOffset + sy * srcStrideBytes;
+                            int dxPair = (srcUvH - 1 - sy) * 2;
+                            for (int sx = sxStart; sx < sxEnd; sx++)
+                            {
+                                int dIdx = dstUvOffset + sx * ow + dxPair;
+                                int sIdx = sRow + sx * 2;
+                                dst[dIdx] = src[sIdx];
+                                dst[dIdx + 1] = src[sIdx + 1];
+                            }
+                        }
+                    }
+                });
+                return true;
+            }
+            case 180:
+            {
+                Parallel.For(0, srcHeight, sy =>
+                {
+                    int sRow = sy * srcStrideBytes;
+                    int dRow = (srcHeight - 1 - sy) * ow;
+                    for (int sx = 0; sx < srcWidth; sx++)
+                    {
+                        dst[dRow + (srcWidth - 1 - sx)] = src[sRow + sx];
+                    }
+                });
+                Parallel.For(0, srcUvH, sy =>
+                {
+                    int sRow = srcUvOffset + sy * srcStrideBytes;
+                    int dRow = dstUvOffset + (srcUvH - 1 - sy) * ow;
+                    for (int sx = 0; sx < srcUvW; sx++)
+                    {
+                        int dIdx = dRow + (srcUvW - 1 - sx) * 2;
+                        int sIdx = sRow + sx * 2;
+                        dst[dIdx] = src[sIdx];
+                        dst[dIdx + 1] = src[sIdx + 1];
+                    }
+                });
+                return true;
+            }
+            case 270:
+            {
+                int tilesY = (srcHeight + Tile - 1) / Tile;
+                Parallel.For(0, tilesY, ty =>
+                {
+                    int syStart = ty * Tile;
+                    int syEnd = Math.Min(syStart + Tile, srcHeight);
+                    for (int sxStart = 0; sxStart < srcWidth; sxStart += Tile)
+                    {
+                        int sxEnd = Math.Min(sxStart + Tile, srcWidth);
+                        for (int sy = syStart; sy < syEnd; sy++)
+                        {
+                            int sRow = sy * srcStrideBytes;
+                            for (int sx = sxStart; sx < sxEnd; sx++)
+                            {
+                                dst[(srcWidth - 1 - sx) * ow + sy] = src[sRow + sx];
+                            }
+                        }
+                    }
+                });
+                int uvTilesY = (srcUvH + Tile - 1) / Tile;
+                Parallel.For(0, uvTilesY, ty =>
+                {
+                    int syStart = ty * Tile;
+                    int syEnd = Math.Min(syStart + Tile, srcUvH);
+                    for (int sxStart = 0; sxStart < srcUvW; sxStart += Tile)
+                    {
+                        int sxEnd = Math.Min(sxStart + Tile, srcUvW);
+                        for (int sy = syStart; sy < syEnd; sy++)
+                        {
+                            int sRow = srcUvOffset + sy * srcStrideBytes;
+                            int dxPair = sy * 2;
+                            for (int sx = sxStart; sx < sxEnd; sx++)
+                            {
+                                int dIdx = dstUvOffset + (srcUvW - 1 - sx) * ow + dxPair;
+                                int sIdx = sRow + sx * 2;
+                                dst[dIdx] = src[sIdx];
+                                dst[dIdx + 1] = src[sIdx + 1];
+                            }
+                        }
+                    }
+                });
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>
+    /// Fast multi-threaded crop-and-scale Fill for array-backed NV12 buffers.
+    /// </summary>
+    public static bool CropAndScaleFillNv12(
+        byte[] src,
+        int srcWidth,
+        int srcHeight,
+        int srcStrideBytes,
+        byte[] dst,
+        int dstWidth,
+        int dstHeight)
+    {
+        if (srcWidth <= 0 || srcHeight <= 0 || (srcWidth & 1) != 0 || (srcHeight & 1) != 0) return false;
+        if (dstWidth <= 0 || dstHeight <= 0 || (dstWidth & 1) != 0 || (dstHeight & 1) != 0) return false;
+        if (srcStrideBytes < srcWidth) return false;
+        if (src.Length < srcStrideBytes * srcHeight * 3 / 2) return false;
+        if (dst.Length < dstWidth * dstHeight * 3 / 2) return false;
+
+        int cropW = srcWidth;
+        int cropH = srcHeight;
+        long lhs = (long)srcWidth * dstHeight;
+        long rhs = (long)dstWidth * srcHeight;
+        if (lhs > rhs)
+        {
+            cropW = (int)(((long)srcHeight * dstWidth) / dstHeight) & ~1;
+            if (cropW < 2) cropW = 2;
+        }
+        else if (rhs > lhs)
+        {
+            cropH = (int)(((long)srcWidth * dstHeight) / dstWidth) & ~1;
+            if (cropH < 2) cropH = 2;
+        }
+        int cropX = ((srcWidth - cropW) / 2) & ~1;
+        int cropY = ((srcHeight - cropH) / 2) & ~1;
+
+        var srcUvBase = srcStrideBytes * srcHeight;
+        var dstUvBase = dstWidth * dstHeight;
+        int maxSrcX = srcWidth - 1;
+        int maxSrcY = srcHeight - 1;
+        long xStep = dstWidth > 1 ? (((long)(cropW - 1) << 16) / (dstWidth - 1)) : 0;
+        long yStep = dstHeight > 1 ? (((long)(cropH - 1) << 16) / (dstHeight - 1)) : 0;
+        long xBaseFp = (long)cropX << 16;
+        long yBaseFp = (long)cropY << 16;
+
+        Parallel.For(0, dstHeight, dy =>
+        {
+            long yFp = yBaseFp + dy * yStep;
+            int sy0 = (int)(yFp >> 16);
+            int fy = (int)((yFp >> 8) & 0xFF);
+            int ify = 256 - fy;
+            if (sy0 > maxSrcY) sy0 = maxSrcY;
+            int sy1 = sy0 < maxSrcY ? sy0 + 1 : maxSrcY;
+            int sRow0 = sy0 * srcStrideBytes;
+            int sRow1 = sy1 * srcStrideBytes;
+            int dRow = dy * dstWidth;
+
+            long xFp = xBaseFp;
+            for (int dx = 0; dx < dstWidth; dx++)
+            {
+                int sx0 = (int)(xFp >> 16);
+                int fx = (int)((xFp >> 8) & 0xFF);
+                int ifx = 256 - fx;
+                if (sx0 > maxSrcX) sx0 = maxSrcX;
+                int sx1 = sx0 < maxSrcX ? sx0 + 1 : maxSrcX;
+
+                int p00 = src[sRow0 + sx0];
+                int p10 = src[sRow0 + sx1];
+                int p01 = src[sRow1 + sx0];
+                int p11 = src[sRow1 + sx1];
+                int top = p00 * ifx + p10 * fx;
+                int bot = p01 * ifx + p11 * fx;
+                dst[dRow + dx] = (byte)((top * ify + bot * fy + 32768) >> 16);
+                xFp += xStep;
+            }
+        });
+
+        int dstUvH = dstHeight / 2;
+        int dstUvW = dstWidth / 2;
+        int cropUvH = cropH / 2;
+        int cropUvW = cropW / 2;
+        int cropUvX = cropX;
+        int cropUvY = cropY / 2;
+        long uvXStep = dstUvW > 1 ? (((long)(cropUvW - 1) << 16) / (dstUvW - 1)) : 0;
+        long uvYStep = dstUvH > 1 ? (((long)(cropUvH - 1) << 16) / (dstUvH - 1)) : 0;
+        int maxSrcUvX = srcWidth / 2 - 1;
+        int maxSrcUvY = srcHeight / 2 - 1;
+
+        Parallel.For(0, dstUvH, dy =>
+        {
+            int sy = cropUvY + (int)((dy * uvYStep) >> 16);
+            if (sy > maxSrcUvY) sy = maxSrcUvY;
+            int sRow = srcUvBase + sy * srcStrideBytes + cropUvX;
+            int dRow = dstUvBase + dy * dstWidth;
+            long uvXFp = 0;
+            for (int dx = 0; dx < dstUvW; dx++)
+            {
+                int sx = (int)(uvXFp >> 16);
+                if (sx > maxSrcUvX) sx = maxSrcUvX;
+                int sxPair = sx * 2;
+                dst[dRow + dx * 2] = src[sRow + sxPair];
+                dst[dRow + dx * 2 + 1] = src[sRow + sxPair + 1];
+                uvXFp += uvXStep;
+            }
+        });
         return true;
     }
 }
