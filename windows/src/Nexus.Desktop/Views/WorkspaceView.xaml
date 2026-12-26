@@ -492,53 +492,188 @@
             </Border>
         </StackPanel>
 
-        <!-- 5. DEVICE HEALTH -->
+        <!-- 5. DEVICE HEALTH (Feature 14 — Live Storage, Battery, Charging, Link & Readiness) -->
         <StackPanel Visibility="{Binding IsWorkspaceHealthSelected, Converter={StaticResource BoolToVis}}">
-            <controls:CapabilityBanner Descriptor="{Binding DeviceHealthCapability}" />
-            <Border Style="{DynamicResource CardBorderStyle}" Padding="20">
-                <StackPanel>
-                    <DockPanel Margin="0,0,0,14">
-                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
-                            <Button Content="Diagnostics" Command="{Binding OpenDiagnosticsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                            <Button Content="Refresh status" Command="{Binding RefreshDeviceTelemetryCommand}" Style="{StaticResource SecondaryButtonStyle}" />
-                        </WrapPanel>
-                        <StackPanel>
+            <!-- Device Identity Header Card -->
+            <Border Style="{DynamicResource CardBorderStyle}" Padding="20" Margin="0,0,0,14">
+                <DockPanel>
+                    <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <Border Style="{StaticResource WorkspaceBadgeStyle}" Margin="0,0,10,0">
+                            <TextBlock Text="{Binding HealthConnectionBadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                        </Border>
+                        <Button Content="Diagnostics" Command="{Binding OpenDiagnosticsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
+                        <Button Content="Refresh status" Command="{Binding RefreshDeviceTelemetryCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                    </WrapPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="42" Height="42" CornerRadius="11"
+                                Background="{DynamicResource DeviceFeatureSurfaceBrush}"
+                                BorderBrush="{DynamicResource BorderSubtleBrush}"
+                                BorderThickness="1"
+                                Margin="0,0,12,0">
+                            <Viewbox Width="20" Height="20" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path Data="{StaticResource IconPhone}"
+                                          Stroke="{DynamicResource PrimaryAccentBrush}"
+                                          StrokeThickness="1.7"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round" />
+                                </Canvas>
+                            </Viewbox>
+                        </Border>
+                        <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="{Binding HealthDeviceIdentityValueText}" Style="{StaticResource SectionHeadingStyle}" />
                             <TextBlock Text="{Binding HealthDeviceIdentitySubtext}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
                         </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+
+            <!-- Phone Storage Card (Feature 14) -->
+            <Border Style="{DynamicResource CardBorderStyle}" Padding="20" Margin="0,0,0,14">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,12">
+                        <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                            <Border Margin="0,0,10,0" CornerRadius="6" Padding="8,3" BorderThickness="1">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HealthStorageIsHigh}" Value="True">
+                                                <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding HealthStorageIsCritical}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource ErrorSurfaceBrush}" />
+                                                <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+                                <TextBlock Text="{Binding HealthStoragePercentLabel}" FontSize="10.5" FontWeight="SemiBold">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HealthStorageIsHigh}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding HealthStorageIsCritical}" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </Border>
+                            <Button Content="Browse storage"
+                                    Command="{Binding OpenPhoneStorageFromHealthCommand}"
+                                    Style="{StaticResource SecondaryButtonStyle}"
+                                    MinHeight="30" Padding="12,5" />
+                        </WrapPanel>
+                        <StackPanel>
+                            <TextBlock Text="Phone storage" Style="{StaticResource CaptionTextStyle}" />
+                            <TextBlock Text="{Binding HealthStorageFreeValueText}" FontSize="26" FontWeight="SemiBold" Margin="0,2,0,0" />
+                        </StackPanel>
                     </DockPanel>
-                    <UniformGrid Columns="2" Margin="-6">
-                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
+
+                    <!-- Storage Usage Bar -->
+                    <Border CornerRadius="5"
+                            ClipToBounds="True"
+                            Background="{DynamicResource SecondarySurfaceBrush}"
+                            Height="10"
+                            Margin="0,0,0,14"
+                            Visibility="{Binding HasHealthStorageData, Converter={StaticResource BoolToVis}}">
+                        <ProgressBar Value="{Binding HealthStorageUsedPercent, Mode=OneWay}"
+                                     Minimum="0" Maximum="100"
+                                     Background="Transparent"
+                                     BorderThickness="0">
+                            <ProgressBar.Style>
+                                <Style TargetType="ProgressBar">
+                                    <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HealthStorageIsHigh}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding HealthStorageIsCritical}" Value="True">
+                                            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ProgressBar.Style>
+                        </ProgressBar>
+                    </Border>
+
+                    <!-- Breakdown Strip -->
+                    <UniformGrid Columns="3" Margin="-5,0,-5,8"
+                                 Visibility="{Binding HasHealthStorageData, Converter={StaticResource BoolToVis}}">
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5,0">
                             <StackPanel>
-                                <TextBlock Text="Battery health" Style="{StaticResource CaptionTextStyle}" />
-                                <TextBlock Text="{Binding HealthBatteryValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,2" />
-                                <TextBlock Text="{Binding HealthBatterySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="Used" Style="{StaticResource CaptionTextStyle}" />
+                                <TextBlock Text="{Binding HealthStorageUsedDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
-                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5,0">
                             <StackPanel>
-                                <TextBlock Text="Charging &amp; power" Style="{StaticResource CaptionTextStyle}" />
-                                <TextBlock Text="{Binding HealthChargingValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,2" />
-                                <TextBlock Text="{Binding HealthChargingSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="Free" Style="{StaticResource CaptionTextStyle}" />
+                                <TextBlock Text="{Binding HealthStorageFreeDisplay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
-                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
+                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5,0">
                             <StackPanel>
-                                <TextBlock Text="Link quality" Style="{StaticResource CaptionTextStyle}" />
-                                <TextBlock Text="{Binding HealthLinkQualityValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,2" />
-                                <TextBlock Text="{Binding HealthLinkQualitySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                        <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
-                            <StackPanel>
-                                <TextBlock Text="Storage &amp; sync readiness" Style="{StaticResource CaptionTextStyle}" />
-                                <TextBlock Text="{Binding HealthStorageReadinessValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,4,0,2" />
-                                <TextBlock Text="{Binding HealthStorageReadinessSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="Total capacity" Style="{StaticResource CaptionTextStyle}" />
+                                <TextBlock Text="{Binding HealthStorageTotalDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
                     </UniformGrid>
+
+                    <TextBlock Text="{Binding HealthStorageStatusText}"
+                               FontSize="{StaticResource FontSizeCaption}"
+                               Foreground="{DynamicResource MutedTextBrush}"
+                               TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
+
+            <!-- 2x2 Diagnostics Grid -->
+            <UniformGrid Columns="2" Margin="-6">
+                <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
+                    <StackPanel>
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right" Style="{StaticResource WorkspaceBadgeStyle}">
+                                <TextBlock Text="{Binding HealthBatteryPercentBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                            </Border>
+                            <TextBlock Text="Battery health" Style="{StaticResource CaptionTextStyle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding HealthBatteryValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding HealthBatterySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
+                    <StackPanel>
+                        <DockPanel>
+                            <Border DockPanel.Dock="Right" Style="{StaticResource WorkspaceBadgeStyle}">
+                                <TextBlock Text="{Binding HealthPowerSourceBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                            </Border>
+                            <TextBlock Text="Charging &amp; power" Style="{StaticResource CaptionTextStyle}" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <TextBlock Text="{Binding HealthChargingValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding HealthChargingSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
+                    <StackPanel>
+                        <TextBlock Text="Link quality" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding HealthLinkQualityValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding HealthLinkQualitySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
+                    <StackPanel>
+                        <TextBlock Text="Storage &amp; sync readiness" Style="{StaticResource CaptionTextStyle}" />
+                        <TextBlock Text="{Binding HealthStorageReadinessValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding HealthStorageReadinessSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
         </StackPanel>
     </StackPanel>
 </UserControl>

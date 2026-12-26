@@ -88,7 +88,9 @@ public sealed record DeviceInfoPayload(
     string BatteryHealth = DeviceBatteryHealthStates.Unknown,
     double? BatteryTemperatureCelsius = null,
     bool? PowerSaveMode = null,
-    string? NetworkTransport = null);
+    string? NetworkTransport = null,
+    long? StorageTotalBytes = null,
+    long? StorageAvailableBytes = null);
 
 public sealed record DeviceInfoStatusPayload(
     long SequenceNumber,
@@ -266,6 +268,23 @@ public static class DeviceInfoProtocolValidator
         if (payload.NetworkTransport is not null && !AllowedNetworkTransports.Contains(payload.NetworkTransport))
         {
             return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "Invalid networkTransport.");
+        }
+
+        if (payload.StorageTotalBytes is { } totalBytes && totalBytes <= 0)
+        {
+            return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "storageTotalBytes must be > 0 when present.");
+        }
+
+        if (payload.StorageAvailableBytes is { } availBytes)
+        {
+            if (payload.StorageTotalBytes is null)
+            {
+                return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "storageAvailableBytes requires storageTotalBytes.");
+            }
+            if (availBytes < 0 || availBytes > payload.StorageTotalBytes.Value)
+            {
+                return ValidationResult.Fail(ProtocolErrorCodes.InvalidEnvelope, "storageAvailableBytes must be within [0, storageTotalBytes].");
+            }
         }
 
         return ValidationResult.Ok();

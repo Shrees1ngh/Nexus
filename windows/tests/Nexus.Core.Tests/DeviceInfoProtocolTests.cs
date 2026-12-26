@@ -139,5 +139,43 @@ internal static class DeviceInfoProtocolTests
                 UpdatedAtUtc: "2026-12-11T07:10:00.000Z");
             assert(NotificationProtocolValidator.ValidateStatus(notifStatus).IsValid, "Feature 9 status validation must remain intact");
         });
+
+        runTest("device.info.v1 validates optional storage metrics and rejects invalid bounds (Feature 14)", () =>
+        {
+            var validWithStorage = new DeviceInfoPayload(
+                SequenceNumber: 5,
+                CapturedAtUtc: "2026-12-26T17:00:00.000Z",
+                DeviceName: "Galaxy A16",
+                AndroidVersion: "15",
+                SdkInt: 35,
+                StorageTotalBytes: 128L * 1024 * 1024 * 1024,
+                StorageAvailableBytes: 42L * 1024 * 1024 * 1024);
+            assert(DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage).IsValid, "Valid storage metrics must pass");
+
+            var json = System.Text.Json.JsonSerializer.Serialize(validWithStorage, ProtocolJson.Options);
+            assert(json.Contains("\"storageTotalBytes\"", StringComparison.Ordinal) &&
+                   json.Contains("\"storageAvailableBytes\"", StringComparison.Ordinal),
+                "Storage fields must serialize as camelCase");
+
+            var roundTripped = System.Text.Json.JsonSerializer.Deserialize<DeviceInfoPayload>(json, ProtocolJson.Options);
+            assert(roundTripped?.StorageTotalBytes == validWithStorage.StorageTotalBytes &&
+                   roundTripped?.StorageAvailableBytes == validWithStorage.StorageAvailableBytes,
+                "Storage fields must round-trip losslessly");
+
+            assert(!DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage with { StorageTotalBytes = 0 }).IsValid,
+                "Zero storageTotalBytes must fail");
+            assert(!DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage with { StorageTotalBytes = -1 }).IsValid,
+                "Negative storageTotalBytes must fail");
+            assert(!DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage with { StorageTotalBytes = null }).IsValid,
+                "storageAvailableBytes without storageTotalBytes must fail");
+            assert(!DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage with { StorageAvailableBytes = -1 }).IsValid,
+                "Negative storageAvailableBytes must fail");
+            assert(!DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage with { StorageAvailableBytes = validWithStorage.StorageTotalBytes + 1 }).IsValid,
+                "storageAvailableBytes > storageTotalBytes must fail");
+            assert(DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage with { StorageTotalBytes = null, StorageAvailableBytes = null }).IsValid,
+                "Absent storage metrics must remain valid for backward compatibility");
+            assert(DeviceInfoProtocolValidator.ValidateDeviceInfo(validWithStorage with { StorageAvailableBytes = null }).IsValid,
+                "Total storage without available storage must validate");
+        });
     }
 }

@@ -968,6 +968,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             TroubleshootingRequested?.Invoke();
             SelectedSection = NavSection.Settings;
         });
+        OpenPhoneStorageFromHealthCommand = new RelayCommand(() =>
+        {
+            SelectedSection = NavSection.Files;
+            SelectedFilesTab = FilesTab.PhoneStorage;
+        });
         AddSharedWorkspaceItemCommand = new RelayCommand(AddSharedWorkspaceItem);
         CopySharedWorkspaceItemCommand = new RelayCommand<string>(CopySharedWorkspaceItem);
         OpenSharedWorkspaceItemCommand = new RelayCommand<string>(OpenSharedWorkspaceItem);
@@ -1537,6 +1542,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand OpenWorkspaceCommand { get; }
     public RelayCommand SendContinuityTextCommand { get; }
     public RelayCommand OpenDiagnosticsCommand { get; }
+    public RelayCommand OpenPhoneStorageFromHealthCommand { get; }
     public RelayCommand AddSharedWorkspaceItemCommand { get; }
     public RelayCommand<string> CopySharedWorkspaceItemCommand { get; }
     public RelayCommand<string> OpenSharedWorkspaceItemCommand { get; }
@@ -4326,6 +4332,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(HealthLinkQualitySubtext));
         OnPropertyChanged(nameof(DeviceTelemetryCapability));
         OnPropertyChanged(nameof(DeviceHealthCapability));
+        RefreshWorkspaceHealthExtras();
         RefreshDeviceTelemetryCommand.RaiseCanExecuteChanged();
     }
 
@@ -10217,12 +10224,140 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshWorkspaceHealthExtras();
     }
 
+    public bool HasHealthStorageData => TryGetHealthStorageMetrics(out _, out _, out _);
+
+    public double HealthStorageUsedPercent
+    {
+        get
+        {
+            if (!TryGetHealthStorageMetrics(out var total, out var avail, out var used)) return 0;
+            return Math.Clamp((double)used * 100.0 / total, 0, 100);
+        }
+    }
+
+    public bool HealthStorageIsHigh => HealthStorageUsedPercent >= 75.0 && HealthStorageUsedPercent < 90.0;
+    public bool HealthStorageIsCritical => HealthStorageUsedPercent >= 90.0;
+
+    public string HealthStorageFreeValueText
+    {
+        get
+        {
+            if (!TryGetHealthStorageMetrics(out _, out var avail, out _)) return "—";
+            return $"{FormatBytes(avail)} free";
+        }
+    }
+
+    public string HealthStorageUsedDisplay =>
+        TryGetHealthStorageMetrics(out _, out _, out var used) ? FormatBytes(used) : "—";
+
+    public string HealthStorageFreeDisplay =>
+        TryGetHealthStorageMetrics(out _, out var avail, out _) ? FormatBytes(avail) : "—";
+
+    public string HealthStorageTotalDisplay =>
+        TryGetHealthStorageMetrics(out var total, out _, out _) ? FormatBytes(total) : "—";
+
+    public string HealthStoragePercentLabel
+    {
+        get
+        {
+            if (!TryGetHealthStorageMetrics(out _, out _, out _)) return "Unavailable";
+            var pct = HealthStorageUsedPercent;
+            return pct >= 90 ? $"{pct:F0}% used · Low space" : $"{pct:F0}% used";
+        }
+    }
+
+    public string HealthStorageStatusText
+    {
+        get
+        {
+            if (!HasPairedDevices || _selectedDevice is null)
+                return "Pair an Android phone to view live internal storage usage.";
+            if (!DeviceTelemetryForSelectedDevice)
+                return "Device telemetry is turned off in Windows settings.";
+            var snap = SelectedTelemetrySnapshot;
+            if (snap is { RemoteSharingDisabled: true })
+                return "Device telemetry sharing is turned off on your phone.";
+            if (snap?.LatestTelemetry is not { } info)
+                return SelectedDeviceIsOnline ? "Waiting for phone telemetry snapshot…" : "Phone is offline.";
+            if (info.StorageTotalBytes is not { } total || total <= 0 ||
+                info.StorageAvailableBytes is not { } avail || avail < 0 || avail > total)
+                return "Install the updated Nexus Android app on your phone to report live storage usage.";
+            return snap.IsStale && !snap.IsConnected
+                ? "Showing last known internal storage reading while phone is offline."
+                : "Internal shared storage reported live via device.info.v1.";
+        }
+    }
+
+    public string HealthBatteryPercentBadge
+    {
+        get
+        {
+            if (!HasPairedDevices || _selectedDevice is null || !DeviceTelemetryForSelectedDevice) return "—";
+            var snap = SelectedTelemetrySnapshot;
+            if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry?.BatteryPercent is not { } pct)
+                return "—";
+            return $"{pct}%";
+        }
+    }
+
+    public string HealthPowerSourceBadge
+    {
+        get
+        {
+            if (!HasPairedDevices || _selectedDevice is null || !DeviceTelemetryForSelectedDevice) return "—";
+            var snap = SelectedTelemetrySnapshot;
+            if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info)
+                return "—";
+            return info.PowerSource switch
+            {
+                DevicePowerSources.Ac => "AC",
+                DevicePowerSources.Usb => "USB",
+                DevicePowerSources.Wireless => "Wireless",
+                DevicePowerSources.Dock => "Dock",
+                DevicePowerSources.None => "Battery",
+                _ => "Unknown"
+            };
+        }
+    }
+
+    public string HealthConnectionBadgeText =>
+        SelectedDeviceIsOnline ? "Online" : (HasPairedDevices ? "Offline" : "Not paired");
+
+    private bool TryGetHealthStorageMetrics(out long totalBytes, out long availableBytes, out long usedBytes)
+    {
+        totalBytes = 0;
+        availableBytes = 0;
+        usedBytes = 0;
+        if (!HasPairedDevices || _selectedDevice is null || !DeviceTelemetryForSelectedDevice) return false;
+        var snap = SelectedTelemetrySnapshot;
+        if (snap is { RemoteSharingDisabled: true } || snap?.LatestTelemetry is not { } info) return false;
+        if (info.StorageTotalBytes is not { } total || total <= 0 || info.StorageAvailableBytes is not { } avail) return false;
+        if (avail < 0 || avail > total) return false;
+        totalBytes = total;
+        availableBytes = avail;
+        usedBytes = total - avail;
+        return true;
+    }
+
     private void RefreshWorkspaceHealthExtras()
     {
         OnPropertyChanged(nameof(HealthChargingValueText));
         OnPropertyChanged(nameof(HealthChargingSubtext));
         OnPropertyChanged(nameof(HealthStorageReadinessValueText));
         OnPropertyChanged(nameof(HealthStorageReadinessSubtext));
+        OnPropertyChanged(nameof(HasHealthStorageData));
+        OnPropertyChanged(nameof(HealthStorageUsedPercent));
+        OnPropertyChanged(nameof(HealthStorageIsHigh));
+        OnPropertyChanged(nameof(HealthStorageIsCritical));
+        OnPropertyChanged(nameof(HealthStorageFreeValueText));
+        OnPropertyChanged(nameof(HealthStorageUsedDisplay));
+        OnPropertyChanged(nameof(HealthStorageFreeDisplay));
+        OnPropertyChanged(nameof(HealthStorageTotalDisplay));
+        OnPropertyChanged(nameof(HealthStoragePercentLabel));
+        OnPropertyChanged(nameof(HealthStorageStatusText));
+        OnPropertyChanged(nameof(HealthBatteryPercentBadge));
+        OnPropertyChanged(nameof(HealthPowerSourceBadge));
+        OnPropertyChanged(nameof(HealthConnectionBadgeText));
     }
 
     private void SendContinuityText()

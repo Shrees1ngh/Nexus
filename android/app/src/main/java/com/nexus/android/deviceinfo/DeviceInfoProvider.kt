@@ -9,7 +9,9 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.os.Build
+import android.os.Environment
 import android.os.PowerManager
+import android.os.StatFs
 import androidx.core.content.ContextCompat
 import com.nexus.android.protocol.DeviceBatteryHealthStates
 import com.nexus.android.protocol.DeviceChargingStates
@@ -36,7 +38,9 @@ data class DeviceTelemetrySnapshot(
     val batteryHealth: String,
     val batteryTemperatureCelsius: Double?,
     val powerSaveMode: Boolean?,
-    val networkTransport: String?
+    val networkTransport: String?,
+    val storageTotalBytes: Long? = null,
+    val storageAvailableBytes: Long? = null
 )
 
 interface DeviceInfoProvider {
@@ -159,6 +163,16 @@ class AndroidDeviceInfoProvider(
             )
         }
 
+        internal fun sanitizeStorageMetrics(
+            totalBytes: Long?,
+            availableBytes: Long?
+        ): Pair<Long?, Long?> {
+            if (totalBytes == null || totalBytes <= 0L) return null to null
+            if (availableBytes == null) return totalBytes to null
+            val safeAvail = availableBytes.coerceIn(0L, totalBytes)
+            return totalBytes to safeAvail
+        }
+
         private fun mapChargingState(status: Int): String = when (status) {
             BatteryManager.BATTERY_STATUS_CHARGING -> DeviceChargingStates.CHARGING
             BatteryManager.BATTERY_STATUS_DISCHARGING -> DeviceChargingStates.DISCHARGING
@@ -219,6 +233,7 @@ class AndroidDeviceInfoProvider(
         }.getOrNull()
 
         val transport = resolveCoarseNetworkTransport()
+        val (storageTotal, storageAvailable) = resolveInternalStorageMetrics()
 
         return mapRawBatteryMetrics(
             deviceName = localDeviceNameProvider(),
@@ -237,8 +252,16 @@ class AndroidDeviceInfoProvider(
             rawTempTenthsCelsius = rawTemp,
             powerSaveMode = powerSave,
             networkTransport = transport
+        ).copy(
+            storageTotalBytes = storageTotal,
+            storageAvailableBytes = storageAvailable
         )
     }
+
+    private fun resolveInternalStorageMetrics(): Pair<Long?, Long?> = runCatching {
+        val stat = StatFs(Environment.getDataDirectory().path)
+        sanitizeStorageMetrics(stat.totalBytes, stat.availableBytes)
+    }.getOrElse { null to null }
 
     private fun resolveCoarseNetworkTransport(): String? = runCatching {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return@runCatching null

@@ -83,7 +83,9 @@ data class DeviceInfoPayload(
     val batteryHealth: String = DeviceBatteryHealthStates.UNKNOWN,
     val batteryTemperatureCelsius: Double? = null,
     val powerSaveMode: Boolean? = null,
-    val networkTransport: String? = null
+    val networkTransport: String? = null,
+    val storageTotalBytes: Long? = null,
+    val storageAvailableBytes: Long? = null
 )
 
 @Serializable
@@ -257,6 +259,21 @@ object DeviceInfoProtocolValidator {
 
         if (payload.networkTransport != null && payload.networkTransport !in allowedNetworkTransports) {
             return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "Invalid networkTransport.")
+        }
+
+        val totalBytes = payload.storageTotalBytes
+        if (totalBytes != null && totalBytes <= 0L) {
+            return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "storageTotalBytes must be > 0 when present.")
+        }
+
+        val availBytes = payload.storageAvailableBytes
+        if (availBytes != null) {
+            if (totalBytes == null) {
+                return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "storageAvailableBytes requires storageTotalBytes.")
+            }
+            if (availBytes < 0L || availBytes > totalBytes) {
+                return ValidationResult.fail(ProtocolErrorCodes.INVALID_ENVELOPE, "storageAvailableBytes must be within [0, storageTotalBytes].")
+            }
         }
 
         return ValidationResult.ok()

@@ -204,7 +204,7 @@ public sealed class FeatureCapabilityRegistry
             [FeatureCapabilityId.DeviceHealth] = new(
                 FeatureCapabilityId.DeviceHealth, "Device health", "Workspace",
                 true, false, true,
-                "Battery health status, thermal sensor, power-saving state, and model diagnostics (storage metrics planned in Feature 14).",
+                "Live phone storage breakdown, battery health, thermal sensor, charging state, power-saving mode, and link diagnostics.",
                 string.Empty),
 
             // Optional future capabilities

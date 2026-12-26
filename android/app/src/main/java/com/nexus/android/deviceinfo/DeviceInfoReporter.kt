@@ -63,6 +63,7 @@ class DeviceInfoReporter(
         const val MIN_UPDATE_INTERVAL_MS = 2_000L
         const val MANUAL_REFRESH_COOLDOWN_MS = 3_000L
         const val THERMAL_DELTA_THRESHOLD_CELSIUS = 0.5
+        const val STORAGE_DELTA_THRESHOLD_BYTES = 64L * 1024L * 1024L
     }
 
     private val _uiState = MutableStateFlow(DeviceTelemetryUiState())
@@ -312,7 +313,9 @@ class DeviceInfoReporter(
             batteryHealth = snapshot.batteryHealth,
             batteryTemperatureCelsius = snapshot.batteryTemperatureCelsius,
             powerSaveMode = snapshot.powerSaveMode,
-            networkTransport = snapshot.networkTransport
+            networkTransport = snapshot.networkTransport,
+            storageTotalBytes = snapshot.storageTotalBytes,
+            storageAvailableBytes = snapshot.storageAvailableBytes
         )
         val check = DeviceInfoProtocolValidator.validateDeviceInfo(payload)
         if (!check.isValid) {
@@ -395,8 +398,17 @@ class DeviceInfoReporter(
             prev.powerSource != next.powerSource ||
             prev.batteryHealth != next.batteryHealth ||
             prev.powerSaveMode != next.powerSaveMode ||
-            prev.networkTransport != next.networkTransport
+            prev.networkTransport != next.networkTransport ||
+            prev.storageTotalBytes != next.storageTotalBytes
         ) {
+            return true
+        }
+        val oldAvail = prev.storageAvailableBytes
+        val newAvail = next.storageAvailableBytes
+        if ((oldAvail == null) != (newAvail == null)) {
+            return true
+        }
+        if (oldAvail != null && newAvail != null && abs(newAvail - oldAvail) >= STORAGE_DELTA_THRESHOLD_BYTES) {
             return true
         }
         val oldTemp = prev.batteryTemperatureCelsius
