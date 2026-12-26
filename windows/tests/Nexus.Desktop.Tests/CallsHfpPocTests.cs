@@ -122,6 +122,32 @@ internal static class CallsHfpPocTests
         assert(CallsAudioCoordinator.SelectMatchingHfpDevice(fakeDevices, null)?.DeviceId == "id-2",
             "SelectMatchingHfpDevice must prefer connected HFP-AG device when name is absent");
 
+        // Verify PackageIdentity probe returns a valid Win32 status (15700 unpackaged or 122 packaged)
+        var rawPkgStatus = PackageIdentity.ProbeRawStatus();
+        assert(rawPkgStatus == 15700 || rawPkgStatus == 122,
+            $"Unexpected GetCurrentPackageFullName status: {rawPkgStatus}");
+        Console.WriteLine($"[HFP PoC] PackageIdentity: HasPackageIdentity={PackageIdentity.HasPackageIdentity} (raw={rawPkgStatus})");
+
+        // Verify PhoneLineTransportDevice discovery works without package identity
+        using var transportSvc = new CallTransportService(msg => Console.WriteLine(msg));
+        var transports = await transportSvc.FindTransportsAsync();
+        Console.WriteLine($"[HFP PoC] PhoneLineTransportDevice candidates={transports.Count}");
+        foreach (var t in transports)
+        {
+            Console.WriteLine($"[HFP PoC]   Transport Name='{t.Name}' Id={t.DeviceId}");
+        }
+
+        // Verify transport matching logic
+        var fakeTransports = new[]
+        {
+            new PhoneLineTransportCandidate("t-1", "Pixel 8"),
+            new PhoneLineTransportCandidate("t-2", "Galaxy S24")
+        };
+        assert(CallTransportService.SelectMatchingTransport(fakeTransports, "Galaxy S24")?.DeviceId == "t-2",
+            "SelectMatchingTransport must prefer exact name match");
+        assert(CallTransportService.SelectMatchingTransport(fakeTransports, "Pixel")?.DeviceId == "t-1",
+            "SelectMatchingTransport must fall back to fuzzy name match");
+
         pass("Phase 1 Bluetooth HFP + CoreAudio structural discovery, route gating, and reversible mic mute verified");
     }
 }

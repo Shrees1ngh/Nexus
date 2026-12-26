@@ -23,17 +23,22 @@ public sealed record CallsAudioState(
     string? SelectedMicrophoneName,
     IReadOnlyList<AudioDeviceOption> AvailableSpeakers,
     IReadOnlyList<AudioDeviceOption> AvailableMicrophones,
-    string StatusSummary);
+    string StatusSummary,
+    bool HasPackageIdentity = false,
+    bool IsTransportRegistered = false);
 
 /// <summary>
-/// Coordinates Bluetooth HFP discovery, CoreAudio endpoint routing, and two-way WASAPI
-/// relay lifecycle for active cellular calls without ever transmitting call audio over WSS.
+/// Coordinates Bluetooth HFP discovery, native <see cref="CallTransportService"/> registration
+/// (<c>PhoneLineTransportDevice</c>), and default Communications microphone mute control.
+/// Call audio itself is routed natively by Windows over Bluetooth HFP once registered,
+/// without ever transmitting call audio over WSS.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
 public sealed class CallsAudioCoordinator : IDisposable
 {
     private readonly WindowsBluetoothHfpMonitor _btMonitor;
     private readonly WindowsAudioEndpointService _audioService;
+    private readonly CallTransportService _transportService;
     private readonly Action<string>? _log;
     private readonly object _gate = new();
 
@@ -53,7 +58,9 @@ public sealed class CallsAudioCoordinator : IDisposable
         SelectedMicrophoneName: null,
         AvailableSpeakers: [],
         AvailableMicrophones: [],
-        StatusSummary: "Checking Bluetooth HFP...");
+        StatusSummary: "Checking Bluetooth HFP...",
+        HasPackageIdentity: PackageIdentity.HasPackageIdentity,
+        IsTransportRegistered: false);
 
     private string? _targetDeviceName;
     private string? _targetBluetoothName;
@@ -62,6 +69,9 @@ public sealed class CallsAudioCoordinator : IDisposable
     private string? _preferredSpeakerId;
     private string? _preferredMicId;
     private bool _shouldRelay;
+    private string? _lastTransportStatus;
+    private DateTimeOffset _nextTransportRetryUtc = DateTimeOffset.MinValue;
+    private static readonly TimeSpan TransportRetryCooldown = TimeSpan.FromSeconds(15);
     private int _refreshRunning;
     private bool _refreshQueued;
     private bool _disposed;
@@ -73,6 +83,7 @@ public sealed class CallsAudioCoordinator : IDisposable
         _log = log;
         _btMonitor = new WindowsBluetoothHfpMonitor(log);
         _audioService = new WindowsAudioEndpointService(log);
+        _transportService = new CallTransportService(log);
         _btMonitor.StateChanged += OnHardwareChanged;
         _audioService.EndpointsChanged += OnHardwareChanged;
     }
@@ -224,50 +235,73 @@ public sealed class CallsAudioCoordinator : IDisposable
         var hfpMatch = SelectMatchingHfpDevice(paired, targetBtName ?? targetName);
         var route = await _audioService.ResolveCallRouteAsync(hfpMatch?.ContainerId, prefSpeakerId, prefMicId);
 
-        var hasEndpoints = route.PhoneHfpRenderEndpoint is not null && route.PhoneHfpCaptureEndpoint is not null;
-        var relayActive = false;
-        var summary = route.StatusSummary;
+        var hasPackageIdentity = PackageIdentity.HasPackageIdentity;
+        var transports = await _transportService.FindTransportsAsync();
+        var transportMatch = CallTransportService.SelectMatchingTransport(transports, targetBtName ?? targetName);
 
-        if (wantRelay)
+        bool isTransportRegistered = false;
+        string summary = route.StatusSummary;
+
+        if (transportMatch is not null)
         {
-            if (route.IsBluetoothHfpAudioReady &&
-                route.PhoneHfpCaptureEndpoint is { IsActiveCoreAudio: true } hfpCap &&
-                route.PhoneHfpRenderEndpoint is { IsActiveCoreAudio: true } hfpRen &&
-                route.TargetSpeakerEndpoint is { IsActiveCoreAudio: true } spk &&
-                route.TargetMicrophoneEndpoint is { IsActiveCoreAudio: true } mic)
+            if (hasPackageIdentity)
             {
-                if (!_audioService.IsRelayRunning)
+                // Keep the hands-free transport registered across temporary phone disconnects
+                // and idle states so Windows stays offered in Android's call audio picker.
+                var regStatus = _transportService.ReadRegistration();
+                var matchesCurrent = string.Equals(
+                    _transportService.RegisteredDeviceId,
+                    transportMatch.DeviceId,
+                    StringComparison.OrdinalIgnoreCase);
+
+                if (matchesCurrent && regStatus == RegistrationStatus.Registered)
                 {
-                    if (_audioService.StartHfpAudioRelay(hfpCap.Id, spk.Id, mic.Id, hfpRen.Id, out var relayErr))
+                    isTransportRegistered = true;
+                    summary = "Call audio ready on this PC";
+                }
+                else if (matchesCurrent && regStatus == RegistrationStatus.Unknown)
+                {
+                    isTransportRegistered = true;
+                    summary = _lastTransportStatus ?? "Call audio ready on this PC";
+                }
+                else if (DateTimeOffset.UtcNow >= _nextTransportRetryUtc)
+                {
+                    var result = await _transportService.ConnectAsync(transportMatch.DeviceId);
+                    isTransportRegistered = result.Registered;
+                    summary = result.Reason;
+                    lock (_gate)
                     {
-                        relayActive = true;
-                        summary = "Call audio ready on this PC";
-                        _log?.Invoke("[CallsHFP] Started two-way HFP audio relay.");
-                    }
-                    else
-                    {
-                        _audioService.StopHfpAudioRelay();
-                        summary = relayErr ?? "Unable to start Bluetooth HFP audio relay.";
+                        _lastTransportStatus = result.Reason;
+                        _nextTransportRetryUtc = result.Registered
+                            ? DateTimeOffset.MinValue
+                            : DateTimeOffset.UtcNow.Add(TransportRetryCooldown);
                     }
                 }
                 else
                 {
-                    relayActive = true;
-                    summary = "Call audio ready on this PC";
+                    summary = _lastTransportStatus ?? "Retrying Bluetooth Hands-Free setup shortly...";
                 }
             }
             else
             {
-                _audioService.StopHfpAudioRelay();
-                summary = hasEndpoints
-                    ? "Bluetooth connected — call audio activates during calls"
-                    : "Call audio needs one-time setup on this PC";
+                summary = "Call audio requires packaged Nexus (MSIX) to register with Windows";
             }
         }
-        else
+        else if (hfpMatch is null)
         {
-            _audioService.StopHfpAudioRelay();
+            summary = "Pair your phone over Bluetooth for PC call audio";
         }
+        else if (!hasPackageIdentity)
+        {
+            summary = "Call audio requires packaged Nexus (MSIX) to register with Windows";
+        }
+
+        var hasEndpoints = transportMatch is not null ||
+                           (route.PhoneHfpRenderEndpoint is not null && route.PhoneHfpCaptureEndpoint is not null);
+        // Once Windows owns the HFP hands-free role, call audio flows natively over SCO
+        // straight to the default Communications speaker/microphone without a WASAPI relay.
+        var hfpReady = isTransportRegistered || route.IsBluetoothHfpAudioReady;
+        var activeCallRouted = wantRelay && hfpReady;
 
         var speakers = route.AvailableSpeakers
             .Select(s => new AudioDeviceOption(s.Id, s.Name))
@@ -277,22 +311,24 @@ public sealed class CallsAudioCoordinator : IDisposable
             .ToList();
 
         var nextState = new CallsAudioState(
-            IsBluetoothPaired: hfpMatch is not null,
-            IsBluetoothHfpConnected: hfpMatch is { IsConnected: true },
-            IsHfpAudioReady: route.IsBluetoothHfpAudioReady,
+            IsBluetoothPaired: hfpMatch is not null || transportMatch is not null,
+            IsBluetoothHfpConnected: hfpMatch is { IsConnected: true } || isTransportRegistered,
+            IsHfpAudioReady: hfpReady,
             HasHfpEndpoints: hasEndpoints,
-            IsRelayActive: relayActive,
-            IsMicCapturing: relayActive,
+            IsRelayActive: activeCallRouted,
+            IsMicCapturing: activeCallRouted,
             CanMuteMicrophone: route.CanMuteMicrophone,
             IsMicrophoneMuted: route.IsMicrophoneMuted,
-            MatchedPhoneName: hfpMatch?.Name,
+            MatchedPhoneName: transportMatch?.Name ?? hfpMatch?.Name,
             SelectedSpeakerId: route.TargetSpeakerEndpoint?.Id,
             SelectedSpeakerName: route.TargetSpeakerEndpoint?.Name,
             SelectedMicrophoneId: route.TargetMicrophoneEndpoint?.Id,
             SelectedMicrophoneName: route.TargetMicrophoneEndpoint?.Name,
             AvailableSpeakers: speakers,
             AvailableMicrophones: mics,
-            StatusSummary: summary);
+            StatusSummary: summary,
+            HasPackageIdentity: hasPackageIdentity,
+            IsTransportRegistered: isTransportRegistered);
 
         lock (_gate)
         {
@@ -364,6 +400,7 @@ public sealed class CallsAudioCoordinator : IDisposable
         }
         _btMonitor.StateChanged -= OnHardwareChanged;
         _audioService.EndpointsChanged -= OnHardwareChanged;
+        _transportService.Dispose();
         _audioService.Dispose();
         _btMonitor.Dispose();
     }
