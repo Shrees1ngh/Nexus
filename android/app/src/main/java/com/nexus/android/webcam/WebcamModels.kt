@@ -130,7 +130,7 @@ object WebcamConfigSelector {
         encoder: EncoderCapabilityInfo,
         isPortrait: Boolean
     ): WebcamVideoConfig? {
-        if (!isPortrait || preset != WebcamPreset.BALANCED) {
+        if (!isPortrait) {
             return selectBestConfig(preset, camera, encoder)
         }
         if (!encoder.supportsSurfaceInput) return null
@@ -142,16 +142,20 @@ object WebcamConfigSelector {
                 res.width <= WebcamPreset.HIGH_QUALITY.width &&
                 res.height <= WebcamPreset.HIGH_QUALITY.height
         }
-        // In portrait, 16:9 1280x720 crops to 720x404; prefer 4:3 1280x960 (proven stable + low CPU)
-        // with 1440x1080 fallback so the 16:9 Fill crop stays sharp without choking decode/Wi-Fi.
-        val portraitWide = encoderCapable.firstOrNull { it.width == 1280 && it.height == 960 }
-            ?: encoderCapable.firstOrNull { it.width == 1440 && it.height == 1080 }
-            ?: return selectBestConfig(preset, camera, encoder)
+        // In portrait, use consistent 4:3 framing across ALL presets (480p/720p/1080p) so switching
+        // quality never jumps dimensions or zooms in more on 1080p than on 720p/480p.
+        val portraitFourByThree = when (preset) {
+            WebcamPreset.DATA_SAVER -> encoderCapable.firstOrNull { it.width == 640 && it.height == 480 }
+            WebcamPreset.BALANCED -> encoderCapable.firstOrNull { it.width == 1280 && it.height == 960 }
+                ?: encoderCapable.firstOrNull { it.width == 1440 && it.height == 1080 }
+            WebcamPreset.HIGH_QUALITY -> encoderCapable.firstOrNull { it.width == 1440 && it.height == 1080 }
+                ?: encoderCapable.firstOrNull { it.width == 1280 && it.height == 960 }
+        } ?: return selectBestConfig(preset, camera, encoder)
 
         val actualFps = minOf(preset.fps, encoder.maxFps.coerceAtLeast(15))
         return WebcamVideoConfig(
-            width = portraitWide.width,
-            height = portraitWide.height,
+            width = portraitFourByThree.width,
+            height = portraitFourByThree.height,
             fps = actualFps,
             bitrateBps = preset.bitrateBps,
             keyframeIntervalSeconds = 2,
