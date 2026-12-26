@@ -22,14 +22,14 @@ import java.util.concurrent.atomic.AtomicLong
 class WebcamVideoStreamer(
     private val clientProvider: () -> OkHttpClient?,
     private val ownsClient: Boolean = false,
-    private val maxQueuedBytes: Long = 256L * 1024L,
+    private val maxQueuedBytes: Long = 128L * 1024L,
     private val onQueueSample: (queuedBytes: Long) -> Unit = {},
     private val onKeyframeNeeded: () -> Unit = {},
     private val onStateChanged: (connected: Boolean, error: String?) -> Unit = { _, _ -> }
 ) : EncodedFrameConsumer {
     constructor(
         client: OkHttpClient,
-        maxQueuedBytes: Long = 256L * 1024L,
+        maxQueuedBytes: Long = 128L * 1024L,
         onQueueSample: (queuedBytes: Long) -> Unit = {},
         onKeyframeNeeded: () -> Unit = {},
         onStateChanged: (connected: Boolean, error: String?) -> Unit = { _, _ -> }

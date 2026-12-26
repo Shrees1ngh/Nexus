@@ -534,20 +534,17 @@ class WebcamSessionController private constructor(private val appContext: Contex
                 refreshCapabilities()
                 val hasPerm = _uiState.value.hasCameraPermission
 
-                // Bring Nexus straight to the Webcam screen.
-                // When phone is locked/off, show the high-priority Accept/Reject pop-up notification
-                // instead of opening the screen behind the lock screen.
-                if (!isLocked) {
-                    runCatching {
-                        val launchIntent = Intent(appContext, com.nexus.android.MainActivity::class.java).apply {
-                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                            putExtra("openWebcamApproval", true)
-                            putExtra("webcamRequestId", reqId)
-                            putExtra("webcamPcName", pcName)
-                        }
-                        appContext.startActivity(launchIntent)
+                // Always show the same compact bottom-sheet consent prompt (WebcamRequestActivity).
+                // When unlocked, don't also post the duplicate top heads-up notification.
+                val launchedDirectly = runCatching {
+                    val launchIntent = Intent(appContext, WebcamRequestActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        putExtra(WebcamRequestActivity.EXTRA_REQUEST_ID, reqId)
+                        putExtra(WebcamRequestActivity.EXTRA_PC_NAME, pcName)
                     }
-                }
+                    appContext.startActivity(launchIntent)
+                    true
+                }.getOrDefault(false)
 
                 // Always require explicit user approval before starting camera capture from the PC.
                 // This also avoids Android 14+ background camera foreground-service start crashes.
@@ -557,11 +554,15 @@ class WebcamSessionController private constructor(private val appContext: Contex
                         statusNote = when {
                             isLocked -> "Unlock phone to allow $pcName to start webcam."
                             !hasPerm -> "Camera permission required for $pcName."
-                            else -> "Tap Allow to share your camera with $pcName."
+                            else -> "Tap Accept to share your camera with $pcName."
                         }
                     )
                 }
-                WebcamForegroundService.showStartApprovalNotification(appContext, pcName, reqId)
+                if (isLocked || !launchedDirectly) {
+                    WebcamForegroundService.showStartApprovalNotification(appContext, pcName, reqId)
+                } else {
+                    WebcamForegroundService.dismissApprovalNotification(appContext)
+                }
             }
             WebcamBinaryProtocol.MSG_REMOTE_COMMAND -> {
                 handleRemoteCommand(payload)

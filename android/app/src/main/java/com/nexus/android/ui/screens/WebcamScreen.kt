@@ -381,62 +381,6 @@ fun WebcamScreen(
                 ) {
                     Spacer(Modifier.height(2.dp))
 
-                    // Windows-initiated consent card (kept compact & clear)
-                    state.pendingApproval?.let { req ->
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = semantic.cardBackground,
-                            border = BorderStroke(1.5.dp, semantic.accent),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Text(
-                                    text = "${req.pcName} wants camera access",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = semantic.textPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Button(
-                                        onClick = {
-                                            if (!state.hasCameraPermission) {
-                                                permissionLauncher.launch(Manifest.permission.CAMERA)
-                                            } else {
-                                                controller.approvePendingStartRequest()
-                                            }
-                                        },
-                                        shape = CircleShape,
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = semantic.accent,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp)
-                                    ) {
-                                        Text("Allow", fontWeight = FontWeight.SemiBold)
-                                    }
-                                    OutlinedButton(
-                                        onClick = { controller.declineStartRequest(req.requestId) },
-                                        shape = CircleShape,
-                                        border = BorderStroke(1.dp, semantic.cardBorder),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(44.dp)
-                                    ) {
-                                        Text("Decline", color = semantic.textPrimary)
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     // Measured 16:9 placeholder slot (the single TextureView overlays this exact rect)
                     Box(
                         modifier = Modifier

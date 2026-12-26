@@ -94,10 +94,16 @@ class WebcamRequestActivity : ComponentActivity() {
             return
         }
 
+        val isLocked = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (!isLocked) {
+            WebcamForegroundService.dismissApprovalNotification(this)
+        }
+
         setContent {
             NexusTheme {
                 WebcamRequestBottomSheet(
                     pcName = pcName,
+                    isLocked = isLocked,
                     onAccept = ::handleAccept,
                     onDecline = ::handleDecline
                 )
@@ -166,6 +172,7 @@ class WebcamRequestActivity : ComponentActivity() {
 @Composable
 private fun WebcamRequestBottomSheet(
     pcName: String,
+    isLocked: Boolean,
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
@@ -253,14 +260,16 @@ private fun WebcamRequestBottomSheet(
                     }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                if (isLocked) {
+                    Spacer(Modifier.height(10.dp))
 
-                Text(
-                    text = "Unlock your phone to accept",
-                    color = Color(0xFF879090),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(start = 62.dp)
-                )
+                    Text(
+                        text = "Unlock your phone to accept",
+                        color = Color(0xFF879090),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 62.dp)
+                    )
+                }
 
                 Spacer(Modifier.height(24.dp))
 

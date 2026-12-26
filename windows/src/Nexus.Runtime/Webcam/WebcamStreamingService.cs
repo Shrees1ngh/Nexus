@@ -47,7 +47,7 @@ public sealed class WebcamStreamingService : IDisposable
     public const string SessionHeaderName = "X-Nexus-Webcam-Session";
     public const string TokenHeaderName = "X-Nexus-Webcam-Token";
     public const int MaxBinaryMessageBytes = WebcamBinaryProtocol.HeaderSizeBytes + WebcamBinaryProtocol.MaxPayloadBytes;
-    public const int DecodeQueueCapacity = 10;
+    public const int DecodeQueueCapacity = 3;
 
     private readonly Func<string, string, object, string?, bool> _sendControlMessage;
     private readonly Func<string, bool> _isDeviceAuthorized;

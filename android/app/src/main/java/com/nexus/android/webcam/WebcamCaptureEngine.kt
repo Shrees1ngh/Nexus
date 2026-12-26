@@ -300,9 +300,14 @@ class WebcamCaptureEngine(
             }
         }
 
+        val validTargets = targets.filter { it.isValid }
+        if (validTargets.isEmpty()) {
+            onCameraError(generation, "No valid camera output surface available.")
+            return
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val outputs = targets.map { OutputConfiguration(it) }
+                val outputs = validTargets.map { OutputConfiguration(it) }
                 val executor = Executor { command -> camHandler.post(command) }
                 val sessionConfig = SessionConfiguration(
                     SessionConfiguration.SESSION_REGULAR,
@@ -313,9 +318,23 @@ class WebcamCaptureEngine(
                 device.createCaptureSession(sessionConfig)
             } else {
                 @Suppress("DEPRECATION")
-                device.createCaptureSession(targets, stateCallback, camHandler)
+                device.createCaptureSession(validTargets, stateCallback, camHandler)
             }
         } catch (e: Exception) {
+            val encOnly = activeEncoderSurface?.takeIf { it.isValid }
+            val msg = e.message.orEmpty()
+            val canRetryEncoderOnly = encOnly != null &&
+                validTargets.size > 1 &&
+                validTargets.contains(encOnly) &&
+                (msg.contains("Broken pipe", ignoreCase = true) ||
+                    msg.contains("CAMERA_ERROR", ignoreCase = true) ||
+                    msg.contains("Error configuring streams", ignoreCase = true))
+            if (canRetryEncoderOnly) {
+                android.util.Log.w("Nexus", "[Webcam] Preview surface broke stream config ($msg); retrying encoder-only.")
+                activePreviewSurface = null
+                createSession(generation, device, camera, listOf(encOnly), fpsRange, camHandler)
+                return
+            }
             onCameraError(generation, "Failed to create capture session: ${e.message ?: e::class.java.simpleName}")
         }
     }
