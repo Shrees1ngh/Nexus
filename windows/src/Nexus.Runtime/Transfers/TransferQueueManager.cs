@@ -757,6 +757,20 @@ public sealed class TransferQueueManager
         QueueChanged?.Invoke();
     }
 
+    public int ClearFinished()
+    {
+        int removed;
+        lock (_lock)
+        {
+            removed = _items.RemoveAll(i => IsTerminal(i.State));
+        }
+        if (removed > 0)
+        {
+            QueueChanged?.Invoke();
+        }
+        return removed;
+    }
+
     public bool RetryItem(string idOrTransferId)
     {
         string? peerId = null;

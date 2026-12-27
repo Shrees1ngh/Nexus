@@ -153,6 +153,7 @@ public interface INexusHostController : IAsyncDisposable
     TransferBatchSummary GetTransferBatchSummary() => new(0, 0, 0, 0, 0, 0, 0, null, null);
     bool RemoveQueuedTransfer(string queueId) => false;
     void CancelAllTransfers() { }
+    void ClearFinishedTransfers() { }
     bool RetryTransfer(string idOrTransferId) => false;
     bool PauseTransfer(string idOrTransferId) => false;
     bool ResumeTransfer(string idOrTransferId) => false;

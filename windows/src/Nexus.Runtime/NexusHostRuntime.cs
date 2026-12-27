@@ -919,6 +919,9 @@ public sealed class NexusHostRuntime : INexusHostController
     public void CancelAllTransfers() =>
         _transferQueueManager?.CancelAll();
 
+    public void ClearFinishedTransfers() =>
+        _transferQueueManager?.ClearFinished();
+
     public bool RetryTransfer(string idOrTransferId) =>
         _transferQueueManager?.RetryItem(idOrTransferId) ?? false;
 

@@ -935,6 +935,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RejectIncomingBatchCommand = new RelayCommand<string>(RejectIncomingBatch);
         CancelFileTransferCommand = new RelayCommand<string>(CancelFileTransfer);
         CancelAllTransfersCommand = new RelayCommand(CancelAllTransfers, () => FileTransfers.Any(t => t.IsActive || t.IsQueued));
+        ClearFinishedTransfersCommand = new RelayCommand(ClearFinishedTransfers, () => FileTransfers.Any(t => !t.IsActive && !t.IsQueued));
         RemoveQueuedTransferCommand = new RelayCommand<string>(RemoveQueuedTransfer);
         RetryTransferCommand = new RelayCommand<string>(RetryTransfer);
         PauseTransferCommand = new RelayCommand<string>(PauseTransfer);
@@ -1521,6 +1522,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<string> RejectIncomingBatchCommand { get; }
     public RelayCommand<string> CancelFileTransferCommand { get; }
     public RelayCommand CancelAllTransfersCommand { get; }
+    public RelayCommand ClearFinishedTransfersCommand { get; }
+
+    public bool HasActiveOrQueuedTransfers => FileTransfers.Any(t => t.IsActive || t.IsQueued);
+    public bool HasFinishedTransfers => FileTransfers.Any(t => !t.IsActive && !t.IsQueued);
     public RelayCommand<string> RemoveQueuedTransferCommand { get; }
     public RelayCommand<string> RetryTransferCommand { get; }
     public RelayCommand<string> PauseTransferCommand { get; }
@@ -8023,6 +8028,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private void CancelAllTransfers() => _controller.CancelAllTransfers();
 
+    private void ClearFinishedTransfers() => _controller.ClearFinishedTransfers();
+
     private void RemoveQueuedTransfer(string? queueId)
     {
         if (string.IsNullOrWhiteSpace(queueId)) return;
@@ -8116,6 +8123,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
             ? PendingIncomingOffer?.BatchId
             : null;
         CancelAllTransfersCommand.RaiseCanExecuteChanged();
+        ClearFinishedTransfersCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(HasActiveOrQueuedTransfers));
+        OnPropertyChanged(nameof(HasFinishedTransfers));
 
         if (!_historyDirty) return;
         _historyDirty = false;

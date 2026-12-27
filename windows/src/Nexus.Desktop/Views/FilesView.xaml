@@ -164,9 +164,14 @@
                     <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,14">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,12">
-                                <Button DockPanel.Dock="Right" Content="Cancel all" Command="{Binding CancelAllTransfersCommand}"
-                                        Visibility="{Binding HasActiveOrQueuedTransfers, Converter={StaticResource BoolToVis}}"
-                                        Style="{StaticResource DangerButtonStyle}" Padding="10,4" MinHeight="30" FontSize="{StaticResource FontSizeCaption}" />
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="Clear" Command="{Binding ClearFinishedTransfersCommand}"
+                                            Visibility="{Binding HasFinishedTransfers, Converter={StaticResource BoolToVis}}"
+                                            Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" MinHeight="30" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,8,0" />
+                                    <Button Content="Cancel all" Command="{Binding CancelAllTransfersCommand}"
+                                            Visibility="{Binding HasActiveOrQueuedTransfers, Converter={StaticResource BoolToVis}}"
+                                            Style="{StaticResource DangerButtonStyle}" Padding="10,4" MinHeight="30" FontSize="{StaticResource FontSizeCaption}" />
+                                </StackPanel>
                                 <TextBlock Text="Transfer queue" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
                             </DockPanel>
 
