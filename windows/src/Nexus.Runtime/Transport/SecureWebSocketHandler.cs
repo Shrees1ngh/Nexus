@@ -32,7 +32,8 @@ public sealed class SecureWebSocketHandler
     public static readonly TimeSpan AuthClockSkewTolerance = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(5);
     public static readonly TimeSpan AuthChallengeTtl = TimeSpan.FromSeconds(30);
-    public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan KeepAlivePingInterval = TimeSpan.FromSeconds(20);
+    public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(90);
 
     private readonly string _hostDeviceId;
     private readonly string _hostName;
@@ -1106,8 +1107,34 @@ public sealed class SecureWebSocketHandler
         while (!ct.IsCancellationRequested && client.Socket.State == WebSocketState.Open)
         {
             var receiveTask = ReceiveCompleteTextMessageAsync(client.Socket, ct);
-            var idleTask = Task.Delay(IdleTimeout, ct);
-            if (await Task.WhenAny(receiveTask, idleTask) == idleTask)
+            var idleWaitStart = _utcNow();
+            var timedOut = false;
+            while (!ct.IsCancellationRequested && client.Socket.State == WebSocketState.Open)
+            {
+                var elapsed = _utcNow() - idleWaitStart;
+                var remaining = IdleTimeout - elapsed;
+                if (remaining <= TimeSpan.Zero)
+                {
+                    timedOut = true;
+                    break;
+                }
+                var slice = remaining < KeepAlivePingInterval ? remaining : KeepAlivePingInterval;
+                var delayTask = Task.Delay(slice, ct);
+                if (await Task.WhenAny(receiveTask, delayTask) == receiveTask)
+                {
+                    break;
+                }
+                if (client.Socket.State == WebSocketState.Open && (_utcNow() - idleWaitStart) < IdleTimeout)
+                {
+                    // Proactive server-side ping wakes quiet Android links and resets RTT/liveness.
+                    var pingId = Guid.NewGuid().ToString("N");
+                    client.RecordPendingPing(pingId, Stopwatch.GetTimestamp());
+                    client.TryEnqueue(JsonSerializer.Serialize(
+                        new ProtocolEnvelope(V: 1, Type: MessageTypes.Ping, Id: pingId, TimestampUtc: _utcNow()),
+                        ProtocolJson.Options));
+                }
+            }
+            if (timedOut)
             {
                 _log?.Invoke($"[WS] Idle timeout id={ShortId(client.SessionId)} state={client.Socket.State} lastMsg={FormatLastMsg(client)}.");
                 // Dead/half-open links can hang CloseAsync for minutes; abort and cancel immediately.

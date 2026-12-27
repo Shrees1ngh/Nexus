@@ -963,36 +963,41 @@ class NexusWebSocketClient(
     private fun startHeartbeatLocked(gen: Long, targetSocket: WebSocket) {
         cancelHeartbeatLocked()
         heartbeatFuture = scheduler.scheduleWithFixedDelay({
-            val pingId = UUID.randomUUID().toString()
-            val shouldSend: Boolean
-            synchronized(stateLock) {
-                shouldSend = gen == sessionGeneration.get() &&
-                    activeWebSocket === targetSocket &&
-                    _state.value == ConnectionState.PairedReady
+            try {
+                val pingId = UUID.randomUUID().toString()
+                val shouldSend: Boolean
+                synchronized(stateLock) {
+                    shouldSend = gen == sessionGeneration.get() &&
+                        activeWebSocket === targetSocket &&
+                        _state.value == ConnectionState.PairedReady
+                    if (shouldSend) {
+                        activeHeartbeatPingId = pingId
+                        recordPendingPing(pingId, System.nanoTime(), isHeartbeat = true)
+                        heartbeatDeadlineFuture?.cancel(false)
+                        heartbeatDeadlineFuture = scheduler.schedule({
+                            handleHeartbeatTimeout(gen, targetSocket, pingId)
+                        }, HEARTBEAT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    }
+                }
                 if (shouldSend) {
-                    activeHeartbeatPingId = pingId
-                    recordPendingPing(pingId, System.nanoTime(), isHeartbeat = true)
-                    heartbeatDeadlineFuture?.cancel(false)
-                    heartbeatDeadlineFuture = scheduler.schedule({
-                        handleHeartbeatTimeout(gen, targetSocket, pingId)
-                    }, HEARTBEAT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                }
-            }
-            if (shouldSend) {
-                val sent = sendEnvelopeOnSocket(
-                    targetSocket,
-                    ProtocolEnvelope(
-                        v = 1,
-                        type = MessageTypes.PING,
-                        id = pingId,
-                        timestampUtc = Instant.now().toString()
+                    val sent = sendEnvelopeOnSocket(
+                        targetSocket,
+                        ProtocolEnvelope(
+                            v = 1,
+                            type = MessageTypes.PING,
+                            id = pingId,
+                            timestampUtc = Instant.now().toString()
+                        )
                     )
-                )
-                if (!sent) {
-                    pendingPings.remove(pingId)
-                    onStatusLog("Heartbeat send failed; closing stale session.")
-                    targetSocket.cancel()
+                    if (!sent) {
+                        pendingPings.remove(pingId)
+                        onStatusLog("Heartbeat send failed; closing stale session.")
+                        targetSocket.cancel()
+                    }
                 }
+            } catch (t: Throwable) {
+                // Never let a transient error permanently cancel ScheduledExecutorService.
+                onStatusLog("Heartbeat error: ${t.message ?: t.javaClass.simpleName}")
             }
         }, HEARTBEAT_INTERVAL_MS, HEARTBEAT_INTERVAL_MS, TimeUnit.MILLISECONDS)
     }
