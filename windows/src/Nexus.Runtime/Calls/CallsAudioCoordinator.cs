@@ -83,7 +83,7 @@ public sealed class CallsAudioCoordinator : IDisposable
         _log = log;
         _btMonitor = new WindowsBluetoothHfpMonitor(log);
         _audioService = new WindowsAudioEndpointService(log);
-        _transportService = new CallTransportService(log);
+        _transportService = new CallTransportService(log, () => _audioService.IsRelayRunning);
         _btMonitor.StateChanged += OnHardwareChanged;
         _audioService.EndpointsChanged += OnHardwareChanged;
     }
@@ -136,6 +136,7 @@ public sealed class CallsAudioCoordinator : IDisposable
     public void SetCallSessionState(string? deviceId, string? deviceName, bool isActiveOffhookCall)
     {
         bool stopNow = false;
+        bool routeToPcNow = false;
         lock (_gate)
         {
             if (_disposed) return;
@@ -144,18 +145,41 @@ public sealed class CallsAudioCoordinator : IDisposable
             {
                 _targetDeviceName = deviceName;
             }
+            var wasActive = _shouldRelay;
             _shouldRelay = isActiveOffhookCall && !string.IsNullOrWhiteSpace(deviceId);
             if (!_shouldRelay)
             {
                 stopNow = true;
             }
+            else if (!wasActive)
+            {
+                routeToPcNow = true;
+            }
         }
         if (stopNow)
         {
+            _transportService.CancelPendingAudioRouting();
             StopRelayAndUpdate();
+        }
+        if (routeToPcNow)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _transportService.TryRouteActiveCallToPcAsync();
+                }
+                catch { }
+            });
         }
         ScheduleRefresh();
     }
+
+    public Task<bool> TryAcceptIncomingCallOnHfpAsync(CancellationToken ct = default) =>
+        _transportService.TryAcceptIncomingCallAsync(ct);
+
+    public Task<bool> TryRouteActiveCallToPcAsync(CancellationToken ct = default) =>
+        _transportService.TryRouteActiveCallToPcAsync(ct);
 
     public (bool Success, string? ErrorMessage) SetMicrophoneMuted(bool muted)
     {
@@ -298,10 +322,51 @@ public sealed class CallsAudioCoordinator : IDisposable
 
         var hasEndpoints = transportMatch is not null ||
                            (route.PhoneHfpRenderEndpoint is not null && route.PhoneHfpCaptureEndpoint is not null);
-        // Once Windows owns the HFP hands-free role, call audio flows natively over SCO
-        // straight to the default Communications speaker/microphone without a WASAPI relay.
         var hfpReady = isTransportRegistered || route.IsBluetoothHfpAudioReady;
-        var activeCallRouted = wantRelay && hfpReady;
+        var relayActive = false;
+
+        if (wantRelay && isTransportRegistered && hfpMatch?.ContainerId is { } phoneCid)
+        {
+            if (!_audioService.IsRelayRunning)
+            {
+                var (hfpRenderId, hfpCaptureId) = await _audioService.FindHfpEndpointIdsByContainerAsync(phoneCid);
+                var spkId = route.TargetSpeakerEndpoint?.Id;
+                var micId = route.TargetMicrophoneEndpoint?.Id;
+                if (!string.IsNullOrWhiteSpace(hfpRenderId) &&
+                    !string.IsNullOrWhiteSpace(hfpCaptureId) &&
+                    !string.IsNullOrWhiteSpace(spkId) &&
+                    !string.IsNullOrWhiteSpace(micId))
+                {
+                    _log?.Invoke($"[CallsHFP] Starting direct HFP endpoint relay: HfpCap={hfpCaptureId}, HfpRen={hfpRenderId}, Spk={spkId}, Mic={micId}");
+                    if (_audioService.StartHfpAudioRelay(hfpCaptureId, spkId, micId, hfpRenderId, out var relayErr))
+                    {
+                        relayActive = true;
+                        _log?.Invoke("[CallsHFP] Direct HFP endpoint relay started.");
+                    }
+                    else
+                    {
+                        _audioService.StopHfpAudioRelay();
+                        _log?.Invoke($"[CallsHFP] Direct HFP endpoint relay FAILED to start: {relayErr}");
+                    }
+                }
+                else
+                {
+                    _log?.Invoke($"[CallsHFP] Direct HFP endpoint relay skipped: missing endpoint ID (HfpCap={hfpCaptureId ?? "null"}, HfpRen={hfpRenderId ?? "null"}, Spk={spkId ?? "null"}, Mic={micId ?? "null"}).");
+                }
+            }
+            else
+            {
+                relayActive = true;
+            }
+        }
+        else if (!wantRelay && _audioService.IsRelayRunning)
+        {
+            _log?.Invoke("[CallsHFP] Call ended — stopping direct HFP endpoint relay.");
+            _audioService.StopHfpAudioRelay();
+        }
+
+        // Only report mic/relay active when the real WASAPI HFP relay is actually running.
+        var activeCallRouted = wantRelay && relayActive;
 
         var speakers = route.AvailableSpeakers
             .Select(s => new AudioDeviceOption(s.Id, s.Name))

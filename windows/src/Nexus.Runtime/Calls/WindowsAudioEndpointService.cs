@@ -48,6 +48,11 @@ public sealed class WindowsAudioEndpointService : IDisposable
     private const string PropEnumerator = "{A45C254E-DF1C-4EFD-8020-67D146A850E0} 24";
     private const string PropInterfaceEnabled = "System.Devices.InterfaceEnabled";
     private const string HfpAgServiceGuidToken = "0000111f-0000-1000-8000-00805f9b34fb";
+    private const string BthHfpAudioParentToken = "BthHFPAudio";
+
+    private static bool IsHfpParentId(string parentId) =>
+        parentId.Contains(HfpAgServiceGuidToken, StringComparison.OrdinalIgnoreCase) ||
+        parentId.Contains(BthHfpAudioParentToken, StringComparison.OrdinalIgnoreCase);
 
     private static readonly Guid ClsidMmDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IidIAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
@@ -179,7 +184,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
                 {
                     ct.ThrowIfCancellationRequested();
                     if (seenIds.Contains(kv.Key)) continue;
-                    if (!kv.Value.ParentId.Contains(HfpAgServiceGuidToken, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!IsHfpParentId(kv.Value.ParentId)) continue;
                     if (enumerator.GetDevice(kv.Key, out var hfpDev) == 0 && hfpDev is not null)
                     {
                         try
@@ -272,7 +277,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
         }
 
         var isActive = state == DeviceStateActive;
-        var isHfpNode = parentId.Contains(HfpAgServiceGuidToken, StringComparison.OrdinalIgnoreCase);
+        var isHfpNode = IsHfpParentId(parentId);
         var isPhoneHfp = targetPhoneContainerId.HasValue
             ? (containerId.HasValue && containerId.Value == targetPhoneContainerId.Value && isHfpNode)
             : isHfpNode;
@@ -390,6 +395,23 @@ public sealed class WindowsAudioEndpointService : IDisposable
             canMute,
             isMuted,
             summary);
+    }
+
+    public async Task<(string? RenderId, string? CaptureId)> FindHfpEndpointIdsByContainerAsync(
+        Guid phoneContainerId,
+        CancellationToken ct = default)
+    {
+        var pnpMap = await LoadAudioPnpMetadataAsync(ct);
+        string? renderId = null;
+        string? captureId = null;
+        foreach (var kv in pnpMap)
+        {
+            if (kv.Value.ContainerId != phoneContainerId) continue;
+            if (!IsHfpParentId(kv.Value.ParentId)) continue;
+            if (kv.Key.StartsWith("{0.0.0.", StringComparison.OrdinalIgnoreCase)) renderId = kv.Key;
+            else if (kv.Key.StartsWith("{0.0.1.", StringComparison.OrdinalIgnoreCase)) captureId = kv.Key;
+        }
+        return (renderId, captureId);
     }
 
     public bool TrySetMicrophoneMute(string? captureEndpointId, bool mute, out string? error)
@@ -776,13 +798,13 @@ public sealed class WindowsAudioEndpointService : IDisposable
             Action onUnexpectedExit,
             Action<string>? log)
         {
-            _downlinkThread = StartPipe("NexusHfpDownlink", hfpCaptureId, localSpeakerId, () => false, onUnexpectedExit, log);
-            _uplinkThread = StartPipe("NexusHfpUplink", localMicId, hfpRenderId, isMuted, onUnexpectedExit, log);
+            _downlinkThread = StartPipe("NexusHfpDownlink", "Downlink(HFP->Spk)", hfpCaptureId, localSpeakerId, () => false, onUnexpectedExit, log);
+            _uplinkThread = StartPipe("NexusHfpUplink", "Uplink(Mic->HFP)", localMicId, hfpRenderId, isMuted, onUnexpectedExit, log);
         }
 
-        private Thread StartPipe(string name, string captureId, string renderId, Func<bool> muteCheck, Action onUnexpectedExit, Action<string>? log)
+        private Thread StartPipe(string name, string label, string captureId, string renderId, Func<bool> muteCheck, Action onUnexpectedExit, Action<string>? log)
         {
-            var t = new Thread(() => RunPump(captureId, renderId, muteCheck, _cts.Token, onUnexpectedExit, log))
+            var t = new Thread(() => RunPump(label, captureId, renderId, muteCheck, _cts.Token, onUnexpectedExit, log))
             {
                 IsBackground = true,
                 Name = name,
@@ -793,7 +815,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
             return t;
         }
 
-        private static void RunPump(string captureId, string renderId, Func<bool> muteCheck, CancellationToken ct, Action onUnexpectedExit, Action<string>? log)
+        private static void RunPump(string label, string captureId, string renderId, Func<bool> muteCheck, CancellationToken ct, Action onUnexpectedExit, Action<string>? log)
         {
             IMMDeviceEnumerator? enumerator = null;
             IMMDevice? capDev = null;
@@ -809,35 +831,71 @@ public sealed class WindowsAudioEndpointService : IDisposable
             {
                 var enumType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator, throwOnError: true)!;
                 enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType)!;
-                Marshal.ThrowExceptionForHR(enumerator.GetDevice(captureId, out capDev));
-                Marshal.ThrowExceptionForHR(enumerator.GetDevice(renderId, out renDev));
+
+                int hrCapGet = enumerator.GetDevice(captureId, out capDev);
+                log?.Invoke($"[CallsHFP] Relay {label} cap.GetDevice HR=0x{hrCapGet:X8} id={captureId}");
+                Marshal.ThrowExceptionForHR(hrCapGet);
+
+                int hrRenGet = enumerator.GetDevice(renderId, out renDev);
+                log?.Invoke($"[CallsHFP] Relay {label} ren.GetDevice HR=0x{hrRenGet:X8} id={renderId}");
+                Marshal.ThrowExceptionForHR(hrRenGet);
                 if (capDev is null || renDev is null) return;
 
+                if (capDev.GetState(out var capState) == 0)
+                    log?.Invoke($"[CallsHFP] Relay {label} cap.State=0x{capState:X}");
+                if (renDev.GetState(out var renState) == 0)
+                    log?.Invoke($"[CallsHFP] Relay {label} ren.State=0x{renState:X}");
+
                 var iidClient = IidIAudioClient;
-                Marshal.ThrowExceptionForHR(capDev.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var capObj));
+                int hrCapAct = capDev.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var capObj);
+                log?.Invoke($"[CallsHFP] Relay {label} cap.Activate(IAudioClient) HR=0x{hrCapAct:X8}");
+                Marshal.ThrowExceptionForHR(hrCapAct);
                 if (capObj is null) return;
                 capClient = (IAudioClient)capObj;
-                Marshal.ThrowExceptionForHR(renDev.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var renObj));
+
+                int hrRenAct = renDev.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var renObj);
+                log?.Invoke($"[CallsHFP] Relay {label} ren.Activate(IAudioClient) HR=0x{hrRenAct:X8}");
+                Marshal.ThrowExceptionForHR(hrRenAct);
                 if (renObj is null) return;
                 renClient = (IAudioClient)renObj;
 
-                Marshal.ThrowExceptionForHR(capClient.GetMixFormat(out capFmtPtr));
-                Marshal.ThrowExceptionForHR(capClient.Initialize(SharedMode, 0, 400_000, 0, capFmtPtr, IntPtr.Zero));
-                Marshal.ThrowExceptionForHR(renClient.Initialize(SharedMode, StreamFlagAutoConvert | StreamFlagSrcQuality, 400_000, 0, capFmtPtr, IntPtr.Zero));
+                int hrCapFmt = capClient.GetMixFormat(out capFmtPtr);
+                log?.Invoke($"[CallsHFP] Relay {label} cap.GetMixFormat HR=0x{hrCapFmt:X8}");
+                Marshal.ThrowExceptionForHR(hrCapFmt);
+
+                int hrCapInit = capClient.Initialize(SharedMode, 0, 400_000, 0, capFmtPtr, IntPtr.Zero);
+                log?.Invoke($"[CallsHFP] Relay {label} cap.Initialize HR=0x{hrCapInit:X8}");
+                Marshal.ThrowExceptionForHR(hrCapInit);
+
+                int hrRenInit = renClient.Initialize(SharedMode, StreamFlagAutoConvert | StreamFlagSrcQuality, 400_000, 0, capFmtPtr, IntPtr.Zero);
+                log?.Invoke($"[CallsHFP] Relay {label} ren.Initialize HR=0x{hrRenInit:X8}");
+                Marshal.ThrowExceptionForHR(hrRenInit);
 
                 var iidCap = IidIAudioCaptureClient;
-                Marshal.ThrowExceptionForHR(capClient.GetService(ref iidCap, out var ccObj));
+                int hrCapSvc = capClient.GetService(ref iidCap, out var ccObj);
+                log?.Invoke($"[CallsHFP] Relay {label} cap.GetService HR=0x{hrCapSvc:X8}");
+                Marshal.ThrowExceptionForHR(hrCapSvc);
                 if (ccObj is null) return;
                 capture = (IAudioCaptureClient)ccObj;
 
                 var iidRen = IidIAudioRenderClient;
-                Marshal.ThrowExceptionForHR(renClient.GetService(ref iidRen, out var rcObj));
+                int hrRenSvc = renClient.GetService(ref iidRen, out var rcObj);
+                log?.Invoke($"[CallsHFP] Relay {label} ren.GetService HR=0x{hrRenSvc:X8}");
+                Marshal.ThrowExceptionForHR(hrRenSvc);
                 if (rcObj is null) return;
                 render = (IAudioRenderClient)rcObj;
 
                 Marshal.ThrowExceptionForHR(renClient.GetBufferSize(out var renBufferFrames));
-                Marshal.ThrowExceptionForHR(capClient.Start());
-                Marshal.ThrowExceptionForHR(renClient.Start());
+
+                int hrCapStart = capClient.Start();
+                log?.Invoke($"[CallsHFP] Relay {label} cap.Start HR=0x{hrCapStart:X8}");
+                Marshal.ThrowExceptionForHR(hrCapStart);
+
+                int hrRenStart = renClient.Start();
+                log?.Invoke($"[CallsHFP] Relay {label} ren.Start HR=0x{hrRenStart:X8}");
+                Marshal.ThrowExceptionForHR(hrRenStart);
+
+                log?.Invoke($"[CallsHFP] Relay {label} STREAMING ACTIVE.");
 
                 var bytesPerFrame = ReadBlockAlign(capFmtPtr);
                 var transferBuf = new byte[Math.Max(4096, (int)(bytesPerFrame * 4096))];
@@ -889,7 +947,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
             }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                log?.Invoke($"[CallsHFP] Relay stopped: {ex.GetType().Name}");
+                log?.Invoke($"[CallsHFP] Relay {label} stopped: {ex.GetType().Name} (HR=0x{ex.HResult:X8}): {ex.Message}");
             }
             finally
             {

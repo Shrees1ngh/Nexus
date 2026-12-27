@@ -241,7 +241,22 @@ public sealed class CallsEngine : IDisposable
         {
             return (false, "Enter a valid phone number first.");
         }
-        return SendCommand(deviceId, CallsActions.Dial, sanitized, provider, simId);
+        var result = SendCommand(deviceId, CallsActions.Dial, sanitized, provider, simId);
+        if (result.Sent &&
+            (provider is null || string.Equals(provider, CallsProviders.Sim, StringComparison.OrdinalIgnoreCase)) &&
+            OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) &&
+            _audioCoordinator is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _audioCoordinator.TryRouteActiveCallToPcAsync();
+                }
+                catch { }
+            });
+        }
+        return result;
     }
 
     public (bool Sent, string? ErrorMessage) SendText(
@@ -257,8 +272,24 @@ public sealed class CallsEngine : IDisposable
         return SendCommand(deviceId, CallsActions.OpenSms, sanitized, provider, null);
     }
 
-    public (bool Sent, string? ErrorMessage) SendAnswer(string deviceId) =>
-        SendCommand(deviceId, CallsActions.Answer, null);
+    public (bool Sent, string? ErrorMessage) SendAnswer(string deviceId)
+    {
+        var result = SendCommand(deviceId, CallsActions.Answer, null);
+        if (result.Sent &&
+            OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) &&
+            _audioCoordinator is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await _audioCoordinator.TryRouteActiveCallToPcAsync();
+                }
+                catch { }
+            });
+        }
+        return result;
+    }
 
     public (bool Sent, string? ErrorMessage) SendEnd(string deviceId) =>
         SendCommand(deviceId, CallsActions.End, null);

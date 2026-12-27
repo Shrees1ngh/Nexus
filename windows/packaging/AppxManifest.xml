@@ -2,10 +2,12 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:uap13="http://schemas.microsoft.com/appx/manifest/uap/windows10/13"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap desktop desktop6 rescap">
+  IgnorableNamespaces="uap uap10 uap13 desktop desktop6 rescap">
 
   <!-- Publisher must match the Subject of the signing certificate exactly. -->
   <Identity
@@ -34,7 +36,9 @@
   <Applications>
     <Application Id="NexusDesktop"
                  Executable="Nexus.Desktop.exe"
-                 EntryPoint="Windows.FullTrustApplication">
+                 EntryPoint="Windows.FullTrustApplication"
+                 uap10:TrustLevel="mediumIL"
+                 uap10:RuntimeBehavior="packagedClassicApp">
       <uap:VisualElements
         DisplayName="Nexus"
         Description="Local-first Windows and Android companion."
@@ -44,6 +48,7 @@
         AppListEntry="default" />
 
       <Extensions>
+        <uap13:Extension Category="windows.phoneCallActivation" />
         <desktop:Extension Category="windows.startupTask"
                            Executable="Nexus.Desktop.exe"
                            EntryPoint="Windows.FullTrustApplication">
@@ -55,14 +60,19 @@
 
   <Capabilities>
     <!-- runFullTrust: required for packaged WPF/WinForms apps.
+         phoneCall + contacts: required for Windows.ApplicationModel.Calls integration.
          phoneLineTransportManagement: required for PhoneLineTransportDevice.RegisterApp() (Bluetooth HFP call audio).
            Restricted capability — gates Microsoft Store submission only; sideloading requires no approval.
          unvirtualizedResources: required by FileSystemWriteVirtualization=disabled above.
-         bluetooth: access to paired Bluetooth devices and transports. -->
+         bluetooth / microphone / radios: Bluetooth transport and default communications audio access. -->
     <rescap:Capability Name="runFullTrust" />
+    <uap:Capability Name="phoneCall" />
+    <uap:Capability Name="contacts" />
     <rescap:Capability Name="phoneLineTransportManagement" />
     <rescap:Capability Name="unvirtualizedResources" />
     <DeviceCapability Name="bluetooth" />
+    <DeviceCapability Name="microphone" />
+    <DeviceCapability Name="radios" />
   </Capabilities>
 
 </Package>

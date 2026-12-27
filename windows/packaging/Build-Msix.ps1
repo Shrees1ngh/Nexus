@@ -75,7 +75,7 @@ if (-not $SkipPublish) {
         throw "dotnet publish failed with exit code $LASTEXITCODE."
     }
 } else {
-    $publishDir = Join-Path $repoRoot "windows\src\Nexus.Desktop\bin\$Configuration\net11.0-windows10.0.19041.0\$Runtime\publish"
+    $publishDir = Join-Path $repoRoot "windows\src\Nexus.Desktop\bin\$Configuration\net11.0-windows10.0.22621.0\$Runtime\publish"
     if (-not (Test-Path $publishDir)) {
         throw "Publish folder not found at $publishDir. Re-run without -SkipPublish."
     }
