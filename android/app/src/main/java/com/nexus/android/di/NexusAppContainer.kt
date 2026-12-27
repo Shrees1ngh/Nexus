@@ -279,7 +279,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         }
     ).also { client ->
         client.keepAliveForActiveSession = {
-            com.nexus.android.webcam.WebcamSessionController.getInstance(context).isSessionActive()
+            com.nexus.android.webcam.WebcamSessionController.getInstance(context).isSessionActive() ||
+                ScreenMirrorController.isSessionActive()
         }
     }
 

@@ -112,8 +112,8 @@ class NexusWebSocketClient(
 ) {
     companion object {
         const val HEARTBEAT_INTERVAL_MS = 15_000L
-        const val HEARTBEAT_TIMEOUT_MS = 20_000L
-        const val HANDSHAKE_TIMEOUT_MS = 8_000L
+        const val HEARTBEAT_TIMEOUT_MS = 30_000L
+        const val HANDSHAKE_TIMEOUT_MS = 15_000L
         const val MAX_PENDING_PINGS = 32
         const val MAX_CANDIDATE_ENDPOINTS = 4
         // A single stored-IP pin mismatch can happen when hotspot/LAN DHCP reassigns an IP;

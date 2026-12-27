@@ -292,6 +292,7 @@ class ScreenMirrorService : Service() {
         audioRecord = record
         record.startRecording()
         ScreenMirrorController.setAudioStreaming(true)
+        android.util.Log.i("Nexus", "[MirrorAudio] AudioPlaybackCapture started (state=${record.recordingState}).")
 
         val seq = AtomicInteger(0)
         audioCaptureThread = Thread({
@@ -305,7 +306,8 @@ class ScreenMirrorService : Service() {
                 }
                 if (offset == buf.size && socketOpened.get()) {
                     val ws = webSocket ?: continue
-                    if (ws.queueSize() > 262_144L) continue
+                    // Give audio higher queue headroom than video so video spikes never starve sound.
+                    if (ws.queueSize() > 1_048_576L) continue
                     val packet = AudioBridgeProtocol.encodePacket(
                         direction = AudioBridgeProtocol.DIRECTION_PHONE_TO_PC,
                         sequence = seq.incrementAndGet(),
@@ -329,14 +331,20 @@ class ScreenMirrorService : Service() {
         fps: Int,
         streamGen: Long
     ) {
-        val client = ScreenMirrorController.activePinnedClient()
-        if (client == null) {
+        val baseClient = ScreenMirrorController.activePinnedClient()
+        if (baseClient == null) {
             ScreenMirrorController.sendState(sessionId, "error", width, height, fps, streamGen, "No pinned connection active.")
             stopSelf()
             return
         }
 
-        val maxAttempts = 5
+        // Use an independent derived OkHttpClient so /ws control reconnects never abort /ws/screen.
+        val client = baseClient.newBuilder()
+            .pingInterval(15, TimeUnit.SECONDS)
+            .writeTimeout(0, TimeUnit.SECONDS)
+            .build()
+
+        val maxAttempts = 6
         socketOpened.set(false)
 
         fun openAttempt(attempt: Int) {
@@ -350,12 +358,21 @@ class ScreenMirrorService : Service() {
 
             webSocket = client.newWebSocket(req, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
+                    if (this@ScreenMirrorService.webSocket !== webSocket) return
                     // Clear pre-handshake delta backlog and send fresh SPS/PPS + IDR keyframe in order.
                     sendQueue.clear()
                     latestCodecConfigPacket?.let { sendQueue.offer(it) }
                     socketOpened.set(true)
                     encoder?.requestSyncFrame()
                     ScreenMirrorController.sendState(sessionId, "streaming", width, height, fps, streamGen)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    // Answer the PC's close frame cleanly so OkHttp delivers onClosed immediately.
+                    webSocket.close(1000, null)
+                    if (this@ScreenMirrorService.webSocket === webSocket) {
+                        socketOpened.set(false)
+                    }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -366,11 +383,12 @@ class ScreenMirrorService : Service() {
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (this@ScreenMirrorService.webSocket !== webSocket) return
                     if (!running.get() || activeSessionId != sessionId) return
                     // Retry brief 401/handshake race while Windows finishes reading SCREEN_MIRROR_SESSION_ACCEPT.
                     if (!socketOpened.get() && attempt < maxAttempts) {
                         val mainHandler = Handler(mainLooper)
-                        mainHandler.postDelayed({ openAttempt(attempt + 1) }, 160L)
+                        mainHandler.postDelayed({ openAttempt(attempt + 1) }, 160L * attempt)
                         return
                     }
                     ScreenMirrorController.sendState(
@@ -393,13 +411,25 @@ class ScreenMirrorService : Service() {
         Handler(mainLooper).postDelayed({ openAttempt(1) }, 75L)
 
         senderThread = Thread({
+            var awaitingKeyframe = false
             while (running.get()) {
                 if (!socketOpened.get()) {
+                    awaitingKeyframe = false
                     runCatching { Thread.sleep(25) }
                     continue
                 }
                 val frame = runCatching { sendQueue.poll(100, TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
                 val ws = webSocket ?: continue
+                val isCodecConfig = frame === latestCodecConfigPacket
+                if (!isCodecConfig && ws.queueSize() > 262_144L) {
+                    // Drop delta frames under hotspot congestion to prevent queue bloat and keep audio fluid.
+                    if (!awaitingKeyframe) {
+                        awaitingKeyframe = true
+                        encoder?.requestSyncFrame()
+                    }
+                    continue
+                }
+                awaitingKeyframe = false
                 ws.send(frame.toByteString())
             }
         }, "NexusScreenMirrorSender").apply {

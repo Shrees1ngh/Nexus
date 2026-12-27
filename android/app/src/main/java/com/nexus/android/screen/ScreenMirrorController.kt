@@ -60,6 +60,8 @@ object ScreenMirrorController {
     private var keyframeHandler: (() -> Unit)? = null
     @Volatile
     private var activeSessionId: String? = null
+
+    fun isSessionActive(): Boolean = activeSessionId != null
     @Volatile
     private var isAppForeground: Boolean = true
     private val generationCounter = AtomicLong(0L)
