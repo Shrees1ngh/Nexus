@@ -107,6 +107,7 @@ fun FilesScreen(
     val semantic = LocalNexusSemanticColors.current
     var section by rememberSaveable { mutableStateOf(FilesSection.TRANSFERS) }
     var showConfirmClearHistory by rememberSaveable { mutableStateOf(false) }
+    var dismissedTransferIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
 
     val isConnected = state.connectionState == ConnectionState.PairedReady
     LaunchedEffect(section, state.connectionState, state.activeHostDeviceId) {
@@ -428,15 +429,38 @@ fun FilesScreen(
                     }
 
                     // Active & queued transfers
-                    if (state.fileTransfers.isNotEmpty()) {
+                    val terminalStates = setOf(
+                        FileTransferState.Completed,
+                        FileTransferState.Failed,
+                        FileTransferState.Cancelled,
+                        FileTransferState.Rejected
+                    )
+                    val visibleTransfers = state.fileTransfers.filterNot {
+                        it.state in terminalStates && it.transferId in dismissedTransferIds
+                    }
+                    val clearableIds = visibleTransfers.filter { it.state in terminalStates }.map { it.transferId }
+                    if (visibleTransfers.isNotEmpty()) {
                         item {
-                            Text(
-                                text = "Active transfers",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = semantic.textPrimary
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Active transfers",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = semantic.textPrimary
+                                )
+                                if (clearableIds.isNotEmpty()) {
+                                    TextButton(onClick = {
+                                        dismissedTransferIds = (dismissedTransferIds + clearableIds).distinct()
+                                    }) {
+                                        Text("Clear", color = semantic.textSecondary)
+                                    }
+                                }
+                            }
                         }
-                        items(state.fileTransfers, key = { it.transferId }) { tx ->
+                        items(visibleTransfers, key = { it.transferId }) { tx ->
                             FileTransferItemCard(
                                 transfer = tx,
                                 onAccept = { onAcceptFileTransfer(tx.transferId) },
