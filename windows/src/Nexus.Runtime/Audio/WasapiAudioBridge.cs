@@ -13,6 +13,7 @@ internal static class WasapiAudioBridge
     private static readonly Guid IidIAudioClient = new("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
     private static readonly Guid IidIAudioRenderClient = new("F294ACFC-3146-4483-A7BF-ADDCA7C260E2");
     private static readonly Guid IidIAudioCaptureClient = new("C8ADBD64-E71E-48A0-A4DE-185C395CD317");
+    private static readonly Guid IidIAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
     private static readonly Guid KsDataFormatSubTypeIeeeFloat = new("00000003-0000-0010-8000-00AA00389B71");
 
     private const int ClsctxAll = 0x17;
@@ -54,31 +55,72 @@ internal static class WasapiAudioBridge
             IMMDevice? device = null;
             IAudioClient? client = null;
             IAudioCaptureClient? capture = null;
+            EndpointMuteScope? muteScope = null;
             var mixFmtPtr = IntPtr.Zero;
 
             try
             {
-                var enumType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator, throwOnError: true)!;
-                enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType)!;
-                Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device));
-                var iidClient = IidIAudioClient;
-                Marshal.ThrowExceptionForHR(device.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var clientObj));
-                client = (IAudioClient)clientObj;
+                var usedProcessLoopback = false;
+                if (ProcessLoopbackInterop.TryActivateExcludeSelfClient(out var procClientObj, _log) &&
+                    procClientObj is IAudioClient procClient)
+                {
+                    var pcmFmtPtr = ProcessLoopbackInterop.AllocatePcm48kStereo16Format();
+                    try
+                    {
+                        var hrInit = procClient.Initialize(
+                            AudClntShareModeShared,
+                            AudClntStreamFlagsLoopback | AudClntStreamFlagsAutoConvertPcm | AudClntStreamFlagsSrcDefaultQuality,
+                            800_000,
+                            0,
+                            pcmFmtPtr,
+                            IntPtr.Zero);
+                        if (hrInit >= 0)
+                        {
+                            client = procClient;
+                            mixFmtPtr = pcmFmtPtr;
+                            usedProcessLoopback = true;
+                            muteScope = EndpointMuteScope.TryMuteDefaultRender(_log);
+                        }
+                        else
+                        {
+                            _log?.Invoke($"[Audio] Process Loopback Initialize failed (hr=0x{hrInit:X8}); falling back to endpoint loopback.");
+                            Marshal.FreeCoTaskMem(pcmFmtPtr);
+                            Marshal.ReleaseComObject(procClient);
+                        }
+                    }
+                    catch
+                    {
+                        Marshal.FreeCoTaskMem(pcmFmtPtr);
+                        Marshal.ReleaseComObject(procClient);
+                        throw;
+                    }
+                }
 
-                Marshal.ThrowExceptionForHR(client.GetMixFormat(out mixFmtPtr));
+                if (!usedProcessLoopback)
+                {
+                    var enumType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator, throwOnError: true)!;
+                    enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType)!;
+                    Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device));
+                    var iidClient = IidIAudioClient;
+                    Marshal.ThrowExceptionForHR(device.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var clientObj));
+                    client = (IAudioClient)clientObj;
+
+                    Marshal.ThrowExceptionForHR(client.GetMixFormat(out mixFmtPtr));
+
+                    // Initialize shared-mode loopback on the endpoint's native mix format (40 ms buffer).
+                    Marshal.ThrowExceptionForHR(client.Initialize(
+                        AudClntShareModeShared,
+                        AudClntStreamFlagsLoopback,
+                        400_000,
+                        0,
+                        mixFmtPtr,
+                        IntPtr.Zero));
+                }
+
                 var fmt = ReadWaveFormat(mixFmtPtr);
 
-                // Initialize shared-mode loopback on the endpoint's native mix format (40 ms buffer).
-                Marshal.ThrowExceptionForHR(client.Initialize(
-                    AudClntShareModeShared,
-                    AudClntStreamFlagsLoopback,
-                    400_000,
-                    0,
-                    mixFmtPtr,
-                    IntPtr.Zero));
-
                 var iidCapture = IidIAudioCaptureClient;
-                Marshal.ThrowExceptionForHR(client.GetService(ref iidCapture, out var capObj));
+                Marshal.ThrowExceptionForHR(client!.GetService(ref iidCapture, out var capObj));
                 capture = (IAudioCaptureClient)capObj;
                 Marshal.ThrowExceptionForHR(client.Start());
 
@@ -91,7 +133,7 @@ internal static class WasapiAudioBridge
                     Marshal.ThrowExceptionForHR(capture.GetNextPacketSize(out var packetFrames));
                     if (packetFrames == 0)
                     {
-                        Thread.Sleep(5);
+                        Thread.Sleep(2);
                         continue;
                     }
 
@@ -145,6 +187,7 @@ internal static class WasapiAudioBridge
             }
             finally
             {
+                muteScope?.Dispose();
                 if (mixFmtPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(mixFmtPtr);
                 if (capture is not null) Marshal.FinalReleaseComObject(capture);
                 if (client is not null) Marshal.FinalReleaseComObject(client);
@@ -423,5 +466,120 @@ internal static class WasapiAudioBridge
         [PreserveSig] int GetBuffer(out IntPtr ppData, out uint pNumFramesToRead, out uint pdwFlags, out ulong pu64DevicePosition, out ulong pu64QPCPosition);
         [PreserveSig] int ReleaseBuffer(uint numFramesRead);
         [PreserveSig] int GetNextPacketSize(out uint pNumFramesInNextPacket);
+    }
+
+    [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioEndpointVolume
+    {
+        [PreserveSig] int RegisterControlChangeNotify(IntPtr pNotify);
+        [PreserveSig] int UnregisterControlChangeNotify(IntPtr pNotify);
+        [PreserveSig] int GetChannelCount(out uint pnChannelCount);
+        [PreserveSig] int SetMasterVolumeLevel(float fLevelDB, IntPtr pguidEventContext);
+        [PreserveSig] int SetMasterVolumeLevelScalar(float fLevel, IntPtr pguidEventContext);
+        [PreserveSig] int GetMasterVolumeLevel(out float pfLevelDB);
+        [PreserveSig] int GetMasterVolumeLevelScalar(out float pfLevel);
+        [PreserveSig] int SetChannelVolumeLevel(uint nChannel, float fLevelDB, IntPtr pguidEventContext);
+        [PreserveSig] int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, IntPtr pguidEventContext);
+        [PreserveSig] int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+        [PreserveSig] int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+        [PreserveSig] int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, IntPtr pguidEventContext);
+        [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+    }
+
+    internal sealed class EndpointMuteScope : IDisposable
+    {
+        private readonly Action<string>? _log;
+        private readonly bool _wasMuted;
+        private readonly bool _applied;
+        private int _disposed;
+
+        private EndpointMuteScope(bool wasMuted, bool applied, Action<string>? log)
+        {
+            _wasMuted = wasMuted;
+            _applied = applied;
+            _log = log;
+        }
+
+        public static EndpointMuteScope TryMuteDefaultRender(Action<string>? log = null)
+        {
+            try
+            {
+                var wasMuted = GetDefaultRenderMute();
+                if (!wasMuted)
+                {
+                    SetDefaultRenderMute(true);
+                    log?.Invoke("[Audio] Muted PC speakers while streaming via Process Loopback.");
+                    return new EndpointMuteScope(wasMuted: false, applied: true, log);
+                }
+                return new EndpointMuteScope(wasMuted: true, applied: false, log);
+            }
+            catch (Exception ex)
+            {
+                log?.Invoke($"[Audio] Could not mute PC speakers during streaming: {ex.Message}");
+                return new EndpointMuteScope(wasMuted: false, applied: false, log);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (!_applied) return;
+            try
+            {
+                SetDefaultRenderMute(_wasMuted);
+                _log?.Invoke($"[Audio] Restored PC speaker mute state (muted={_wasMuted}).");
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke($"[Audio] Could not restore PC speaker mute state: {ex.Message}");
+            }
+        }
+
+        private static bool GetDefaultRenderMute()
+        {
+            IMMDeviceEnumerator? enumerator = null;
+            IMMDevice? device = null;
+            object? volObj = null;
+            try
+            {
+                var enumType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator, throwOnError: true)!;
+                enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType)!;
+                Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device));
+                var iid = IidIAudioEndpointVolume;
+                Marshal.ThrowExceptionForHR(device.Activate(ref iid, ClsctxAll, IntPtr.Zero, out volObj));
+                var vol = (IAudioEndpointVolume)volObj;
+                Marshal.ThrowExceptionForHR(vol.GetMute(out var muted));
+                return muted;
+            }
+            finally
+            {
+                if (volObj is not null) Marshal.ReleaseComObject(volObj);
+                if (device is not null) Marshal.ReleaseComObject(device);
+                if (enumerator is not null) Marshal.ReleaseComObject(enumerator);
+            }
+        }
+
+        private static void SetDefaultRenderMute(bool muted)
+        {
+            IMMDeviceEnumerator? enumerator = null;
+            IMMDevice? device = null;
+            object? volObj = null;
+            try
+            {
+                var enumType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator, throwOnError: true)!;
+                enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType)!;
+                Marshal.ThrowExceptionForHR(enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device));
+                var iid = IidIAudioEndpointVolume;
+                Marshal.ThrowExceptionForHR(device.Activate(ref iid, ClsctxAll, IntPtr.Zero, out volObj));
+                var vol = (IAudioEndpointVolume)volObj;
+                Marshal.ThrowExceptionForHR(vol.SetMute(muted, IntPtr.Zero));
+            }
+            finally
+            {
+                if (volObj is not null) Marshal.ReleaseComObject(volObj);
+                if (device is not null) Marshal.ReleaseComObject(device);
+                if (enumerator is not null) Marshal.ReleaseComObject(enumerator);
+            }
+        }
     }
 }

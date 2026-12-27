@@ -55,7 +55,7 @@ class AudioBridgeService : Service() {
     private val running = AtomicBoolean(false)
 
     private var audioTrack: AudioTrack? = null
-    private val playbackQueue = ArrayBlockingQueue<ByteArray>(16)
+    private val playbackQueue = ArrayBlockingQueue<ByteArray>(48)
     private var playbackThread: Thread? = null
 
     private var mediaProjection: MediaProjection? = null
@@ -141,7 +141,9 @@ class AudioBridgeService : Service() {
             AudioBridgeProtocol.SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(AudioBridgeProtocol.PCM_BYTES_PER_FRAME * 4)
+        )
+        // Use a larger jitter-resistant buffer so hotspot bursts never cause audible underruns.
+        val bufferBytes = (minBuf * 4).coerceAtLeast(AudioBridgeProtocol.PCM_BYTES_PER_FRAME * 8)
 
         val track = AudioTrack.Builder()
             .setAudioAttributes(
@@ -157,7 +159,7 @@ class AudioBridgeService : Service() {
                     .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                     .build()
             )
-            .setBufferSizeInBytes(minBuf)
+            .setBufferSizeInBytes(bufferBytes)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
@@ -166,8 +168,21 @@ class AudioBridgeService : Service() {
 
         playbackQueue.clear()
         playbackThread = Thread({
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO) }
+            var primed = false
             while (running.get()) {
-                val frame = runCatching { playbackQueue.poll(100, TimeUnit.MILLISECONDS) }.getOrNull() ?: continue
+                if (!primed) {
+                    if (playbackQueue.size < 4) {
+                        runCatching { Thread.sleep(10) }
+                        continue
+                    }
+                    primed = true
+                }
+                val frame = runCatching { playbackQueue.poll(100, TimeUnit.MILLISECONDS) }.getOrNull()
+                if (frame == null) {
+                    primed = false
+                    continue
+                }
                 runCatching { track.write(frame, 0, frame.size, AudioTrack.WRITE_BLOCKING) }
             }
         }, "NexusAudioPlayback").apply {

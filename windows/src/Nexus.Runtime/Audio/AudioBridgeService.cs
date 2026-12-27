@@ -308,7 +308,7 @@ public sealed class AudioBridgeService : IDisposable
         {
             if (activeMode == AudioBridgeProtocolConstants.ModePcToPhone)
             {
-                outboundChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(16)
+                outboundChannel = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(48)
                 {
                     SingleReader = true,
                     SingleWriter = false,
