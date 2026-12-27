@@ -115,28 +115,9 @@ fun ClipboardScreen(
             }
         }
 
-        // Primary Clipboard Controls Card
+        // Primary Clipboard Controls Card (single clean card, no duplicate text)
         item {
             NexusCard {
-                Text(
-                    text = "Share clipboard with ${state.activeHostName ?: "Windows PC"}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = semantic.textPrimary
-                )
-                Text(
-                    text = state.clipboardAvailabilityText
-                        ?: "Send text, links, and images directly over your encrypted local link.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = semantic.textSecondary
-                )
-                state.clipboardStatusText?.let { status ->
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = semantic.accent
-                    )
-                }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -178,28 +159,29 @@ fun ClipboardScreen(
                         }
                     }
                 }
-            }
-        }
 
-        // Supported workflows & Quick Settings tile
-        item {
-            NexusCard {
-                Text(
-                    text = "Quick access & privacy",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = semantic.textPrimary
-                )
-                Text(
-                    text = "Supported: text, links, images, and files. Android 10+ allows automatic send while Nexus is in focus; use the Quick Settings tile or text-selection menu anytime.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = semantic.textSecondary
-                )
+                state.clipboardStatusText?.takeIf { it.isNotBlank() }?.let { status ->
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.accent
+                    )
+                }
+
+                if (!isConnected) {
+                    Text(
+                        text = "Connect to your PC to sync clipboard.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.textMuted
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    NexusSecondaryButton(
-                        text = "Add Quick Tile",
+                    TextButton(
                         onClick = {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 val sbm = context.getSystemService(StatusBarManager::class.java)
@@ -213,8 +195,8 @@ fun ClipboardScreen(
                                         StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED ->
                                             "Quick Settings tile added."
                                         StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED ->
-                                            "Send Clipboard tile is already in Quick Settings."
-                                        else -> "Quick Settings tile request cancelled."
+                                            "Send Clipboard tile is already added."
+                                        else -> "Tile request cancelled."
                                     }
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
@@ -225,14 +207,13 @@ fun ClipboardScreen(
                                     Toast.LENGTH_LONG
                                 ).show()
                             }
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    NexusSecondaryButton(
-                        text = "Sync settings",
-                        icon = NexusIcons.Settings,
-                        onClick = onOpenSettings
-                    )
+                        }
+                    ) {
+                        Text("Add Quick Tile", color = semantic.textSecondary)
+                    }
+                    TextButton(onClick = onOpenSettings) {
+                        Text("Settings", color = semantic.textSecondary)
+                    }
                 }
             }
         }
@@ -245,11 +226,7 @@ fun ClipboardScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (state.clipboardHistoryEnabled) {
-                        "Clipboard history (${state.clipboardHistoryEntries.size}/50)"
-                    } else {
-                        "Clipboard history"
-                    },
+                    text = "Recent clips",
                     style = MaterialTheme.typography.titleMedium,
                     color = semantic.textPrimary
                 )

@@ -18,8 +18,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -173,19 +179,12 @@ fun FilesScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Files",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = semantic.textPrimary,
-                    modifier = Modifier.semantics { heading() }
-                )
-                Text(
-                    text = "Browse and manage transfers",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = semantic.textSecondary
-                )
-            }
+            Text(
+                text = "Files",
+                style = MaterialTheme.typography.headlineMedium,
+                color = semantic.textPrimary,
+                modifier = Modifier.semantics { heading() }
+            )
             NexusStatusIndicator(
                 label = if (isConnected) (state.activeHostName ?: "Connected") else "PC offline",
                 color = if (isConnected) semantic.success else semantic.offline
@@ -217,43 +216,62 @@ fun FilesScreen(
                 )
             }
             FilesSection.FOLDER_SYNC -> {
-                NexusEmptyState(
-                    icon = NexusIcons.Sync,
-                    title = "Automatic folder sync",
-                    subtitle = "Scheduled two-way folder synchronization is planned for a future update. You can send an entire folder once from Transfers."
-                )
+                NexusCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(semantic.secondarySurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = NexusIcons.Sync,
+                                contentDescription = null,
+                                tint = semantic.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Managed from Windows PC",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = semantic.textPrimary
+                            )
+                            Text(
+                                text = "Set up PC ↔ Phone pairs in Nexus Desktop → Files → Folder sync.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = semantic.textSecondary
+                            )
+                        }
+                    }
+                    NexusPrimaryButton(
+                        text = if (isConnected) "Send a folder now" else "PC offline",
+                        icon = NexusIcons.FolderOpen,
+                        enabled = isConnected,
+                        onClick = { folderPickerLauncher.launch(null) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
             FilesSection.TRANSFERS -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Send actions card
+                    // Compact Send bar
                     item {
                         NexusCard {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = NexusIcons.Upload,
-                                    contentDescription = null,
-                                    tint = semantic.accent,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Send to ${state.activeHostName ?: "Windows PC"}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = semantic.textPrimary
-                                )
-                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 NexusPrimaryButton(
-                                    text = "Choose files",
+                                    text = "Send files",
                                     icon = NexusIcons.Upload,
                                     enabled = isConnected,
                                     onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
@@ -268,15 +286,9 @@ fun FilesScreen(
                             }
                             if (!isConnected) {
                                 Text(
-                                    text = "Connect to your Windows PC to send or receive files.",
+                                    text = "Connect to your PC to send or receive files.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = semantic.textMuted
-                                )
-                            } else if (state.autoAcceptForActiveHost) {
-                                Text(
-                                    text = "Auto-accept is enabled for ${state.activeHostName ?: "this PC"}.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = semantic.textSecondary
                                 )
                             }
                         }
@@ -510,76 +522,116 @@ private fun PcFilesBrowser(
     val semantic = LocalNexusSemanticColors.current
     val selectedPaths = remember(state.peerId, state.currentPath) { mutableStateOf(emptySet<String>()) }
 
+    if (!isConnected) {
+        NexusEmptyState(
+            icon = NexusIcons.FolderOpen,
+            title = "PC offline",
+            subtitle = "Connect to your Windows PC to browse its drives and download files."
+        )
+        return
+    }
+
+    if (!supportsPcStorage) {
+        NexusEmptyState(
+            icon = NexusIcons.FolderOpen,
+            title = "Update Nexus Desktop",
+            subtitle = "Install the latest Nexus app on Windows to browse PC storage."
+        )
+        return
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         NexusCard {
-            Text(
-                text = "Browse this PC",
-                style = MaterialTheme.typography.titleMedium,
-                color = semantic.textPrimary
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                TextButton(onClick = onNavigateBack, enabled = state.canGoBack && isConnected) { Text("Back") }
-                TextButton(onClick = onNavigateForward, enabled = state.canGoForward && isConnected) { Text("Forward") }
-                TextButton(onClick = onNavigateUp, enabled = state.parentPath != null && isConnected) { Text("Up") }
-                TextButton(onClick = onRefresh, enabled = isConnected && !state.isLoading) { Text("Refresh") }
-            }
-            Text(
-                text = state.currentPath.ifBlank { "This PC · available drives" },
-                style = MaterialTheme.typography.bodySmall,
-                color = semantic.textSecondary,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!isConnected) {
-                Text(
-                    text = "Connect to your paired Windows PC to browse its available drives.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = semantic.textMuted
-                )
-            } else if (!supportsPcStorage) {
-                Text(
-                    text = "Update Nexus on Windows to enable PC storage browsing.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = semantic.textMuted
-                )
+                IconButton(onClick = onNavigateBack, enabled = state.canGoBack) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = if (state.canGoBack) semantic.textPrimary else semantic.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onNavigateForward, enabled = state.canGoForward) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Forward",
+                        tint = if (state.canGoForward) semantic.textPrimary else semantic.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(onClick = onNavigateUp, enabled = state.parentPath != null) {
+                    Icon(
+                        imageVector = Icons.Default.KeyboardArrowUp,
+                        contentDescription = "Up",
+                        tint = if (state.parentPath != null) semantic.textPrimary else semantic.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(semantic.secondarySurface)
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = state.currentPath.ifBlank { "This PC" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onRefresh, enabled = !state.isLoading) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = "Refresh",
+                        tint = if (!state.isLoading) semantic.accent else semantic.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
             state.errorMessage?.let { message ->
-                Text(message, style = MaterialTheme.typography.bodySmall, color = semantic.offline)
-            }
-            state.statusMessage?.let { message ->
-                Text(message, style = MaterialTheme.typography.bodySmall, color = semantic.textSecondary)
+                Text(message, style = MaterialTheme.typography.bodySmall, color = semantic.danger)
             }
             if (state.isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    color = semantic.accent,
-                    strokeWidth = 2.dp
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = semantic.accent,
+                        strokeWidth = 2.dp
+                    )
+                    Text("Loading…", style = MaterialTheme.typography.bodySmall, color = semantic.textSecondary)
+                }
+            }
+            if (selectedPaths.value.isNotEmpty()) {
+                NexusPrimaryButton(
+                    text = "Download (${selectedPaths.value.size})",
+                    icon = NexusIcons.Download,
+                    enabled = true,
+                    onClick = {
+                        if (onDownload(selectedPaths.value.toList())) selectedPaths.value = emptySet()
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
-            NexusPrimaryButton(
-                text = "Download selected (${selectedPaths.value.size})",
-                icon = NexusIcons.Download,
-                enabled = isConnected && supportsPcStorage && selectedPaths.value.isNotEmpty(),
-                onClick = {
-                    if (onDownload(selectedPaths.value.toList())) selectedPaths.value = emptySet()
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
         }
 
-        if (!isConnected || !supportsPcStorage) return@Column
         if (!state.isLoading && state.entries.isEmpty() && state.errorMessage == null) {
             NexusEmptyState(
                 icon = NexusIcons.FolderOpen,
-                title = "No items here",
-                subtitle = "Refresh the folder or go up to another location."
+                title = "Empty folder",
+                subtitle = "No files or folders here."
             )
         } else {
             LazyColumn(
@@ -589,7 +641,19 @@ private fun PcFilesBrowser(
                 items(state.entries, key = { it.path }) { entry ->
                     val isSelected = entry.path in selectedPaths.value
                     NexusSecondaryCard(
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (entry.isDirectory) {
+                                    onNavigateTo(entry.path)
+                                } else {
+                                    selectedPaths.value = if (isSelected) {
+                                        selectedPaths.value - entry.path
+                                    } else {
+                                        selectedPaths.value + entry.path
+                                    }
+                                }
+                            }
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
