@@ -11,8 +11,12 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -71,8 +76,11 @@ import com.nexus.android.ui.components.NexusSwitch
 import com.nexus.android.ui.components.WindowsPcIllustration
 import com.nexus.android.ui.state.NexusUiState
 import com.nexus.android.ui.theme.LocalNexusSemanticColors
+import com.nexus.android.ui.theme.NexusExpandableSection
 import com.nexus.android.ui.theme.NexusIcons
+import com.nexus.android.ui.theme.NexusMotion
 import com.nexus.android.ui.theme.NexusTokens
+import com.nexus.android.ui.theme.isReducedMotionActive
 
 private fun phoneGalleryPermissions(): Array<String> = when {
     Build.VERSION.SDK_INT >= 34 -> arrayOf(
@@ -101,9 +109,122 @@ private fun phoneGalleryPermissionSummary(context: Context): Pair<Boolean, Strin
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) ==
         PackageManager.PERMISSION_GRANTED
     return when {
-        allFilesAccess || images && videos || legacy -> true to "Full media access is allowed."
-        images || videos || selected -> true to "Limited media access is allowed."
-        else -> false to "Grant access to browse phone photos and videos."
+        allFilesAccess || images && videos || legacy -> true to "Full access"
+        images || videos || selected -> true to "Selected photos & videos"
+        else -> false to "Needed to browse phone photos & videos"
+    }
+}
+
+@Composable
+private fun ResponsiveSettingsContainer(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val reduced = isReducedMotionActive()
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val horizontalPadding = if (maxWidth >= 600.dp) 28.dp else NexusTokens.ScreenHorizontalPadding
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 640.dp)
+                    .padding(horizontal = horizontalPadding, vertical = NexusTokens.Space16)
+                    .animateContentSize(
+                        animationSpec = tween(
+                            durationMillis = if (reduced) 0 else NexusMotion.EXPAND_MS,
+                            easing = NexusMotion.StandardEasing
+                        )
+                    ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSectionLabel(
+    text: String,
+    modifier: Modifier = Modifier
+) {
+    val semantic = LocalNexusSemanticColors.current
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelLarge,
+        color = semantic.textSecondary,
+        modifier = modifier
+            .padding(start = 4.dp, top = 4.dp)
+            .semantics { heading() }
+    )
+}
+
+@Composable
+private fun CompactPermissionRow(
+    title: String,
+    subtitle: String,
+    granted: Boolean,
+    statusLabel: String = if (granted) "Allowed" else "Turn on",
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    onClick: () -> Unit,
+    actionButtonLabel: String? = null,
+    helperWarning: String? = null,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null
+) {
+    val semantic = LocalNexusSemanticColors.current
+    val reduced = isReducedMotionActive()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(
+                animationSpec = tween(
+                    durationMillis = if (reduced) 0 else NexusMotion.EXPAND_MS,
+                    easing = NexusMotion.StandardEasing
+                )
+            ),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        NexusSettingsRow(
+            title = title,
+            subtitle = subtitle,
+            icon = icon,
+            trailingContent = {
+                NexusStatusIndicator(
+                    label = statusLabel,
+                    color = if (granted) semantic.success else semantic.warning
+                )
+            },
+            showChevron = true,
+            onClick = onClick
+        )
+        NexusExpandableSection(visible = !granted && (actionButtonLabel != null || helperWarning != null)) {
+            Column(
+                modifier = Modifier.padding(start = if (icon != null) 44.dp else 0.dp, bottom = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!helperWarning.isNullOrBlank()) {
+                    Text(
+                        text = helperWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = semantic.warning
+                    )
+                }
+                if (actionButtonLabel != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NexusSecondaryButton(text = actionButtonLabel, onClick = onClick)
+                        if (secondaryActionLabel != null && onSecondaryAction != null) {
+                            NexusSecondaryButton(text = secondaryActionLabel, onClick = onSecondaryAction)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -462,59 +583,44 @@ fun PermissionsNotificationsSettingsScreen(
     val accessGranted = hasListenerAccess
 
     val statusText = when {
-        !accessGranted -> "Notification access is required before notifications can be shared."
-        !hasTargetHost -> "Pair or select a PC to configure notification sharing."
-        !state.notificationMirrorForActiveHost -> "Notification sharing is turned off for $targetHostName."
+        !accessGranted -> "Needed to mirror phone alerts & media"
+        !hasTargetHost -> "Select a PC to start syncing"
+        !state.notificationMirrorForActiveHost -> "Turned off for $targetHostName"
         state.notificationMirrorPaused || mirrorState.status == NotificationMirrorStatuses.PAUSED ->
-            "Notification sharing is paused."
+            "Paused"
         state.connectionState != ConnectionState.PairedReady ->
-            "Ready — waiting for $targetHostName to connect."
+            "Waiting for $targetHostName"
         mirrorState.status == NotificationMirrorStatuses.CONNECTED ->
-            "Syncing live notifications (${mirrorState.managedCount} active${if (mirrorState.truncatedBeyondCap) ", top 100 mirrored" else ""})."
+            "Live · ${mirrorState.managedCount} active${if (mirrorState.truncatedBeyondCap) " (top 100)" else ""}"
         mirrorState.status == NotificationMirrorStatuses.LISTENER_DISCONNECTED ->
-            "Reconnecting to Android notification service (${mirrorState.rebindAttempts}/5)..."
-        else -> "Connecting notification sync with $targetHostName..."
+            "Reconnecting (${mirrorState.rebindAttempts}/5)…"
+        else -> "Connecting to $targetHostName…"
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    ResponsiveSettingsContainer(modifier = modifier) {
         if (mirrorState.pendingEnableRequestHostId != null && (!accessGranted || !state.notificationMirrorForActiveHost)) {
             NexusCapabilityBanner(
                 title = "Setup requested by $targetHostName",
                 detail = if (!accessGranted) {
-                    "Grant Notification Access below and enable sharing to mirror notifications to your PC."
+                    "Grant Notification access below to sync alerts."
                 } else {
-                    "Turn on Mirror notifications to PC below to start syncing."
+                    "Turn on Mirror notifications below to start syncing."
                 },
                 actionLabel = "Dismiss",
                 onAction = onDismissPendingNotificationEnableRequest
             )
         }
-        // 1. Android Notification Posting Permission
+
+        // System permissions — compact rows when granted; expand only if action is needed.
+        SettingsSectionLabel("Permissions")
         NexusCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("App notifications", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
-                NexusStatusIndicator(
-                    label = if (hasPostNotifications) "Allowed" else "Not allowed",
-                    color = if (hasPostNotifications) semantic.success else semantic.warning
-                )
-            }
-            Text(
-                text = "Used by Nexus to show file transfer progress and background connection status.",
-                style = MaterialTheme.typography.bodySmall,
-                color = semantic.textSecondary
-            )
-            NexusSecondaryButton(
-                text = if (hasPostNotifications) "Manage app notifications" else "Allow notifications",
+            CompactPermissionRow(
+                title = "App notifications",
+                subtitle = "Transfer progress & connection status",
+                granted = hasPostNotifications,
+                statusLabel = if (hasPostNotifications) "Allowed" else "Allow",
+                icon = NexusIcons.Bell,
+                actionButtonLabel = "Allow notifications",
                 onClick = {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPostNotifications) {
                         postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -524,87 +630,59 @@ fun PermissionsNotificationsSettingsScreen(
                         }
                         runCatching { context.startActivity(intent) }
                     }
+                }
+            )
+            HorizontalDivider(color = semantic.cardBorder)
+            CompactPermissionRow(
+                title = "Notification access",
+                subtitle = statusText,
+                granted = accessGranted,
+                statusLabel = if (accessGranted) "Granted" else "Grant",
+                icon = NexusIcons.Shield,
+                actionButtonLabel = "Grant access",
+                helperWarning = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !accessGranted) {
+                    "If blocked under Restricted settings, open App Info › More › Allow restricted settings."
+                } else null,
+                secondaryActionLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !accessGranted) {
+                    "App Info"
+                } else null,
+                onSecondaryAction = {
+                    val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", context.packageName, null)
+                    }
+                    runCatching { context.startActivity(appInfoIntent) }
                 },
-                modifier = Modifier.fillMaxWidth()
+                onClick = {
+                    runCatching {
+                        context.startActivity(NexusNotificationListenerService.createNotificationAccessIntent(context))
+                    }
+                }
             )
         }
 
-        // 2. Notification Listener Access & Mirroring
+        // Notifications mirroring
+        SettingsSectionLabel("Notifications · $targetHostName")
         NexusCard {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Notification access", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
-                NexusStatusIndicator(
-                    label = if (accessGranted) "Granted" else "Required",
-                    color = if (accessGranted) semantic.success else semantic.warning
-                )
-            }
-            Text(
-                text = statusText,
-                style = MaterialTheme.typography.bodySmall,
-                color = semantic.textSecondary
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !accessGranted) {
-                Text(
-                    text = "If Android disables Nexus under Restricted settings, open App Info > More > Allow restricted settings first.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = semantic.warning
-                )
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                NexusSecondaryButton(
-                    text = if (accessGranted) "Notification access settings" else "Grant notification access",
-                    onClick = {
-                        runCatching {
-                            context.startActivity(NexusNotificationListenerService.createNotificationAccessIntent(context))
-                        }
-                    }
-                )
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !accessGranted) {
-                    NexusSecondaryButton(
-                        text = "Open App Info",
-                        onClick = {
-                            val appInfoIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                data = Uri.fromParts("package", context.packageName, null)
+            NexusExpandableSection(visible = state.notificationMirrorForActiveHost && !state.backgroundConnectivityEnabled) {
+                Column(modifier = Modifier.padding(bottom = 8.dp)) {
+                    NexusCapabilityBanner(
+                        title = "Background sync is off",
+                        detail = "Alerts only mirror while Nexus is open.",
+                        isWarning = true,
+                        actionLabel = "Enable",
+                        onAction = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPostNotifications) {
+                                postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                onBackgroundConnectivityChanged(true)
                             }
-                            runCatching { context.startActivity(appInfoIntent) }
                         }
                     )
                 }
             }
-        }
-
-        // 3. Mirroring Preferences
-        NexusCard {
-            Text(
-                text = "Mirroring for $targetHostName",
-                style = MaterialTheme.typography.titleMedium,
-                color = semantic.textPrimary
-            )
-            if (state.notificationMirrorForActiveHost && !state.backgroundConnectivityEnabled) {
-                NexusCapabilityBanner(
-                    title = "Background sync is off",
-                    detail = "Notifications only mirror while Nexus is open on screen.",
-                    isWarning = true,
-                    actionLabel = "Enable",
-                    onAction = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasPostNotifications) {
-                            postNotificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            onBackgroundConnectivityChanged(true)
-                        }
-                    }
-                )
-            }
             NexusSettingsRow(
-                title = "Mirror notifications to PC",
-                subtitle = if (hasTargetHost) "Send live notifications to $targetHostName" else "Pair or select a PC first",
+                title = "Mirror notifications",
+                subtitle = if (hasTargetHost) "Show phone alerts on $targetHostName" else "Select a PC first",
                 trailingContent = {
                     NexusSwitch(
                         checked = state.notificationMirrorForActiveHost,
@@ -622,62 +700,62 @@ fun PermissionsNotificationsSettingsScreen(
                     )
                 }
             )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Pause mirroring",
-                subtitle = "Hold new notifications while keeping dismissals synced",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.notificationMirrorPaused,
-                        onCheckedChange = onNotificationMirrorPausedChanged
+            NexusExpandableSection(visible = state.notificationMirrorForActiveHost) {
+                Column {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    NexusSettingsRow(
+                        title = "Pause mirroring",
+                        subtitle = "Hold new alerts; keep dismissals synced",
+                        trailingContent = {
+                            NexusSwitch(
+                                checked = state.notificationMirrorPaused,
+                                onCheckedChange = onNotificationMirrorPausedChanged
+                            )
+                        }
+                    )
+                    HorizontalDivider(color = semantic.cardBorder)
+                    NexusSettingsRow(
+                        title = "Hide notification content",
+                        subtitle = "Show app name only on PC",
+                        trailingContent = {
+                            NexusSwitch(
+                                checked = state.notificationHideContent,
+                                onCheckedChange = onNotificationHideContentChanged
+                            )
+                        }
+                    )
+                    HorizontalDivider(color = semantic.cardBorder)
+                    val filterLabel = when {
+                        state.notificationAllowlistMode ->
+                            "Allowlist (${state.notificationAllowedPackages.size} app${if (state.notificationAllowedPackages.size == 1) "" else "s"})"
+                        state.notificationBlockedPackages.isNotEmpty() ->
+                            "Blocklist (${state.notificationBlockedPackages.size} blocked)"
+                        else -> "All apps (except Nexus)"
+                    }
+                    NexusSettingsRow(
+                        title = "App filters",
+                        subtitle = filterLabel,
+                        showChevron = true,
+                        onClick = if (hasTargetHost) ({ showAppFilterDialog = true }) else null
                     )
                 }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Hide notification content",
-                subtitle = "Show app name only on PC; redact titles and messages",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.notificationHideContent,
-                        onCheckedChange = onNotificationHideContentChanged
-                    )
-                }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            val filterLabel = when {
-                state.notificationAllowlistMode ->
-                    "Allowlist (${state.notificationAllowedPackages.size} app${if (state.notificationAllowedPackages.size == 1) "" else "s"} allowed)"
-                state.notificationBlockedPackages.isNotEmpty() ->
-                    "Blocklist (${state.notificationBlockedPackages.size} blocked)"
-                else -> "All installed apps (except Nexus)"
             }
-            NexusSettingsRow(
-                title = "App filters",
-                subtitle = filterLabel,
-                showChevron = true,
-                onClick = if (hasTargetHost) ({ showAppFilterDialog = true }) else null
-            )
         }
 
-        // 4. Media Controls (uses Notification access independently of notification mirroring)
+        // Media Controls
         val mediaState = state.mediaControlsState
         val mediaSubtitle = when {
-            !hasTargetHost -> "Pair or select a Windows PC first"
-            !state.mediaControlsEnabledForActiveHost -> "Off by default. Allow $targetHostName to control playing phone media."
-            !accessGranted -> "Grant Notification access above to share phone media sessions."
-            !mediaState.listenerBound -> "Waiting for Android notification listener to bind."
-            state.mediaSharingPaused -> "Media sharing is paused (PC controls cleared until resumed)."
+            !hasTargetHost -> "Select a PC first"
+            !state.mediaControlsEnabledForActiveHost -> "Let $targetHostName control playback"
+            !accessGranted -> "Requires Notification access above"
+            !mediaState.listenerBound -> "Connecting to media service…"
+            state.mediaSharingPaused -> "Paused"
             mediaState.activeSessionCount > 0 ->
-                "Active: ${mediaState.primaryAppName ?: "Media"} (${mediaState.activeSessionCount} session${if (mediaState.activeSessionCount == 1) "" else "s"})"
-            else -> "Ready for $targetHostName (no active media session)."
+                "Active · ${mediaState.primaryAppName ?: "Media"}"
+            else -> "Ready (no media playing)"
         }
+        SettingsSectionLabel("Media controls")
         NexusCard {
-            Text(
-                text = "Media controls for $targetHostName",
-                style = MaterialTheme.typography.titleMedium,
-                color = semantic.textPrimary
-            )
             NexusSettingsRow(
                 title = "Share media controls",
                 subtitle = mediaSubtitle,
@@ -689,40 +767,45 @@ fun PermissionsNotificationsSettingsScreen(
                     )
                 }
             )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Pause sharing media to PC",
-                subtitle = "Stop sending active media sessions and artwork without turning off notification mirroring",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.mediaSharingPaused,
-                        enabled = hasTargetHost && state.mediaControlsEnabledForActiveHost,
-                        onCheckedChange = onMediaSharingPausedChanged
+            NexusExpandableSection(visible = state.mediaControlsEnabledForActiveHost) {
+                Column {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    NexusSettingsRow(
+                        title = "Pause media sharing",
+                        subtitle = "Keep notifications mirroring normally",
+                        trailingContent = {
+                            NexusSwitch(
+                                checked = state.mediaSharingPaused,
+                                enabled = hasTargetHost,
+                                onCheckedChange = onMediaSharingPausedChanged
+                            )
+                        }
+                    )
+                    HorizontalDivider(color = semantic.cardBorder)
+                    NexusSettingsRow(
+                        title = "Hide track info & artwork",
+                        subtitle = "Don't send titles, artists, or cover art",
+                        trailingContent = {
+                            NexusSwitch(
+                                checked = state.mediaHideMetadata,
+                                onCheckedChange = onMediaHideMetadataChanged
+                            )
+                        }
                     )
                 }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Hide track metadata & artwork",
-                subtitle = "Don't send song titles, artist info, or album art to PC",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.mediaHideMetadata,
-                        onCheckedChange = onMediaHideMetadataChanged
-                    )
-                }
-            )
+            }
         }
 
+        // Phone Controls
+        val controlsState = state.deviceControlsState
+        SettingsSectionLabel("Phone controls")
         NexusCard {
-            val controlsState = state.deviceControlsState
-            Text("5. Phone Controls for $targetHostName", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
                 title = "Share phone controls",
-                subtitle = when {
-                    !hasTargetHost -> "Pair or select a PC to configure remote phone controls."
-                    !state.deviceControlsEnabledForActiveHost -> "Off by default. Allow $targetHostName to adjust volume, brightness, DND, torch, and ring mode."
-                    else -> "Enabled for $targetHostName. Volume & torch work immediately; brightness & DND require the grants below."
+                subtitle = if (!hasTargetHost) {
+                    "Select a PC first"
+                } else {
+                    "Volume, brightness, DND, torch & ring mode"
                 },
                 trailingContent = {
                     NexusSwitch(
@@ -732,17 +815,14 @@ fun PermissionsNotificationsSettingsScreen(
                     )
                 }
             )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Modify system settings (Brightness)",
-                subtitle = if (controlsState.writeSettingsGranted) {
-                    "Granted — PC can adjust screen brightness."
-                } else {
-                    "Required on Android to let PC change screen brightness."
-                },
-                trailingContent = {
-                    NexusSecondaryButton(
-                        text = if (controlsState.writeSettingsGranted) "Manage" else "Grant",
+            NexusExpandableSection(visible = state.deviceControlsEnabledForActiveHost) {
+                Column {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    CompactPermissionRow(
+                        title = "Screen brightness",
+                        subtitle = "Modify system settings",
+                        granted = controlsState.writeSettingsGranted,
+                        statusLabel = if (controlsState.writeSettingsGranted) "Allowed" else "Grant",
                         onClick = {
                             val intent = Intent(
                                 Settings.ACTION_MANAGE_WRITE_SETTINGS,
@@ -751,19 +831,12 @@ fun PermissionsNotificationsSettingsScreen(
                             runCatching { context.startActivity(intent) }
                         }
                     )
-                }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Do Not Disturb access (DND & Silent)",
-                subtitle = if (controlsState.dndAccessGranted) {
-                    "Granted — PC can toggle Do Not Disturb and Silent ring mode."
-                } else {
-                    "Required on Android to toggle DND or switch ring mode to Silent."
-                },
-                trailingContent = {
-                    NexusSecondaryButton(
-                        text = if (controlsState.dndAccessGranted) "Manage" else "Grant",
+                    HorizontalDivider(color = semantic.cardBorder)
+                    CompactPermissionRow(
+                        title = "Do Not Disturb & Silent",
+                        subtitle = "Notification policy access",
+                        granted = controlsState.dndAccessGranted,
+                        statusLabel = if (controlsState.dndAccessGranted) "Allowed" else "Grant",
                         onClick = {
                             val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -771,19 +844,43 @@ fun PermissionsNotificationsSettingsScreen(
                         }
                     )
                 }
-            )
+            }
         }
 
+        // Phone Calls & Contacts
+        val callsState = state.callsState
+        val perms = callsState.permissions
+        val missingList = buildList {
+            if (!perms.hasCallLog) add("Call log")
+            if (!perms.hasContacts) add("Contacts")
+            if (!perms.hasCallPhone) add("Calls")
+            if (!perms.hasPhoneState) add("Call status")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !perms.hasAnswerCalls) add("Answer/End")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !perms.hasBluetoothConnect) add("Bluetooth")
+        }
+        val requestCallsPerms: () -> Unit = {
+            val req = buildList {
+                add(Manifest.permission.READ_CALL_LOG)
+                add(Manifest.permission.READ_CONTACTS)
+                add(Manifest.permission.CALL_PHONE)
+                add(Manifest.permission.READ_PHONE_STATE)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    add(Manifest.permission.ANSWER_PHONE_CALLS)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            }.toTypedArray()
+            callsPermissionsLauncher.launch(req)
+        }
+        SettingsSectionLabel("Calls & contacts")
         NexusCard {
-            val callsState = state.callsState
-            val perms = callsState.permissions
-            Text("6. Phone Calls & Contacts for $targetHostName", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
-                title = "Share recent calls & place calls from PC",
+                title = "Share calls & contacts",
                 subtitle = when {
-                    !hasTargetHost -> "Pair or select a PC to enable Phone Calls & Contacts."
-                    !state.callsEnabledForActiveHost -> "Off by default. Allow $targetHostName to view recent calls, contacts, and start/answer calls on this phone."
-                    else -> "Enabled for $targetHostName (${callsState.recentCount} recents, ${callsState.contactCount} contacts)."
+                    !hasTargetHost -> "Select a PC first"
+                    state.callsEnabledForActiveHost -> "${callsState.recentCount} recents · ${callsState.contactCount} contacts"
+                    else -> "View recents, contacts & answer on PC"
                 },
                 trailingContent = {
                     NexusSwitch(
@@ -793,60 +890,29 @@ fun PermissionsNotificationsSettingsScreen(
                     )
                 }
             )
-            HorizontalDivider(color = semantic.cardBorder)
-            val missingList = buildList {
-                if (!perms.hasCallLog) add("Call log")
-                if (!perms.hasContacts) add("Contacts")
-                if (!perms.hasCallPhone) add("Make calls")
-                if (!perms.hasPhoneState) add("Call status")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !perms.hasAnswerCalls) add("Answer/End")
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !perms.hasBluetoothConnect) add("Nearby devices (Bluetooth)")
-            }
-            NexusSettingsRow(
-                title = "Phone, Contacts, Call Log & Bluetooth permissions",
-                subtitle = if (missingList.isEmpty()) {
-                    "All call permissions granted. Pair this phone with your PC over Bluetooth (Calls enabled) for two-way PC call audio."
-                } else {
-                    "Missing: ${missingList.joinToString(", ")}"
-                },
-                trailingContent = {
-                    NexusSecondaryButton(
-                        text = if (missingList.isEmpty()) "Granted" else "Grant",
-                        onClick = {
-                            val req = buildList {
-                                add(Manifest.permission.READ_CALL_LOG)
-                                add(Manifest.permission.READ_CONTACTS)
-                                add(Manifest.permission.CALL_PHONE)
-                                add(Manifest.permission.READ_PHONE_STATE)
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                    add(Manifest.permission.ANSWER_PHONE_CALLS)
-                                }
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                    add(Manifest.permission.BLUETOOTH_CONNECT)
-                                }
-                            }.toTypedArray()
-                            callsPermissionsLauncher.launch(req)
-                        }
+            NexusExpandableSection(visible = state.callsEnabledForActiveHost) {
+                Column {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    CompactPermissionRow(
+                        title = "Call permissions",
+                        subtitle = if (missingList.isEmpty()) "All granted" else "Missing: ${missingList.joinToString(", ")}",
+                        granted = missingList.isEmpty(),
+                        statusLabel = if (missingList.isEmpty()) "Granted" else "Grant",
+                        actionButtonLabel = if (missingList.isEmpty()) null else "Grant permissions",
+                        onClick = requestCallsPerms
                     )
-                }
-            )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val roleLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.StartActivityForResult()
-                ) { _ ->
-                    onRefreshCallsPermission()
-                }
-                HorizontalDivider(color = semantic.cardBorder)
-                NexusSettingsRow(
-                    title = "Optional Caller ID for incoming calls",
-                    subtitle = if (perms.hasCallScreeningRole) {
-                        "Enabled. Incoming caller numbers appear on your PC without replacing Samsung Phone as your default dialer."
-                    } else {
-                        "Optional on Android 12+. Lets Nexus show incoming caller numbers on your PC while keeping your default Phone app."
-                    },
-                    trailingContent = {
-                        NexusSecondaryButton(
-                            text = if (perms.hasCallScreeningRole) "Enabled" else "Enable",
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        val roleLauncher = rememberLauncherForActivityResult(
+                            ActivityResultContracts.StartActivityForResult()
+                        ) { _ ->
+                            onRefreshCallsPermission()
+                        }
+                        HorizontalDivider(color = semantic.cardBorder)
+                        CompactPermissionRow(
+                            title = "Caller ID (optional)",
+                            subtitle = "Show incoming caller name while keeping default dialer",
+                            granted = perms.hasCallScreeningRole,
+                            statusLabel = if (perms.hasCallScreeningRole) "Enabled" else "Optional",
                             onClick = {
                                 val rm = context.getSystemService(RoleManager::class.java)
                                 if (rm != null && rm.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) &&
@@ -859,7 +925,7 @@ fun PermissionsNotificationsSettingsScreen(
                             }
                         )
                     }
-                )
+                }
             }
         }
     }
@@ -1008,33 +1074,26 @@ fun FilesSyncSettingsScreen(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    ResponsiveSettingsContainer(modifier = modifier) {
         if (!hasTargetHost) {
             NexusCapabilityBanner(
                 title = "No PC selected",
-                detail = "Pair or select a Windows PC to configure per-device file and clipboard preferences."
+                detail = "Pair or select a PC to adjust file and clipboard settings."
             )
         } else {
-            NexusSecondaryCard {
-                Text(
-                    text = "Applying preferences to $targetHostName",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = semantic.accent
-                )
-            }
+            Text(
+                text = "Preferences for $targetHostName",
+                style = MaterialTheme.typography.bodySmall,
+                color = semantic.accent,
+                modifier = Modifier.padding(start = 4.dp)
+            )
         }
 
+        SettingsSectionLabel("File transfers")
         NexusCard {
-            Text("File transfers", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
                 title = "Auto-accept incoming files",
-                subtitle = "Automatically save files sent from $targetHostName without asking each time",
+                subtitle = "Save files from $targetHostName without asking",
                 trailingContent = {
                     NexusSwitch(
                         checked = state.autoAcceptForActiveHost,
@@ -1045,61 +1104,36 @@ fun FilesSyncSettingsScreen(
             )
             HorizontalDivider(color = semantic.cardBorder)
             NexusSettingsRow(
-                title = "Received files destination",
-                subtitle = "Downloads/Nexus (scoped storage)",
+                title = "Save location",
+                subtitle = "Downloads/Nexus",
                 icon = NexusIcons.FolderOpen
             )
         }
 
+        SettingsSectionLabel("Phone access")
         NexusCard {
-            Text("Phone storage", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
-            NexusSettingsRow(
-                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    "All-files access"
-                } else {
-                    "Shared-storage permission"
-                },
-                subtitle = state.phoneStorageState.statusMessage,
+            CompactPermissionRow(
+                title = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) "All-files access" else "Storage access",
+                subtitle = "Let $targetHostName browse phone folders",
+                granted = state.phoneStorageState.granted,
                 icon = NexusIcons.FolderOpen,
-                trailingText = if (state.phoneStorageState.granted) "Allowed" else "Required",
-                showChevron = true,
                 onClick = openPhoneStorageAccessSettings
             )
-            Text(
-                text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    "Android still protects other apps' private data and some system folders."
-                } else {
-                    "Android 11 or later is required for full shared-storage access."
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = semantic.textSecondary
-            )
-        }
-
-        NexusCard {
-            Text("Phone gallery", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
-            NexusSettingsRow(
+            HorizontalDivider(color = semantic.cardBorder)
+            CompactPermissionRow(
                 title = "Photos and videos",
                 subtitle = galleryAccessSummary.second,
+                granted = galleryAccessSummary.first,
                 icon = NexusIcons.Image,
-                trailingText = if (galleryAccessSummary.first) "Allowed" else "Required",
-                showChevron = true,
-                onClick = {
-                    galleryPermissionLauncher.launch(phoneGalleryPermissions())
-                }
-            )
-            Text(
-                text = "Android may limit Nexus to the photos and videos you select. You can change this access here at any time.",
-                style = MaterialTheme.typography.bodySmall,
-                color = semantic.textSecondary
+                onClick = { galleryPermissionLauncher.launch(phoneGalleryPermissions()) }
             )
         }
 
+        SettingsSectionLabel("Clipboard sync")
         NexusCard {
-            Text("Clipboard sync", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
-                title = "Sync clipboard with $targetHostName",
-                subtitle = "Allow encrypted text and image clipboard sharing",
+                title = "Sync clipboard",
+                subtitle = "Share text & images with $targetHostName",
                 trailingContent = {
                     NexusSwitch(
                         checked = state.clipboardSyncForActiveHost,
@@ -1108,30 +1142,34 @@ fun FilesSyncSettingsScreen(
                     )
                 }
             )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Auto-send when Nexus is in focus",
-                subtitle = "Automatically send copied items while Nexus is active on screen",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.clipboardAutoSendForActiveHost,
-                        enabled = hasTargetHost && state.clipboardSyncForActiveHost,
-                        onCheckedChange = onClipboardAutoSendChanged
+            NexusExpandableSection(visible = state.clipboardSyncForActiveHost) {
+                Column {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    NexusSettingsRow(
+                        title = "Auto-send in focus",
+                        subtitle = "Send copied text while Nexus is open",
+                        trailingContent = {
+                            NexusSwitch(
+                                checked = state.clipboardAutoSendForActiveHost,
+                                enabled = hasTargetHost,
+                                onCheckedChange = onClipboardAutoSendChanged
+                            )
+                        }
+                    )
+                    HorizontalDivider(color = semantic.cardBorder)
+                    NexusSettingsRow(
+                        title = "Auto-receive from PC",
+                        subtitle = "Apply clips sent by $targetHostName",
+                        trailingContent = {
+                            NexusSwitch(
+                                checked = state.clipboardAutoReceiveForActiveHost,
+                                enabled = hasTargetHost,
+                                onCheckedChange = onClipboardAutoReceiveChanged
+                            )
+                        }
                     )
                 }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Auto-receive from PC",
-                subtitle = "Automatically apply text clips received from $targetHostName",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.clipboardAutoReceiveForActiveHost,
-                        enabled = hasTargetHost && state.clipboardSyncForActiveHost,
-                        onCheckedChange = onClipboardAutoReceiveChanged
-                    )
-                }
-            )
+            }
         }
     }
 }
@@ -1186,18 +1224,12 @@ fun StoragePrivacySettingsScreen(
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = NexusTokens.ScreenHorizontalPadding, vertical = NexusTokens.Space16),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    ResponsiveSettingsContainer(modifier = modifier) {
+        SettingsSectionLabel("Clipboard")
         NexusCard {
-            Text("Clipboard privacy", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
                 title = "Encrypted clipboard history",
-                subtitle = "Off by default. Stores up to 50 recent clips locally.",
+                subtitle = "Keep up to 50 recent clips on this phone",
                 trailingContent = {
                     NexusSwitch(
                         checked = state.clipboardHistoryEnabled,
@@ -1205,29 +1237,34 @@ fun StoragePrivacySettingsScreen(
                     )
                 }
             )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Saved clipboard entries",
-                subtitle = if (state.clipboardHistoryEnabled) "${state.clipboardHistoryEntries.size} of 50 entries" else "History disabled",
-                icon = NexusIcons.Clipboard
-            )
-            NexusSecondaryButton(
-                text = "Clear clipboard history",
-                enabled = state.clipboardHistoryEntries.isNotEmpty(),
-                isDanger = true,
-                onClick = { confirmClearClipboard = true },
-                modifier = Modifier.fillMaxWidth()
-            )
+            NexusExpandableSection(visible = state.clipboardHistoryEnabled || state.clipboardHistoryEntries.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HorizontalDivider(color = semantic.cardBorder)
+                    NexusSettingsRow(
+                        title = "Saved entries",
+                        subtitle = "${state.clipboardHistoryEntries.size} of 50",
+                        icon = NexusIcons.Clipboard
+                    )
+                    if (state.clipboardHistoryEntries.isNotEmpty()) {
+                        NexusSecondaryButton(
+                            text = "Clear clipboard history",
+                            isDanger = true,
+                            onClick = { confirmClearClipboard = true },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            }
         }
 
+        SettingsSectionLabel("Device & transfer data")
         NexusCard {
-            Text("Transfer, telemetry & notification privacy", style = MaterialTheme.typography.titleMedium, color = semantic.textPrimary)
             NexusSettingsRow(
                 title = "Share battery & device status",
                 subtitle = if (targetHostName != null) {
-                    "Share battery %, charging state, and Android version with $targetHostName"
+                    "Battery %, charging & Android version with $targetHostName"
                 } else {
-                    "Pair a Windows PC to configure device telemetry sharing"
+                    "Select a PC to configure"
                 },
                 trailingContent = {
                     NexusSwitch(
@@ -1239,56 +1276,26 @@ fun StoragePrivacySettingsScreen(
             )
             HorizontalDivider(color = semantic.cardBorder)
             NexusSettingsRow(
-                title = "Hide notification content on PC",
-                subtitle = "Show app name only when mirroring notifications",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.notificationHideContent,
-                        onCheckedChange = onNotificationHideContentChanged
-                    )
-                }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Share media controls",
-                subtitle = if (targetHostName != null) {
-                    "Off by default. Allow $targetHostName to control active phone media"
-                } else {
-                    "Pair a Windows PC to configure media controls sharing"
-                },
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.mediaControlsEnabledForActiveHost,
-                        enabled = targetHostName != null,
-                        onCheckedChange = onMediaControlsForActiveHostChanged
-                    )
-                }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Hide track metadata & artwork",
-                subtitle = "Don't send track titles, artist names, or cover art to PC",
-                trailingContent = {
-                    NexusSwitch(
-                        checked = state.mediaHideMetadata,
-                        onCheckedChange = onMediaHideMetadataChanged
-                    )
-                }
-            )
-            HorizontalDivider(color = semantic.cardBorder)
-            NexusSettingsRow(
-                title = "Transfer log entries",
-                subtitle = "${state.transferHistory.size} recorded transfers",
+                title = "Transfer log",
+                subtitle = "${state.transferHistory.size} recorded transfer${if (state.transferHistory.size == 1) "" else "s"}",
                 icon = NexusIcons.Storage
             )
-            NexusSecondaryButton(
-                text = "Clear transfer history",
-                enabled = state.transferHistory.isNotEmpty(),
-                isDanger = true,
-                onClick = { confirmClearTransfers = true },
-                modifier = Modifier.fillMaxWidth()
-            )
+            NexusExpandableSection(visible = state.transferHistory.isNotEmpty()) {
+                NexusSecondaryButton(
+                    text = "Clear transfer log",
+                    isDanger = true,
+                    onClick = { confirmClearTransfers = true },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
+
+        Text(
+            text = "Notification & media privacy controls are in Permissions & Notifications.",
+            style = MaterialTheme.typography.bodySmall,
+            color = semantic.textMuted,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+        )
     }
 }
 

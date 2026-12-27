@@ -283,7 +283,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             com.nexus.android.webcam.WebcamSessionController.getInstance(context).isSessionActive() ||
                 ScreenMirrorController.isSessionActive() ||
                 com.nexus.android.audio.AudioBridgeController.uiState.value.isActive ||
-                com.nexus.android.audio.AudioBridgeController.uiState.value.isConnecting
+                com.nexus.android.audio.AudioBridgeController.uiState.value.isConnecting ||
+                hasActiveFileTransfer()
         }
     }
 
@@ -568,6 +569,21 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         it.setEnabled(autoConnectPrefs.isClipboardHistoryEnabled)
     }
 
+    @Volatile
+    private var fileTransferManagerReady = false
+
+    private fun hasActiveFileTransfer(): Boolean {
+        if (!fileTransferManagerReady) return false
+        return fileTransferManager.transfersFlow.value.any { item ->
+            item.state == com.nexus.android.protocol.FileTransferState.Queued ||
+                item.state == com.nexus.android.protocol.FileTransferState.Offered ||
+                item.state == com.nexus.android.protocol.FileTransferState.Accepted ||
+                item.state == com.nexus.android.protocol.FileTransferState.Transferring ||
+                item.state == com.nexus.android.protocol.FileTransferState.Verifying ||
+                item.state == com.nexus.android.protocol.FileTransferState.Recovering
+        }
+    }
+
     private val fileTransferManager: FileTransferManager = FileTransferManager(
         localDeviceId = { identity.deviceId },
         activeConnectionInfo = { wsClient.activeTransferConnection() },
@@ -591,7 +607,7 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
         onClipboardImageReceived = { snap ->
             handleReceivedClipboardImage(snap)
         }
-    )
+    ).also { fileTransferManagerReady = true }
 
     private fun handleReceivedClipboardImage(snap: FileTransferSnapshot) {
         val path = snap.savedLocation ?: return
