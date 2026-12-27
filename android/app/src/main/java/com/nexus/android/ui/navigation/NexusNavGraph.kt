@@ -122,6 +122,7 @@ object NexusRoutes {
     const val SYSTEM_POWER_WITH_ACTION = "tools/system_power?action={action}"
     const val SCREEN_MIRROR = "tools/screen_mirror"
     const val PC_DISPLAY = "tools/pc_display"
+    const val PRODUCTIVITY_WITH_TAB = "tools/productivity?tab={tab}"
     const val DEVICE_DETAILS_PATTERN = "device_details/{hostId}"
     const val SETTINGS_APPEARANCE = "settings/appearance"
     const val SETTINGS_GENERAL = "settings/general"
@@ -134,6 +135,7 @@ object NexusRoutes {
     fun pcRemote(mode: PcRemoteMode = PcRemoteMode.ALL): String = "tools/pc_remote?mode=${mode.routeArg}"
     fun audioMedia(mode: String? = null): String = "tools/audio_media?mode=${Uri.encode(mode.orEmpty())}"
     fun systemPower(action: String? = null): String = "tools/system_power?action=${Uri.encode(action.orEmpty())}"
+    fun productivity(tab: String = "continuity"): String = "tools/productivity?tab=${Uri.encode(tab)}"
 }
 
 private data class TopLevelDestination(
@@ -744,6 +746,7 @@ private fun NexusMainScaffold(
                                 onOpenSystemPower = { action -> navController.navigate(NexusRoutes.systemPower(action)) },
                                 onOpenScreenMirror = { navController.navigate(NexusRoutes.SCREEN_MIRROR) },
                                 onOpenPcDisplay = { navController.navigate(NexusRoutes.PC_DISPLAY) },
+                                onOpenProductivity = { tab -> navController.navigate(NexusRoutes.productivity(tab)) },
                                 onStopFindPhoneAlert = onStopFindPhoneAlert
                             )
                         }
@@ -810,6 +813,30 @@ private fun NexusMainScaffold(
                             ScreenMirrorScreen(
                                 state = state.screenMirrorState,
                                 isConnectedToPc = state.connectionState == com.nexus.android.protocol.ConnectionState.PairedReady,
+                                onNavigateBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(
+                            route = NexusRoutes.PRODUCTIVITY_WITH_TAB,
+                            arguments = listOf(
+                                navArgument("tab") {
+                                    type = NavType.StringType
+                                    defaultValue = "continuity"
+                                }
+                            )
+                        ) { backStackEntry ->
+                            val initialTab = com.nexus.android.ui.screens.ProductivityTab.fromRouteArg(
+                                backStackEntry.arguments?.getString("tab")
+                            )
+                            com.nexus.android.ui.screens.ProductivityScreen(
+                                state = state,
+                                initialTab = initialTab,
+                                onSendClipboard = onSendClipboard,
+                                onSendPing = onSendPing,
+                                onOpenFiles = { navController.navigate(NexusRoutes.FILES) },
+                                onOpenScreenMirror = { navController.navigate(NexusRoutes.SCREEN_MIRROR) },
+                                onOpenPcDisplay = { navController.navigate(NexusRoutes.PC_DISPLAY) },
+                                onOpenWebcam = { navController.navigate(NexusRoutes.WEBCAM) },
                                 onNavigateBack = { navController.popBackStack() }
                             )
                         }

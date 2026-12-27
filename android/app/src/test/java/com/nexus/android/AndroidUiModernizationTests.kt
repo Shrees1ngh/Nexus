@@ -125,10 +125,23 @@ class AndroidUiModernizationTests {
         assertEquals(CapabilityAvailability.UNSUPPORTED_BY_PEER, hibernateEval.availability)
         assertTrue(hibernateEval.isImplemented)
 
-        val planned = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.AUTOMATION, connectedState)
+        val planned = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.FOLDER_SYNC, connectedState)
         assertEquals(CapabilityAvailability.PLANNED_NOT_IMPLEMENTED, planned.availability)
         assertFalse(planned.isImplemented)
         assertFalse(planned.canOperate)
+
+        val continuity = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.CROSS_DEVICE_CONTINUITY, connectedState)
+        assertEquals("Continuity", continuity.title)
+        assertEquals(CapabilityAvailability.READY_TO_USE, continuity.availability)
+        assertTrue(continuity.isImplemented)
+
+        val workspace = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.SHARED_WORKSPACE, connectedState)
+        assertEquals(CapabilityAvailability.READY_TO_USE, workspace.availability)
+        assertTrue(workspace.isImplemented)
+
+        val automation = FeatureCapabilityRegistry.evaluate(FeatureCapabilityId.AUTOMATION, connectedState)
+        assertEquals(CapabilityAvailability.READY_TO_USE, automation.availability)
+        assertTrue(automation.isImplemented)
     }
 
     @Test

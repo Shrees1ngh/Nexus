@@ -101,6 +101,7 @@ fun ToolsScreen(
     onOpenSystemPower: (String?) -> Unit = {},
     onOpenScreenMirror: () -> Unit = {},
     onOpenPcDisplay: () -> Unit = {},
+    onOpenProductivity: (String) -> Unit = {},
     onStopFindPhoneAlert: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -226,8 +227,14 @@ fun ToolsScreen(
                                 }
                                 val isScreenMirror = entry.capabilityId == FeatureCapabilityId.SCREEN_SHARING
                                 val isSecondScreen = entry.capabilityId == FeatureCapabilityId.SECOND_SCREEN
+                                val productivityTab = when (entry.capabilityId) {
+                                    FeatureCapabilityId.CROSS_DEVICE_CONTINUITY -> "continuity"
+                                    FeatureCapabilityId.SHARED_WORKSPACE -> "workspace"
+                                    FeatureCapabilityId.AUTOMATION -> "automation"
+                                    else -> null
+                                }
                                 val isLaunchable = isWebcam || pcRemoteMode != null || audioMode != null ||
-                                    systemPowerAction != null || isScreenMirror || isSecondScreen
+                                    systemPowerAction != null || isScreenMirror || isSecondScreen || productivityTab != null
                                 val isActiveTile = (audioMode != null && state.audioBridgeState.isActive && state.audioBridgeState.mode == audioMode) ||
                                     (entry.capabilityId == FeatureCapabilityId.RING_PC && state.pcRemoteState.isRingingPc)
                                 val tileSubtitle = when {
@@ -253,6 +260,7 @@ fun ToolsScreen(
                                             systemPowerAction != null -> onOpenSystemPower(systemPowerAction)
                                             isScreenMirror -> onOpenScreenMirror()
                                             isSecondScreen -> onOpenPcDisplay()
+                                            productivityTab != null -> onOpenProductivity(productivityTab)
                                             else -> selectedPlanned = descriptor
                                         }
                                     },

@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -265,7 +267,7 @@ fun ProductivityScreen(
             ) {
                 IconButton(onClick = onNavigateBack) {
                     Icon(
-                        imageVector = NexusIcons.Back,
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
                         tint = semantic.textPrimary
                     )
@@ -292,9 +294,9 @@ fun ProductivityScreen(
         // Segmented Tabs
         item {
             NexusSegmentedControl(
-                options = ProductivityTab.entries.map { it.label },
-                selectedIndex = ProductivityTab.entries.indexOf(selectedTab),
-                onSelect = { index -> selectedTab = ProductivityTab.entries[index] },
+                options = ProductivityTab.entries.map { it to it.label },
+                selected = selectedTab,
+                onSelected = { selectedTab = it },
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -690,7 +692,7 @@ fun ProductivityScreen(
                                         ProductivityStore.saveRules(context, next)
                                     },
                                     colors = SwitchDefaults.colors(
-                                        checkedThumbColor = semantic.primarySurface,
+                                        checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
                                         checkedTrackColor = semantic.accent
                                     )
                                 )

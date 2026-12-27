@@ -295,6 +295,36 @@ object FeatureCapabilityRegistry {
                 isImplemented = true,
                 canOperate = true
             )
+            FeatureCapabilityId.CROSS_DEVICE_CONTINUITY -> CapabilityDescriptor(
+                id = id,
+                title = "Continuity",
+                category = "Productivity",
+                availability = CapabilityAvailability.READY_TO_USE,
+                statusLabel = if (isConnected) "Ready" else "Local",
+                detailText = "Quick handoff to your PC clipboard, live activity feed, and shortcut tiles.",
+                isImplemented = true,
+                canOperate = true
+            )
+            FeatureCapabilityId.SHARED_WORKSPACE -> CapabilityDescriptor(
+                id = id,
+                title = "Shared workspace",
+                category = "Productivity",
+                availability = CapabilityAvailability.READY_TO_USE,
+                statusLabel = "Ready",
+                detailText = "Pin notes and links locally for fast copy, open, or handoff to your PC.",
+                isImplemented = true,
+                canOperate = true
+            )
+            FeatureCapabilityId.AUTOMATION -> CapabilityDescriptor(
+                id = id,
+                title = "Automation",
+                category = "Productivity",
+                availability = CapabilityAvailability.READY_TO_USE,
+                statusLabel = "Ready",
+                detailText = "Create and run local trigger-based productivity rules.",
+                isImplemented = true,
+                canOperate = true
+            )
             else -> plannedDescriptor(id)
         }
     }
