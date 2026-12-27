@@ -74,6 +74,8 @@ fun HomeDashboardScreen(
     onOpenFiles: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenNotificationSettings: () -> Unit = {},
+    onOpenAudioMedia: () -> Unit = {},
+    onOpenSystemPower: (String?) -> Unit = {},
     onAddSelectedFiles: (List<SelectedAndroidFile>) -> Unit,
     onEnqueueFolder: (String) -> Int,
     onSendClipboard: () -> Unit,
@@ -81,7 +83,6 @@ fun HomeDashboardScreen(
 ) {
     val context = LocalContext.current
     val semantic = LocalNexusSemanticColors.current
-    val ccDiag by com.nexus.android.crosscontrol.CrossControlAccessibilityService.diagnostics.collectAsState()
     var overflowExpanded by remember { mutableStateOf(false) }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
@@ -544,31 +545,14 @@ fun HomeDashboardScreen(
             )
         }
 
-        val ccSubtitle = when {
-            ccDiag.armed -> "Controlling"
-            !ccDiag.serviceAvailable -> "Permission required"
-            !ccDiag.authorized -> "Disabled"
-            !isConnected -> "Disconnected"
+        // Live PC Controls card wired directly to Nexus PC Remote
+        val pcRemoteReady = isConnected && state.pcRemoteState.isEnabledOnPc
+        val pcPowerReady = pcRemoteReady && state.pcRemoteState.allowPowerActions
+        val pcStatusText = when {
+            !isConnected -> "PC offline"
+            !state.pcRemoteState.isEnabledOnPc -> "Enable on PC"
             else -> "Ready"
         }
-        NexusActionTile(
-            title = "Cross Control",
-            subtitle = ccSubtitle,
-            icon = NexusIcons.Tools,
-            enabled = true,
-            accentIcon = ccDiag.armed || (isConnected && ccDiag.serviceAvailable && ccDiag.authorized),
-            onClick = {
-                context.startActivity(
-                    Intent(
-                        context,
-                        com.nexus.android.crosscontrol.CrossControlConsentActivity::class.java
-                    )
-                )
-            },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // Compact PC Controls group (honestly reflecting planned status)
         NexusCard {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -581,24 +565,55 @@ fun HomeDashboardScreen(
                     color = semantic.textPrimary
                 )
                 Text(
-                    text = "Planned",
+                    text = pcStatusText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = semantic.textMuted
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (pcRemoteReady) semantic.accent else semantic.textMuted
                 )
             }
-            Text(
-                text = "Media playback, volume, lock, sleep, and ring PC will appear here once supported by Nexus Desktop.",
-                style = MaterialTheme.typography.bodySmall,
-                color = semantic.textSecondary
-            )
-            NexusSecondaryCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Media & volume", style = MaterialTheme.typography.bodyMedium, color = semantic.textSecondary)
-                    Text("Lock · Sleep · Ring", style = MaterialTheme.typography.bodyMedium, color = semantic.textSecondary)
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                NexusActionTile(
+                    title = "Media & volume",
+                    subtitle = if (pcRemoteReady) "Audio & playback" else pcStatusText,
+                    icon = NexusIcons.Volume,
+                    enabled = true,
+                    accentIcon = pcRemoteReady,
+                    onClick = onOpenAudioMedia,
+                    modifier = Modifier.weight(1f)
+                )
+                NexusActionTile(
+                    title = "Ring PC",
+                    subtitle = if (state.pcRemoteState.isRingingPc) "Ringing" else if (pcRemoteReady) "Play chime" else pcStatusText,
+                    icon = NexusIcons.Bell,
+                    enabled = true,
+                    accentIcon = state.pcRemoteState.isRingingPc,
+                    onClick = { onOpenSystemPower(com.nexus.android.protocol.PcRemoteActions.RING_PC) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                NexusActionTile(
+                    title = "Lock PC",
+                    subtitle = if (pcRemoteReady) "Lock session" else pcStatusText,
+                    icon = NexusIcons.Lock,
+                    enabled = true,
+                    onClick = { onOpenSystemPower(com.nexus.android.protocol.PcRemoteActions.LOCK_PC) },
+                    modifier = Modifier.weight(1f)
+                )
+                NexusActionTile(
+                    title = "Sleep",
+                    subtitle = if (pcPowerReady) "Suspend PC" else if (pcRemoteReady) "Power off" else pcStatusText,
+                    icon = NexusIcons.Moon,
+                    enabled = true,
+                    onClick = { onOpenSystemPower(com.nexus.android.protocol.PcRemoteActions.SLEEP_PC) },
+                    modifier = Modifier.weight(1f)
+                )
             }
         }
     }

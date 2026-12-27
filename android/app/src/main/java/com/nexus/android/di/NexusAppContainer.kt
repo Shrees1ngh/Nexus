@@ -278,9 +278,12 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
             pcStorageBrowserManager.handleIncomingMessage(peerId, type, payload)
         }
     ).also { client ->
+        com.nexus.android.audio.AudioBridgeController.attachTransport(context, client)
         client.keepAliveForActiveSession = {
             com.nexus.android.webcam.WebcamSessionController.getInstance(context).isSessionActive() ||
-                ScreenMirrorController.isSessionActive()
+                ScreenMirrorController.isSessionActive() ||
+                com.nexus.android.audio.AudioBridgeController.uiState.value.isActive ||
+                com.nexus.android.audio.AudioBridgeController.uiState.value.isConnecting
         }
     }
 

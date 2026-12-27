@@ -691,6 +691,8 @@ private fun NexusMainScaffold(
                                 onOpenFiles = { navigateTopLevel(NexusRoutes.FILES) },
                                 onOpenTools = { navigateTopLevel(NexusRoutes.TOOLS) },
                                 onOpenNotificationSettings = { navController.navigate(NexusRoutes.SETTINGS_PERMISSIONS) },
+                                onOpenAudioMedia = { navController.navigate(NexusRoutes.audioMedia(null)) },
+                                onOpenSystemPower = { action -> navController.navigate(NexusRoutes.systemPower(action)) },
                                 onAddSelectedFiles = onAddSelectedFiles,
                                 onEnqueueFolder = onEnqueueFolder,
                                 onSendClipboard = onSendClipboard
