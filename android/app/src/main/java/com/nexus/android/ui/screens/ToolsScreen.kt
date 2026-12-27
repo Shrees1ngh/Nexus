@@ -23,8 +23,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.nexus.android.ui.components.NexusActionTile
-import com.nexus.android.ui.components.NexusCapabilityBanner
-import com.nexus.android.ui.components.NexusCard
 import com.nexus.android.ui.state.CapabilityDescriptor
 import com.nexus.android.ui.state.FeatureCapabilityId
 import com.nexus.android.ui.state.FeatureCapabilityRegistry
@@ -34,8 +32,10 @@ import com.nexus.android.ui.theme.NexusIcons
 import com.nexus.android.ui.theme.NexusTokens
 
 private data class ToolEntry(
-    val capabilityId: FeatureCapabilityId,
-    val icon: ImageVector
+    val capabilityId: FeatureCapabilityId?,
+    val icon: ImageVector,
+    val customTitle: String? = null,
+    val isCrossControl: Boolean = false
 )
 
 private data class ToolCategoryGroup(
@@ -58,7 +58,8 @@ private val toolCategoryGroups = listOf(
         items = listOf(
             ToolEntry(FeatureCapabilityId.SCREEN_SHARING, NexusIcons.Cast),
             ToolEntry(FeatureCapabilityId.SECOND_SCREEN, NexusIcons.Monitor),
-            ToolEntry(FeatureCapabilityId.WIRELESS_WEBCAM, NexusIcons.Camera)
+            ToolEntry(FeatureCapabilityId.WIRELESS_WEBCAM, NexusIcons.Camera),
+            ToolEntry(capabilityId = null, icon = NexusIcons.Trackpad, customTitle = "Cross Control", isCrossControl = true)
         )
     ),
     ToolCategoryGroup(
@@ -140,36 +141,6 @@ fun ToolsScreen(
                     color = semantic.textPrimary,
                     modifier = Modifier.semantics { heading() }
                 )
-                NexusCapabilityBanner(
-                    title = "Cross-device tools",
-                    detail = "Live PC remote, screen mirror, second screen, and wireless webcam launch directly below. System power and extra tools remain catalogued for upcoming phases."
-                )
-                NexusCard {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Cross Control",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = semantic.textPrimary
-                        )
-                        Text(
-                            text = "Seamlessly move your PC mouse across the screen edge to control this phone without screen mirroring.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = semantic.textSecondary
-                        )
-                        com.nexus.android.ui.components.NexusSecondaryButton(
-                            text = "Cross Control settings",
-                            onClick = {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        context,
-                                        com.nexus.android.crosscontrol.CrossControlConsentActivity::class.java
-                                    )
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
                 if (state.findPhoneState.isRinging) {
                     androidx.compose.material3.Button(
                         onClick = onStopFindPhoneAlert,
@@ -199,7 +170,8 @@ fun ToolsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowItems.forEach { entry ->
-                                val descriptor = FeatureCapabilityRegistry.evaluate(entry.capabilityId, state)
+                                val descriptor = entry.capabilityId?.let { FeatureCapabilityRegistry.evaluate(it, state) }
+                                val isCrossControl = entry.isCrossControl
                                 val isWebcam = entry.capabilityId == FeatureCapabilityId.WIRELESS_WEBCAM
                                 val pcRemoteMode = when (entry.capabilityId) {
                                     FeatureCapabilityId.REMOTE_CONTROL_PC -> PcRemoteMode.ALL
@@ -233,27 +205,33 @@ fun ToolsScreen(
                                     FeatureCapabilityId.AUTOMATION -> "automation"
                                     else -> null
                                 }
-                                val isLaunchable = isWebcam || pcRemoteMode != null || audioMode != null ||
+                                val isLaunchable = isCrossControl || isWebcam || pcRemoteMode != null || audioMode != null ||
                                     systemPowerAction != null || isScreenMirror || isSecondScreen || productivityTab != null
                                 val isActiveTile = (audioMode != null && state.audioBridgeState.isActive && state.audioBridgeState.mode == audioMode) ||
                                     (entry.capabilityId == FeatureCapabilityId.RING_PC && state.pcRemoteState.isRingingPc)
                                 val tileSubtitle = when {
                                     isActiveTile && audioMode != null -> "Streaming"
                                     isActiveTile -> "Ringing"
-                                    entry.capabilityId == FeatureCapabilityId.HIBERNATE_PC && descriptor.isImplemented &&
+                                    entry.capabilityId == FeatureCapabilityId.HIBERNATE_PC && descriptor?.isImplemented == true &&
                                         state.connectionState == com.nexus.android.protocol.ConnectionState.PairedReady &&
                                         state.pcRemoteState.isEnabledOnPc && !state.pcRemoteState.canHibernate -> "Disabled on PC"
                                     else -> null
                                 }
                                 NexusActionTile(
-                                    title = descriptor.title,
+                                    title = entry.customTitle ?: descriptor?.title.orEmpty(),
                                     subtitle = tileSubtitle,
                                     accentIcon = isActiveTile,
                                     icon = entry.icon,
-                                    enabled = if (isLaunchable) true else descriptor.canOperate,
-                                    isPlanned = if (isLaunchable) false else !descriptor.isImplemented,
+                                    enabled = if (isLaunchable) true else (descriptor?.canOperate == true),
+                                    isPlanned = if (isLaunchable) false else (descriptor?.isImplemented == false),
                                     onClick = {
                                         when {
+                                            isCrossControl -> context.startActivity(
+                                                android.content.Intent(
+                                                    context,
+                                                    com.nexus.android.crosscontrol.CrossControlConsentActivity::class.java
+                                                )
+                                            )
                                             isWebcam -> onOpenWebcam()
                                             pcRemoteMode != null -> onOpenPcRemote(pcRemoteMode)
                                             audioMode != null -> onOpenAudioMedia(audioMode)
@@ -261,7 +239,7 @@ fun ToolsScreen(
                                             isScreenMirror -> onOpenScreenMirror()
                                             isSecondScreen -> onOpenPcDisplay()
                                             productivityTab != null -> onOpenProductivity(productivityTab)
-                                            else -> selectedPlanned = descriptor
+                                            descriptor != null -> selectedPlanned = descriptor
                                         }
                                     },
                                     modifier = Modifier.weight(1f)
