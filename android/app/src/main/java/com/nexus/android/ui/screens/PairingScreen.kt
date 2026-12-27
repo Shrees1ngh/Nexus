@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -24,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -51,6 +54,7 @@ fun PairingScreen(
     val semantic = LocalNexusSemanticColors.current
 
     var showScanner by rememberSaveable { mutableStateOf(false) }
+    var showManualPairing by rememberSaveable { mutableStateOf(false) }
     var permissionDenied by rememberSaveable { mutableStateOf(false) }
     var manualJson by remember { mutableStateOf("") }
 
@@ -120,7 +124,7 @@ fun PairingScreen(
             )
             if (permissionDenied) {
                 Text(
-                    text = "Camera permission was denied. Grant it in system settings or paste the pairing payload below.",
+                    text = "Camera permission is turned off. Enable it in Settings or tap \"Can't scan?\" below.",
                     style = MaterialTheme.typography.bodySmall,
                     color = semantic.warning
                 )
@@ -141,46 +145,59 @@ fun PairingScreen(
             )
         }
 
-        NexusCard {
+        TextButton(
+            onClick = { showManualPairing = !showManualPairing },
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+        ) {
             Text(
-                text = "Manual pairing fallback",
-                style = MaterialTheme.typography.titleMedium,
-                color = semantic.textPrimary
-            )
-            Text(
-                text = "Paste a Nexus JSON pairing payload if the camera is unavailable. The input clears automatically after submission.",
+                text = if (showManualPairing) "Hide manual setup" else "Can't scan? Pair manually",
                 style = MaterialTheme.typography.bodySmall,
                 color = semantic.textSecondary
             )
-            OutlinedTextField(
-                value = manualJson,
-                onValueChange = { manualJson = it },
-                label = { Text("Pairing JSON payload") },
-                shape = RoundedCornerShape(NexusTokens.SearchCornerRadius),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = semantic.secondarySurface,
-                    unfocusedContainerColor = semantic.secondarySurface,
-                    focusedBorderColor = semantic.accent,
-                    unfocusedBorderColor = semantic.cardBorder,
-                    focusedTextColor = semantic.textPrimary,
-                    unfocusedTextColor = semantic.textPrimary
-                ),
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
-                maxLines = 5
-            )
-            NexusSecondaryButton(
-                text = "Pair using payload",
-                enabled = manualJson.isNotBlank(),
-                onClick = {
-                    val payload = manualJson
-                    manualJson = ""
-                    if (onSubmitRawPayload(payload)) {
-                        onDone()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
+        }
+
+        AnimatedVisibility(visible = showManualPairing) {
+            NexusCard {
+                Text(
+                    text = "Manual setup",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = semantic.textPrimary
+                )
+                Text(
+                    text = "Paste the pairing code from Nexus Desktop if your camera isn't available. It clears automatically after submitting.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semantic.textSecondary
+                )
+                OutlinedTextField(
+                    value = manualJson,
+                    onValueChange = { manualJson = it },
+                    label = { Text("Pairing code") },
+                    shape = RoundedCornerShape(NexusTokens.SearchCornerRadius),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = semantic.secondarySurface,
+                        unfocusedContainerColor = semantic.secondarySurface,
+                        focusedBorderColor = semantic.accent,
+                        unfocusedBorderColor = semantic.cardBorder,
+                        focusedTextColor = semantic.textPrimary,
+                        unfocusedTextColor = semantic.textPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 3,
+                    maxLines = 5
+                )
+                NexusSecondaryButton(
+                    text = "Connect with code",
+                    enabled = manualJson.isNotBlank(),
+                    onClick = {
+                        val payload = manualJson
+                        manualJson = ""
+                        if (onSubmitRawPayload(payload)) {
+                            onDone()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
