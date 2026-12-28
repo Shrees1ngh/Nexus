@@ -1080,6 +1080,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         });
         CloseToolsWorkspaceCommand = new RelayCommand(() =>
         {
+            StopMirrorControl();
             if (_activeToolsWorkspace == ToolsWorkspaceKind.Webcam)
             {
                 SetWebcamPreviewActive(false);
@@ -1754,6 +1755,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private void RefreshCrossControlPresentation()
     {
+        RefreshMirrorControl();
         OnPropertyChanged(nameof(CrossControlEnabled));
         OnPropertyChanged(nameof(CrossControlToggleLabel));
         OnPropertyChanged(nameof(CrossControlTargetName));
@@ -1800,6 +1802,43 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public string ScreenMirrorStatusText => _screenMirrorStatus.StatusMessage ?? "Ready to mirror phone screen";
 
     public bool IsScreenMirrorStreaming => _screenMirrorStatus.State == ScreenMirrorState.Streaming;
+
+    private string? _mirrorControlError;
+    public string? MirrorControlId => _screenMirrorStatus.SessionId;
+    public bool IsMirrorControlled => IsScreenMirrorStreaming && HasScreenMirrorFrame &&
+        _controller.GetCrossControlState() is { Ownership: CrossControlOwnership.MirrorActive, MirrorId: var id } &&
+        id != null && id == MirrorControlId;
+    public string MirrorControlLabel => IsMirrorControlled ? "Stop control" :
+        _controller.GetCrossControlState().Ownership == CrossControlOwnership.MirrorPending ? "Cancel" : "Control phone";
+    public string MirrorControlHint => IsMirrorControlled
+        ? "Click to tap · Drag to swipe · Right-click to go back · Type in a text field"
+        : _mirrorControlError ?? _controller.GetCrossControlState().MirrorNotice ??
+          "Enable Cross Control on your phone and choose Allow control when starting the mirror.";
+
+    private void RefreshMirrorControl()
+    {
+        OnPropertyChanged(nameof(IsMirrorControlled));
+        OnPropertyChanged(nameof(MirrorControlLabel));
+        OnPropertyChanged(nameof(MirrorControlHint));
+    }
+
+    public void ToggleMirrorControl()
+    {
+        if (!HasScreenMirrorFrame || !IsScreenMirrorStreaming || MirrorControlId is not { } id) return;
+        _mirrorControlError = null;
+        if (_controller.GetCrossControlState().MirrorId == id) StopMirrorControl();
+        else if (!_controller.StartMirrorControl(id))
+            _mirrorControlError = "Stop edge sharing or reconnect the phone and try again.";
+        RefreshMirrorControl();
+    }
+
+    public void StopMirrorControl()
+    {
+        if (MirrorControlId is { } id) _controller.StopMirrorControl(id);
+    }
+
+    public bool SendMirrorInput(MirrorInput input) =>
+        IsMirrorControlled && MirrorControlId is { } id && _controller.SendMirrorInput(id, input);
 
     public bool IsScreenMirrorActive =>
         _screenMirrorStatus.State is ScreenMirrorState.Streaming or ScreenMirrorState.WaitingForApproval;
@@ -1874,7 +1913,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private void ApplyScreenMirrorStatus(ScreenMirrorStatusSnapshot snap)
     {
+        if (snap.SessionId != MirrorControlId) _mirrorControlError = null;
         _screenMirrorStatus = snap;
+        RefreshMirrorControl();
         _isScreenMirrorAudioMuted = snap.IsAudioMuted;
         OnPropertyChanged(nameof(ScreenMirrorStatusText));
         OnPropertyChanged(nameof(IsScreenMirrorStreaming));
@@ -1894,6 +1935,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         _dispatcher.Invoke(() =>
         {
             _hasScreenMirrorFrame = false;
+            StopMirrorControl();
+            RefreshMirrorControl();
             OnPropertyChanged(nameof(HasScreenMirrorFrame));
             OnPropertyChanged(nameof(IsScreenMirrorIdle));
         });
@@ -1926,6 +1969,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
                 if (!_hasScreenMirrorFrame)
                 {
                     _hasScreenMirrorFrame = true;
+                    RefreshMirrorControl();
                     OnPropertyChanged(nameof(HasScreenMirrorFrame));
                     OnPropertyChanged(nameof(IsScreenMirrorIdle));
                 }

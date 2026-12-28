@@ -1,5 +1,11 @@
 # Nexus Architecture
 
+## Screen mirror input
+
+Both Windows viewers use MirrorSurface to translate pointer events within the fitted video into normalized coordinates. Keyboard input comes from the focused preview. The separate mirror ownership state keeps the global edge-sharing cursor and keyboard hooks out of the input path. The authenticated Cross Control connection carries a session request with the active mirror ID and a fresh nonce. Input begins only after a matching acceptance. An older Android client cannot acknowledge mirror control.
+
+On Android a full-display control grant is scoped to the capture ID and paired connection generation. View-only capture retains the system capture picker. The accessibility service checks the grant, peer, nonce, authorization and unlocked state before dispatch. It maps the captured display inside the encoder frame, rejects padding and uses the existing STOP overlay. The video socket carries no input.
+
 ## Bluetooth call audio
 
 The compact Windows call windows share styling and caller identity resources. The active popup binds its Audio panel to the same preferences and transfer command as the Calls tab. The panel starts closed and resets when the popup hides.

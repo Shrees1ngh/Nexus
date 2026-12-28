@@ -31,6 +31,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.nexus.android.NexusApplication
+import com.nexus.android.screen.ScreenMirrorController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -82,8 +83,9 @@ class CrossControlAccessibilityService : AccessibilityService() {
 
         fun stop(reason: String = "external_stop") {
             val svc = instance ?: return
-            if (Looper.myLooper() == Looper.getMainLooper()) svc.stopLocal(reason)
-            else svc.main.post { svc.stopLocal(reason) }
+            val notify = reason == "user_manual_stop" || reason == "authorization_revoked"
+            if (Looper.myLooper() == Looper.getMainLooper()) svc.stopLocal(reason, notifyRemote = notify)
+            else svc.main.post { svc.stopLocal(reason, notifyRemote = notify) }
         }
 
         fun deliver(peer: CrossControlPeer, payload: JsonElement?) {
@@ -96,13 +98,21 @@ class CrossControlAccessibilityService : AccessibilityService() {
         }
 
         fun deliverKey(peer: CrossControlPeer, payload: JsonElement?) {
+            val svc = instance ?: return
+            val obj = payload as? JsonObject ?: return
+            if (svc.mirrorId != null || "mirrorId" in obj) {
+                svc.main.post {
+                    if (svc.mirrorId != null && svc.permitsInput(peer, obj) && svc.isUsable())
+                        svc.handleAccessibilityKey(peer, obj)
+                }
+                return
+            }
             if (CrossControlInputMethodService.isActive()) {
                 CrossControlInputMethodService.deliverKey(peer, payload)
                 return
             }
-            val svc = instance ?: return
             if (!isArmedFor(peer)) return
-            svc.main.post { svc.handleAccessibilityKey(peer, payload) }
+            svc.main.post { if (svc.mirrorId == null) svc.handleAccessibilityKey(peer, payload) }
         }
 
         fun recordTransportRejection(reason: String) {
@@ -139,6 +149,14 @@ class CrossControlAccessibilityService : AccessibilityService() {
     private val gestureCallbacks = Handler(Looper.getMainLooper())
     private val windows by lazy { getSystemService(WindowManager::class.java) }
     private val gate = CrossControlGate()
+    @Volatile private var mirrorId: String? = null
+
+    private fun permitsInput(peer: CrossControlPeer, obj: JsonObject): Boolean {
+        val id = mirrorId ?: return "mirrorId" !in obj
+        val nonce = (obj["nonce"] as? JsonPrimitive)?.content ?: return false
+        return (obj["mirrorId"] as? JsonPrimitive)?.content == id && gate.check(peer, nonce) &&
+            currentPeer() == peer && isPeerAuthorized(peer.id) && ScreenMirrorController.canControl(id, peer)
+    }
     @Volatile private var cursor: CursorView? = null
     private var stopView: TextView? = null
     private var receiverRegistered = false
@@ -172,6 +190,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
                 !isUsable() -> "device_locked_or_screen_off"
                 peer == null -> "disconnected"
                 !authorized -> "authorization_revoked"
+                mirrorId?.let { !ScreenMirrorController.canControl(it, peer) } == true -> "mirror_ended"
                 else -> gate.checkReason(peer)
             }
             if (reason != null) {
@@ -306,7 +325,16 @@ class CrossControlAccessibilityService : AccessibilityService() {
             return
         }
 
-        val ok = armLocal(peer, nonce, edge, entryY.toFloat())
+        val requestedMirror = (obj?.get("mirrorId") as? JsonPrimitive)?.content
+        if (requestedMirror != null && !ScreenMirrorController.canControl(requestedMirror, peer)) {
+            sendSessionAck(peer, nonce, false, "mirror_not_allowed")
+            return
+        }
+        if (mirrorId != null && requestedMirror == null) {
+            sendSessionAck(peer, nonce, false, "mirror_busy")
+            return
+        }
+        val ok = armLocal(peer, nonce, edge, entryY.toFloat(), requestedMirror)
         sendSessionAck(peer, nonce, ok, if (ok) null else "overlay_failed")
     }
 
@@ -315,6 +343,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
         val payload = buildJsonObject {
             put("nonce", nonce)
             put("accepted", accepted)
+            if (accepted) mirrorId?.let { put("mirrorId", it) }
             if (reason != null) put("reason", reason)
             put("screenWidth", w)
             put("screenHeight", h)
@@ -325,8 +354,9 @@ class CrossControlAccessibilityService : AccessibilityService() {
         containerOrNull()?.sendCrossControlMessage(peer, CrossControlProtocol.SESSION_ACK, payload)
     }
 
-    private fun armLocal(peer: CrossControlPeer, nonce: String, edge: String, entryY: Float): Boolean {
+    private fun armLocal(peer: CrossControlPeer, nonce: String, edge: String, entryY: Float, requestedMirror: String?): Boolean {
         stopLocal("rearm_reset", notifyRemote = false, emitAckAfter = false)
+        mirrorId = requestedMirror
         return try {
             val pointer = CursorView(this).apply {
                 setInitialFraction(if (edge == "left") 0.94f else 0.06f, entryY)
@@ -346,7 +376,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
                 }
             }
             windows.addView(pointer, cursorParams)
-            pointer.startLoop()
+            if (requestedMirror == null) pointer.startLoop() else pointer.alpha = 0f
 
             val d = resources.displayMetrics.density
             val stopButton = TextView(this).apply {
@@ -409,6 +439,9 @@ class CrossControlAccessibilityService : AccessibilityService() {
     private fun stopLocal(reason: String = "stopped", notifyRemote: Boolean = false, emitAckAfter: Boolean = true) {
         val wasActive = gate.isActive || cursor != null || stopView != null
         val prevPeer = armedPeer ?: currentPeer()
+        if (reason == "user_stop_pill" || reason == "user_manual_stop" || reason == "authorization_revoked")
+            mirrorId?.let { ScreenMirrorController.revokeControl(it) }
+        mirrorId = null
         gate.stop()
         armedPeer = null
         gestureInFlight = false
@@ -444,6 +477,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
 
     private fun receive(peer: CrossControlPeer, payload: JsonElement?) {
         val obj = payload as? JsonObject ?: run { recordTransportRejection("invalid_payload_object"); return }
+        if (("mirrorId" in obj) != (mirrorId != null)) return
         val action = (obj["action"] as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: run { recordTransportRejection("missing_action"); return }
         if (!CrossControlProtocol.isValidAction(action)) {
@@ -451,8 +485,8 @@ class CrossControlAccessibilityService : AccessibilityService() {
             return
         }
         val nonce = (obj["nonce"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-        val dx = (obj["dx"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
-        val dy = (obj["dy"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+        var dx = (obj["dx"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+        var dy = (obj["dy"] as? JsonPrimitive)?.doubleOrNull ?: 0.0
         if (!CrossControlProtocol.isValidDelta(dx, dy)) {
             recordTransportRejection("invalid_delta")
             return
@@ -475,6 +509,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
 
         // Fast path for move: update CursorView target immediately without main.post queue lag
         if (action == "move") {
+            if (mirrorId != null) return
             val v = cursor ?: return
             val d = resources.displayMetrics.density
             val minX = if (activeEdge == "left") 4f * d else 0f
@@ -510,7 +545,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
                 return@post
             }
             val now = SystemClock.elapsedRealtime()
-            if (!gate.isTicketCurrent(ticket)) {
+            if (!gate.isTicketCurrent(ticket) || !permitsInput(peer, obj)) {
                 recordTransportRejection("stale_ticket")
                 return@post
             }
@@ -540,6 +575,19 @@ class CrossControlAccessibilityService : AccessibilityService() {
                 return@post
             }
 
+            if (mirrorId != null) {
+                val frame = ScreenMirrorController.uiState.value
+                fun point(x: String, y: String) = CrossControlProtocol.displayPoint(
+                    (obj[x] as? JsonPrimitive)?.doubleOrNull ?: Double.NaN,
+                    (obj[y] as? JsonPrimitive)?.doubleOrNull ?: Double.NaN, frame.width, frame.height, w, h)
+                val end = point("x", "y") ?: return@post
+                v.setInitialFraction(end.first, end.second)
+                if (action == "drag") {
+                    val start = point("startX", "startY") ?: return@post
+                    dx = (end.first - start.first).toDouble() * (w - 1)
+                    dy = (end.second - start.second).toDouble() * (h - 1)
+                }
+            }
             if (action == "right_click") {
                 val ok = performGlobalAction(GLOBAL_ACTION_BACK)
                 _diagnostics.update { it.copy(lastGestureResult = if (ok) "back_ok" else "back_failed") }
@@ -580,7 +628,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
             val sy = loc[1] + fy * (h - 1)
 
             // Bottom gesture pill tap -> Home, double-tap -> Recents
-            if ((action == "click" || action == "double_click") && fy >= 0.965f && fx in 0.25f..0.75f) {
+            if (mirrorId == null && (action == "click" || action == "double_click") && fy >= 0.965f && fx in 0.25f..0.75f) {
                 val globalAct = if (action == "double_click") GLOBAL_ACTION_RECENTS else GLOBAL_ACTION_HOME
                 val ok = performGlobalAction(globalAct)
                 _diagnostics.update { it.copy(lastGestureResult = if (ok) "pill_${action}_ok" else "pill_${action}_failed") }
@@ -626,7 +674,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
                     val startX = (sx - dx.toFloat()).coerceIn(loc[0].toFloat(), (loc[0] + w - 1).toFloat())
                     val startY = (sy - dy.toFloat()).coerceIn(loc[1].toFloat(), (loc[1] + h - 1).toFloat())
                     // Emulate Android gesture navigation pill (bottom bar) & notification shade pull
-                    if (startY >= loc[1] + h * 0.88f && dy < -35.0) {
+                    if (mirrorId == null && startY >= loc[1] + h * 0.88f && dy < -35.0) {
                         val globalAct = if (dy < -180.0) GLOBAL_ACTION_HOME else GLOBAL_ACTION_RECENTS
                         val label = if (dy < -180.0) "home_gesture" else "recents_gesture"
                         val ok = performGlobalAction(globalAct)
@@ -634,7 +682,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
                         emitAck(force = true, targetPeer = peer)
                         return@post
                     }
-                    if (startY <= loc[1] + h * 0.08f && dy > 45.0) {
+                    if (mirrorId == null && startY <= loc[1] + h * 0.08f && dy > 45.0) {
                         val ok = performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
                         _diagnostics.update { it.copy(lastGestureResult = if (ok) "notifications_gesture_ok" else "notifications_gesture_failed") }
                         emitAck(force = true, targetPeer = peer)
@@ -656,6 +704,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
                     gesture,
                     object : GestureResultCallback() {
                         override fun onCompleted(gestureDescription: GestureDescription?) {
+                            if (!gate.isTicketCurrent(ticket)) return
                             gestureInFlight = false
                             _diagnostics.update { it.copy(lastGestureResult = "${action}_completed") }
                             emitAck(force = true, targetPeer = peer)
@@ -669,6 +718,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
                         }
 
                         override fun onCancelled(gestureDescription: GestureDescription?) {
+                            if (!gate.isTicketCurrent(ticket)) return
                             gestureInFlight = false
                             _diagnostics.update { it.copy(lastGestureResult = "${action}_cancelled") }
                             emitAck(force = true, targetPeer = peer)
@@ -685,6 +735,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatchQueuedScroll(peer: CrossControlPeer, dx: Float, dy: Float) {
+        if (!isArmedFor(peer) || mirrorId?.let { !ScreenMirrorController.canControl(it, peer) } == true) return
         val v = cursor ?: return
         val w = v.width
         val h = v.height
@@ -734,7 +785,7 @@ class CrossControlAccessibilityService : AccessibilityService() {
 
         val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
         try {
-            if (!focused.isEditable) return
+            if (!focused.isEditable || (mirrorId != null && focused.isPassword)) return
             val current = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focused.isShowingHintText) {
                 ""
             } else {

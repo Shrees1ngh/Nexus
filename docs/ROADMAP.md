@@ -1,5 +1,9 @@
 # Nexus Roadmap
 
+## Interactive mirror validation
+
+Check pointer accuracy after rotation, vertical scrolling, focused typing, both viewer sizes, view-only rejection and the phone STOP control on paired hardware.
+
 ## Calls validation
 
 Check compact banners, keyboard controls and the Audio panel on high-DPI screens during live calls.

@@ -34,6 +34,16 @@ object CrossControlProtocol {
     fun valid(action: String, x: Double, y: Double): Boolean =
         isValidAction(action) && isValidNormalized(x, y)
 
+    // MediaProjection fits a rotated display inside the encoder surface.
+    // Ignore touches on the padding instead of clamping them to an edge.
+    fun displayPoint(x: Double, y: Double, frameW: Int, frameH: Int, screenW: Int, screenH: Int): Pair<Float, Float>? {
+        if (!isValidNormalized(x, y) || minOf(frameW, frameH, screenW, screenH) <= 1) return null
+        val scale = minOf(frameW.toDouble() / screenW, frameH.toDouble() / screenH)
+        val fx = 0.5 + (x - 0.5) * frameW / (screenW * scale)
+        val fy = 0.5 + (y - 0.5) * frameH / (screenH * scale)
+        return if (isValidNormalized(fx, fy)) fx.toFloat() to fy.toFloat() else null
+    }
+
     fun parseTimestampMillis(timestampUtc: String): Long? = runCatching {
         OffsetDateTime.parse(timestampUtc).toInstant().toEpochMilli()
     }.getOrElse {

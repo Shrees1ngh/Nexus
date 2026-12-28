@@ -99,7 +99,7 @@ class CrossControlConsentActivity : ComponentActivity() {
                                     )
                                     Text(
                                         text = if (displayedPeer != null) {
-                                            "Authorize ${hostName ?: "paired PC"} for seamless edge switching"
+                                            "Authorize ${hostName ?: "paired PC"} for edge switching and optional control during screen mirroring"
                                         } else {
                                             "Connect to a paired Windows PC to authorize"
                                         },

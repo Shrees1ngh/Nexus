@@ -49,12 +49,18 @@ var dispatcher = new ImmediateUiDispatcher();
 
 try
 {
+    if (args is ["--mirror-only"])
+    {
+        Nexus.Desktop.Tests.MirrorInputTests.Run(Pass, Assert);
+        return 0;
+    }
     if (args is ["--calls-only"])
     {
         await Nexus.Desktop.Tests.CallsHfpPocTests.RunAllAsync(Pass, Assert, testHardwareMute: false);
         return 0;
     }
 
+    Nexus.Desktop.Tests.MirrorInputTests.Run(Pass, Assert);
     // 1. Shared CLI/Desktop RuntimeOwnershipGuard
     {
         var dir1 = Path.Combine(tempRoot, "own1");

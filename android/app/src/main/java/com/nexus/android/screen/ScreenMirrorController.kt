@@ -16,6 +16,7 @@ import com.nexus.android.protocol.ScreenMirrorSessionRejectPayload
 import com.nexus.android.protocol.ScreenMirrorSessionStopPayload
 import com.nexus.android.protocol.ScreenMirrorStartRequestPayload
 import com.nexus.android.protocol.ScreenMirrorStatePayload
+import com.nexus.android.crosscontrol.CrossControlPeer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +63,21 @@ object ScreenMirrorController {
     private var activeSessionId: String? = null
 
     fun isSessionActive(): Boolean = activeSessionId != null
+
+    // A control grant belongs to one approved full-display capture and one
+    // authenticated connection. View-only captures never get a grant.
+    @Volatile private var controlGrant: Pair<String, CrossControlPeer>? = null
+
+    internal fun allowControl(sessionId: String, peer: CrossControlPeer) {
+        if (sessionId == activeSessionId) controlGrant = sessionId to peer
+    }
+
+    internal fun canControl(sessionId: String, peer: CrossControlPeer): Boolean =
+        activeSessionId == sessionId && _uiState.value.isMirroring && controlGrant == (sessionId to peer)
+
+    internal fun revokeControl(sessionId: String?) {
+        if (sessionId == controlGrant?.first) controlGrant = null
+    }
     @Volatile
     private var isAppForeground: Boolean = true
     private val generationCounter = AtomicLong(0L)
@@ -103,6 +119,7 @@ object ScreenMirrorController {
         val wsUrl = "$wsBase${ScreenMirrorProtocolConstants.WEBSOCKET_SCREEN_PATH}"
 
         val sessionId = UUID.randomUUID().toString()
+        controlGrant = null
         val tokenBytes = ByteArray(24)
         secureRandom.nextBytes(tokenBytes)
         val token = tokenBytes.joinToString("") { "%02x".format(it) }

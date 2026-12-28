@@ -9,7 +9,9 @@ public enum CrossControlOwnership
 {
     LocalWindows,
     Handshaking,
-    ControllingAndroid
+    ControllingAndroid,
+    MirrorPending,
+    MirrorActive
 }
 
 public sealed record CrossControlConfig(
@@ -39,7 +41,32 @@ public sealed record CrossControlRuntimeState(
     int PhoneWidth = 0,
     int PhoneHeight = 0,
     int PhoneRotation = 0,
-    double MeasuredHz = 0);
+    double MeasuredHz = 0,
+    string? MirrorId = null,
+    string? MirrorNotice = null);
+
+public sealed record MirrorInput(string Action, double X = .5, double Y = .5,
+    double StartX = .5, double StartY = .5, double Scroll = 0, string? Text = null)
+{
+    public bool Valid => CrossControlProtocol.IsValidNormalized(X, Y) &&
+        CrossControlProtocol.IsValidNormalized(StartX, StartY) &&
+        CrossControlProtocol.IsValidDelta(0, Scroll) && Action switch
+        {
+            "text" => Text is { Length: > 0 and <= 64 } && !Text.Any(char.IsControl),
+            "click" or "drag" or "long_press" or "scroll" or "right_click" or "middle_click"
+                or "enter" or "backspace" or "delete" or "space" => Text is null,
+            _ => false
+        };
+
+    public static (double X, double Y)? Map(double x, double y, double width, double height, int frameWidth, int frameHeight)
+    {
+        if (width <= 0 || height <= 0 || frameWidth <= 0 || frameHeight <= 0) return null;
+        var scale = Math.Min(width / frameWidth, height / frameHeight);
+        var fx = .5 + (x - width / 2) / (frameWidth * scale);
+        var fy = .5 + (y - height / 2) / (frameHeight * scale);
+        return CrossControlProtocol.IsValidNormalized(fx, fy) ? (fx, fy) : null;
+    }
+}
 
 /// <summary>
 /// Manages seamless Cross Control mouse capture, edge switching, click suppression,
@@ -207,6 +234,8 @@ public sealed class CrossControlService : IDisposable
     private string? _activeDeviceId;
     private string? _activeSessionId;
     private string? _activeNonce;
+    private string? _mirrorId;
+    private string? _mirrorNotice;
     private long _handshakeStartedTick;
     private long _lastReturnTick;
     private int _edgePushCount;
@@ -282,8 +311,87 @@ public sealed class CrossControlService : IDisposable
                 _phoneWidth,
                 _phoneHeight,
                 _phoneRotation,
-                _measuredHz);
+                _measuredHz, _mirrorId, _mirrorNotice);
         }
+    }
+
+    public bool StartMirrorControl(string deviceId, string mirrorId)
+    {
+        var session = _getSessions().Where(s => s.DeviceId == deviceId &&
+            s.Capabilities?.Contains(CrossControlProtocol.Capability) == true)
+            .OrderByDescending(s => s.ConnectedAtUtc).ThenBy(s => s.SessionId, StringComparer.Ordinal).FirstOrDefault();
+        if (session is null || string.IsNullOrWhiteSpace(mirrorId)) return false;
+        var nonce = Guid.NewGuid().ToString("N");
+        lock (_lock)
+        {
+            if (_disposed || _ownership != CrossControlOwnership.LocalWindows) return false;
+            _activeDeviceId = deviceId;
+            _activeSessionId = session.SessionId;
+            _activeNonce = nonce;
+            _mirrorId = mirrorId;
+            _mirrorNotice = null;
+            _ownership = CrossControlOwnership.MirrorPending;
+        }
+        var request = JsonSerializer.SerializeToElement(new { nonce, mirrorId }, ProtocolJson.Options);
+        if (!_sendEnvelope(deviceId, session.SessionId, CrossControlProtocol.SessionRequest, request))
+        {
+            StopMirrorControl(mirrorId);
+            return false;
+        }
+        StateChanged?.Invoke();
+        _ = ExpireMirrorRequestAsync(nonce);
+        return true;
+    }
+
+    private async Task ExpireMirrorRequestAsync(string nonce)
+    {
+        await Task.Delay(5000).ConfigureAwait(false);
+        string dev, sess;
+        lock (_lock)
+        {
+            if (_ownership != CrossControlOwnership.MirrorPending || _activeNonce != nonce) return;
+            dev = _activeDeviceId!;
+            sess = _activeSessionId!;
+            ResetOwnershipLocked(ComputeReadyStatusLocked(), false);
+            _mirrorNotice = "Enable Nexus Accessibility and authorize this PC in Cross Control on your phone.";
+        }
+        SendStop(dev, sess, "mirror_timeout");
+        StateChanged?.Invoke();
+    }
+
+    public void StopMirrorControl(string? mirrorId = null)
+    {
+        string dev, sess;
+        lock (_lock)
+        {
+            if (_mirrorId == null || (mirrorId != null && mirrorId != _mirrorId)) return;
+            dev = _activeDeviceId!;
+            sess = _activeSessionId!;
+            ResetOwnershipLocked(ComputeReadyStatusLocked(), false);
+        }
+        SendStop(dev, sess, "mirror_control_stopped");
+        StateChanged?.Invoke();
+    }
+
+    public bool SendMirrorInput(string deviceId, string mirrorId, MirrorInput input)
+    {
+        if (!input.Valid) return false;
+        string nonce, session;
+        lock (_lock)
+        {
+            if (_ownership != CrossControlOwnership.MirrorActive || _mirrorId != mirrorId ||
+                _activeDeviceId != deviceId || _activeNonce == null || _activeSessionId == null) return false;
+            nonce = _activeNonce;
+            session = _activeSessionId;
+        }
+        var action = input.Action;
+        var key = action is "text" or "enter" or "backspace" or "delete" or "space";
+        var payload = key
+            ? JsonSerializer.SerializeToElement(new { nonce, mirrorId, kind = action == "text" ? "text" : "key",
+                key = action, text = input.Text }, ProtocolJson.Options)
+            : JsonSerializer.SerializeToElement(new { nonce, mirrorId, action, x = input.X, y = input.Y,
+                startX = input.StartX, startY = input.StartY, dy = input.Scroll }, ProtocolJson.Options);
+        return _sendEnvelope(deviceId, session, key ? CrossControlProtocol.Key : CrossControlProtocol.Input, payload);
     }
 
     public void UpdateConfig(CrossControlConfig config)
@@ -318,7 +426,7 @@ public sealed class CrossControlService : IDisposable
                 _phoneRotation = cached.Rotation;
             }
             shouldHook = normalized.Enabled && !string.IsNullOrWhiteSpace(normalized.TargetDeviceId);
-            if (!shouldHook)
+            if (!shouldHook && _mirrorId == null)
             {
                 ResetOwnershipLocked("Disabled", restoreEdgeCursor: wasControlling);
             }
@@ -444,10 +552,11 @@ public sealed class CrossControlService : IDisposable
         int parkX = 0;
         int parkY = 0;
         bool shouldPark = false;
+        bool stopUnsupported = false;
 
         lock (_lock)
         {
-            if (_ownership != CrossControlOwnership.Handshaking ||
+            if (_ownership is not (CrossControlOwnership.Handshaking or CrossControlOwnership.MirrorPending) ||
                 _activeDeviceId != deviceId ||
                 _activeSessionId != sessionId ||
                 _activeNonce != nonce)
@@ -455,7 +564,28 @@ public sealed class CrossControlService : IDisposable
                 return;
             }
 
-            if (accepted)
+            if (_ownership == CrossControlOwnership.MirrorPending)
+            {
+                if (accepted && payload.TryGetProperty("mirrorId", out var id) && id.GetString() == _mirrorId)
+                {
+                    _ownership = CrossControlOwnership.MirrorActive;
+                    _handshakeAccepted = true;
+                    _statusMessage = "Controlling mirrored screen";
+                }
+                else
+                {
+                    stopUnsupported = accepted;
+                    ResetOwnershipLocked(ComputeReadyStatusLocked(), false);
+                    _mirrorNotice = reason switch
+                    {
+                        "phone_locked_or_screen_off" => "Unlock your phone to control it.",
+                        "not_authorized_on_phone" => "Authorize this PC in Cross Control on your phone, then restart the mirror.",
+                        "mirror_not_allowed" => "Restart mirroring and choose Allow control on the phone.",
+                        _ => "Check Cross Control on the phone and update both apps."
+                    };
+                }
+            }
+            else if (accepted)
             {
                 int vLeft = GetSystemMetrics(SM_XVIRTUALSCREEN);
                 int vTop = GetSystemMetrics(SM_YVIRTUALSCREEN);
@@ -486,6 +616,7 @@ public sealed class CrossControlService : IDisposable
             changed = true;
         }
 
+        if (stopUnsupported) SendStop(deviceId, sessionId, "update_required");
         if (shouldPark)
         {
             if (_hookThreadId != 0)
@@ -574,6 +705,8 @@ public sealed class CrossControlService : IDisposable
         _activeDeviceId = null;
         _activeSessionId = null;
         _activeNonce = null;
+        _mirrorId = null;
+        _mirrorNotice = null;
         _pendingDx = 0;
         _pendingDy = 0;
         _pendingScrollX = 0;
@@ -901,7 +1034,7 @@ public sealed class CrossControlService : IDisposable
 
         lock (_lock)
         {
-            if (!_config.Enabled) return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+            if (!_config.Enabled || _mirrorId != null) return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 
             if (_ownership == CrossControlOwnership.Handshaking && now - _handshakeStartedTick > 1500)
             {
@@ -968,6 +1101,8 @@ public sealed class CrossControlService : IDisposable
 
                     lock (_lock)
                     {
+                        if (_ownership != CrossControlOwnership.LocalWindows)
+                            return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
                         _ownership = CrossControlOwnership.Handshaking;
                         _activeDeviceId = session.DeviceId;
                         _activeSessionId = session.SessionId;

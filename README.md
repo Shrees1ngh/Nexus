@@ -28,9 +28,15 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 - **Quick Actions & Ecosystem Tools (`device.find.v1`, `pc.remote.v1`, `screen.mirror.v1`, `pc.display.v1`):** All 8 Home Quick Action tiles and interactive Tools workspaces are live:
   - **Find phone (`device.find.v1`):** Rings your phone at `USAGE_ALARM` audio + vibration + optional SOS torch flash even when media/ringer is muted, with notification **Stop ringing** action, 5–120s auto-stop, and per-host opt-out.
   - **Control phone (`device.controls.v1`):** One-tap Home focus/highlight + live Phone controls sync for media volume, brightness, audio route, DND, torch, and ring mode.
-  - **Mirror screen (`screen.mirror.v1`):** Real-time Android → Windows screen mirroring (`MediaProjection` + `H264SurfaceEncoder` over `/ws/screen` `NXSM` frames + Media Foundation H.264 decode + Fullscreen viewer).
+  - **Mirror screen (`screen.mirror.v1`):** Real-time Android → Windows video with optional mouse and keyboard control in both viewers.
   - **PC remote (`pc.remote.v1`):** Opt-in (`default = false`) Android → Windows trackpad, Unicode keyboard, presentation remote (`F5`/`Shift+F5`/arrows/`B`/`Esc`), CoreAudio master volume/mute, media keys, and confirmed `LockWorkStation`.
   - **Second screen (`pc.display.v1`):** User-mode Windows monitor casting over `/ws/display` (`NXDP` JPEG frames + monitor selector + optional touch-to-click input gated by PC Remote permission; notes transparently when no `IddCx` extended display driver is installed).
+
+### Control a mirrored Android screen
+
+On Android, open **Tools → Cross Control**, enable the Nexus accessibility service and turn on **Allow mouse sharing** for your paired PC. Start a new mirror session, choose **Allow control** and approve entire-screen sharing. Choose **View only** to share without granting mirror input.
+
+On Windows, select **Control phone** above the preview. Click to tap, hold and release for a long press, drag and release to swipe, use the wheel to scroll, or right-click for Back. Click an editable field before typing. Password fields and some custom editors do not support this input path. **Stop control** leaves video running. The phone's **STOP** overlay revokes control for that mirror session.
 
 ### Phone calls on Windows
 

@@ -15,6 +15,17 @@ class CrossControlTests {
     private val nonce = "nonce-1"
 
     @Test
+    fun mapsMirroredGesturesIgnoringLetterbox() {
+        fun point(x: Double, y: Double) = CrossControlProtocol.displayPoint(x, y, 600, 1200, 2400, 1200)
+        assertEquals(0.5f to 0.5f, point(0.5, 0.5))
+        assertEquals(0.25f to 0f, point(0.25, 0.375))
+        assertNull(point(0.5, 0.2))
+        assertNull(point(Double.NaN, 0.5))
+        assertNull(CrossControlProtocol.displayPoint(0.5, 0.2, 0, 0, 1080, 2400))
+        assertEquals(0.1f to 0.7f, CrossControlProtocol.displayPoint(0.1, 0.7, 540, 1200, 1080, 2400))
+    }
+
+    @Test
     fun rejectsUnsupportedActionsAndBounds() {
         assertTrue(CrossControlProtocol.isValidAction("move"))
         assertTrue(CrossControlProtocol.isValidAction("click"))

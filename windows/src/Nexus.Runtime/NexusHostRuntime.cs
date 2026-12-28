@@ -472,7 +472,13 @@ public sealed class NexusHostRuntime : INexusHostController
                         _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
                     isDeviceAuthorized: devId => _wsHandler?.IsDeviceConnectedAndTrusted(devId) ?? false,
                     log: EmitLog);
-                _screenMirrorService.StatusChanged += snap => RaiseSafe(ScreenMirrorStatusChanged, snap);
+                _screenMirrorService.StatusChanged += snap =>
+                {
+                    if (_crossControlService?.GetState().MirrorId is { } active &&
+                        (snap.State != ScreenMirrorState.Streaming || snap.SessionId != active))
+                        _crossControlService.StopMirrorControl(active);
+                    RaiseSafe(ScreenMirrorStatusChanged, snap);
+                };
                 _screenMirrorService.PreviewFrameReady += (buf, w, h, gen) =>
                 {
                     try { ScreenMirrorPreviewFrameReady?.Invoke(buf, w, h, gen); } catch { }
@@ -1207,6 +1213,16 @@ public sealed class NexusHostRuntime : INexusHostController
 
     public void SetScreenMirrorAudioMuted(bool muted) =>
         _screenMirrorService?.SetAudioMuted(muted);
+
+    public bool StartMirrorControl(string mirrorId) =>
+        GetScreenMirrorStatus() is { State: ScreenMirrorState.Streaming, DeviceId: { } device, SessionId: var id } &&
+        id == mirrorId && _crossControlService?.StartMirrorControl(device, mirrorId) == true;
+
+    public void StopMirrorControl(string mirrorId) => _crossControlService?.StopMirrorControl(mirrorId);
+
+    public bool SendMirrorInput(string mirrorId, MirrorInput input) =>
+        GetScreenMirrorStatus() is { State: ScreenMirrorState.Streaming, DeviceId: { } device, SessionId: var id } &&
+        id == mirrorId && _crossControlService?.SendMirrorInput(device, mirrorId, input) == true;
 
     public PcDisplayStatusSnapshot GetPcDisplayStatus() =>
         _pcDisplayCastService?.CurrentSnapshot

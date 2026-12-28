@@ -1,4 +1,5 @@
 <UserControl x:Class="Nexus.Desktop.Views.ScreenMirrorView"
+             xmlns:views="clr-namespace:Nexus.Desktop.Views"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <UserControl.Resources>
@@ -183,10 +184,7 @@
         <!-- Phone Mirror Stage -->
         <Border Style="{DynamicResource CardBorderStyle}" Background="#101215" CornerRadius="14" MinHeight="460" Padding="12">
             <Grid>
-                <Image Source="{Binding ScreenMirrorPreviewImage}"
-                       Stretch="Uniform"
-                       MaxHeight="660"
-                       RenderOptions.BitmapScalingMode="HighQuality"
+                <views:MirrorSurface MaxHeight="710"
                        Visibility="{Binding HasScreenMirrorFrame, Converter={StaticResource BoolToVis}}" />
 
                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"

@@ -1,5 +1,9 @@
 # Nexus Development Log
 
+## 2026-12-28 — Control in the mirrored screen
+
+Windows 0.7.0.9 and Android build 15 add an opt-in control session to both mirror viewers. Pointer actions, Back, Home and text use the existing paired Cross Control channel. Tests cover coordinate mapping, authorization scope, session acknowledgement, input bounds and stop. Live device interaction requires the user's Android capture approval.
+
 ## 2026-12-28 — Compact call controls
 
 Version 0.7.0.8 puts answer and decline beside the caller name. The active popup keeps mute, audio and end controls visible. Audio opens a phone and PC selector plus independent PC speaker and microphone menus. The Bluetooth routing policy is unchanged.

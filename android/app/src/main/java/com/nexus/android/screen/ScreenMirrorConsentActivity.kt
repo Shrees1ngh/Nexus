@@ -2,6 +2,10 @@ package com.nexus.android.screen
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.media.projection.MediaProjectionConfig
+import com.nexus.android.NexusApplication
+import com.nexus.android.crosscontrol.CrossControlAccessibilityService
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -87,6 +91,27 @@ class ScreenMirrorConsentActivity : ComponentActivity() {
 
     private fun launchMediaProjection() {
         val mgr = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projectionLauncher.launch(mgr.createScreenCaptureIntent())
+        val container = (application as NexusApplication).container
+        val peer = container.activeCrossControlPeer()
+        if (peer == null || !container.isCrossControlAuthorized(peer.id) || !CrossControlAccessibilityService.available()) {
+            projectionLauncher.launch(mgr.createScreenCaptureIntent())
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Allow control while mirroring?")
+            .setMessage("Allow ${container.crossControlHostName() ?: "this PC"} to tap, swipe and type on your entire screen during this mirror session. Use STOP on your phone to end control.")
+            .setNegativeButton("View only") { _, _ -> projectionLauncher.launch(mgr.createScreenCaptureIntent()) }
+            .setPositiveButton("Allow control") { _, _ ->
+                ScreenMirrorController.allowControl(requireNotNull(sessionId), peer)
+                val capture = if (Build.VERSION.SDK_INT >= 34) {
+                    mgr.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                } else mgr.createScreenCaptureIntent()
+                projectionLauncher.launch(capture)
+            }
+            .setOnCancelListener {
+                sessionId?.let { id -> ScreenMirrorController.sendReject(id, "cancelled", "Cancelled on phone.", applicationContext) }
+                finish()
+            }
+            .show()
     }
 }

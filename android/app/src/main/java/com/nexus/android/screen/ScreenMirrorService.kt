@@ -461,6 +461,7 @@ class ScreenMirrorService : Service() {
     }
 
     private fun stopMirror(notifyPeer: Boolean, reason: String?) {
+        ScreenMirrorController.revokeControl(activeSessionId)
         running.set(false)
         socketOpened.set(false)
         ScreenMirrorController.setAudioStreaming(false)

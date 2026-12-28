@@ -266,6 +266,9 @@ public interface INexusHostController : IAsyncDisposable
     bool RequestStartScreenMirror(string deviceId, int maxLongEdge = 1280, int targetFps = 30, int bitrateBps = 4_000_000) => false;
     void StopScreenMirrorSession(string reason = "Stopped on Windows.") { }
     void SetScreenMirrorAudioMuted(bool muted) { }
+    bool StartMirrorControl(string mirrorId) => false;
+    void StopMirrorControl(string mirrorId) { }
+    bool SendMirrorInput(string mirrorId, MirrorInput input) => false;
 
     PcDisplayStatusSnapshot GetPcDisplayStatus() =>
         new(false, null, null, 0, 0, 0, false, [], "Standby");

@@ -1,6 +1,7 @@
 package com.nexus.android.screen
 
 import com.nexus.android.protocol.MessageTypes
+import com.nexus.android.crosscontrol.CrossControlPeer
 import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.protocol.ScreenMirrorKeyframeRequestPayload
 import com.nexus.android.protocol.ScreenMirrorSessionAcceptPayload
@@ -33,6 +34,14 @@ class ScreenMirrorControllerTest {
         ScreenMirrorController.attachKeyframeHandler { keyframeCount++ }
 
         ScreenMirrorController.onConsentApproved("s-1", "tok-1", 592, 1280, 30, 2L)
+        val pc = CrossControlPeer("paired-pc", 7)
+        assertFalse(ScreenMirrorController.canControl("s-1", pc))
+        ScreenMirrorController.allowControl("s-1", pc)
+        assertTrue(ScreenMirrorController.canControl("s-1", pc))
+        assertFalse(ScreenMirrorController.canControl("s-1", pc.copy(generation = 8)))
+        assertFalse(ScreenMirrorController.canControl("other", pc))
+        ScreenMirrorController.revokeControl("s-1")
+        assertFalse(ScreenMirrorController.canControl("s-1", pc))
         assertTrue(ScreenMirrorController.uiState.value.isMirroring)
         assertEquals(592, ScreenMirrorController.uiState.value.width)
         assertEquals(1280, ScreenMirrorController.uiState.value.height)
