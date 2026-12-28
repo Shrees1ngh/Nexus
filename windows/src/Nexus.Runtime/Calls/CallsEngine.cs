@@ -59,6 +59,7 @@ public sealed class CallsEngine : IDisposable
         public SnapshotBuffer? PendingRecents { get; set; }
         public SnapshotBuffer? PendingContacts { get; set; }
         public CallsLiveStatePayload? LiveCall { get; set; }
+        public DateTimeOffset PcAudioIntentUntil { get; set; }
         public string? LastFeedback { get; set; }
         public bool LastFeedbackIsError { get; set; }
     }
@@ -140,7 +141,7 @@ public sealed class CallsEngine : IDisposable
             if (!_devices.Remove(deviceId)) return;
         }
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            _audioCoordinator?.SetCallSessionState(null, null, false);
+            _audioCoordinator?.StopForDevice(deviceId);
         RaiseChanged();
     }
 
@@ -153,7 +154,7 @@ public sealed class CallsEngine : IDisposable
             _devices.Remove(deviceId);
         }
         if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-            _audioCoordinator?.SetCallSessionState(null, null, false);
+            _audioCoordinator?.StopForDevice(deviceId);
         RaiseChanged();
     }
 
@@ -182,6 +183,7 @@ public sealed class CallsEngine : IDisposable
                     st.PendingRecents = null;
                     st.PendingContacts = null;
                     st.LiveCall = null;
+                    st.PcAudioIntentUntil = default;
                     st.LastFeedback = "Phone calls & contacts disabled for this device.";
                     st.LastFeedbackIsError = false;
                 }
@@ -192,7 +194,7 @@ public sealed class CallsEngine : IDisposable
         {
             CancelPendingForDevice(deviceId);
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
-                _audioCoordinator?.SetCallSessionState(null, null, false);
+                _audioCoordinator?.StopForDevice(deviceId);
         }
         else if (activeSession is not null && isSupported)
         {
@@ -241,22 +243,7 @@ public sealed class CallsEngine : IDisposable
         {
             return (false, "Enter a valid phone number first.");
         }
-        var result = SendCommand(deviceId, CallsActions.Dial, sanitized, provider, simId);
-        if (result.Sent &&
-            (provider is null || string.Equals(provider, CallsProviders.Sim, StringComparison.OrdinalIgnoreCase)) &&
-            OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) &&
-            _audioCoordinator is not null)
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await _audioCoordinator.TryRouteActiveCallToPcAsync();
-                }
-                catch { }
-            });
-        }
-        return result;
+        return SendCommand(deviceId, CallsActions.Dial, sanitized, provider, simId);
     }
 
     public (bool Sent, string? ErrorMessage) SendText(
@@ -272,23 +259,48 @@ public sealed class CallsEngine : IDisposable
         return SendCommand(deviceId, CallsActions.OpenSms, sanitized, provider, null);
     }
 
-    public (bool Sent, string? ErrorMessage) SendAnswer(string deviceId)
+    public async Task<(bool Sent, string? ErrorMessage)> SendAnswerAsync(string deviceId)
     {
-        var result = SendCommand(deviceId, CallsActions.Answer, null);
-        if (result.Sent &&
-            OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) &&
-            _audioCoordinator is not null)
+        DeviceState session;
+        CallsLiveStatePayload ringing;
+        string? bluetoothName;
+        lock (_lock)
         {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await _audioCoordinator.TryRouteActiveCallToPcAsync();
-                }
-                catch { }
-            });
+            if (_disposed || !_enabledDeviceIds.Contains(deviceId) ||
+                !_devices.TryGetValue(deviceId, out var current) || !current.IsSupported ||
+                current.AndroidStatus is not { EnabledForHost: true } status ||
+                current.LiveCall is not { CallState: CallsLiveStates.Ringing, CanAnswer: true } incoming)
+                return (false, "The phone is no longer available to answer.");
+            session = current;
+            ringing = incoming;
+            session.PcAudioIntentUntil = DateTimeOffset.UtcNow + CommandTimeout;
+            bluetoothName = status.BluetoothDeviceName;
         }
-        return result;
+
+        bool StillRinging()
+        {
+            lock (_lock)
+                return !_disposed && _enabledDeviceIds.Contains(deviceId) &&
+                    _devices.GetValueOrDefault(deviceId) == session && session.LiveCall == ringing &&
+                    session.AndroidStatus?.EnabledForHost == true;
+        }
+
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) &&
+            _audioCoordinator is not null && !string.IsNullOrWhiteSpace(bluetoothName))
+        {
+            try
+            {
+                if (await _audioCoordinator.TryAcceptIncomingCallOnHfpAsync(bluetoothName, StillRinging))
+                    return (true, null);
+            }
+            catch (Exception ex)
+            {
+                _log?.Invoke($"[CallsHFP] Native answer failed: {ex.GetType().Name}");
+            }
+        }
+        if (!StillRinging()) return (false, null);
+        _log?.Invoke("[CallsHFP] Using Android answer fallback.");
+        return SendCommand(deviceId, CallsActions.Answer, null);
     }
 
     public (bool Sent, string? ErrorMessage) SendEnd(string deviceId) =>
@@ -345,6 +357,8 @@ public sealed class CallsEngine : IDisposable
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
                 {
                     _audioCoordinator?.SetTargetDeviceInfo(deviceName, status.BluetoothDeviceName);
+                    if (!status.EnabledForHost)
+                        _audioCoordinator?.StopForDevice(deviceId);
                 }
                 RaiseChanged();
                 break;
@@ -431,6 +445,7 @@ public sealed class CallsEngine : IDisposable
                 catch { return; }
                 if (!CallsProtocolValidator.ValidateLiveState(live, serializedEnvelopeBytes).IsValid || live is null) return;
                 var isOffhook = false;
+                bool preferPc;
                 string? deviceName = null;
                 lock (_lock)
                 {
@@ -438,6 +453,9 @@ public sealed class CallsEngine : IDisposable
                     if (!_devices.TryGetValue(deviceId, out var st) || st.SessionId != sessionId) return;
                     if (live.SequenceNumber <= st.LastLiveSeq) return;
                     st.LastLiveSeq = live.SequenceNumber;
+                    preferPc = st.PcAudioIntentUntil > DateTimeOffset.UtcNow;
+                    if (live.CallState != CallsLiveStates.Ringing || st.LiveCall?.CallState != CallsLiveStates.Ringing)
+                        st.PcAudioIntentUntil = default;
                     st.LiveCall = live.CallState == CallsLiveStates.Idle ? null : live;
                     st.LastFeedback = null;
                     st.LastFeedbackIsError = false;
@@ -446,10 +464,10 @@ public sealed class CallsEngine : IDisposable
                 }
                 if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
                 {
-                    _audioCoordinator?.SetCallSessionState(
-                        isOffhook ? deviceId : null,
-                        isOffhook ? deviceName : null,
-                        isOffhook);
+                    if (isOffhook)
+                        _audioCoordinator?.SetCallSessionState(deviceId, deviceName, true, preferPc);
+                    else
+                        _audioCoordinator?.StopForDevice(deviceId);
                 }
                 RaiseChanged();
                 break;
@@ -480,6 +498,8 @@ public sealed class CallsEngine : IDisposable
                 {
                     if (_devices.TryGetValue(deviceId, out var st) && st.SessionId == sessionId)
                     {
+                        if (ack.Action is CallsActions.Answer or CallsActions.Dial && ack.Status != CallsAckStatuses.Executed)
+                            st.PcAudioIntentUntil = default;
                         st.LastFeedback = ack.Detail ?? ack.Status;
                         st.LastFeedbackIsError = ack.Status is not (CallsAckStatuses.Executed or CallsAckStatuses.DialerOpened);
                     }
@@ -531,9 +551,20 @@ public sealed class CallsEngine : IDisposable
         entry.TimeoutTimer = new Timer(_ => OnCommandTimeout(envId, deviceId, sess), null, CommandTimeout, Timeout.InfiniteTimeSpan);
         _pending[envId] = entry;
 
+        if (action == CallsActions.Dial)
+        {
+            lock (_lock)
+                if (_devices.TryGetValue(deviceId, out var st) && st.SessionId == sess)
+                    st.PcAudioIntentUntil = DateTimeOffset.UtcNow + CommandTimeout;
+        }
+
         if (!_sendRawEnvelope(deviceId, sess, json))
         {
             if (_pending.TryRemove(envId, out var removed)) removed.Dispose();
+            lock (_lock)
+                if (action is CallsActions.Dial or CallsActions.Answer &&
+                    _devices.TryGetValue(deviceId, out var st) && st.SessionId == sess)
+                    st.PcAudioIntentUntil = default;
             return (false, "Failed to reach phone.");
         }
 

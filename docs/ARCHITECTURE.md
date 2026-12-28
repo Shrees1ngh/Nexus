@@ -1,5 +1,21 @@
 # Nexus Architecture
 
+## Bluetooth call audio
+
+In 0.7.0.6 only desktop Answer and Dial request automatic PC routing. The intent expires with the command timeout and is consumed on off-hook. The Windows monitor tracks one call ID on the registered line. A manual device choice or a confirmed local route ends automatic switching. Phone and PC actions target RemoteDevice and LocalDevice respectively.
+
+The coordinator opens WASAPI only after observing a local route, releases it on return to the phone, and invalidates outstanding discovery results on route changes. The mic indicator tracks capture separately from audio health. PC audio requires recent frame writes in both directions. A stall triggers one stream restart per handover, preserving Nexus mute.
+
+For a mono Bluetooth output, the Windows uplink asks WASAPI to convert the laptop microphone to the phone endpoint's mix format at capture time. The renderer takes that format directly. If the capture client rejects conversion, the relay falls back to render-side conversion. The reverse direction retains its previous path. Local diagnostics report session mute, volume, frame counts and a signal-present flag for floating-point mic packets. No audio samples are logged.
+
+Starting with 0.7.0.4, an ended or lost Windows call cannot be selected for native answering. If Android remains off-hook and the registered transport has no live line for six consecutive checks, Nexus calls ConnectAsync once without unregistering the phone. Further attempts require the user to choose Use PC audio.
+
+In 0.7.0.3 a desktop Answer action first checks for a unique matching Bluetooth name on the registered phone line and a single incoming call. It rechecks the enabled Android session and ringing state before answering. If native answering is unavailable, the same ringing session can receive the Android command. WASAPI streams use the Communications category and a primed playback buffer. Windows route monitoring continues after the first local sample. A manual retry targets the monitored call. Diagnostics count frames written and flagged silent without recording audio.
+
+The automatic PC request can retry once after three seconds while the line still reports the phone route. This supersedes the stream-first startup used in 0.7.0.2.
+
+Android reports the cellular call state over the authenticated connection. The Windows MSIX registers the phone transport and starts routing on off-hook. Audio stays on Bluetooth and local WASAPI streams. When Bluetooth and audio container IDs differ, Nexus accepts a unique hands-free speaker and microphone pair in one container matching the paired name. Both are excluded from local output and input choices. Registration alone cannot confirm streaming.
+
 ## Phase 2: Real-Time Communication (Native WebSockets)
 
 Phase 2 preserves the Phase 1 HTTP + JSON endpoints for message submission, initial history, and recovery, and adds an authenticated `/ws` WebSocket endpoint for instant push delivery and real-time connection health monitoring.

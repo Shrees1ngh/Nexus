@@ -1,11 +1,107 @@
 using Nexus.Runtime.Calls;
+using Nexus.Core.Protocol;
+using System.Text.Json;
 
 namespace Nexus.Desktop.Tests;
 
 internal static class CallsHfpPocTests
 {
-    public static async Task RunAllAsync(Action<string> pass, Action<bool, string> assert)
+    public static async Task RunAllAsync(Action<string> pass, Action<bool, string> assert, bool testHardwareMute = true)
     {
+        var samples = new float[] { 0, -0.25f, 0.125f, float.NaN, float.PositiveInfinity };
+        assert(WindowsAudioEndpointService.MeasureFloatPeak(
+            System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.AsSpan())) == 0.25f,
+            "Read a negative mic peak and ignore non-finite samples");
+        assert(WindowsAudioEndpointService.MeasureFloatPeak(new byte[640]) == 0,
+            "A full packet of zeroes is silent even without the WASAPI silent flag");
+        pass("Microphone signal detection");
+
+        const CallAudioTarget pc = CallAudioTarget.Pc, handset = CallAudioTarget.Phone;
+        var routing = new CallAudioSwitchPolicy(preferPc: false);
+        CallAudioTarget? Next(double seconds, CallAudioTarget current, CallAudioTarget? request = null) =>
+            routing.Next(TimeSpan.FromSeconds(seconds), current, request);
+        assert(Next(0, handset) == null && Next(14, handset) == null, "Respect handset answers");
+        assert(Next(30, handset, pc) == pc && Next(31, pc, pc) == null, "Move to PC once on request");
+        assert(Next(35, pc, handset) == handset && Next(36, handset) == null &&
+            Next(40, handset, pc) == pc, "Repeated handovers in one call");
+        routing = new(preferPc: true);
+        assert(Next(0, handset) == pc && Next(2, handset) == null &&
+            Next(3, handset) == pc && Next(6, handset) == null, "Only one delayed desktop retry");
+        routing = new(preferPc: true);
+        assert(Next(0, handset) == pc && Next(1, pc) == null && Next(5, handset) == null,
+            "Do not undo a switch back to phone");
+        routing = new(preferPc: true);
+        assert(Next(0, handset, handset) == null && Next(4, handset) == null, "Manual choice cancels automatic routing");
+        pass("Handset and desktop call routing, manual transfers and bounded retry");
+
+        assert(!RelayHealth.HasRecentFrames(-1, -1, 500) && !RelayHealth.HasRecentFrames(10, 1500, 1600)
+            && RelayHealth.HasRecentFrames(1500, 1500, 1600), "Require recent data in both directions");
+        var health = new RelayHealth();
+        health.Started(0);
+        assert(!health.CanStart && !health.ShouldReopen(false, 1500) && health.ShouldReopen(false, 1700),
+            "Wait for Bluetooth startup before reopening");
+        health.Started(1800);
+        assert(!health.ShouldReopen(false, 3500) && health.IsStalled && !health.CanStart, "Bound zero-frame recovery");
+        health.Reset();
+        assert(health.CanStart && !health.IsStalled, "Fresh handles on next transfer");
+        health.Started(4000);
+        assert(!health.ShouldReopen(true, 6000) && !health.ShouldReopen(false, 6500) &&
+            health.ShouldReopen(false, 8200), "Recover a mid-call stall");
+        pass("HFP frame health and recovery across route changes");
+
+        var phone = new PhoneLineTransportCandidate("line", "My Phone");
+        assert(CallTransportService.IsUniquePhone([phone], "my phone", "line"), "Matching native line");
+        assert(!CallTransportService.IsUniquePhone([phone], "My", "line"), "No partial match for native answer");
+        assert(!CallTransportService.IsUniquePhone([phone], "My Phone", "other"), "Wrong registered line");
+        assert(!CallTransportService.IsUniquePhone([phone, phone with { DeviceId = "other" }], "My Phone", "line"),
+            "Ambiguous phones must use the paired Android channel");
+        pass("Native Bluetooth answer selection");
+        var recovery = new CallLineRecovery();
+        assert(!recovery.ShouldReconnect(true, true), "Never reconnect a valid line");
+        for (var i = 0; i < 5; i++)
+            assert(!recovery.ShouldReconnect(false, false), "Wait through short line changes");
+        assert(recovery.ShouldReconnect(false, false) && !recovery.ShouldReconnect(false, false),
+            "Reconnect a stale Windows line only once automatically");
+        assert(recovery.ShouldReconnect(false, true), "Permit deliberate retry after failure");
+        pass("Recovery after a Bluetooth service restart");
+
+        var sent = new List<string>();
+        using (var engine = new CallsEngine((_, _, json) => { sent.Add(json); return true; }))
+        {
+            engine.SetEnabledForDevice("phone", true);
+            engine.OnPeerConnected("phone", [Capabilities.CallsV1], "session");
+            var now = DateTimeOffset.UtcNow.ToString("O");
+            void Receive<T>(string type, T body) => engine.HandleIncomingControlMessage(
+                "phone", "session", type, null, null, JsonSerializer.SerializeToElement(body, ProtocolJson.Options), 256);
+            Receive(MessageTypes.CallsStatus, new CallsStatusPayload(1, now, true, true, true, true, true, true, true));
+            Receive(MessageTypes.CallsLiveState, new CallsLiveStatePayload(1, now, CallsLiveStates.Ringing, CanAnswer: true));
+            sent.Clear();
+            assert((await engine.SendAnswerAsync("phone")).Sent && sent.Count == 1 &&
+                sent[0].Contains(MessageTypes.CallsCommand), "Android fallback should send one answer");
+            Receive(MessageTypes.CallsLiveState, new CallsLiveStatePayload(2, now, CallsLiveStates.Idle));
+            assert(!(await engine.SendAnswerAsync("phone")).Sent && sent.Count == 1, "Do not answer a finished call");
+        }
+        pass("Android answer fallback and stale call protection");
+
+        var btId = Guid.NewGuid();
+        var audioId = Guid.NewGuid();
+        WindowsAudioEndpointInfo Endpoint(string id, Guid group, AudioEndpointFlow flow) =>
+            new(id, "Audio (Test Phone Hands-Free HF Audio)", flow, group, "", @"BTHHFENUM\BthHFPAudio",
+                true, true, false, false);
+        var speaker = Endpoint("speaker", audioId, AudioEndpointFlow.Render);
+        var mic = Endpoint("mic", audioId, AudioEndpointFlow.Capture);
+        int Matches(params WindowsAudioEndpointInfo[] devices) =>
+            WindowsAudioEndpointService.MatchPhoneEndpoints(devices, btId, "Test Phone")
+                .Count(e => e.IsBluetoothHfpForPhone);
+        assert(Matches(speaker, mic) == 2, "A separate audio container must resolve both phone endpoints");
+        assert(Matches(speaker, mic with { ContainerId = Guid.NewGuid() }) == 0, "Never mix two devices");
+        var other = Guid.NewGuid();
+        assert(Matches(speaker, mic, speaker with { ContainerId = other }, mic with { ContainerId = other }) == 0,
+            "Ambiguous phone names must not select another device");
+        assert(Matches(speaker, mic, speaker with { ContainerId = btId }) == 1, "Exact identity takes priority");
+        assert(Matches(speaker, mic with { ParentDeviceId = "USB" }) == 0, "Ignore non-HFP devices");
+        pass("Phone audio container matching");
+
         using var btMonitor = new WindowsBluetoothHfpMonitor(msg => Console.WriteLine(msg));
         using var audioSvc = new WindowsAudioEndpointService(msg => Console.WriteLine(msg));
 
@@ -34,15 +130,21 @@ internal static class CallsHfpPocTests
             assert(e.Flow == expectedFlow,
                 $"CoreAudio IMMEndpoint flow mismatch for '{e.Name}' ({e.Id}): got {e.Flow}, expected {expectedFlow}");
             var fmtInfo = string.Empty;
-            if (e.IsActiveCoreAudio && WindowsAudioEndpointService.TryGetMixFormatSummary(e.Id, out var fmt))
+            if (e.IsActiveCoreAudio)
             {
+                assert(WindowsAudioEndpointService.TryGetMixFormatSummary(e.Id, out var fmt),
+                    $"Could not configure communications audio on {e.Name}");
                 fmtInfo = $" Format=({fmt})";
+                if (WindowsAudioEndpointService.TryReadEndpointLevel(e.Id, out var mute, out var level))
+                    Console.WriteLine($"[Audio level] {e.Name} muted={mute} level={level:P0}");
             }
             Console.WriteLine($"[HFP PoC]   EP [{e.Flow}] '{e.Name}' Id={e.Id} Active={e.IsActiveCoreAudio} Comm={e.IsDefaultCommunications} PhoneHfp={e.IsBluetoothHfpForPhone} Container={e.ContainerId}{fmtInfo}");
         }
 
         if (hfpPhone?.ContainerId is { } phoneCid)
         {
+            var ids = await audioSvc.FindHfpEndpointIdsByContainerAsync(phoneCid, hfpPhone.Name);
+            Console.WriteLine($"[HFP PoC] Phone render={ids.RenderId}, capture={ids.CaptureId}");
             var pnpAudio = await Windows.Devices.Enumeration.DeviceInformation.FindAllAsync(
                 "System.Devices.ClassGuid:=\"{c166523c-fe0c-4a94-a586-f1a80cfbbf3e}\"",
                 ["System.Devices.ContainerId", "{4340A6C5-93FA-4706-972C-7B648008A5A7} 8"],
@@ -60,7 +162,10 @@ internal static class CallsHfpPocTests
             }
         }
 
-        var route = await audioSvc.ResolveCallRouteAsync(hfpPhone?.ContainerId);
+        var route = await audioSvc.ResolveCallRouteAsync(hfpPhone?.ContainerId, phoneName: hfpPhone?.Name);
+        assert(!route.AvailableSpeakers.Any(e => e.Id == route.PhoneHfpRenderEndpoint?.Id) &&
+               !route.AvailableMicrophones.Any(e => e.Id == route.PhoneHfpCaptureEndpoint?.Id),
+            "Phone audio cannot be used as its own local speaker or microphone");
         Console.WriteLine($"[HFP PoC] Resolved route: HfpReady={route.IsBluetoothHfpAudioReady} CanMute={route.CanMuteMicrophone} Muted={route.IsMicrophoneMuted} Summary='{route.StatusSummary}'");
 
         // Unverified / nonexistent capture endpoint MUST be rejected safely
@@ -76,7 +181,7 @@ internal static class CallsHfpPocTests
 
         // If an active capture endpoint exists on this PC, route resolution MUST surface it and reversible mute MUST run
         var hasActiveCapture = endpoints.Any(e => e.Flow == AudioEndpointFlow.Capture && e.IsActiveCoreAudio && !e.IsBluetoothHfpForPhone);
-        if (hasActiveCapture)
+        if (testHardwareMute && hasActiveCapture)
         {
             assert(route.TargetMicrophoneEndpoint is { IsActiveCoreAudio: true },
                 "Active local microphone endpoint must be resolved as TargetMicrophoneEndpoint");
@@ -98,7 +203,7 @@ internal static class CallsHfpPocTests
                 audioSvc.StopHfpAudioRelay();
             }
         }
-        else
+        else if (testHardwareMute)
         {
             Console.WriteLine("[HFP PoC] SKIPPED reversible mic mute: no active local capture endpoint on this PC.");
         }
@@ -148,6 +253,6 @@ internal static class CallsHfpPocTests
         assert(CallTransportService.SelectMatchingTransport(fakeTransports, "Pixel")?.DeviceId == "t-1",
             "SelectMatchingTransport must fall back to fuzzy name match");
 
-        pass("Phase 1 Bluetooth HFP + CoreAudio structural discovery, route gating, and reversible mic mute verified");
+        pass("Bluetooth HFP discovery and call audio routing checks");
     }
 }

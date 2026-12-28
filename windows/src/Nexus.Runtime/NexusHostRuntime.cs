@@ -1150,14 +1150,22 @@ public sealed class NexusHostRuntime : INexusHostController
     public (bool Sent, string? ErrorMessage) OpenSmsForNumber(string deviceId, string phoneNumber, string? provider = null) =>
         _callsEngine?.SendText(deviceId, phoneNumber, provider) ?? (false, "Host runtime is not running.");
 
-    public (bool Sent, string? ErrorMessage) AnswerPhoneCall(string deviceId) =>
-        _callsEngine?.SendAnswer(deviceId) ?? (false, "Host runtime is not running.");
+    public Task<(bool Sent, string? ErrorMessage)> AnswerPhoneCallAsync(string deviceId) =>
+        _callsEngine?.SendAnswerAsync(deviceId) ??
+        Task.FromResult<(bool, string?)>((false, "Host runtime is not running."));
 
     public (bool Sent, string? ErrorMessage) EndPhoneCall(string deviceId) =>
         _callsEngine?.SendEnd(deviceId) ?? (false, "Host runtime is not running.");
 
     public Calls.CallsAudioState? GetCallsAudioState() =>
         _callsEngine?.CurrentAudioState;
+
+    public void RequestCallAudio(string deviceId, Calls.CallAudioTarget target)
+    {
+        if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041) &&
+            _callsEngine?.IsEnabledForDevice(deviceId) == true)
+            _callsAudioCoordinator?.RequestAudio(deviceId, target);
+    }
 
     public (bool Success, string? ErrorMessage) SetCallMicrophoneMuted(bool muted) =>
         _callsEngine?.SetMicrophoneMuted(muted) ?? (false, "Host runtime is not running.");

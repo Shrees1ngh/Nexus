@@ -25,7 +25,55 @@ public sealed record CallsAudioState(
     IReadOnlyList<AudioDeviceOption> AvailableMicrophones,
     string StatusSummary,
     bool HasPackageIdentity = false,
-    bool IsTransportRegistered = false);
+    bool IsTransportRegistered = false,
+    bool CanRequestPcAudio = false,
+    bool CanRequestPhoneAudio = false);
+
+// Allow one fresh pair of WASAPI clients per PC handover if either
+// direction fails to move frames. Silence still counts as data.
+public sealed class RelayHealth
+{
+    private long? _waitingSince;
+    private int _starts;
+    public bool CanStart => _waitingSince is null && _starts < 2;
+    public bool IsStalled { get; private set; }
+
+    public static bool HasRecentFrames(long up, long down, long now) =>
+        up >= 0 && down >= 0 && now - up <= 1200 && now - down <= 1200;
+
+    public void Reset()
+    {
+        _starts = 0;
+        _waitingSince = null;
+        IsStalled = false;
+    }
+
+    public void Started(long now)
+    {
+        _starts++;
+        _waitingSince = now;
+    }
+
+    public bool ShouldReopen(bool flowing, long now)
+    {
+        if (_starts == 0) return false;
+        if (flowing)
+        {
+            _waitingSince = null;
+            IsStalled = false;
+            return false;
+        }
+        _waitingSince ??= now;
+        if (now - _waitingSince < 1600 || IsStalled) return false;
+        if (_starts >= 2)
+        {
+            IsStalled = true;
+            return false;
+        }
+        _waitingSince = null;
+        return true;
+    }
+}
 
 /// <summary>
 /// Coordinates Bluetooth HFP discovery, native <see cref="CallTransportService"/> registration
@@ -68,7 +116,10 @@ public sealed class CallsAudioCoordinator : IDisposable
     private string? _activeMicEndpointId;
     private string? _preferredSpeakerId;
     private string? _preferredMicId;
-    private bool _shouldRelay;
+    private bool _callActive;
+    private int _routeRevision;
+    private readonly RelayHealth _health = new();
+    private bool? _pcRoute;
     private string? _lastTransportStatus;
     private DateTimeOffset _nextTransportRetryUtc = DateTimeOffset.MinValue;
     private static readonly TimeSpan TransportRetryCooldown = TimeSpan.FromSeconds(15);
@@ -83,9 +134,32 @@ public sealed class CallsAudioCoordinator : IDisposable
         _log = log;
         _btMonitor = new WindowsBluetoothHfpMonitor(log);
         _audioService = new WindowsAudioEndpointService(log);
-        _transportService = new CallTransportService(log, () => _audioService.IsRelayRunning);
+        _transportService = new CallTransportService(log);
+        _transportService.RouteSampled += OnRouteSampled;
         _btMonitor.StateChanged += OnHardwareChanged;
         _audioService.EndpointsChanged += OnHardwareChanged;
+    }
+
+    private void OnRouteSampled(bool? local)
+    {
+        bool release;
+        lock (_gate)
+        {
+            if (_disposed || !_callActive) return;
+            bool changed = local != _pcRoute;
+            bool flowing = local == true && _audioService.IsPassingAudio;
+            bool stalled = _health.IsStalled;
+            bool restart = local == true && _health.ShouldReopen(flowing, Environment.TickCount64);
+            if (!changed && !restart && stalled == _health.IsStalled && flowing == _state.IsRelayActive) return;
+
+            release = _pcRoute == true && (changed || restart);
+            if (changed) _health.Reset();
+            if (restart) _log?.Invoke("[CallsHFP] Missing audio frames. Reopening both streams once.");
+            _pcRoute = local;
+            if (changed || restart) _routeRevision++;
+        }
+        if (release) _audioService.StopHfpAudioRelay(preserveMute: true);
+        ScheduleRefresh();
     }
 
     public CallsAudioState CurrentState
@@ -125,61 +199,66 @@ public sealed class CallsAudioCoordinator : IDisposable
             if (_disposed) return;
             _preferredSpeakerId = string.IsNullOrWhiteSpace(speakerEndpointId) ? null : speakerEndpointId;
             _preferredMicId = string.IsNullOrWhiteSpace(microphoneEndpointId) ? null : microphoneEndpointId;
-            if (_shouldRelay)
+            _routeRevision++;
+            if (_callActive)
             {
-                _audioService.StopHfpAudioRelay();
+                _health.Reset();
+                _audioService.StopHfpAudioRelay(preserveMute: true);
             }
         }
         ScheduleRefresh();
     }
 
-    public void SetCallSessionState(string? deviceId, string? deviceName, bool isActiveOffhookCall)
+    public void StopForDevice(string deviceId)
     {
-        bool stopNow = false;
-        bool routeToPcNow = false;
+        lock (_gate)
+        {
+            if (_activeCallDeviceId != deviceId) return;
+        }
+        SetCallSessionState(null, null, false);
+    }
+
+    public void SetCallSessionState(string? deviceId, string? deviceName, bool isActiveOffhookCall, bool preferPc = false)
+    {
         lock (_gate)
         {
             if (_disposed) return;
+            var active = isActiveOffhookCall && !string.IsNullOrWhiteSpace(deviceId);
+            if (_callActive && active) return;
             _activeCallDeviceId = deviceId;
-            if (!string.IsNullOrWhiteSpace(deviceName))
-            {
-                _targetDeviceName = deviceName;
-            }
-            var wasActive = _shouldRelay;
-            _shouldRelay = isActiveOffhookCall && !string.IsNullOrWhiteSpace(deviceId);
-            if (!_shouldRelay)
-            {
-                stopNow = true;
-            }
-            else if (!wasActive)
-            {
-                routeToPcNow = true;
-            }
+            if (!string.IsNullOrWhiteSpace(deviceName)) _targetDeviceName = deviceName;
+            _callActive = active;
+            _pcRoute = null;
+            _health.Reset();
+            _routeRevision++;
+            if (active)
+                _ = MonitorAsync(preferPc);
+            else
+                _transportService.CancelPendingAudioRouting();
         }
-        if (stopNow)
-        {
-            _transportService.CancelPendingAudioRouting();
-            StopRelayAndUpdate();
-        }
-        if (routeToPcNow)
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await _transportService.TryRouteActiveCallToPcAsync();
-                }
-                catch { }
-            });
-        }
+        if (!isActiveOffhookCall) StopRelayAndUpdate();
         ScheduleRefresh();
     }
 
-    public Task<bool> TryAcceptIncomingCallOnHfpAsync(CancellationToken ct = default) =>
-        _transportService.TryAcceptIncomingCallAsync(ct);
+    private async Task MonitorAsync(bool preferPc)
+    {
+        try { await _transportService.MonitorCallAudioAsync(preferPc); }
+        catch (Exception ex) { _log?.Invoke($"[CallsHFP] Route monitor failed: {ex.GetType().Name}"); }
+    }
 
-    public Task<bool> TryRouteActiveCallToPcAsync(CancellationToken ct = default) =>
-        _transportService.TryRouteActiveCallToPcAsync(ct);
+    [SupportedOSPlatform("windows10.0.20348.0")]
+    public Task<bool> TryAcceptIncomingCallOnHfpAsync(string phoneName, Func<bool> stillRinging) =>
+        _transportService.TryAcceptIncomingCallAsync(phoneName, stillRinging);
+
+    public void RequestAudio(string deviceId, CallAudioTarget target)
+    {
+        lock (_gate)
+        {
+            if (_callActive && _activeCallDeviceId == deviceId && _pcRoute.HasValue &&
+                _pcRoute.Value != (target == CallAudioTarget.Pc))
+                _transportService.RequestAudio(target);
+        }
+    }
 
     public (bool Success, string? ErrorMessage) SetMicrophoneMuted(bool muted)
     {
@@ -245,6 +324,7 @@ public sealed class CallsAudioCoordinator : IDisposable
         string? prefSpeakerId;
         string? prefMicId;
         bool wantRelay;
+        int revision;
         lock (_gate)
         {
             if (_disposed) return;
@@ -252,12 +332,14 @@ public sealed class CallsAudioCoordinator : IDisposable
             targetBtName = _targetBluetoothName;
             prefSpeakerId = _preferredSpeakerId;
             prefMicId = _preferredMicId;
-            wantRelay = _shouldRelay;
+            revision = _routeRevision;
+            wantRelay = _callActive && _pcRoute == true;
         }
 
         var paired = await _btMonitor.QueryPairedDevicesAsync(probeRfcommServices: true);
         var hfpMatch = SelectMatchingHfpDevice(paired, targetBtName ?? targetName);
-        var route = await _audioService.ResolveCallRouteAsync(hfpMatch?.ContainerId, prefSpeakerId, prefMicId);
+        var route = await _audioService.ResolveCallRouteAsync(
+            hfpMatch?.ContainerId, prefSpeakerId, prefMicId, phoneName: hfpMatch?.Name);
 
         var hasPackageIdentity = PackageIdentity.HasPackageIdentity;
         var transports = await _transportService.FindTransportsAsync();
@@ -320,53 +402,41 @@ public sealed class CallsAudioCoordinator : IDisposable
             summary = "Call audio requires packaged Nexus (MSIX) to register with Windows";
         }
 
-        var hasEndpoints = transportMatch is not null ||
-                           (route.PhoneHfpRenderEndpoint is not null && route.PhoneHfpCaptureEndpoint is not null);
-        var hfpReady = isTransportRegistered || route.IsBluetoothHfpAudioReady;
-        var relayActive = false;
-
-        if (wantRelay && isTransportRegistered && hfpMatch?.ContainerId is { } phoneCid)
+        var hasEndpoints = route.PhoneHfpRenderEndpoint is not null && route.PhoneHfpCaptureEndpoint is not null;
+        var hfpReady = isTransportRegistered && route.IsBluetoothHfpAudioReady &&
+                       route.TargetSpeakerEndpoint is not null && route.TargetMicrophoneEndpoint is not null;
+        bool activeCallRouted;
+        bool capturing;
+        lock (_gate)
         {
-            if (!_audioService.IsRelayRunning)
+            if (_disposed || revision != _routeRevision) return;
+            if (wantRelay && hfpReady && !_audioService.IsRelayRunning && _health.CanStart)
             {
-                var (hfpRenderId, hfpCaptureId) = await _audioService.FindHfpEndpointIdsByContainerAsync(phoneCid);
-                var spkId = route.TargetSpeakerEndpoint?.Id;
-                var micId = route.TargetMicrophoneEndpoint?.Id;
-                if (!string.IsNullOrWhiteSpace(hfpRenderId) &&
-                    !string.IsNullOrWhiteSpace(hfpCaptureId) &&
-                    !string.IsNullOrWhiteSpace(spkId) &&
-                    !string.IsNullOrWhiteSpace(micId))
-                {
-                    _log?.Invoke($"[CallsHFP] Starting direct HFP endpoint relay: HfpCap={hfpCaptureId}, HfpRen={hfpRenderId}, Spk={spkId}, Mic={micId}");
-                    if (_audioService.StartHfpAudioRelay(hfpCaptureId, spkId, micId, hfpRenderId, out var relayErr))
-                    {
-                        relayActive = true;
-                        _log?.Invoke("[CallsHFP] Direct HFP endpoint relay started.");
-                    }
-                    else
-                    {
-                        _audioService.StopHfpAudioRelay();
-                        _log?.Invoke($"[CallsHFP] Direct HFP endpoint relay FAILED to start: {relayErr}");
-                    }
-                }
-                else
-                {
-                    _log?.Invoke($"[CallsHFP] Direct HFP endpoint relay skipped: missing endpoint ID (HfpCap={hfpCaptureId ?? "null"}, HfpRen={hfpRenderId ?? "null"}, Spk={spkId ?? "null"}, Mic={micId ?? "null"}).");
-                }
+                _health.Started(Environment.TickCount64);
+                _log?.Invoke("[CallsHFP] Opening audio streams on confirmed PC route.");
+                if (!_audioService.StartHfpAudioRelay(route.PhoneHfpCaptureEndpoint!.Id,
+                    route.TargetSpeakerEndpoint!.Id, route.TargetMicrophoneEndpoint!.Id,
+                    route.PhoneHfpRenderEndpoint!.Id, out var relayErr))
+                    _log?.Invoke($"[CallsHFP] Relay start failed: {relayErr}");
             }
-            else
+            else if ((!wantRelay || !hfpReady) && _audioService.IsRelayRunning)
             {
-                relayActive = true;
+                _audioService.StopHfpAudioRelay(preserveMute: _callActive);
+                _health.Reset();
+            }
+
+            activeCallRouted = wantRelay && _audioService.IsPassingAudio;
+            capturing = wantRelay && _audioService.IsRelayStreaming;
+            if (isTransportRegistered)
+            {
+                summary = activeCallRouted ? "PC audio active"
+                    : !hasEndpoints ? "Windows could not find both phone audio devices."
+                    : !hfpReady ? "Waiting for phone and PC audio devices."
+                    : wantRelay && _health.IsStalled ? "PC audio stalled. Switch to phone and try again."
+                    : wantRelay ? "Connecting PC audio..."
+                    : "Bluetooth call devices available";
             }
         }
-        else if (!wantRelay && _audioService.IsRelayRunning)
-        {
-            _log?.Invoke("[CallsHFP] Call ended — stopping direct HFP endpoint relay.");
-            _audioService.StopHfpAudioRelay();
-        }
-
-        // Only report mic/relay active when the real WASAPI HFP relay is actually running.
-        var activeCallRouted = wantRelay && relayActive;
 
         var speakers = route.AvailableSpeakers
             .Select(s => new AudioDeviceOption(s.Id, s.Name))
@@ -381,8 +451,8 @@ public sealed class CallsAudioCoordinator : IDisposable
             IsHfpAudioReady: hfpReady,
             HasHfpEndpoints: hasEndpoints,
             IsRelayActive: activeCallRouted,
-            IsMicCapturing: activeCallRouted,
-            CanMuteMicrophone: route.CanMuteMicrophone,
+            IsMicCapturing: capturing,
+            CanMuteMicrophone: capturing && route.CanMuteMicrophone,
             IsMicrophoneMuted: route.IsMicrophoneMuted,
             MatchedPhoneName: transportMatch?.Name ?? hfpMatch?.Name,
             SelectedSpeakerId: route.TargetSpeakerEndpoint?.Id,
@@ -397,8 +467,19 @@ public sealed class CallsAudioCoordinator : IDisposable
 
         lock (_gate)
         {
+            if (_disposed || revision != _routeRevision) return;
             _activeMicEndpointId = route.TargetMicrophoneEndpoint?.Id;
-            _state = nextState;
+            _state = _callActive ? nextState with
+            {
+                CanRequestPcAudio = _pcRoute == false,
+                CanRequestPhoneAudio = _pcRoute == true,
+                StatusSummary = _pcRoute switch
+                {
+                    true => summary,
+                    false => "Call audio is on the phone",
+                    null => isTransportRegistered ? "Checking Bluetooth call audio..." : summary
+                }
+            } : nextState;
         }
         RaiseStateChanged();
     }
@@ -445,7 +526,8 @@ public sealed class CallsAudioCoordinator : IDisposable
         _audioService.StopHfpAudioRelay();
         lock (_gate)
         {
-            _state = _state with { IsRelayActive = false, IsMicCapturing = false };
+            _state = _state with { IsRelayActive = false, IsMicCapturing = false, CanMuteMicrophone = false,
+                CanRequestPcAudio = false, CanRequestPhoneAudio = false };
         }
         RaiseStateChanged();
     }
@@ -461,9 +543,10 @@ public sealed class CallsAudioCoordinator : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            _shouldRelay = false;
+            _callActive = false;
         }
         _btMonitor.StateChanged -= OnHardwareChanged;
+        _transportService.RouteSampled -= OnRouteSampled;
         _audioService.EndpointsChanged -= OnHardwareChanged;
         _transportService.Dispose();
         _audioService.Dispose();

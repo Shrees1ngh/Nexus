@@ -32,10 +32,19 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
   - **PC remote (`pc.remote.v1`):** Opt-in (`default = false`) Android → Windows trackpad, Unicode keyboard, presentation remote (`F5`/`Shift+F5`/arrows/`B`/`Esc`), CoreAudio master volume/mute, media keys, and confirmed `LockWorkStation`.
   - **Second screen (`pc.display.v1`):** User-mode Windows monitor casting over `/ws/display` (`NXDP` JPEG frames + monitor selector + optional touch-to-click input gated by PC Remote permission; notes transparently when no `IddCx` extended display driver is installed).
 
+### Phone calls on Windows
+
+If you can hear the caller but they cannot hear you, check the call mute control and your selected microphone. The Windows call log reports whether a mic signal reaches the Bluetooth playback buffer. This cannot confirm what the caller hears.
+
+If Bluetooth restarts during call setup, Nexus attempts to reconnect the registered phone once. A successful Bluetooth connection alone does not confirm two-way sound.
+
+Calls answered on the phone stay there until you select **Use PC audio** in the Nexus call popup or Calls tab. Once Windows switches to the laptop, the button changes to **Use phone audio**. You can switch again during the same call. Desktop Answer and Dial request PC audio automatically. Leave the phone's call mute off when testing the laptop microphone.
+
+Enable Calls on both devices, pair the phone over Bluetooth and use the signed Windows MSIX for hands-free audio. Dial sends a command to Android. Answer first tries the matching Windows Bluetooth line, with Android as a fallback. Select the laptop speakers and microphone under Calls → PC call audio. If the active call returns to the handset, choose **Use PC audio** in the call window. Windows can report a PC route even if audio is silent, so verify both directions with a live call.
+
 ## Planned Features
 
 - Two-way carrier SMS composer integration (Feature 13)
-- Call status & controls
 - Gallery sync and automatic Folder sync
 - Extended hardware virtual monitor driver (`IddCx`) and cross-device Workspace continuity
 

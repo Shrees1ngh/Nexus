@@ -1,4 +1,3 @@
-using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Windows.Devices.Enumeration;
@@ -56,7 +55,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
 
     private static readonly Guid ClsidMmDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
     private static readonly Guid IidIAudioEndpointVolume = new("5CDF2C82-841E-4546-9722-0CF74078229A");
-    private static readonly Guid IidIAudioClient = new("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2");
+    private static readonly Guid IidIAudioClient = typeof(IAudioClient2).GUID;
     private static readonly Guid IidIAudioRenderClient = new("F294ACFC-3146-4483-A7BF-ADDCA7C260E2");
     private static readonly Guid IidIAudioCaptureClient = new("C8ADBD64-E71E-48A0-A4DE-185C395CD317");
     private static readonly Guid KsSubTypeIeeeFloat = new("00000003-0000-0010-8000-00AA00389B71");
@@ -64,7 +63,6 @@ public sealed class WindowsAudioEndpointService : IDisposable
     private const int ClsctxAll = 0x17;
     private const int EDataFlowRender = 0;
     private const int EDataFlowCapture = 1;
-    private const int ERoleCommunications = 2;
     private const int DeviceStateActive = 1;
     private const int SharedMode = 0;
     private const uint StreamFlagAutoConvert = 0x80000000;
@@ -83,10 +81,20 @@ public sealed class WindowsAudioEndpointService : IDisposable
     private DeviceWatcher? _captureWatcher;
     private HfpRelayBridge? _activeRelay;
     private string? _nexusMutedEndpointId;
-    private bool _softMuteActive;
+    private volatile bool _softMuteActive;
     private bool _disposed;
 
     public event Action? EndpointsChanged;
+
+    public bool IsRelayStreaming
+    {
+        get { lock (_gate) return _activeRelay is { IsStreaming: true }; }
+    }
+
+    public bool IsPassingAudio
+    {
+        get { lock (_gate) return _activeRelay is { IsPassingAudio: true }; }
+    }
 
     public bool IsRelayRunning
     {
@@ -335,9 +343,10 @@ public sealed class WindowsAudioEndpointService : IDisposable
         Guid? phoneContainerId,
         string? preferredSpeakerId = null,
         string? preferredMicId = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? phoneName = null)
     {
-        var all = await EnumerateEndpointsAsync(phoneContainerId, ct);
+        var all = MatchPhoneEndpoints(await EnumerateEndpointsAsync(phoneContainerId, ct), phoneContainerId, phoneName);
 
         var hfpRender = all.FirstOrDefault(e => e.Flow == AudioEndpointFlow.Render && e.IsBluetoothHfpForPhone);
         var hfpCapture = all.FirstOrDefault(e => e.Flow == AudioEndpointFlow.Capture && e.IsBluetoothHfpForPhone);
@@ -397,21 +406,39 @@ public sealed class WindowsAudioEndpointService : IDisposable
             summary);
     }
 
-    public async Task<(string? RenderId, string? CaptureId)> FindHfpEndpointIdsByContainerAsync(
-        Guid phoneContainerId,
-        CancellationToken ct = default)
+    // Bluetooth and CoreAudio can assign separate containers to the same phone.
+    // Never combine the speaker of one Bluetooth device with another device's mic.
+    public static IReadOnlyList<WindowsAudioEndpointInfo> MatchPhoneEndpoints(
+        IReadOnlyList<WindowsAudioEndpointInfo> endpoints, Guid? phoneId, string? phoneName)
     {
-        var pnpMap = await LoadAudioPnpMetadataAsync(ct);
-        string? renderId = null;
-        string? captureId = null;
-        foreach (var kv in pnpMap)
+        var hfp = endpoints.Where(e => IsHfpParentId(e.ParentDeviceId) && e.ContainerId.HasValue);
+        var match = phoneId;
+        if (phoneId.HasValue && !hfp.Any(e => e.ContainerId == phoneId) &&
+            !string.IsNullOrWhiteSpace(phoneName))
         {
-            if (kv.Value.ContainerId != phoneContainerId) continue;
-            if (!IsHfpParentId(kv.Value.ParentId)) continue;
-            if (kv.Key.StartsWith("{0.0.0.", StringComparison.OrdinalIgnoreCase)) renderId = kv.Key;
-            else if (kv.Key.StartsWith("{0.0.1.", StringComparison.OrdinalIgnoreCase)) captureId = kv.Key;
+            var name = phoneName.Trim();
+            var containers = hfp.Where(e =>
+                    e.Name.Equals(name, StringComparison.OrdinalIgnoreCase) ||
+                    e.Name.Contains($"({name})", StringComparison.OrdinalIgnoreCase) ||
+                    e.Name.Contains($"({name} Hands-Free", StringComparison.OrdinalIgnoreCase))
+                .GroupBy(e => e.ContainerId)
+                .Where(g => g.Any(e => e.Flow == AudioEndpointFlow.Render) &&
+                            g.Any(e => e.Flow == AudioEndpointFlow.Capture))
+                .ToArray();
+            if (containers.Length == 1) match = containers[0].Key;
         }
-        return (renderId, captureId);
+
+        return endpoints.Select(e => e with
+        {
+            IsBluetoothHfpForPhone = match.HasValue && e.ContainerId == match && IsHfpParentId(e.ParentDeviceId)
+        }).ToList();
+    }
+
+    public async Task<(string? RenderId, string? CaptureId)> FindHfpEndpointIdsByContainerAsync(
+        Guid phoneContainerId, string? phoneName = null, CancellationToken ct = default)
+    {
+        var route = await ResolveCallRouteAsync(phoneContainerId, ct: ct, phoneName: phoneName);
+        return (route.PhoneHfpRenderEndpoint?.Id, route.PhoneHfpCaptureEndpoint?.Id);
     }
 
     public bool TrySetMicrophoneMute(string? captureEndpointId, bool mute, out string? error)
@@ -452,7 +479,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
         out string? error)
     {
         error = null;
-        StopHfpAudioRelay();
+        StopHfpAudioRelay(preserveMute: true);
 
         if (string.Equals(hfpCaptureId, localMicId, StringComparison.OrdinalIgnoreCase) ||
             string.Equals(localSpeakerId, hfpRenderId, StringComparison.OrdinalIgnoreCase))
@@ -497,7 +524,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
         }
     }
 
-    public void StopHfpAudioRelay()
+    public void StopHfpAudioRelay(bool preserveMute = false)
     {
         HfpRelayBridge? relay;
         string? unmuteId;
@@ -505,55 +532,17 @@ public sealed class WindowsAudioEndpointService : IDisposable
         {
             relay = _activeRelay;
             _activeRelay = null;
-            unmuteId = _nexusMutedEndpointId;
-            _nexusMutedEndpointId = null;
-            _softMuteActive = false;
+            unmuteId = preserveMute ? null : _nexusMutedEndpointId;
+            if (!preserveMute)
+            {
+                _nexusMutedEndpointId = null;
+                _softMuteActive = false;
+            }
         }
         relay?.Dispose();
         if (!string.IsNullOrWhiteSpace(unmuteId))
         {
             TrySetHardwareMute(unmuteId, false);
-        }
-    }
-
-    private static void AppendEndpoints(
-        List<WindowsAudioEndpointInfo> target,
-        DeviceInformationCollection items,
-        AudioEndpointFlow flow,
-        Guid? phoneContainerId,
-        string? defaultCommId,
-        HashSet<string> activeIds)
-    {
-        foreach (var item in items)
-        {
-            Guid? cid = null;
-            if (item.Properties.TryGetValue(PropContainerId, out var cObj) && cObj is Guid g && g != Guid.Empty)
-            {
-                cid = g;
-            }
-            var parent = item.Properties.TryGetValue(PropParent, out var pObj) && pObj is string p ? p : string.Empty;
-            var enumerator = item.Properties.TryGetValue(PropEnumerator, out var eObj) && eObj is string en ? en : string.Empty;
-            var enabled = item.Properties.TryGetValue(PropInterfaceEnabled, out var enObj) && enObj is true;
-            var isPhoneHfp =
-                (phoneContainerId.HasValue && cid.HasValue && cid.Value == phoneContainerId.Value &&
-                 parent.Contains(HfpAgServiceGuidToken, StringComparison.OrdinalIgnoreCase)) ||
-                (phoneContainerId is null && parent.Contains(HfpAgServiceGuidToken, StringComparison.OrdinalIgnoreCase));
-
-            var coreId = ExtractMmDevApiId(item.Id);
-            var isActive = coreId is not null && activeIds.Contains(coreId);
-            var isDefaultComm = coreId is not null && string.Equals(coreId, defaultCommId, StringComparison.OrdinalIgnoreCase);
-
-            target.Add(new WindowsAudioEndpointInfo(
-                coreId ?? item.Id,
-                item.Name,
-                flow,
-                cid,
-                enumerator,
-                parent,
-                enabled,
-                isActive,
-                isDefaultComm,
-                isPhoneHfp));
         }
     }
 
@@ -583,46 +572,6 @@ public sealed class WindowsAudioEndpointService : IDisposable
         {
             return null;
         }
-    }
-
-    private static HashSet<string> QueryActiveCoreAudioIds()
-    {
-        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        try
-        {
-            var enumType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator, throwOnError: true)!;
-            var enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(enumType)!;
-            try
-            {
-                if (enumerator.EnumAudioEndpoints(2 /* eAll */, DeviceStateActive, out var coll) == 0 && coll is not null)
-                {
-                    try
-                    {
-                        if (coll.GetCount(out var count) == 0)
-                        {
-                            for (uint i = 0; i < count; i++)
-                            {
-                                if (coll.Item(i, out var dev) == 0 && dev is not null)
-                                {
-                                    try
-                                    {
-                                        if (dev.GetId(out var id) == 0 && !string.IsNullOrWhiteSpace(id))
-                                        {
-                                            ids.Add(id);
-                                        }
-                                    }
-                                    finally { Marshal.ReleaseComObject(dev); }
-                                }
-                            }
-                        }
-                    }
-                    finally { Marshal.ReleaseComObject(coll); }
-                }
-            }
-            finally { Marshal.ReleaseComObject(enumerator); }
-        }
-        catch { }
-        return ids;
     }
 
     public static bool TryGetEndpointStateDirect(string endpointId, out uint state) =>
@@ -661,9 +610,10 @@ public sealed class WindowsAudioEndpointService : IDisposable
                 {
                     var iidClient = IidIAudioClient;
                     if (dev.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var clientObj) != 0 || clientObj is null) return false;
-                    var client = (IAudioClient)clientObj;
+                    var client = (IAudioClient2)clientObj;
                     try
                     {
+                        ConfigureVoiceStream(client);
                         if (client.GetMixFormat(out fmtPtr) != 0 || fmtPtr == IntPtr.Zero) return false;
                         var formatTag = (ushort)Marshal.ReadInt16(fmtPtr, 0);
                         var channels = (ushort)Marshal.ReadInt16(fmtPtr, 2);
@@ -695,9 +645,13 @@ public sealed class WindowsAudioEndpointService : IDisposable
         }
     }
 
-    public static bool TryGetEndpointMute(string endpointId, out bool muted)
+    public static bool TryGetEndpointMute(string endpointId, out bool muted) =>
+        TryReadEndpointLevel(endpointId, out muted, out _);
+
+    public static bool TryReadEndpointLevel(string endpointId, out bool muted, out float? level)
     {
         muted = false;
+        level = null;
         try
         {
             var enumType = Type.GetTypeFromCLSID(ClsidMmDeviceEnumerator, throwOnError: true)!;
@@ -714,6 +668,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
                     var vol = (IAudioEndpointVolume)volObj;
                     try
                     {
+                        if (vol.GetMasterVolumeLevelScalar(out var scalar) == 0) level = scalar;
                         var hrMute = vol.GetMute(out muted);
                         return hrMute == 0;
                     }
@@ -781,13 +736,50 @@ public sealed class WindowsAudioEndpointService : IDisposable
         catch { }
     }
 
+    public static float MeasureFloatPeak(ReadOnlySpan<byte> packet)
+    {
+        float peak = 0;
+        foreach (var sample in MemoryMarshal.Cast<byte, float>(packet))
+        {
+            if (float.IsFinite(sample)) peak = Math.Max(peak, Math.Abs(sample));
+        }
+        return peak;
+    }
+
+    private static bool IsFloatMix(IntPtr format)
+    {
+        if (Marshal.ReadInt16(format, 14) != 32) return false;
+        var tag = (ushort)Marshal.ReadInt16(format, 0);
+        return tag == 3 || (tag == 0xFFFE && Marshal.ReadInt16(format, 16) >= 22 &&
+            Marshal.PtrToStructure<Guid>(format + 24) == KsSubTypeIeeeFloat);
+    }
+
+    private static void LogSessionLevel(IAudioClient2 client, string role, Action<string>? log)
+    {
+        var iid = typeof(ISimpleAudioVolume).GUID;
+        if (client.GetService(ref iid, out var service) != 0 || service is null) return;
+        try
+        {
+            if (service is ISimpleAudioVolume volume && volume.GetMute(out var mute) == 0 &&
+                volume.GetMasterVolume(out var level) == 0)
+                log?.Invoke($"[CallsHFP] {role} session muted={mute != 0}, level={level:P0}");
+        }
+        finally { Marshal.ReleaseComObject(service); }
+    }
+
     private sealed class HfpRelayBridge : IDisposable
     {
         private readonly CancellationTokenSource _cts = new();
         private readonly Thread _downlinkThread;
         private readonly Thread _uplinkThread;
 
+        private int _startedPipes;
+        private long _lastUplink = -1;
+        private long _lastDownlink = -1;
+        public bool IsPassingAudio => IsStreaming && RelayHealth.HasRecentFrames(
+            Volatile.Read(ref _lastUplink), Volatile.Read(ref _lastDownlink), Environment.TickCount64);
         public bool IsAlive => !_cts.IsCancellationRequested && _downlinkThread.IsAlive && _uplinkThread.IsAlive;
+        public bool IsStreaming => IsAlive && Volatile.Read(ref _startedPipes) == 2;
 
         public HfpRelayBridge(
             string hfpCaptureId,
@@ -795,16 +787,16 @@ public sealed class WindowsAudioEndpointService : IDisposable
             string localMicId,
             string hfpRenderId,
             Func<bool> isMuted,
-            Action onUnexpectedExit,
+            Action onStreamStateChanged,
             Action<string>? log)
         {
-            _downlinkThread = StartPipe("NexusHfpDownlink", "Downlink(HFP->Spk)", hfpCaptureId, localSpeakerId, () => false, onUnexpectedExit, log);
-            _uplinkThread = StartPipe("NexusHfpUplink", "Uplink(Mic->HFP)", localMicId, hfpRenderId, isMuted, onUnexpectedExit, log);
+            _downlinkThread = StartPipe("NexusHfpDownlink", "Downlink(HFP->Spk)", hfpCaptureId, localSpeakerId, null, onStreamStateChanged, log);
+            _uplinkThread = StartPipe("NexusHfpUplink", "Uplink(Mic->HFP)", localMicId, hfpRenderId, isMuted, onStreamStateChanged, log);
         }
 
-        private Thread StartPipe(string name, string label, string captureId, string renderId, Func<bool> muteCheck, Action onUnexpectedExit, Action<string>? log)
+        private Thread StartPipe(string name, string label, string captureId, string renderId, Func<bool>? muteCheck, Action onStreamStateChanged, Action<string>? log)
         {
-            var t = new Thread(() => RunPump(label, captureId, renderId, muteCheck, _cts.Token, onUnexpectedExit, log))
+            var t = new Thread(() => RunPump(label, captureId, renderId, muteCheck, _cts.Token, onStreamStateChanged, log))
             {
                 IsBackground = true,
                 Name = name,
@@ -815,13 +807,13 @@ public sealed class WindowsAudioEndpointService : IDisposable
             return t;
         }
 
-        private static void RunPump(string label, string captureId, string renderId, Func<bool> muteCheck, CancellationToken ct, Action onUnexpectedExit, Action<string>? log)
+        private void RunPump(string label, string captureId, string renderId, Func<bool>? muteCheck, CancellationToken ct, Action onStreamStateChanged, Action<string>? log)
         {
             IMMDeviceEnumerator? enumerator = null;
             IMMDevice? capDev = null;
             IMMDevice? renDev = null;
-            IAudioClient? capClient = null;
-            IAudioClient? renClient = null;
+            IAudioClient2? capClient = null;
+            IAudioClient2? renClient = null;
             IAudioCaptureClient? capture = null;
             IAudioRenderClient? render = null;
             var capFmtPtr = IntPtr.Zero;
@@ -851,25 +843,46 @@ public sealed class WindowsAudioEndpointService : IDisposable
                 log?.Invoke($"[CallsHFP] Relay {label} cap.Activate(IAudioClient) HR=0x{hrCapAct:X8}");
                 Marshal.ThrowExceptionForHR(hrCapAct);
                 if (capObj is null) return;
-                capClient = (IAudioClient)capObj;
+                capClient = (IAudioClient2)capObj;
 
                 int hrRenAct = renDev.Activate(ref iidClient, ClsctxAll, IntPtr.Zero, out var renObj);
                 log?.Invoke($"[CallsHFP] Relay {label} ren.Activate(IAudioClient) HR=0x{hrRenAct:X8}");
                 Marshal.ThrowExceptionForHR(hrRenAct);
                 if (renObj is null) return;
-                renClient = (IAudioClient)renObj;
+                renClient = (IAudioClient2)renObj;
+                ConfigureVoiceStream(capClient);
+                ConfigureVoiceStream(renClient);
 
                 int hrCapFmt = capClient.GetMixFormat(out capFmtPtr);
                 log?.Invoke($"[CallsHFP] Relay {label} cap.GetMixFormat HR=0x{hrCapFmt:X8}");
                 Marshal.ThrowExceptionForHR(hrCapFmt);
 
-                int hrCapInit = capClient.Initialize(SharedMode, 0, 400_000, 0, capFmtPtr, IntPtr.Zero);
+                // Ask the microphone capture client for the phone's mono mix. The
+                // Bluetooth renderer then receives its native sample rate and layout.
+                const uint convert = StreamFlagAutoConvert | StreamFlagSrcQuality;
+                var uplink = muteCheck is not null;
+                var nativeOutput = uplink && renClient.GetMixFormat(out renFmtPtr) == 0 &&
+                    renFmtPtr != IntPtr.Zero && Marshal.ReadInt16(renFmtPtr, 2) == 1;
+                var wireFormat = nativeOutput ? renFmtPtr : capFmtPtr;
+                int hrCapInit = capClient.Initialize(SharedMode, nativeOutput ? convert : 0, 400_000, 0, wireFormat, IntPtr.Zero);
+                if (hrCapInit < 0 && nativeOutput)
+                {
+                    log?.Invoke($"[CallsHFP] Capture conversion unavailable (0x{hrCapInit:X8}), using render conversion.");
+                    nativeOutput = false;
+                    wireFormat = capFmtPtr;
+                    hrCapInit = capClient.Initialize(SharedMode, 0, 400_000, 0, wireFormat, IntPtr.Zero);
+                }
                 log?.Invoke($"[CallsHFP] Relay {label} cap.Initialize HR=0x{hrCapInit:X8}");
                 Marshal.ThrowExceptionForHR(hrCapInit);
 
-                int hrRenInit = renClient.Initialize(SharedMode, StreamFlagAutoConvert | StreamFlagSrcQuality, 400_000, 0, capFmtPtr, IntPtr.Zero);
+                int hrRenInit = renClient.Initialize(SharedMode, nativeOutput ? 0 : convert, 400_000, 0, wireFormat, IntPtr.Zero);
                 log?.Invoke($"[CallsHFP] Relay {label} ren.Initialize HR=0x{hrRenInit:X8}");
                 Marshal.ThrowExceptionForHR(hrRenInit);
+                if (uplink)
+                {
+                    LogSessionLevel(capClient, "Microphone", log);
+                    LogSessionLevel(renClient, "Bluetooth output", log);
+                }
 
                 var iidCap = IidIAudioCaptureClient;
                 int hrCapSvc = capClient.GetService(ref iidCap, out var ccObj);
@@ -887,6 +900,11 @@ public sealed class WindowsAudioEndpointService : IDisposable
 
                 Marshal.ThrowExceptionForHR(renClient.GetBufferSize(out var renBufferFrames));
 
+                // Prime playback before Start so the Bluetooth renderer isn't starved
+                // while the capture endpoint waits for its first packet.
+                Marshal.ThrowExceptionForHR(render.GetBuffer(renBufferFrames, out _));
+                Marshal.ThrowExceptionForHR(render.ReleaseBuffer(renBufferFrames, BufferFlagSilent));
+
                 int hrCapStart = capClient.Start();
                 log?.Invoke($"[CallsHFP] Relay {label} cap.Start HR=0x{hrCapStart:X8}");
                 Marshal.ThrowExceptionForHR(hrCapStart);
@@ -895,13 +913,29 @@ public sealed class WindowsAudioEndpointService : IDisposable
                 log?.Invoke($"[CallsHFP] Relay {label} ren.Start HR=0x{hrRenStart:X8}");
                 Marshal.ThrowExceptionForHR(hrRenStart);
 
-                log?.Invoke($"[CallsHFP] Relay {label} STREAMING ACTIVE.");
+                log?.Invoke($"[CallsHFP] Relay {label} clients started.");
+                if (Interlocked.Increment(ref _startedPipes) == 2) onStreamStateChanged();
 
-                var bytesPerFrame = ReadBlockAlign(capFmtPtr);
+                var bytesPerFrame = ReadBlockAlign(wireFormat);
+                var measureMic = uplink && IsFloatMix(wireFormat);
+                float peak = 0;
+                if (uplink)
+                    log?.Invoke($"[CallsHFP] Mic output: native={nativeOutput}, channels={Marshal.ReadInt16(wireFormat, 2)}, rate={Marshal.ReadInt32(wireFormat, 4)}");
                 var transferBuf = new byte[Math.Max(4096, (int)(bytesPerFrame * 4096))];
                 var zeroBuf = new byte[transferBuf.Length];
+                long written = 0;
+                long silent = 0;
+                var stats = System.Diagnostics.Stopwatch.StartNew();
                 while (!ct.IsCancellationRequested)
                 {
+                    if (stats.ElapsedMilliseconds >= 3000)
+                    {
+                        var signal = measureMic ? $", mic signal={peak > 0.001f}" : "";
+                        log?.Invoke($"[CallsHFP] {label} frames written={written}, flagged silent={silent}{signal}");
+                        peak = 0;
+                        written = silent = 0;
+                        stats.Restart();
+                    }
                     Marshal.ThrowExceptionForHR(capture.GetNextPacketSize(out var packetFrames));
                     if (packetFrames == 0)
                     {
@@ -913,39 +947,46 @@ public sealed class WindowsAudioEndpointService : IDisposable
                         Marshal.ThrowExceptionForHR(capture.GetBuffer(out var srcPtr, out var numFrames, out var flags, out _, out _));
                         try
                         {
-                            if (numFrames > 0 &&
-                                renClient.GetCurrentPadding(out var padding) == 0 &&
-                                renBufferFrames > padding)
+                            Marshal.ThrowExceptionForHR(renClient.GetCurrentPadding(out var padding));
+                            if (numFrames > 0 && renBufferFrames > padding)
                             {
                                 var writable = Math.Min(numFrames, renBufferFrames - padding);
-                                if (writable > 0 && render.GetBuffer(writable, out var dstPtr) == 0)
+                                if (writable > 0)
                                 {
+                                    Marshal.ThrowExceptionForHR(render.GetBuffer(writable, out var dstPtr));
                                     var totalBytes = (int)(writable * bytesPerFrame);
                                     if (totalBytes > transferBuf.Length)
                                     {
                                         transferBuf = new byte[totalBytes];
                                         zeroBuf = new byte[totalBytes];
                                     }
-                                    if (muteCheck() || (flags & BufferFlagSilent) != 0)
+                                    if (muteCheck?.Invoke() == true || (flags & BufferFlagSilent) != 0)
                                     {
+                                        silent += writable;
                                         Marshal.Copy(zeroBuf, 0, dstPtr, totalBytes);
                                     }
                                     else
                                     {
                                         Marshal.Copy(srcPtr, transferBuf, 0, totalBytes);
+                                        if (measureMic)
+                                            peak = Math.Max(peak, MeasureFloatPeak(transferBuf.AsSpan(0, totalBytes)));
                                         Marshal.Copy(transferBuf, 0, dstPtr, totalBytes);
                                     }
-                                    render.ReleaseBuffer(writable, 0);
+                                    Marshal.ThrowExceptionForHR(render.ReleaseBuffer(writable, 0));
+                                    if (uplink) Volatile.Write(ref _lastUplink, Environment.TickCount64);
+                                    else Volatile.Write(ref _lastDownlink, Environment.TickCount64);
+                                    written += writable;
                                 }
                             }
                         }
-                        finally { capture.ReleaseBuffer(numFrames); }
+                        finally { Marshal.ThrowExceptionForHR(capture.ReleaseBuffer(numFrames)); }
 
                         Marshal.ThrowExceptionForHR(capture.GetNextPacketSize(out packetFrames));
                     }
                 }
             }
-            catch (Exception ex) when (!ct.IsCancellationRequested)
+            catch (Exception) when (ct.IsCancellationRequested) { }
+            catch (Exception ex)
             {
                 log?.Invoke($"[CallsHFP] Relay {label} stopped: {ex.GetType().Name} (HR=0x{ex.HResult:X8}): {ex.Message}");
             }
@@ -962,7 +1003,7 @@ public sealed class WindowsAudioEndpointService : IDisposable
                 if (enumerator is not null) Marshal.ReleaseComObject(enumerator);
                 if (!ct.IsCancellationRequested)
                 {
-                    try { onUnexpectedExit(); } catch { }
+                    try { onStreamStateChanged(); } catch { }
                 }
             }
         }
@@ -1054,8 +1095,28 @@ public sealed class WindowsAudioEndpointService : IDisposable
         [PreserveSig] int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
     }
 
-    [ComImport, Guid("1CB9AD4C-DBFA-4C32-B178-C2F568A703B2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IAudioClient
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AudioClientProperties
+    {
+        public uint Size;
+        public int Offload;
+        public int Category;
+        public uint Options;
+    }
+
+    private static void ConfigureVoiceStream(IAudioClient2 client)
+    {
+        var properties = new AudioClientProperties
+        {
+            Size = (uint)Marshal.SizeOf<AudioClientProperties>(),
+            Category = 3 // AudioCategory_Communications
+        };
+        Marshal.ThrowExceptionForHR(client.SetClientProperties(ref properties));
+    }
+
+    // IAudioClient2 includes the IAudioClient slots before its additional methods.
+    [ComImport, Guid("726778CD-F60A-4EDA-82DE-E47610CD78AA"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAudioClient2
     {
         [PreserveSig] int Initialize(int shareMode, uint streamFlags, long hnsBufferDuration, long hnsPeriodicity, IntPtr pFormat, IntPtr audioSessionGuid);
         [PreserveSig] int GetBufferSize(out uint pNumBufferFrames);
@@ -1069,6 +1130,17 @@ public sealed class WindowsAudioEndpointService : IDisposable
         [PreserveSig] int Reset();
         [PreserveSig] int SetEventHandle(IntPtr eventHandle);
         [PreserveSig] int GetService(ref Guid riid, [MarshalAs(UnmanagedType.IUnknown)] out object? ppv);
+        [PreserveSig] int IsOffloadCapable(int category, out int capable);
+        [PreserveSig] int SetClientProperties(ref AudioClientProperties properties);
+    }
+
+    [ComImport, Guid("87CE5498-68D6-44E5-9215-6DA47EF883D8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ISimpleAudioVolume
+    {
+        [PreserveSig] int SetMasterVolume(float level, IntPtr context);
+        [PreserveSig] int GetMasterVolume(out float level);
+        [PreserveSig] int SetMute(int mute, IntPtr context);
+        [PreserveSig] int GetMute(out int mute);
     }
 
     [ComImport, Guid("F294ACFC-3146-4483-A7BF-ADDCA7C260E2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]

@@ -241,11 +241,12 @@ public interface INexusHostController : IAsyncDisposable
         (false, "Not supported.");
     (bool Sent, string? ErrorMessage) OpenSmsForNumber(string deviceId, string phoneNumber, string? provider = null) =>
         (false, "Not supported.");
-    (bool Sent, string? ErrorMessage) AnswerPhoneCall(string deviceId) =>
-        (false, "Not supported.");
+    Task<(bool Sent, string? ErrorMessage)> AnswerPhoneCallAsync(string deviceId) =>
+        Task.FromResult<(bool, string?)>((false, "Not supported."));
     (bool Sent, string? ErrorMessage) EndPhoneCall(string deviceId) =>
         (false, "Not supported.");
     Nexus.Runtime.Calls.CallsAudioState? GetCallsAudioState() => null;
+    void RequestCallAudio(string deviceId, Calls.CallAudioTarget target) { }
     (bool Success, string? ErrorMessage) SetCallMicrophoneMuted(bool muted) =>
         (false, "Not supported.");
     void SetPreferredCallAudioDevices(string? speakerId, string? micId) { }

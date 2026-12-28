@@ -1,5 +1,29 @@
 # Nexus Development Log
 
+## 2026-12-28 — Switching call audio between phone and PC
+
+During a handset-answered call on 0.7.0.5, Windows repeatedly reported short PC connections with zero frames in both directions. 0.7.0.6 waits for the PC route before opening audio, tracks recent writes and retries stalled streams once. The popup and Calls tab offer the opposite audio destination throughout the call. Live handover and remote audibility need device verification.
+
+## 2026-12-28 — Microphone uplink
+
+With 0.7.0.4 the test call stayed on Bluetooth and incoming audio was audible. The other participant heard no voice despite successful frame writes. A six-second local level check showed signal before and after capture-side conversion to 16 kHz mono. Version 0.7.0.5 uses this conversion for mono phone endpoints and checks for all-zero samples and muted sessions. Remote audibility requires another live call.
+
+## 2026-12-28 — Stale phone line after Bluetooth restart
+
+During the 0.7.0.3 test Android restarted its Bluetooth service before Answer. Windows reported a successful native answer but later listed only an ended call while Android was off-hook. Both audio directions wrote zero frames. Version 0.7.0.4 checks for a still-ringing phone after native acknowledgement, filters ended lines, and attempts one reconnect when the live Windows line goes missing during startup. Live validation remains open.
+
+## 2026-12-28 — Native Bluetooth answer and voice streams
+
+Windows reported a local route briefly while the user heard silence and then handset audio. MSIX 0.7.0.3 connects the Windows Bluetooth answer API to the incoming call button, sets the WASAPI communications category, primes playback and watches the route throughout the call. The active window offers a manual PC route request. Live two-way audio verification remains pending.
+
+## 2026-12-27 — Bluetooth startup timing
+
+Observed both streams starting roughly six seconds after initialization, after the previous 1.5-second wait had expired. Added readiness checks and one bounded retry in Windows MSIX 0.7.0.2. The Android call protocol is unchanged.
+
+## 2026-12-27 — Windows call audio
+
+Reproduced a Bluetooth and CoreAudio container mismatch. Unified phone endpoint selection, gated the relay indicator on both streams starting, and moved automatic routing to the off-hook event. Aligned the desktop test SDK target with the application. The focused Windows checks (`dotnet run --project windows/tests/Nexus.Desktop.Tests -- --calls-only`) passed with a phone and earbuds connected. These checks skip hardware mute changes and do not place calls.
+
 ## 2026-11-25 — Phase 1 Initialization & Prototype Implementation
 
 ### Environment Verified

@@ -1010,7 +1010,13 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         {
             if (!string.IsNullOrWhiteSpace(num)) DialPadInput = num;
         });
-        AnswerCallCommand = new RelayCommand(AnswerLiveCall, () => CanAnswerLiveCall);
+        AnswerCallCommand = new AsyncRelayCommand(AnswerLiveCallAsync, () => CanAnswerLiveCall);
+        SwitchCallAudioCommand = new RelayCommand(() =>
+        {
+            if (CanSwitchCallAudio && _selectedDevice is { IsAuthenticatedOnline: true } dev)
+                _controller.RequestCallAudio(dev.DeviceId, _callsAudioState!.CanRequestPhoneAudio
+                    ? Nexus.Runtime.Calls.CallAudioTarget.Phone : Nexus.Runtime.Calls.CallAudioTarget.Pc);
+        });
         EndCallCommand = new RelayCommand(EndLiveCall, () => CanEndLiveCall);
         ToggleCallMuteCommand = new RelayCommand(ToggleCallMute, () => CanMuteCallMicrophone);
         RefreshCallsCommand = new RelayCommand(RefreshCalls, () => CanOperateCalls);
@@ -1570,7 +1576,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public RelayCommand<string> TextEntryCommand { get; }
     public RelayCommand<CallProviderOption> SelectCallWithOptionCommand { get; }
     public RelayCommand<string> SelectCallNumberCommand { get; }
-    public RelayCommand AnswerCallCommand { get; }
+    public AsyncRelayCommand AnswerCallCommand { get; }
+    public RelayCommand SwitchCallAudioCommand { get; }
     public RelayCommand EndCallCommand { get; }
     public RelayCommand ToggleCallMuteCommand { get; }
     public RelayCommand RefreshCallsCommand { get; }
@@ -3401,6 +3408,10 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool IsCallHfpPaired => _callsAudioState?.IsBluetoothPaired == true;
     public bool IsCallHfpEndpointsMissing => _callsAudioState is { IsBluetoothPaired: true, HasHfpEndpoints: false };
     public bool IsCallAudioRelayActive => _callsAudioState?.IsRelayActive == true;
+    public bool CanSwitchCallAudio => IsActiveCallPopupVisible &&
+        (_callsAudioState?.CanRequestPcAudio == true || _callsAudioState?.CanRequestPhoneAudio == true);
+    public string SwitchCallAudioLabel => _callsAudioState?.CanRequestPhoneAudio == true
+        ? "Use phone audio" : "Use PC audio";
     public bool IsCallMicCapturing => _callsAudioState?.IsMicCapturing == true;
     public bool IsCallMicMuted => _callsAudioState?.IsMicrophoneMuted == true;
     public bool CanMuteCallMicrophone => _callsAudioState?.CanMuteMicrophone == true;
@@ -3512,6 +3523,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(IsCallHfpPaired));
         OnPropertyChanged(nameof(IsCallHfpEndpointsMissing));
         OnPropertyChanged(nameof(IsCallAudioRelayActive));
+        OnPropertyChanged(nameof(CanSwitchCallAudio));
+        OnPropertyChanged(nameof(SwitchCallAudioLabel));
         OnPropertyChanged(nameof(IsCallMicCapturing));
         OnPropertyChanged(nameof(IsCallMicMuted));
         OnPropertyChanged(nameof(CanMuteCallMicrophone));
@@ -3733,10 +3746,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         }
     }
 
-    private void AnswerLiveCall()
+    private async Task AnswerLiveCallAsync()
     {
         if (_selectedDevice is not { IsAuthenticatedOnline: true } dev) return;
-        var (_, err) = _controller.AnswerPhoneCall(dev.DeviceId);
+        var (_, err) = await _controller.AnswerPhoneCallAsync(dev.DeviceId);
+        if (_selectedDevice?.DeviceId != dev.DeviceId) return;
         if (!string.IsNullOrWhiteSpace(err))
         {
             _callsLocalFeedback = err;

@@ -1,5 +1,4 @@
 using System.Runtime.Versioning;
-using Windows.ApplicationModel;
 using Windows.ApplicationModel.Calls;
 using Windows.Devices.Enumeration;
 
@@ -13,6 +12,50 @@ public enum RegistrationStatus
 }
 
 public sealed record PhoneLineTransportCandidate(string DeviceId, string Name);
+
+// A Bluetooth service restart can leave Windows listing only a dead call
+// while Android still reports off-hook. Reconnect once, not on each poll.
+public sealed class CallLineRecovery
+{
+    private int _missing;
+    private bool _attempted;
+
+    public bool ShouldReconnect(bool hasLiveLine, bool requested)
+    {
+        _missing = hasLiveLine ? 0 : _missing + 1;
+        if (hasLiveLine || (!requested && (_attempted || _missing < 6))) return false;
+        _attempted = true;
+        return true;
+    }
+}
+
+public enum CallAudioTarget { Phone, Pc }
+
+// Only desktop Answer/Dial opts into automatic routing. Once the user
+// chooses a device or Windows reports PC audio, respect all later changes.
+public sealed class CallAudioSwitchPolicy(bool preferPc)
+{
+    private TimeSpan? _firstRequest;
+    private bool _automatic = preferPc;
+
+    public CallAudioTarget? Next(TimeSpan elapsed, CallAudioTarget current, CallAudioTarget? requested)
+    {
+        if (requested.HasValue || current == CallAudioTarget.Pc)
+        {
+            _automatic = false;
+            return requested == current ? null : requested;
+        }
+        if (!_automatic || elapsed >= TimeSpan.FromSeconds(18)) return null;
+        if (_firstRequest is null)
+        {
+            _firstRequest = elapsed;
+            return CallAudioTarget.Pc;
+        }
+        if (elapsed - _firstRequest.Value < TimeSpan.FromSeconds(3)) return null;
+        _automatic = false;
+        return CallAudioTarget.Pc;
+    }
+}
 
 public sealed record CallTransportResult(bool Registered, bool? TransportConnected, string Reason)
 {
@@ -40,26 +83,16 @@ public sealed record CallTransportResult(bool Registered, bool? TransportConnect
 public sealed class CallTransportService : IDisposable
 {
     private readonly Action<string>? _log;
-    private readonly Func<bool>? _isRelayRunning;
     private readonly object _gate = new();
     private readonly HashSet<string> _completedCallIds = new(StringComparer.Ordinal);
     private CancellationTokenSource? _routeCts;
     private PhoneLineTransportDevice? _device;
     private string? _registeredDeviceId;
     private bool _routingActive;
+    private CallAudioTarget? _manualRouteRequested;
     private bool _disposed;
 
-    public CallTransportService(Action<string>? log = null, Func<bool>? isRelayRunning = null)
-    {
-        _log = log;
-        _isRelayRunning = isRelayRunning;
-    }
-
-    private bool IsRelayRunningNow()
-    {
-        try { return _isRelayRunning?.Invoke() == true; }
-        catch { return false; }
-    }
+    public CallTransportService(Action<string>? log = null) => _log = log;
 
     public string? RegisteredDeviceId
     {
@@ -190,8 +223,6 @@ public sealed class CallTransportService : IDisposable
             bool alreadyRegistered = dev.IsRegistered();
             _log?.Invoke($"[CallsHFP] PhoneLineTransportDevice resolved; IsRegistered={alreadyRegistered}.");
 
-            ProbeLimitedAccessFeature();
-
             // RequestAccessAsync MUST precede RegisterApp; calling RegisterApp directly throws E_ACCESSDENIED.
             var access = await dev.RequestAccessAsync().AsTask(ct);
             _log?.Invoke($"[CallsHFP] PhoneLineTransportDevice.RequestAccessAsync -> {access}.");
@@ -309,43 +340,43 @@ public sealed class CallTransportService : IDisposable
     /// Attempts to accept a ringing call directly via Windows' Bluetooth HFP <c>PhoneCall</c> API
     /// (CallsPhoneContract v6+), which tells the phone to answer and route voice audio to this PC.
     /// </summary>
-    public async Task<bool> TryAcceptIncomingCallAsync(CancellationToken ct = default)
+    [SupportedOSPlatform("windows10.0.20348.0")]
+    public async Task<bool> TryAcceptIncomingCallAsync(string phoneName, Func<bool> stillRinging)
     {
-        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
-        {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348) ||
+            ReadRegistration() != RegistrationStatus.Registered) return false;
+
+        var transportId = RegisteredDeviceId;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var candidates = await FindTransportsAsync(timeout.Token);
+        if (!IsUniquePhone(candidates, phoneName, transportId)) return false;
+
+        var calls = (await GetActiveCallsForRegisteredTransportAsync(timeout.Token))
+            .Where(c => c.Status is not (PhoneCallStatus.Ended or PhoneCallStatus.Lost)).ToList();
+        if (calls.Count != 1 || calls[0].Status != PhoneCallStatus.Incoming ||
+            timeout.IsCancellationRequested || transportId != RegisteredDeviceId || !stillRinging())
             return false;
-        }
-        return await TryAcceptIncomingCallCoreAsync(ct);
+
+        // Wait for Android to acknowledge the state change. Windows can return
+        // success for a stale line just after the phone's Bluetooth service restarts.
+        var result = await calls[0].AcceptIncomingAsync();
+        _log?.Invoke($"[CallsHFP] Native Bluetooth answer -> {result}");
+        if (result != PhoneCallOperationStatus.Succeeded) return false;
+        for (var i = 0; i < 8 && stillRinging(); i++)
+            await Task.Delay(250);
+        if (!stillRinging()) return true;
+        var after = await GetActiveCallsForRegisteredTransportAsync(CancellationToken.None);
+        return after.Any(c => c.Status == PhoneCallStatus.Talking);
     }
 
-    [SupportedOSPlatform("windows10.0.20348.0")]
-    private async Task<bool> TryAcceptIncomingCallCoreAsync(CancellationToken ct)
+    public static bool IsUniquePhone(IReadOnlyList<PhoneLineTransportCandidate> candidates,
+        string phoneName, string? registeredId)
     {
-        var calls = await GetActiveCallsForRegisteredTransportAsync(ct);
-        if (calls.Count == 0)
-        {
-            _log?.Invoke("[CallsHFP] TryAcceptIncomingCallAsync: no active PhoneCall found on Windows line.");
-            return false;
-        }
-
-        foreach (var call in calls)
-        {
-            if (call.Status == PhoneCallStatus.Incoming || calls.Count == 1)
-            {
-                try
-                {
-                    var acceptRes = await call.AcceptIncomingAsync().AsTask(ct);
-                    _log?.Invoke($"[CallsHFP] PhoneCall.AcceptIncomingAsync() -> {acceptRes}");
-                    _ = TrySwitchCallAudioAsync(call, PhoneCallAudioDevice.LocalDevice, ct);
-                    return true;
-                }
-                catch (Exception ex)
-                {
-                    _log?.Invoke($"[CallsHFP] AcceptIncomingAsync failed: {ex.GetType().Name} (HR=0x{ex.HResult:X8}): {ex.Message}");
-                }
-            }
-        }
-        return false;
+        if (string.IsNullOrWhiteSpace(phoneName) || string.IsNullOrWhiteSpace(registeredId)) return false;
+        var matches = candidates.Where(c => string.Equals(c.Name.Trim(), phoneName.Trim(),
+            StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 && string.Equals(matches[0].DeviceId, registeredId,
+            StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -359,19 +390,26 @@ public sealed class CallTransportService : IDisposable
             cts = _routeCts;
             _routeCts = null;
             _routingActive = false;
+            _manualRouteRequested = null;
             _completedCallIds.Clear();
         }
         try { cts?.Cancel(); } catch { }
         try { cts?.Dispose(); } catch { }
     }
 
+    public void RequestAudio(CallAudioTarget target)
+    {
+        lock (_gate)
+        {
+            if (_routingActive && !_disposed) _manualRouteRequested = target;
+        }
+    }
+
     /// <summary>
     /// Waits until an active <see cref="PhoneCall"/> reaches <see cref="PhoneCallStatus.Talking"/>
-    /// (polling every 500 ms for up to 10 s), switches its audio route to <see cref="PhoneCallAudioDevice.LocalDevice"/>,
-    /// verifies at 1 s and 3 s, and retries up to 3 total times if it remains on <see cref="PhoneCallAudioDevice.RemoteDevice"/>.
-    /// Never forces a call back to PC once it has already been routed or finished its retry budget.
+    /// and verifies the route with at most one retry before the first local connection.
     /// </summary>
-    public async Task<bool> TryRouteActiveCallToPcAsync(CancellationToken ct = default)
+    public async Task<bool> MonitorCallAudioAsync(bool preferPc, CancellationToken ct = default)
     {
         if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348))
         {
@@ -386,6 +424,7 @@ public sealed class CallTransportService : IDisposable
                 return false;
             }
             _routingActive = true;
+            _manualRouteRequested = null;
             _routeCts?.Cancel();
             _routeCts?.Dispose();
             _routeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -394,7 +433,7 @@ public sealed class CallTransportService : IDisposable
 
         try
         {
-            return await TryRouteActiveCallToPcCoreAsync(linkedCts.Token);
+            return await MonitorCallAudioCoreAsync(preferPc, linkedCts.Token);
         }
         catch (OperationCanceledException)
         {
@@ -402,6 +441,7 @@ public sealed class CallTransportService : IDisposable
         }
         finally
         {
+            if (!linkedCts.IsCancellationRequested) RouteSampled?.Invoke(null);
             lock (_gate)
             {
                 if (ReferenceEquals(_routeCts, linkedCts))
@@ -415,15 +455,19 @@ public sealed class CallTransportService : IDisposable
     }
 
     [SupportedOSPlatform("windows10.0.20348.0")]
-    private async Task<bool> TryRouteActiveCallToPcCoreAsync(CancellationToken ct)
+    private async Task<bool> MonitorCallAudioCoreAsync(bool preferPc, CancellationToken ct)
     {
         PhoneCall? targetCall = null;
+        var recovery = new CallLineRecovery();
+        var transport = RegisteredDeviceId;
+        if (string.IsNullOrEmpty(transport)) return false;
 
-        // Step 1: Wait for active PhoneCall to reach Talking (poll every 500 ms, up to 10 s).
-        for (int poll = 0; poll < 20; poll++)
+        // Android reports off-hook while an outgoing call is still ringing.
+        for (int poll = 0; ; poll++)
         {
             ct.ThrowIfCancellationRequested();
             var calls = await GetActiveCallsForRegisteredTransportAsync(ct);
+            if (transport != RegisteredDeviceId) return false;
             var talking = calls.FirstOrDefault(c => c.Status == PhoneCallStatus.Talking);
             if (talking is not null)
             {
@@ -431,7 +475,24 @@ public sealed class CallTransportService : IDisposable
                 break;
             }
 
-            if (calls.Count > 0 && (poll == 0 || poll % 4 == 0))
+            var hasLine = calls.Any(c => c.Status is not (PhoneCallStatus.Ended or PhoneCallStatus.Lost));
+            bool manualReconnect;
+            lock (_gate)
+            {
+                ct.ThrowIfCancellationRequested();
+                manualReconnect = _manualRouteRequested == CallAudioTarget.Pc;
+                if (manualReconnect)
+                {
+                    preferPc = true;
+                    _manualRouteRequested = null;
+                }
+            }
+            if (recovery.ShouldReconnect(hasLine, manualReconnect))
+            {
+                ReportRoute(ct, false);
+                await ReconnectLineAsync(transport, ct);
+            }
+            if (calls.Count > 0 && (poll == 0 || poll % 20 == 0))
             {
                 var c = calls[0];
                 _log?.Invoke($"[CallsHFP] Waiting for Talking: CallId={c.CallId}, Status={c.Status}, AudioDevice={c.AudioDevice}, IsRegistered={ReadRegistration()}");
@@ -441,13 +502,7 @@ public sealed class CallTransportService : IDisposable
                 _log?.Invoke($"[CallsHFP] Waiting for Talking: no active PhoneCall yet (IsRegistered={ReadRegistration()}).");
             }
 
-            await Task.Delay(500, ct);
-        }
-
-        if (targetCall is null)
-        {
-            _log?.Invoke("[CallsHFP] Timed out waiting 10 s for PhoneCall Status=Talking.");
-            return false;
+            await Task.Delay(poll < 120 ? 500 : 2000, ct);
         }
 
         var callId = targetCall.CallId;
@@ -462,67 +517,94 @@ public sealed class CallTransportService : IDisposable
 
         _log?.Invoke($"[CallsHFP] Reached Talking: CallId={callId}, Status={targetCall.Status}, AudioDevice={targetCall.AudioDevice}, IsRegistered={ReadRegistration()}");
 
-        if (targetCall.AudioDevice == PhoneCallAudioDevice.LocalDevice)
-        {
-            MarkCallCompleted(callId);
-            return true;
-        }
-
-        // Single attempt only: switch to LocalDevice at most once per call.
-        // Never retry or force back after a manual switch to Phone.
+        var policy = new CallAudioSwitchPolicy(preferPc);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
         MarkCallCompleted(callId);
-
-        _log?.Invoke($"[CallsHFP] Single attempt: Calling ChangeAudioDeviceAsync(LocalDevice) on CallId={callId} (Status={targetCall.Status}, AudioDevice={targetCall.AudioDevice}, IsRegistered={ReadRegistration()}, RelayRunning={IsRelayRunningNow()})");
-        await TrySwitchCallAudioAsync(targetCall, PhoneCallAudioDevice.LocalDevice, ct);
-
-        // Observe audio route at 1 s, 3 s, and then while the call stays active (logging only, no retry).
-        PhoneCallAudioDevice? lastAudioDevice = null;
-        int[] checkDelaysMs = [1000, 2000];
-        string[] checkLabels = ["After 1 s", "After 3 s"];
-
-        for (int i = 0; i < checkDelaysMs.Length; i++)
+        var current = targetCall;
+        PhoneCallAudioDevice? previous = null;
+        bool? previousMute = null;
+        while (true)
         {
-            await Task.Delay(checkDelaysMs[i], ct);
-            var snap = (await GetActiveCallsForRegisteredTransportAsync(ct))
-                .FirstOrDefault(c => string.Equals(c.CallId, callId, StringComparison.Ordinal));
-            if (snap is null || snap.Status is PhoneCallStatus.Ended or PhoneCallStatus.Lost)
+            ct.ThrowIfCancellationRequested();
+            if (transport != RegisteredDeviceId || current.Status != PhoneCallStatus.Talking) return false;
+            var device = current.AudioDevice;
+            try
             {
-                _log?.Invoke($"[CallsHFP] {checkLabels[i]}: CallId={callId} ended (RelayRunning={IsRelayRunningNow()}).");
-                return lastAudioDevice == PhoneCallAudioDevice.LocalDevice;
-            }
-
-            _log?.Invoke($"[CallsHFP] {checkLabels[i]}: CallId={callId}, Status={snap.Status}, AudioDevice={snap.AudioDevice}, IsRegistered={ReadRegistration()}, RelayRunning={IsRelayRunningNow()}");
-            if (lastAudioDevice == PhoneCallAudioDevice.LocalDevice && snap.AudioDevice == PhoneCallAudioDevice.RemoteDevice)
-            {
-                _log?.Invoke($"[CallsHFP] SCO/AudioDevice DROPPED back to RemoteDevice on CallId={callId} (RelayRunning={IsRelayRunningNow()}).");
-            }
-            lastAudioDevice = snap.AudioDevice;
-        }
-
-        // Continue read-only monitoring until call ends so any later SCO drop is logged with relay state.
-        while (!ct.IsCancellationRequested)
-        {
-            await Task.Delay(1500, ct);
-            var snap = (await GetActiveCallsForRegisteredTransportAsync(ct))
-                .FirstOrDefault(c => string.Equals(c.CallId, callId, StringComparison.Ordinal));
-            if (snap is null || snap.Status is PhoneCallStatus.Ended or PhoneCallStatus.Lost)
-            {
-                _log?.Invoke($"[CallsHFP] CallId={callId} ended (RelayRunning={IsRelayRunningNow()}).");
-                return lastAudioDevice == PhoneCallAudioDevice.LocalDevice;
-            }
-
-            if (snap.AudioDevice != lastAudioDevice)
-            {
-                _log?.Invoke($"[CallsHFP] AudioDevice changed on CallId={callId}: {lastAudioDevice} -> {snap.AudioDevice} (Status={snap.Status}, IsRegistered={ReadRegistration()}, RelayRunning={IsRelayRunningNow()})");
-                if (lastAudioDevice == PhoneCallAudioDevice.LocalDevice && snap.AudioDevice == PhoneCallAudioDevice.RemoteDevice)
+                var muted = current.IsMuted;
+                if (muted != previousMute)
                 {
-                    _log?.Invoke($"[CallsHFP] SCO/AudioDevice DROPPED back to RemoteDevice on CallId={callId} (RelayRunning={IsRelayRunningNow()}).");
+                    _log?.Invoke($"[CallsHFP] Phone line muted={muted}");
+                    previousMute = muted;
                 }
-                lastAudioDevice = snap.AudioDevice;
             }
-        }
+            catch (Exception) { /* Some phone lines do not expose mute state. */ }
+            if (device != previous)
+            {
+                _log?.Invoke($"[CallsHFP] Audio route={device} after {timer.ElapsedMilliseconds} ms.");
+                previous = device;
+            }
 
-        return lastAudioDevice == PhoneCallAudioDevice.LocalDevice;
+            if (device is PhoneCallAudioDevice.LocalDevice or PhoneCallAudioDevice.RemoteDevice)
+            {
+                var route = device == PhoneCallAudioDevice.LocalDevice ? CallAudioTarget.Pc : CallAudioTarget.Phone;
+                ReportRoute(ct, route == CallAudioTarget.Pc);
+                CallAudioTarget? manual;
+                lock (_gate)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    manual = _manualRouteRequested;
+                    _manualRouteRequested = null;
+                }
+                if (policy.Next(timer.Elapsed, route, manual) is { } target)
+                {
+                    _log?.Invoke($"[CallsHFP] Requesting {target} audio after {timer.ElapsedMilliseconds} ms, manual={manual.HasValue}.");
+                    await TrySwitchCallAudioAsync(current, target == CallAudioTarget.Pc
+                        ? PhoneCallAudioDevice.LocalDevice : PhoneCallAudioDevice.RemoteDevice, ct);
+                }
+            }
+            else ReportRoute(ct, null);
+
+            // A line can briefly disappear during handover. Never issue a
+            // command against a stale snapshot or follow another call ID.
+            PhoneCall? snapshot = null;
+            for (int attempt = 0; attempt < 5 && snapshot is null; attempt++)
+            {
+                await Task.Delay(400, ct);
+                snapshot = (await GetActiveCallsForRegisteredTransportAsync(ct))
+                    .FirstOrDefault(c => c.CallId == callId);
+                if (snapshot is null) ReportRoute(ct, null);
+            }
+            if (snapshot is null) return false;
+            current = snapshot;
+        }
+    }
+
+    public event Action<bool?>? RouteSampled;
+
+    private async Task ReconnectLineAsync(string expectedId, CancellationToken ct)
+    {
+        PhoneLineTransportDevice? phone;
+        lock (_gate)
+        {
+            if (_disposed || _registeredDeviceId != expectedId) return;
+            phone = _device;
+        }
+        if (phone is null || ReadRegistration() != RegistrationStatus.Registered) return;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var connected = await phone.ConnectAsync().AsTask(ct);
+            _log?.Invoke($"[CallsHFP] Reconnect after missing Windows line -> {connected}");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log?.Invoke($"[CallsHFP] Reconnect failed: {ex.GetType().Name}");
+        }
+    }
+
+    private void ReportRoute(CancellationToken token, bool? local)
+    {
+        if (!token.IsCancellationRequested) RouteSampled?.Invoke(local);
     }
 
     private void MarkCallCompleted(string callId)
@@ -602,27 +684,6 @@ public sealed class CallTransportService : IDisposable
         {
             _log?.Invoke($"[CallsHFP] ChangeAudioDeviceAsync({target}) failed: {ex.GetType().Name} (HR=0x{ex.HResult:X8}): {ex.Message}");
             return false;
-        }
-    }
-
-    /// <summary>
-    /// Diagnostic-only probe to report whether Windows enforces a Limited Access Feature gate on
-    /// <see cref="PhoneLineTransportDevice"/>. Passes an intentionally invalid token so it cannot unlock anything.
-    /// </summary>
-    private void ProbeLimitedAccessFeature()
-    {
-        const string featureId = "com.microsoft.windows.applicationmodel.phonelinetransportdevice_v1";
-        try
-        {
-            var result = LimitedAccessFeatures.TryUnlockFeature(
-                featureId,
-                "NEXUS-DIAGNOSTIC-PROBE-INVALID-TOKEN",
-                "Nexus diagnostic probe");
-            _log?.Invoke($"[CallsHFP] LimitedAccessFeatures({featureId}) -> {result.Status}.");
-        }
-        catch (Exception ex)
-        {
-            _log?.Invoke($"[CallsHFP] LimitedAccessFeatures probe threw {ex.GetType().Name} (HR=0x{ex.HResult:X8}): {ex.Message}");
         }
     }
 

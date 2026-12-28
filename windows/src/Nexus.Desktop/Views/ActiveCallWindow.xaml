@@ -52,12 +52,9 @@
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource PrimaryTextBrush}"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding CallsAudioStateSummary}"
-                               Margin="0,2,0,0"
-                               FontSize="11"
-                               Foreground="{DynamicResource SecondaryTextBrush}"
-                               TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding CallAudioRouteCaption}"
+                               Visibility="{Binding IsCallMicCapturing, Converter={StaticResource BoolToVis}}"
+                               ToolTip="{Binding CallAudioRouteCaption}"
                                Margin="0,1,0,0"
                                FontSize="10.5"
                                Foreground="{DynamicResource MutedTextBrush}"
@@ -75,6 +72,15 @@
                                Foreground="{DynamicResource PrimaryAccentBrush}" />
                 </Border>
             </Grid>
+
+            <TextBlock Text="{Binding CallsAudioStateSummary}" Margin="0,12,0,0"
+                       FontSize="12" TextAlignment="Center" TextWrapping="Wrap"
+                       Foreground="{DynamicResource SecondaryTextBrush}" />
+            <Button Margin="0,8,0,0" Height="34" Content="{Binding SwitchCallAudioLabel}"
+                    Command="{Binding SwitchCallAudioCommand}" Cursor="Hand"
+                    Visibility="{Binding CanSwitchCallAudio, Converter={StaticResource BoolToVis}}"
+                    Background="{DynamicResource PrimaryAccentBrush}"
+                    Foreground="{DynamicResource PrimaryAccentForegroundBrush}" />
 
             <!-- Persistent Privacy Indicator when Microphone Relay is Capturing -->
             <Border Margin="0,12,0,0"

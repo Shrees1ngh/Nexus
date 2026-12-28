@@ -1,5 +1,11 @@
 # Nexus Roadmap
 
+## Calls validation
+
+Validate 0.7.0.6 with a handset answer, a transfer to PC, a return to the phone and another transfer to PC. Confirm both participants hear each other, the PC microphone releases on return, and desktop Answer and Dial still request PC audio.
+
+Windows MSIX 0.7.0.1 includes hands-free device matching for separate audio containers. Pending live checks include answering, outgoing calls with extended ringing, two-way laptop audio, manual return to the phone, and microphone release at hang-up.
+
 Nexus is developed incrementally. Future phases will only begin after the current phase is tested and approved.
 
 ## Phase 1 — Communication Prototype *(Complete — Verified 2026-11-25)*
