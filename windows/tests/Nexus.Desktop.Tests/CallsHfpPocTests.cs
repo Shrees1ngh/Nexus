@@ -26,13 +26,14 @@ internal static class CallsHfpPocTests
             Next(40, handset, pc) == pc, "Repeated handovers in one call");
         routing = new(preferPc: true);
         assert(Next(0, handset) == pc && Next(2, handset) == null &&
-            Next(3, handset) == pc && Next(6, handset) == null, "Only one delayed desktop retry");
+            Next(3, handset) == null && Next(6, handset) == null && Next(7, handset, pc) == pc,
+            "Never auto-retry against a multipoint headset, allow an explicit transfer");
         routing = new(preferPc: true);
         assert(Next(0, handset) == pc && Next(1, pc) == null && Next(5, handset) == null,
             "Do not undo a switch back to phone");
         routing = new(preferPc: true);
         assert(Next(0, handset, handset) == null && Next(4, handset) == null, "Manual choice cancels automatic routing");
-        pass("Handset and desktop call routing, manual transfers and bounded retry");
+        pass("Handset, headset and desktop routing with manual transfers");
 
         assert(!RelayHealth.HasRecentFrames(-1, -1, 500) && !RelayHealth.HasRecentFrames(10, 1500, 1600)
             && RelayHealth.HasRecentFrames(1500, 1500, 1600), "Require recent data in both directions");
@@ -57,12 +58,16 @@ internal static class CallsHfpPocTests
             "Ambiguous phones must use the paired Android channel");
         pass("Native Bluetooth answer selection");
         var recovery = new CallLineRecovery();
-        assert(!recovery.ShouldReconnect(true, true), "Never reconnect a valid line");
+        assert(!recovery.ShouldReconnect(true, true, true), "Never reconnect a valid line");
         for (var i = 0; i < 5; i++)
-            assert(!recovery.ShouldReconnect(false, false), "Wait through short line changes");
-        assert(recovery.ShouldReconnect(false, false) && !recovery.ShouldReconnect(false, false),
+            assert(!recovery.ShouldReconnect(false, false, true), "Wait through short line changes");
+        assert(recovery.ShouldReconnect(false, false, true) && !recovery.ShouldReconnect(false, false, true),
             "Reconnect a stale Windows line only once automatically");
-        assert(recovery.ShouldReconnect(false, true), "Permit deliberate retry after failure");
+        assert(recovery.ShouldReconnect(false, true, true), "Permit deliberate retry after failure");
+        recovery = new();
+        for (int i = 0; i < 18; i++)
+            assert(!recovery.ShouldReconnect(false, false, false), "No takeover after an earbud answer");
+        assert(recovery.ShouldReconnect(false, true, false), "Allow manual takeover of a headset call");
         pass("Recovery after a Bluetooth service restart");
 
         var sent = new List<string>();
@@ -101,6 +106,19 @@ internal static class CallsHfpPocTests
         assert(Matches(speaker, mic, speaker with { ContainerId = btId }) == 1, "Exact identity takes priority");
         assert(Matches(speaker, mic with { ParentDeviceId = "USB" }) == 0, "Ignore non-HFP devices");
         pass("Phone audio container matching");
+
+        var laptop = speaker with { Id = "laptop", IsActiveCoreAudio = true, IsBluetoothHfpForPhone = false };
+        var buds = laptop with { Id = "buds", IsDefaultCommunications = true };
+        var handsetEndpoint = buds with { Id = "phone", IsBluetoothHfpForPhone = true };
+        assert(WindowsAudioEndpointService.SelectLocalEndpoint([handsetEndpoint, laptop, buds], null) == buds,
+            "Use the Windows communications headset, never the phone itself");
+        assert(WindowsAudioEndpointService.SelectLocalEndpoint([laptop, buds], laptop.Id) == laptop,
+            "An explicit laptop choice wins over the default headset");
+        assert(WindowsAudioEndpointService.SelectLocalEndpoint([laptop, buds with { IsActiveCoreAudio = false }], buds.Id) == laptop,
+            "Fall back if the preferred headset disconnects");
+        assert(WindowsAudioEndpointService.SelectLocalEndpoint([laptop, buds], buds.Id) == buds,
+            "Restore an explicit headset when it reconnects");
+        pass("Multipoint headset preferences and device fallback");
 
         using var btMonitor = new WindowsBluetoothHfpMonitor(msg => Console.WriteLine(msg));
         using var audioSvc = new WindowsAudioEndpointService(msg => Console.WriteLine(msg));

@@ -2,7 +2,9 @@
 
 ## Calls validation
 
-Validate 0.7.0.6 with a handset answer, a transfer to PC, a return to the phone and another transfer to PC. Confirm both participants hear each other, the PC microphone releases on return, and desktop Answer and Dial still request PC audio.
+Check compact banners, keyboard controls and the Audio panel on high-DPI screens during live calls.
+
+Validate 0.7.0.7 with multipoint earbuds. Answer separately on earbuds, handset and desktop. Check both audio directions, mute through device changes, unplug and reconnect, and switch between PC and phone while the same call continues.
 
 Windows MSIX 0.7.0.1 includes hands-free device matching for separate audio containers. Pending live checks include answering, outgoing calls with extended ringing, two-way laptop audio, manual return to the phone, and microphone release at hang-up.
 

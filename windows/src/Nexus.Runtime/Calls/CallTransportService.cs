@@ -20,10 +20,10 @@ public sealed class CallLineRecovery
     private int _missing;
     private bool _attempted;
 
-    public bool ShouldReconnect(bool hasLiveLine, bool requested)
+    public bool ShouldReconnect(bool hasLiveLine, bool requested, bool preferPc)
     {
         _missing = hasLiveLine ? 0 : _missing + 1;
-        if (hasLiveLine || (!requested && (_attempted || _missing < 6))) return false;
+        if (hasLiveLine || (!requested && (!preferPc || _attempted || _missing < 6))) return false;
         _attempted = true;
         return true;
     }
@@ -35,7 +35,6 @@ public enum CallAudioTarget { Phone, Pc }
 // chooses a device or Windows reports PC audio, respect all later changes.
 public sealed class CallAudioSwitchPolicy(bool preferPc)
 {
-    private TimeSpan? _firstRequest;
     private bool _automatic = preferPc;
 
     public CallAudioTarget? Next(TimeSpan elapsed, CallAudioTarget current, CallAudioTarget? requested)
@@ -46,12 +45,8 @@ public sealed class CallAudioSwitchPolicy(bool preferPc)
             return requested == current ? null : requested;
         }
         if (!_automatic || elapsed >= TimeSpan.FromSeconds(18)) return null;
-        if (_firstRequest is null)
-        {
-            _firstRequest = elapsed;
-            return CallAudioTarget.Pc;
-        }
-        if (elapsed - _firstRequest.Value < TimeSpan.FromSeconds(3)) return null;
+        // A multipoint headset may have reclaimed audio while Windows
+        // was switching. Never compete with it by repeating the request.
         _automatic = false;
         return CallAudioTarget.Pc;
     }
@@ -407,7 +402,7 @@ public sealed class CallTransportService : IDisposable
 
     /// <summary>
     /// Waits until an active <see cref="PhoneCall"/> reaches <see cref="PhoneCallStatus.Talking"/>
-    /// and verifies the route with at most one retry before the first local connection.
+    /// and follows the route without overriding later headset changes.
     /// </summary>
     public async Task<bool> MonitorCallAudioAsync(bool preferPc, CancellationToken ct = default)
     {
@@ -487,7 +482,8 @@ public sealed class CallTransportService : IDisposable
                     _manualRouteRequested = null;
                 }
             }
-            if (recovery.ShouldReconnect(hasLine, manualReconnect))
+            if (!hasLine && poll == 5) ReportRoute(ct, false);
+            if (recovery.ShouldReconnect(hasLine, manualReconnect, preferPc))
             {
                 ReportRoute(ct, false);
                 await ReconnectLineAsync(transport, ct);

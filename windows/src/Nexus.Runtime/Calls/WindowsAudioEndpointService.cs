@@ -130,11 +130,15 @@ public sealed class WindowsAudioEndpointService : IDisposable
             _captureWatcher.Updated += OnEndpointUpdated;
             _captureWatcher.Removed += OnEndpointUpdated;
             _captureWatcher.Start();
+            MediaDevice.DefaultAudioRenderDeviceChanged += OnDefaultRenderChanged;
+            MediaDevice.DefaultAudioCaptureDeviceChanged += OnDefaultCaptureChanged;
         }
     }
 
     private void OnEndpointEvent(DeviceWatcher sender, DeviceInformation args) => EndpointsChanged?.Invoke();
     private void OnEndpointUpdated(DeviceWatcher sender, DeviceInformationUpdate args) => EndpointsChanged?.Invoke();
+    private void OnDefaultRenderChanged(object sender, DefaultAudioRenderDeviceChangedEventArgs args) => EndpointsChanged?.Invoke();
+    private void OnDefaultCaptureChanged(object sender, DefaultAudioCaptureDeviceChangedEventArgs args) => EndpointsChanged?.Invoke();
 
     private const uint BufferFlagSilent = 0x2;
 
@@ -356,20 +360,14 @@ public sealed class WindowsAudioEndpointService : IDisposable
             e.IsActiveCoreAudio &&
             !e.IsBluetoothHfpForPhone).ToList();
 
-        var targetSpeaker =
-            localRenderCandidates.FirstOrDefault(e => string.Equals(e.Id, preferredSpeakerId, StringComparison.OrdinalIgnoreCase)) ??
-            localRenderCandidates.FirstOrDefault(e => e.IsDefaultCommunications) ??
-            localRenderCandidates.FirstOrDefault();
+        var targetSpeaker = SelectLocalEndpoint(localRenderCandidates, preferredSpeakerId);
 
         var localCaptureCandidates = all.Where(e =>
             e.Flow == AudioEndpointFlow.Capture &&
             e.IsActiveCoreAudio &&
             !e.IsBluetoothHfpForPhone).ToList();
 
-        var targetMic =
-            localCaptureCandidates.FirstOrDefault(e => string.Equals(e.Id, preferredMicId, StringComparison.OrdinalIgnoreCase)) ??
-            localCaptureCandidates.FirstOrDefault(e => e.IsDefaultCommunications) ??
-            localCaptureCandidates.FirstOrDefault();
+        var targetMic = SelectLocalEndpoint(localCaptureCandidates, preferredMicId);
 
         // Check whether a real Bluetooth HFP parent node (0000111f) exists in the matched ContainerId,
         // NOT hardcoded English friendly names. If TargetSpeaker + TargetMic are active and HFP endpoint exists or is active, report honestly.
@@ -408,6 +406,15 @@ public sealed class WindowsAudioEndpointService : IDisposable
 
     // Bluetooth and CoreAudio can assign separate containers to the same phone.
     // Never combine the speaker of one Bluetooth device with another device's mic.
+    public static WindowsAudioEndpointInfo? SelectLocalEndpoint(
+        IReadOnlyList<WindowsAudioEndpointInfo> devices, string? preferredId)
+    {
+        var available = devices.Where(d => d.IsActiveCoreAudio && !d.IsBluetoothHfpForPhone);
+        return available.FirstOrDefault(d => string.Equals(d.Id, preferredId, StringComparison.OrdinalIgnoreCase))
+            ?? available.FirstOrDefault(d => d.IsDefaultCommunications)
+            ?? available.FirstOrDefault();
+    }
+
     public static IReadOnlyList<WindowsAudioEndpointInfo> MatchPhoneEndpoints(
         IReadOnlyList<WindowsAudioEndpointInfo> endpoints, Guid? phoneId, string? phoneName)
     {
@@ -532,10 +539,12 @@ public sealed class WindowsAudioEndpointService : IDisposable
         {
             relay = _activeRelay;
             _activeRelay = null;
-            unmuteId = preserveMute ? null : _nexusMutedEndpointId;
+            // Restore the old physical mic when switching devices. The
+            // software gate keeps the next uplink muted across the change.
+            unmuteId = _nexusMutedEndpointId;
+            _nexusMutedEndpointId = null;
             if (!preserveMute)
             {
-                _nexusMutedEndpointId = null;
                 _softMuteActive = false;
             }
         }
@@ -712,6 +721,8 @@ public sealed class WindowsAudioEndpointService : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            MediaDevice.DefaultAudioRenderDeviceChanged -= OnDefaultRenderChanged;
+            MediaDevice.DefaultAudioCaptureDeviceChanged -= OnDefaultCaptureChanged;
             StopWatcher(_renderWatcher, OnEndpointEvent, OnEndpointUpdated);
             StopWatcher(_captureWatcher, OnEndpointEvent, OnEndpointUpdated);
             _renderWatcher = null;

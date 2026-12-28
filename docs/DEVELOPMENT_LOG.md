@@ -1,5 +1,13 @@
 # Nexus Development Log
 
+## 2026-12-28 — Compact call controls
+
+Version 0.7.0.8 puts answer and decline beside the caller name. The active popup keeps mute, audio and end controls visible. Audio opens a phone and PC selector plus independent PC speaker and microphone menus. The Bluetooth routing policy is unchanged.
+
+## 2026-12-28 — Multipoint audio and Windows call popups
+
+The phone switched between earbuds and PC three times during call setup. Version 0.7.0.7 limits automatic PC requests to one and avoids automatic line recovery on phone-side answers. The incoming and active windows share caller and action styling. The active window offers independent speaker and microphone selection, Windows communications defaults, and route and capture status. Device selection and transfer policies have automated checks. Live multipoint testing remains open.
+
 ## 2026-12-28 — Switching call audio between phone and PC
 
 During a handset-answered call on 0.7.0.5, Windows repeatedly reported short PC connections with zero frames in both directions. 0.7.0.6 waits for the PC route before opening audio, tracks recent writes and retries stalled streams once. The popup and Calls tab offer the opposite audio destination throughout the call. Live handover and remote audibility need device verification.

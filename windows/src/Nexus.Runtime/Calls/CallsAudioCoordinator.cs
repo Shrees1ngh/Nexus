@@ -114,6 +114,7 @@ public sealed class CallsAudioCoordinator : IDisposable
     private string? _targetBluetoothName;
     private string? _activeCallDeviceId;
     private string? _activeMicEndpointId;
+    private (string Capture, string Speaker, string Mic, string Render)? _openedDevices;
     private string? _preferredSpeakerId;
     private string? _preferredMicId;
     private bool _callActive;
@@ -410,14 +411,25 @@ public sealed class CallsAudioCoordinator : IDisposable
         lock (_gate)
         {
             if (_disposed || revision != _routeRevision) return;
-            if (wantRelay && hfpReady && !_audioService.IsRelayRunning && _health.CanStart)
+            if (wantRelay && hfpReady)
             {
-                _health.Started(Environment.TickCount64);
-                _log?.Invoke("[CallsHFP] Opening audio streams on confirmed PC route.");
-                if (!_audioService.StartHfpAudioRelay(route.PhoneHfpCaptureEndpoint!.Id,
-                    route.TargetSpeakerEndpoint!.Id, route.TargetMicrophoneEndpoint!.Id,
-                    route.PhoneHfpRenderEndpoint!.Id, out var relayErr))
-                    _log?.Invoke($"[CallsHFP] Relay start failed: {relayErr}");
+                var devices = (Capture: route.PhoneHfpCaptureEndpoint!.Id, Speaker: route.TargetSpeakerEndpoint!.Id,
+                    Mic: route.TargetMicrophoneEndpoint!.Id, Render: route.PhoneHfpRenderEndpoint!.Id);
+                if (_openedDevices != devices)
+                {
+                    _health.Reset();
+                    _openedDevices = devices;
+                    if (_audioService.IsRelayRunning)
+                        _audioService.StopHfpAudioRelay(preserveMute: true);
+                }
+                if (!_audioService.IsRelayRunning && _health.CanStart)
+                {
+                    _health.Started(Environment.TickCount64);
+                    _log?.Invoke("[CallsHFP] Opening audio streams on confirmed PC route.");
+                    if (!_audioService.StartHfpAudioRelay(devices.Capture, devices.Speaker,
+                        devices.Mic, devices.Render, out var relayErr))
+                        _log?.Invoke($"[CallsHFP] Relay start failed: {relayErr}");
+                }
             }
             else if ((!wantRelay || !hfpReady) && _audioService.IsRelayRunning)
             {
@@ -476,7 +488,7 @@ public sealed class CallsAudioCoordinator : IDisposable
                 StatusSummary = _pcRoute switch
                 {
                     true => summary,
-                    false => "Call audio is on the phone",
+                    false => "Phone or headset",
                     null => isTransportRegistered ? "Checking Bluetooth call audio..." : summary
                 }
             } : nextState;

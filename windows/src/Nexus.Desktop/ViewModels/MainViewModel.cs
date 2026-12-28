@@ -3408,6 +3408,11 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public bool IsCallHfpPaired => _callsAudioState?.IsBluetoothPaired == true;
     public bool IsCallHfpEndpointsMissing => _callsAudioState is { IsBluetoothPaired: true, HasHfpEndpoints: false };
     public bool IsCallAudioRelayActive => _callsAudioState?.IsRelayActive == true;
+    public bool IsPcCallRoute => _callsAudioState?.CanRequestPhoneAudio == true;
+    public bool IsPhoneCallRoute => _callsAudioState?.CanRequestPcAudio == true;
+    public string PopupAudioStatus => IsCallAudioRelayActive ? "PC"
+        : IsPhoneCallRoute ? "Phone or headset"
+        : IsPcCallRoute ? "Check audio" : "Connecting…";
     public bool CanSwitchCallAudio => IsActiveCallPopupVisible &&
         (_callsAudioState?.CanRequestPcAudio == true || _callsAudioState?.CanRequestPhoneAudio == true);
     public string SwitchCallAudioLabel => _callsAudioState?.CanRequestPhoneAudio == true
@@ -3424,17 +3429,18 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         get
         {
-            var id = _callsAudioState?.SelectedSpeakerId ?? _desktopSettings.PreferredCallSpeakerEndpointId;
+            var id = _desktopSettings.PreferredCallSpeakerEndpointId;
             return CallSpeakers.FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.OrdinalIgnoreCase))
                 ?? CallSpeakers.FirstOrDefault();
         }
         set
         {
             if (value is null) return;
-            if (string.Equals(_desktopSettings.PreferredCallSpeakerEndpointId, value.Id, StringComparison.OrdinalIgnoreCase)) return;
-            _desktopSettings = _desktopSettings with { PreferredCallSpeakerEndpointId = value.Id };
+            var id = string.IsNullOrEmpty(value.Id) ? null : value.Id;
+            if (string.Equals(_desktopSettings.PreferredCallSpeakerEndpointId, id, StringComparison.OrdinalIgnoreCase)) return;
+            _desktopSettings = _desktopSettings with { PreferredCallSpeakerEndpointId = id };
             _settingsStore.Save(_desktopSettings);
-            _controller.SetPreferredCallAudioDevices(value.Id, _desktopSettings.PreferredCallMicrophoneEndpointId);
+            _controller.SetPreferredCallAudioDevices(id, _desktopSettings.PreferredCallMicrophoneEndpointId);
             OnPropertyChanged();
         }
     }
@@ -3443,23 +3449,27 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         get
         {
-            var id = _callsAudioState?.SelectedMicrophoneId ?? _desktopSettings.PreferredCallMicrophoneEndpointId;
+            var id = _desktopSettings.PreferredCallMicrophoneEndpointId;
             return CallMicrophones.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))
                 ?? CallMicrophones.FirstOrDefault();
         }
         set
         {
             if (value is null) return;
-            if (string.Equals(_desktopSettings.PreferredCallMicrophoneEndpointId, value.Id, StringComparison.OrdinalIgnoreCase)) return;
-            _desktopSettings = _desktopSettings with { PreferredCallMicrophoneEndpointId = value.Id };
+            var id = string.IsNullOrEmpty(value.Id) ? null : value.Id;
+            if (string.Equals(_desktopSettings.PreferredCallMicrophoneEndpointId, id, StringComparison.OrdinalIgnoreCase)) return;
+            _desktopSettings = _desktopSettings with { PreferredCallMicrophoneEndpointId = id };
             _settingsStore.Save(_desktopSettings);
-            _controller.SetPreferredCallAudioDevices(_desktopSettings.PreferredCallSpeakerEndpointId, value.Id);
+            _controller.SetPreferredCallAudioDevices(_desktopSettings.PreferredCallSpeakerEndpointId, id);
             OnPropertyChanged();
         }
     }
 
     public string CallAudioRouteCaption =>
         $"Speaker: {_callsAudioState?.SelectedSpeakerName ?? "Default"} · Mic: {_callsAudioState?.SelectedMicrophoneName ?? "Default"}";
+
+    public string CurrentCallSpeaker => _callsAudioState?.SelectedSpeakerName ?? "Default speaker";
+    public string CurrentCallMic => _callsAudioState?.SelectedMicrophoneName ?? "Default microphone";
 
     public string? CallsFeedbackText => !string.IsNullOrWhiteSpace(_callsLocalFeedback)
         ? _callsLocalFeedback
@@ -3523,6 +3533,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(IsCallHfpPaired));
         OnPropertyChanged(nameof(IsCallHfpEndpointsMissing));
         OnPropertyChanged(nameof(IsCallAudioRelayActive));
+        OnPropertyChanged(nameof(IsPcCallRoute));
+        OnPropertyChanged(nameof(IsPhoneCallRoute));
+        OnPropertyChanged(nameof(PopupAudioStatus));
         OnPropertyChanged(nameof(CanSwitchCallAudio));
         OnPropertyChanged(nameof(SwitchCallAudioLabel));
         OnPropertyChanged(nameof(IsCallMicCapturing));
@@ -3535,6 +3548,8 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(SelectedCallSpeaker));
         OnPropertyChanged(nameof(SelectedCallMicrophone));
         OnPropertyChanged(nameof(CallAudioRouteCaption));
+        OnPropertyChanged(nameof(CurrentCallSpeaker));
+        OnPropertyChanged(nameof(CurrentCallMic));
         OnPropertyChanged(nameof(DialMatchedContactLabel));
         OnPropertyChanged(nameof(HasDialMatchedContact));
         OnPropertyChanged(nameof(CallsFeedbackText));
@@ -3602,20 +3617,23 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
 
     private void RebuildCallAudioOptions()
     {
-        var speakers = _callsAudioState?.AvailableSpeakers ?? [];
-        if (CallSpeakers.Count != speakers.Count ||
-            !CallSpeakers.Select(s => s.Id).SequenceEqual(speakers.Select(s => s.Id), StringComparer.OrdinalIgnoreCase))
-        {
-            CallSpeakers.Clear();
-            foreach (var s in speakers) CallSpeakers.Add(s);
-        }
+        UpdateOptions(CallSpeakers, _callsAudioState?.AvailableSpeakers ?? [], _desktopSettings.PreferredCallSpeakerEndpointId);
+        UpdateOptions(CallMicrophones, _callsAudioState?.AvailableMicrophones ?? [], _desktopSettings.PreferredCallMicrophoneEndpointId);
 
-        var mics = _callsAudioState?.AvailableMicrophones ?? [];
-        if (CallMicrophones.Count != mics.Count ||
-            !CallMicrophones.Select(m => m.Id).SequenceEqual(mics.Select(m => m.Id), StringComparer.OrdinalIgnoreCase))
+        static void UpdateOptions(ObservableCollection<Nexus.Runtime.Calls.AudioDeviceOption> options,
+            IReadOnlyList<Nexus.Runtime.Calls.AudioDeviceOption> devices, string? savedId)
         {
-            CallMicrophones.Clear();
-            foreach (var m in mics) CallMicrophones.Add(m);
+            List<Nexus.Runtime.Calls.AudioDeviceOption> next = [];
+            if (devices.Count > 0)
+            {
+                next.Add(new("", "Windows call default"));
+                next.AddRange(devices);
+                if (!string.IsNullOrEmpty(savedId) && !devices.Any(x => x.Id.Equals(savedId, StringComparison.OrdinalIgnoreCase)))
+                    next.Add(new(savedId, "Saved device offline · Using fallback"));
+            }
+            if (options.SequenceEqual(next)) return;
+            options.Clear();
+            foreach (var device in next) options.Add(device);
         }
     }
 

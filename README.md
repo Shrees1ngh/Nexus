@@ -34,13 +34,17 @@ Nexus is a brand-independent, privacy-focused ecosystem connecting **Windows** a
 
 ### Phone calls on Windows
 
+In the active popup, select **Audio** to switch between **Phone** and **PC** or choose a PC speaker and microphone independently. Press Escape to close the controls. **Windows call default** follows your Windows communications devices. If a saved device disconnects, Nexus uses an available fallback and restores the saved choice when it returns. Hover over each selector to check the active device.
+
+For multipoint earbuds, answer on the earbuds to keep audio on the phone side. **Phone or headset** means Android controls the route. Answer on the laptop to request PC audio once. Android chooses which paired headset receives audio when you switch back to **Phone**.
+
 If you can hear the caller but they cannot hear you, check the call mute control and your selected microphone. The Windows call log reports whether a mic signal reaches the Bluetooth playback buffer. This cannot confirm what the caller hears.
 
-If Bluetooth restarts during call setup, Nexus attempts to reconnect the registered phone once. A successful Bluetooth connection alone does not confirm two-way sound.
+If Bluetooth restarts during desktop call setup, Nexus attempts to reconnect the registered phone once. A successful Bluetooth connection alone does not confirm two-way sound.
 
-Calls answered on the phone stay there until you select **Use PC audio** in the Nexus call popup or Calls tab. Once Windows switches to the laptop, the button changes to **Use phone audio**. You can switch again during the same call. Desktop Answer and Dial request PC audio automatically. Leave the phone's call mute off when testing the laptop microphone.
+Calls answered on the phone stay there until you select **Audio → PC** in the popup or **Use PC audio** in the Calls tab. You can switch again during the same call. Desktop Answer and Dial request PC audio automatically. Leave the phone's call mute off when testing the laptop microphone.
 
-Enable Calls on both devices, pair the phone over Bluetooth and use the signed Windows MSIX for hands-free audio. Dial sends a command to Android. Answer first tries the matching Windows Bluetooth line, with Android as a fallback. Select the laptop speakers and microphone under Calls → PC call audio. If the active call returns to the handset, choose **Use PC audio** in the call window. Windows can report a PC route even if audio is silent, so verify both directions with a live call.
+Enable Calls on both devices, pair the phone over Bluetooth and use the signed Windows MSIX for hands-free audio. Dial sends a command to Android. Answer first tries the matching Windows Bluetooth line, with Android as a fallback. Select the laptop speakers and microphone under Calls → PC call audio. Windows can report a PC route even if audio is silent, so verify both directions with a live call.
 
 ## Planned Features
 
