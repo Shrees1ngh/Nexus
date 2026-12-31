@@ -55,12 +55,62 @@ class PhoneGalleryManager(
             size > MAX_CACHED_THUMBNAILS
     }
 
+    private val workSession = ThreadLocal<Long>()
+
+    private fun schedule(worker: java.util.concurrent.Executor, action: () -> Unit) {
+        val generation = sessionGeneration
+        worker.execute {
+            if (generation != sessionGeneration) return@execute
+            workSession.set(generation)
+            try { action() } finally { workSession.remove() }
+        }
+    }
+
+    private val pending = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, CancellationSignal>()
+    private val previewExecutor = Executors.newSingleThreadExecutor()
+    @Volatile private var sessionGeneration = 0L
+
+    fun disconnect() {
+        sessionGeneration++
+        pending.values.forEach { it.cancel() }
+        pending.clear()
+        synchronized(thumbnailCache) { thumbnailCache.clear() }
+    }
+
     fun refreshAccessStatus(peerId: String) {
-        executor.execute { sendAccessStatus(peerId) }
+        schedule(executor) { sendAccessStatus(peerId) }
     }
 
     fun handleMessage(peerId: String, type: String, payload: JsonElement?) {
-        executor.execute {
+        if (type == MessageTypes.PHONE_GALLERY_THUMBNAIL_REQUEST) {
+            val request = decode<PhoneGalleryThumbnailRequestPayload>(payload) ?: return
+            if (!isValidRequestId(request.requestId)) return
+            val key = peerId to request.requestId
+            if (request.cancel) {
+                pending.remove(key)?.cancel()
+                return
+            }
+            val signal = CancellationSignal()
+            if (pending.size >= 128 || pending.putIfAbsent(key, signal) != null) return
+            val worker = if (request.previewSize > 0 || request.videoOffset != null) previewExecutor else executor
+            schedule(worker) {
+                try {
+                    if (!signal.isCanceled) {
+                        if (request.videoOffset != null) sendVideoRange(peerId, request, signal)
+                        else if (request.previewSize > 0) sendPreview(peerId, request, signal)
+                        else sendThumbnail(peerId, request, signal)
+                    }
+                } catch (_: android.os.OperationCanceledException) {
+                    // The tile or viewer was recycled.
+                } catch (_: Exception) {
+                    if (!signal.isCanceled) sendThumbnailError(peerId, request, "Media unavailable.")
+                } finally {
+                    pending.remove(key, signal)
+                }
+            }
+            return
+        }
+        schedule(executor) {
             when (type) {
                 MessageTypes.PHONE_GALLERY_ACCESS_REQUEST -> sendAccessStatus(peerId)
                 MessageTypes.PHONE_GALLERY_LIST_REQUEST -> decode<PhoneGalleryListRequestPayload>(payload)?.let {
@@ -68,9 +118,6 @@ class PhoneGalleryManager(
                 }
                 MessageTypes.PHONE_GALLERY_ALBUMS_REQUEST -> decode<PhoneGalleryAlbumsRequestPayload>(payload)?.let {
                     listAlbums(peerId, it)
-                }
-                MessageTypes.PHONE_GALLERY_THUMBNAIL_REQUEST -> decode<PhoneGalleryThumbnailRequestPayload>(payload)?.let {
-                    sendThumbnail(peerId, it)
                 }
                 MessageTypes.PHONE_GALLERY_TRANSFER_REQUEST -> decode<PhoneGalleryTransferRequestPayload>(payload)?.let {
                     queueTransfer(peerId, it)
@@ -83,12 +130,13 @@ class PhoneGalleryManager(
         try {
             payload?.let { ProtocolJson.json.decodeFromJsonElement<T>(it) }
         } catch (error: SerializationException) {
-            onDiagnosticLog("[PhoneGallery] Rejected malformed request: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Rejected malformed request: ${error.javaClass.simpleName}")
             null
         }
 
     private fun sendAccessStatus(peerId: String) {
         val access = mediaAccess()
+        if (!access.granted || access.scope != SCOPE_FULL) synchronized(thumbnailCache) { thumbnailCache.clear() }
         send(
             peerId,
             MessageTypes.PHONE_GALLERY_ACCESS_STATUS,
@@ -197,13 +245,13 @@ class PhoneGalleryManager(
                 response
             )
         } catch (error: SecurityException) {
-            onDiagnosticLog("[PhoneGallery] MediaStore access denied: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] MediaStore access denied: ${error.javaClass.simpleName}")
             sendListError(peerId, request, "Android denied access to the requested media.")
         } catch (error: IllegalArgumentException) {
-            onDiagnosticLog("[PhoneGallery] Invalid MediaStore query: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Invalid MediaStore query: ${error.javaClass.simpleName}")
             sendListError(peerId, request, "Android could not read this gallery view.")
         } catch (error: IllegalStateException) {
-            onDiagnosticLog("[PhoneGallery] MediaStore query failed: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] MediaStore query failed: ${error.javaClass.simpleName}")
             sendListError(peerId, request, "Android could not read this gallery view.")
         }
     }
@@ -352,15 +400,95 @@ class PhoneGalleryManager(
                 PhoneGalleryAlbumsResponsePayload(albums, requestId = request.requestId)
             )
         } catch (error: SecurityException) {
-            onDiagnosticLog("[PhoneGallery] Album access denied: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Album access denied: ${error.javaClass.simpleName}")
             sendAlbumsError(peerId, request.requestId, "Android denied access to gallery albums.")
         } catch (error: IllegalStateException) {
-            onDiagnosticLog("[PhoneGallery] Album query failed: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Album query failed: ${error.javaClass.simpleName}")
             sendAlbumsError(peerId, request.requestId, "Android could not read gallery albums.")
         }
     }
 
-    private fun sendThumbnail(peerId: String, request: PhoneGalleryThumbnailRequestPayload) {
+    private fun sendVideoRange(peerId: String, request: PhoneGalleryThumbnailRequestPayload, signal: CancellationSignal) {
+        val offset = requireNotNull(request.videoOffset)
+        require(mediaAccess().granted && request.mediaType == MEDIA_TYPE_VIDEO)
+        require(offset >= 0 && request.videoCount in 1..524288)
+        val id = requireNotNull(request.itemId.toLongOrNull()).also { require(it > 0) }
+        val uri = mediaUri(id, MEDIA_TYPE_VIDEO)
+        requireNotNull(resolver.openAssetFileDescriptor(uri, "r", signal)).use { descriptor ->
+            require(offset <= descriptor.length - request.videoCount)
+            descriptor.createInputStream().use { stream ->
+                stream.channel.position(descriptor.startOffset + offset)
+                val buffer = ByteArray(8192)
+                val count = (request.videoCount + buffer.size - 1) / buffer.size
+                repeat(count) { index ->
+                    signal.throwIfCanceled()
+                    if (workSession.get() != sessionGeneration) return
+                    val length = minOf(buffer.size, request.videoCount - index * buffer.size)
+                    var read = 0
+                    while (read < length) {
+                        val n = stream.read(buffer, read, length - read)
+                        if (n <= 0) throw IOException()
+                        read += n
+                    }
+                    val response = PhoneGalleryThumbnailResponsePayload(
+                        request.itemId, request.requestId, "application/octet-stream",
+                        dataBase64 = Base64.encodeToString(buffer, 0, length, Base64.NO_WRAP),
+                        chunkIndex = index, totalChunks = count)
+                    check(sendControlJson(peerId, MessageTypes.PHONE_GALLERY_THUMBNAIL_RESPONSE,
+                        ProtocolJson.json.encodeToJsonElement(response)))
+                }
+            }
+        }
+    }
+
+    private fun sendPreview(peerId: String, request: PhoneGalleryThumbnailRequestPayload, signal: CancellationSignal) {
+        try {
+            require(mediaAccess().granted && request.mediaType == MEDIA_TYPE_IMAGE)
+            val uri = mediaUri(requireNotNull(request.itemId.toLongOrNull()).also { require(it > 0) }, MEDIA_TYPE_IMAGE)
+            val size = request.previewSize.coerceIn(512, 2560)
+            val bitmap = if (Build.VERSION.SDK_INT >= 28) {
+                android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(resolver, uri)) { decoder, info, _ ->
+                    val edge = maxOf(info.size.width, info.size.height)
+                    require(edge in 1..65536)
+                    decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+                    if (edge > size) decoder.setTargetSize(
+                        maxOf(1, info.size.width * size / edge), maxOf(1, info.size.height * size / edge))
+                }
+            } else {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                val edge = maxOf(bounds.outWidth, bounds.outHeight)
+                require(edge in 1..65536)
+                val options = BitmapFactory.Options().apply {
+                    inSampleSize = 1
+                    while (edge / inSampleSize > size) inSampleSize *= 2
+                }
+                requireNotNull(resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) })
+            }
+            val bytes = try {
+                signal.throwIfCanceled()
+                requireNotNull(encodeThumbnail(bitmap, 2 * 1024 * 1024, 90))
+            } finally {
+                if (!bitmap.isRecycled) bitmap.recycle()
+            }
+            val block = 8192
+            val count = (bytes.size + block - 1) / block
+            for (index in 0 until count) {
+                signal.throwIfCanceled()
+                if (workSession.get() != sessionGeneration) return
+                val offset = index * block
+                val response = PhoneGalleryThumbnailResponsePayload(request.itemId, request.requestId, "image/jpeg",
+                    size, size, Base64.encodeToString(bytes, offset, minOf(block, bytes.size - offset), Base64.NO_WRAP),
+                    chunkIndex = index, totalChunks = count)
+                check(sendControlJson(peerId, MessageTypes.PHONE_GALLERY_THUMBNAIL_RESPONSE,
+                    ProtocolJson.json.encodeToJsonElement(response)))
+            }
+        } catch (_: Exception) {
+            if (!signal.isCanceled) sendThumbnailError(peerId, request, "Preview unavailable.")
+        }
+    }
+
+    private fun sendThumbnail(peerId: String, request: PhoneGalleryThumbnailRequestPayload, signal: CancellationSignal) {
         if (!mediaAccess().granted) {
             sendThumbnailError(peerId, request, "Photo and video access has not been granted on Android.")
             return
@@ -374,20 +502,21 @@ class PhoneGalleryManager(
             return
         }
         try {
-            val cacheKey = "${request.mediaType}:$itemId"
+            val cacheKey = "$peerId:${request.mediaType}:$itemId"
             val encoded = synchronized(thumbnailCache) {
                 thumbnailCache[cacheKey]
             } ?: run {
                 val uri = mediaUri(itemId, request.mediaType)
-                val bitmap = loadThumbnail(uri, request.mediaType)
+                val bitmap = loadThumbnail(uri, request.mediaType, signal)
                     ?: throw IllegalStateException("Android could not create a thumbnail.")
                 val bytes = encodeThumbnail(bitmap)
                     ?: throw IllegalStateException("The generated thumbnail exceeds the supported size.")
                 synchronized(thumbnailCache) {
-                    thumbnailCache[cacheKey] = bytes
+                    if (!signal.isCanceled) thumbnailCache[cacheKey] = bytes
                 }
                 bytes
             }
+            if (signal.isCanceled) return
             send(
                 peerId,
                 MessageTypes.PHONE_GALLERY_THUMBNAIL_RESPONSE,
@@ -401,23 +530,36 @@ class PhoneGalleryManager(
                 )
             )
         } catch (error: SecurityException) {
-            onDiagnosticLog("[PhoneGallery] Thumbnail access denied: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Thumbnail access denied: ${error.javaClass.simpleName}")
             sendThumbnailError(peerId, request, "Android denied access to this media thumbnail.")
         } catch (error: IllegalArgumentException) {
-            onDiagnosticLog("[PhoneGallery] Invalid thumbnail request: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Invalid thumbnail request: ${error.javaClass.simpleName}")
             sendThumbnailError(peerId, request, "Android could not create this thumbnail.")
         } catch (error: IOException) {
-            onDiagnosticLog("[PhoneGallery] Thumbnail read failed: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Thumbnail read failed: ${error.javaClass.simpleName}")
             sendThumbnailError(peerId, request, "Android could not read this media thumbnail.")
         } catch (error: IllegalStateException) {
-            onDiagnosticLog("[PhoneGallery] Thumbnail generation failed: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Thumbnail generation failed: ${error.javaClass.simpleName}")
             sendThumbnailError(peerId, request, "Android could not create this thumbnail.")
         }
     }
 
-    private fun loadThumbnail(uri: Uri, mediaType: String): Bitmap? {
+    private fun loadThumbnail(uri: Uri, mediaType: String, signal: CancellationSignal): Bitmap? {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return resolver.loadThumbnail(uri, android.util.Size(THUMBNAIL_SIZE, THUMBNAIL_SIZE), CancellationSignal())
+            try {
+                return resolver.loadThumbnail(uri, android.util.Size(THUMBNAIL_SIZE, THUMBNAIL_SIZE), signal)
+            } catch (error: Exception) {
+                signal.throwIfCanceled()
+                if (error is SecurityException) throw error
+                if (mediaType == MEDIA_TYPE_VIDEO) {
+                    return android.media.MediaMetadataRetriever().use { reader ->
+                        reader.setDataSource(appContext, uri)
+                        reader.getScaledFrameAtTime(0L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            THUMBNAIL_SIZE, THUMBNAIL_SIZE)
+                    }
+                }
+                // Some providers have no cached thumbnail. Sample the image below.
+            }
         }
         if (mediaType == MEDIA_TYPE_VIDEO) {
             @Suppress("DEPRECATION")
@@ -430,21 +572,27 @@ class PhoneGalleryManager(
         }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: throw IOException("The image thumbnail stream is unavailable.")
-        val sampleSize = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / THUMBNAIL_SIZE)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0)
+        var sampleSize = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sampleSize > THUMBNAIL_SIZE) sampleSize *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
         return resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: throw IOException("The image thumbnail stream is unavailable.")
     }
 
-    private fun encodeThumbnail(bitmap: Bitmap): ByteArray? {
+    private fun encodeThumbnail(bitmap: Bitmap, limit: Int = PhoneGalleryProtocolBounds.MAX_THUMBNAIL_BYTES, quality: Int = 70): ByteArray? {
         var current = bitmap
         try {
+            if (limit == PhoneGalleryProtocolBounds.MAX_THUMBNAIL_BYTES) {
+                val edge = maxOf(bitmap.width, bitmap.height)
+                if (edge > THUMBNAIL_SIZE) current = Bitmap.createScaledBitmap(bitmap,
+                    maxOf(1, bitmap.width * THUMBNAIL_SIZE / edge), maxOf(1, bitmap.height * THUMBNAIL_SIZE / edge), true)
+            }
             repeat(4) { attempt ->
                 val output = ByteArrayOutputStream()
-                current.compress(Bitmap.CompressFormat.JPEG, 70 - (attempt * 10), output)
+                if (!current.compress(Bitmap.CompressFormat.JPEG, quality - (attempt * 10), output)) return null
                 val bytes = output.toByteArray()
-                if (bytes.size <= PhoneGalleryProtocolBounds.MAX_THUMBNAIL_BYTES) return bytes
+                if (bytes.size <= limit) return bytes
                 val width = (current.width * 0.75f).toInt().coerceAtLeast(1)
                 val height = (current.height * 0.75f).toInt().coerceAtLeast(1)
                 if (width == current.width && height == current.height) return null
@@ -467,7 +615,7 @@ class PhoneGalleryManager(
         }
         if (itemIds.isEmpty() || itemIds.size > PhoneGalleryProtocolBounds.MAX_TRANSFER_ITEMS ||
             !isValidBatchId(request.batchId) ||
-            request.purpose !in setOf(PURPOSE_DOWNLOAD, PURPOSE_PREVIEW, PURPOSE_SHARE) ||
+            request.purpose !in setOf(PURPOSE_DOWNLOAD, PURPOSE_SHARE) ||
             itemIds.any { it.toLongOrNull()?.let { id -> id > 0L } != true }
         ) {
             sendTransferResponse(peerId, request.batchId, false, "The selected gallery transfer is invalid.", 0)
@@ -497,6 +645,7 @@ class PhoneGalleryManager(
                     relativePath = if (itemIds.size > 1) FileNameSanitizer.sanitize(media.displayName) else null
                 )
             }
+            if (workSession.get() != sessionGeneration) return
             val queued = enqueueMediaEntries(peerId, entries, request.batchId)
             if (queued <= 0) {
                 sendTransferResponse(peerId, request.batchId, false, "Could not queue the selected media.", 0)
@@ -504,13 +653,13 @@ class PhoneGalleryManager(
             }
             sendTransferResponse(peerId, request.batchId, true, "Queued $queued media item(s).", queued)
         } catch (error: SecurityException) {
-            onDiagnosticLog("[PhoneGallery] Transfer access denied: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Transfer access denied: ${error.javaClass.simpleName}")
             sendTransferResponse(peerId, request.batchId, false, "Android denied access to the selected media.", 0)
         } catch (error: IllegalArgumentException) {
-            onDiagnosticLog("[PhoneGallery] Transfer request rejected: ${error.message}")
-            sendTransferResponse(peerId, request.batchId, false, error.message ?: "Could not prepare media transfer.", 0)
+            onDiagnosticLog("[PhoneGallery] Transfer request rejected: ${error.javaClass.simpleName}")
+            sendTransferResponse(peerId, request.batchId, false, "Could not prepare media transfer.", 0)
         } catch (error: IllegalStateException) {
-            onDiagnosticLog("[PhoneGallery] Transfer preparation failed: ${error.message}")
+            onDiagnosticLog("[PhoneGallery] Transfer preparation failed: ${error.javaClass.simpleName}")
             sendTransferResponse(peerId, request.batchId, false, "Could not prepare the selected media.", 0)
         }
     }
@@ -692,6 +841,7 @@ class PhoneGalleryManager(
     )
 
     private fun send(peerId: String, type: String, payload: Any) {
+        if (workSession.get() != sessionGeneration) return
         val json = when (payload) {
             is PhoneGalleryAccessStatusPayload -> ProtocolJson.json.encodeToJsonElement(payload)
             is PhoneGalleryListResponsePayload -> ProtocolJson.json.encodeToJsonElement(payload)
@@ -749,7 +899,6 @@ class PhoneGalleryManager(
         const val MEDIA_TYPE_IMAGE = "image"
         const val MEDIA_TYPE_VIDEO = "video"
         const val PURPOSE_DOWNLOAD = "download"
-        const val PURPOSE_PREVIEW = "preview"
         const val PURPOSE_SHARE = "share"
         const val ERROR_ITEM_UNAVAILABLE = "item_unavailable"
         const val SCOPE_FULL = "full"

@@ -639,7 +639,8 @@ data class PhoneStorageListResponsePayload(
     val error: String? = null,
     val requestId: String? = null,
     val chunkIndex: Int = 0,
-    val totalChunks: Int = 1
+    val totalChunks: Int = 1,
+    val errorCode: String? = null
 )
 
 @Serializable
@@ -655,7 +656,8 @@ data class PhoneStorageDownloadResponsePayload(
     val accepted: Boolean = true,
     val message: String? = null,
     val batchId: String? = null,
-    val queuedCount: Int = 0
+    val queuedCount: Int = 0,
+    val errorCode: String? = null
 )
 
 object PhoneGalleryProtocolBounds {
@@ -744,7 +746,11 @@ data class PhoneGalleryAlbumsResponsePayload(
 data class PhoneGalleryThumbnailRequestPayload(
     val itemId: String,
     val mediaType: String,
-    val requestId: String
+    val requestId: String,
+    val previewSize: Int = 0,
+    val cancel: Boolean = false,
+    val videoOffset: Long? = null,
+    val videoCount: Int = 0
 )
 
 @Serializable
@@ -755,7 +761,9 @@ data class PhoneGalleryThumbnailResponsePayload(
     val width: Int = 0,
     val height: Int = 0,
     val dataBase64: String? = null,
-    val error: String? = null
+    val error: String? = null,
+    val chunkIndex: Int = 0,
+    val totalChunks: Int = 1
 )
 
 @Serializable

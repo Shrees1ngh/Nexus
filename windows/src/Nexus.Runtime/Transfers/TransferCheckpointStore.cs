@@ -26,7 +26,8 @@ public sealed record TransferCheckpoint(
     int? BatchTotalFiles = null,
     long? BatchTotalBytes = null,
     int RetryCount = 0,
-    DateTimeOffset UpdatedAtUtc = default);
+    DateTimeOffset UpdatedAtUtc = default,
+    bool LocalSend = false);
 
 /// <summary>
 /// Atomic persistent JSON store for active, paused, and recoverable transfer checkpoints.

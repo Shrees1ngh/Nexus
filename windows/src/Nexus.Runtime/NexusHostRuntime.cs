@@ -122,6 +122,8 @@ public sealed class NexusHostRuntime : INexusHostController
     public event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged;
     public event Action<string>? PhoneStorageStateChanged;
     public event Action<ClipboardCopyReadyEvent>? PhoneStorageClipboardCopyReady;
+    public Stream? OpenGalleryVideo(string device, string item) => _phoneGalleryEngine?.OpenVideo(device, item);
+    public event Action<(string Device, string Item)>? GalleryThumbnailChanged;
     public event Action<string>? PhoneGalleryStateChanged;
     public event Action<PhoneGalleryPreviewReadyEvent>? PhoneGalleryPreviewReady;
     public event Action<PhoneGalleryShareReadyEvent>? PhoneGalleryShareReady;
@@ -226,6 +228,7 @@ public sealed class NexusHostRuntime : INexusHostController
                     }
                     foreach (var id in disconnectedNow)
                     {
+                        InvalidateStorage(id);
                         _transferQueueManager?.OnPeerDisconnected(id);
                         _clipboardSyncEngine?.OnPeerDisconnected(id);
                         _notificationSyncEngine?.OnPeerDisconnected(id);
@@ -261,6 +264,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _pcDisplayCastService?.OnDeviceSessionConnected(session.DeviceId, session.Capabilities ?? []);
                         _phoneStorageEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
                         _phoneGalleryEngine?.OnPeerConnected(session.DeviceId, session.Capabilities ?? [], session.SessionId);
+                        InvalidateStorage(session.DeviceId, unlessSession: session.SessionId);
                     }
                     RaiseSafe(DevicesChanged);
                 };
@@ -420,6 +424,7 @@ public sealed class NexusHostRuntime : INexusHostController
                 _wsHandler.DeviceRevoked += devId =>
                 {
                     _crossControlService?.OnSessionDisconnected(devId);
+                    InvalidateStorage(devId);
                     _fileTransferEngine?.RevokePeer(devId);
                     _clipboardSyncEngine?.SetClipboardSyncEnabledForDevice(devId, false);
                     _clipboardSyncEngine?.OnPeerDisconnected(devId);
@@ -511,6 +516,7 @@ public sealed class NexusHostRuntime : INexusHostController
                         _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
                     log: EmitLog);
                 _phoneGalleryEngine.StateChanged += devId => RaiseSafe(PhoneGalleryStateChanged, devId);
+                _phoneGalleryEngine.ThumbnailChanged += item => RaiseSafe(GalleryThumbnailChanged, item);
                 _phoneGalleryEngine.PreviewReady += evt => RaiseSafe(PhoneGalleryPreviewReady, evt);
                 _phoneGalleryEngine.ShareReady += evt => RaiseSafe(PhoneGalleryShareReady, evt);
                 _wsHandler.PhoneGalleryMessageReceived += (devId, sessionId, msgType, payload) =>
@@ -519,13 +525,14 @@ public sealed class NexusHostRuntime : INexusHostController
                 _pcStorageEngine = new PcStorageEngine(
                     sendControlMessage: (devId, sessionId, msgType, payload) =>
                         _wsHandler?.SendControlMessageToDevice(devId, msgType, payload, sessionId) ?? false,
-                    enqueueFiles: (devId, paths, batchId, maxItems) =>
+                    authorize: AuthorizeStorage,
+                    enqueueFiles: (devId, paths, batchId, maxItems, grant) =>
                     {
                         var result = _transferQueueManager?.EnqueueOutgoingFiles(
                             devId,
                             paths,
                             requestedBatchId: batchId,
-                            maxItems: maxItems);
+                            maxItems: maxItems, grant: grant);
                         return result is null
                             ? (0, (IReadOnlyList<string>)["Host transfer queue is not running."])
                             : (result.Value.QueuedCount, (IReadOnlyList<string>)result.Value.Errors);
@@ -707,6 +714,58 @@ public sealed class NexusHostRuntime : INexusHostController
         return outcome;
     }
 
+    private readonly object _storageLock = new();
+    private readonly Dictionary<string, (string Session, StorageGrant Grant)> _storageGrants = [];
+
+    private TrustedDeviceStore StorageStore => _deviceStore ?? new TrustedDeviceStore(Path.Combine(_dataDir, "nexus.db"));
+
+    public StorageAccess GetStorageAccess(string id) => StorageStore.ReadStorageAccess(id);
+
+    private StorageGrant AuthorizeStorage(string id, string session)
+    {
+        if (!GetAuthenticatedSessions().Any(s => s.DeviceId == id && s.SessionId == session))
+            return new(StorageAccess.Off);
+        lock (_storageLock)
+        {
+            var policy = GetStorageAccess(id);
+            if (_storageGrants.TryGetValue(id, out var existing))
+            {
+                if (existing.Session == session && existing.Grant.Access.Enabled == policy.Enabled &&
+                    existing.Grant.Access.Removable == policy.Removable &&
+                    existing.Grant.Access.Folders.SequenceEqual(policy.Folders)) return existing.Grant;
+                existing.Grant.Revoke();
+            }
+            var grant = new StorageGrant(policy);
+            _storageGrants[id] = (session, grant);
+            return grant;
+        }
+    }
+
+    private void InvalidateStorage(string id, string? unlessSession = null)
+    {
+        StorageGrant grant;
+        lock (_storageLock)
+        {
+            if (!_storageGrants.TryGetValue(id, out var entry) || entry.Session == unlessSession) return;
+            _storageGrants.Remove(id);
+            grant = entry.Grant;
+            grant.Revoke();
+        }
+        _transferQueueManager?.RevokeStorage(grant);
+    }
+
+    public void SetStorageAccess(string id, StorageAccess access)
+    {
+        var old = GetStorageAccess(id);
+        StorageStore.SaveStorageAccess(id, access);
+        InvalidateStorage(id);
+        var removed = !access.Enabled || old.Removable && !access.Removable ||
+            old.Folders.Any(folder => !access.Folders.Contains(folder));
+        _wsHandler?.SendControlMessageToDevice(id, MessageTypes.PcStorageListResponse,
+            new PhoneStorageListResponsePayload("", null, [], Success: false,
+                ErrorCode: removed ? "storage_revoked" : "storage_changed"));
+    }
+
     public bool RevokeDevice(string deviceId)
     {
         var handler = _wsHandler;
@@ -874,6 +933,11 @@ public sealed class NexusHostRuntime : INexusHostController
         _phoneStorageEngine = null;
         _phoneGalleryEngine?.Dispose();
         _phoneGalleryEngine = null;
+        lock (_storageLock)
+        {
+            foreach (var entry in _storageGrants.Values) entry.Grant.Revoke();
+            _storageGrants.Clear();
+        }
         _pcStorageEngine?.Dispose();
         _pcStorageEngine = null;
         _pairingManager = null;
@@ -1422,8 +1486,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _phoneGalleryEngine?.RequestDownload(deviceId, itemIds, destinationDirectory)
         ?? (false, "Host runtime is not running.");
 
-    public (bool Sent, string? ErrorMessage) PreviewPhoneGalleryMedia(string deviceId, string itemId) =>
-        _phoneGalleryEngine?.RequestPreview(deviceId, itemId)
+    public (bool Sent, string? ErrorMessage) PreviewPhoneGalleryMedia(string deviceId, string itemId, int size = 1600) =>
+        _phoneGalleryEngine?.RequestPreview(deviceId, itemId, size)
         ?? (false, "Host runtime is not running.");
 
     public (bool Sent, string? ErrorMessage) SharePhoneGalleryMedia(
@@ -1432,8 +1496,8 @@ public sealed class NexusHostRuntime : INexusHostController
         _phoneGalleryEngine?.RequestShare(deviceId, itemIds)
         ?? (false, "Host runtime is not running.");
 
-    public bool DeletePhoneGalleryPreview(string? path) =>
-        _phoneGalleryEngine?.DeletePreviewFile(path) ?? false;
+    public void CancelGalleryImage(string deviceId, string? thumbnailId = null) =>
+        _phoneGalleryEngine?.CancelImage(deviceId, thumbnailId);
 
     public async ValueTask DisposeAsync()
     {

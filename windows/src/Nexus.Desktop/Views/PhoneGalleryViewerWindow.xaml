@@ -63,7 +63,7 @@
         </Border>
 
         <Grid Grid.Row="1" Margin="10" ClipToBounds="True">
-            <Image Source="{Binding PhoneGalleryPreviewImage}"
+            <Image Source="{Binding PhoneGalleryPreviewImage, NotifyOnTargetUpdated=True}" MouseLeftButtonDown="StartPan" MouseMove="MovePan" MouseLeftButtonUp="EndPan" SourceUpdated="ResetPan" TargetUpdated="ResetPan"
                    Stretch="Uniform"
                    HorizontalAlignment="Stretch"
                    VerticalAlignment="Stretch"
@@ -71,15 +71,12 @@
                    RenderTransformOrigin="0.5,0.5"
                    Visibility="{Binding IsPhoneGalleryPreviewImage, Converter={StaticResource BoolToVis}}">
                 <Image.RenderTransform>
-                    <ScaleTransform ScaleX="{Binding PhoneGalleryViewerZoom}"
-                                    ScaleY="{Binding PhoneGalleryViewerZoom}" />
+                    <TransformGroup>
+                        <ScaleTransform ScaleX="{Binding PhoneGalleryViewerZoom}" ScaleY="{Binding PhoneGalleryViewerZoom}" />
+                        <TranslateTransform x:Name="Pan" />
+                    </TransformGroup>
                 </Image.RenderTransform>
             </Image>
-            <MediaElement Source="{Binding PhoneGalleryPreviewUri}"
-                          Stretch="Uniform"
-                          LoadedBehavior="Play"
-                          UnloadedBehavior="Stop"
-                          Visibility="{Binding PhoneGalleryPreviewIsVideo, Converter={StaticResource BoolToVis}}" />
             <StackPanel HorizontalAlignment="Center"
                         VerticalAlignment="Center"
                         Visibility="{Binding IsPhoneGalleryViewerLoading, Converter={StaticResource BoolToVis}}">
@@ -103,6 +100,9 @@
                 CornerRadius="12"
                 Padding="8">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <Button Content="Play / Pause" Click="TogglePlayback" Margin="0,0,12,0"
+                        Visibility="{Binding GalleryVideoActive, Converter={StaticResource BoolToVis}}"
+                        Style="{StaticResource SecondaryButtonStyle}" />
                 <Button Content="-"
                         Command="{Binding PhoneGalleryZoomOutCommand}"
                         Style="{StaticResource SecondaryButtonStyle}"

@@ -365,7 +365,7 @@ public sealed class SecureWebSocketHandler
         var prev = Interlocked.Read(ref _lastCrossControlLogTick);
         if (now - prev >= 1000 && Interlocked.CompareExchange(ref _lastCrossControlLogTick, now, prev) == prev)
         {
-            _log($"[CrossControl] {message}");
+            _log?.Invoke($"[CrossControl] {message}");
         }
     }
 

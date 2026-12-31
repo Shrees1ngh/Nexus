@@ -1,5 +1,6 @@
 using System.Security;
 using Nexus.Core.Protocol;
+using Nexus.Runtime.PcStorage;
 
 namespace Nexus.Host.Transfers;
 
@@ -62,6 +63,7 @@ public sealed class TransferQueueManager
         public int QueuePosition { get; set; }
         public int TotalInBatch { get; set; }
         public long BatchTotalBytes { get; set; }
+        public StorageGrant? Grant { get; init; }
         public string? SourceFilePath { get; init; }
         public string? RelativePath { get; init; }
         public bool IsDirectory { get; init; }
@@ -155,7 +157,9 @@ public sealed class TransferQueueManager
                 FileName = cp.FileName,
                 TotalBytes = cp.TotalBytes,
                 BytesTransferred = cp.ConfirmedOffsetBytes,
-                State = cp.IsManuallyPaused ? FileTransferState.Paused : FileTransferState.Disconnected,
+                // Legacy checkpoints do not distinguish Windows sends from Android pulls.
+                // Require a local resume action for these after upgrade.
+                State = cp.IsManuallyPaused || !cp.LocalSend ? FileTransferState.Paused : FileTransferState.Disconnected,
                 BatchId = cp.BatchId,
                 QueuePosition = cp.BatchIndex ?? 1,
                 TotalInBatch = cp.BatchTotalFiles ?? 1,
@@ -165,9 +169,9 @@ public sealed class TransferQueueManager
                 IsDirectory = cp.IsDirectory,
                 SourceFingerprint = cp.SourceFingerprint,
                 CollisionPolicy = cp.CollisionPolicy,
-                IsManuallyPaused = cp.IsManuallyPaused,
+                IsManuallyPaused = cp.IsManuallyPaused || !cp.LocalSend,
                 RecoveryAttempt = cp.RetryCount,
-                ErrorMessage = cp.IsManuallyPaused ? "Paused." : "Interrupted; will resume when device reconnects."
+                ErrorMessage = cp.IsManuallyPaused || !cp.LocalSend ? "Paused." : "Interrupted; will resume when device reconnects."
             });
         }
     }
@@ -271,7 +275,8 @@ public sealed class TransferQueueManager
         IReadOnlyList<string> filePaths,
         FileCollisionPolicy collisionPolicy = FileCollisionPolicy.Rename,
         string? requestedBatchId = null,
-        int maxItems = int.MaxValue)
+        int maxItems = int.MaxValue,
+        StorageGrant? grant = null)
     {
         var errors = new List<string>();
         if (maxItems < 1)
@@ -293,9 +298,11 @@ public sealed class TransferQueueManager
                 errors.Add("Missing path.");
                 continue;
             }
+            using var pin = grant?.Pin(path);
+            if (grant is not null && pin is null) return (0, ["Storage access denied."]);
             if (Directory.Exists(path))
             {
-                CollectFolderEntries(path, errors, validEntries, maxItems);
+                CollectFolderEntries(path, errors, validEntries, maxItems, grant);
                 continue;
             }
             if (!File.Exists(path))
@@ -319,7 +326,7 @@ public sealed class TransferQueueManager
             }
         }
 
-        return EnqueuePreparedEntries(peerDeviceId, validEntries, collisionPolicy, errors, requestedBatchId);
+        return EnqueuePreparedEntries(peerDeviceId, validEntries, collisionPolicy, errors, requestedBatchId, grant);
     }
 
     public (int QueuedCount, List<string> Errors) EnqueueOutgoingFolder(
@@ -337,7 +344,8 @@ public sealed class TransferQueueManager
         string folderPath,
         List<string> errors,
         List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)> output,
-        int maxItems = int.MaxValue)
+        int maxItems = int.MaxValue,
+        StorageGrant? grant = null)
     {
         if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
         {
@@ -359,11 +367,17 @@ public sealed class TransferQueueManager
         while (stack.Count > 0)
         {
             var (currentDir, relPrefix) = stack.Pop();
+            if (grant?.Token.IsCancellationRequested == true) return;
+            using var directoryPin = grant?.Pin(currentDir.FullName);
+            if (grant is not null && directoryPin is null) continue;
             var hasEntries = false;
             try
             {
                 foreach (var entryPath in Directory.EnumerateFileSystemEntries(currentDir.FullName))
                 {
+                    if (grant?.Token.IsCancellationRequested == true) return;
+                    using var childPin = grant?.Pin(entryPath);
+                    if (grant is not null && childPin is null) continue;
                     hasEntries = true;
                     var name = Path.GetFileName(entryPath);
                     var attributes = File.GetAttributes(entryPath);
@@ -419,7 +433,7 @@ public sealed class TransferQueueManager
                     return;
                 }
                 if (FileNameSanitizer.TrySanitizeRelativePath(relPrefix, out var safeDirRel) && safeDirRel is not null)
-                    output.Add((null, FileNameSanitizer.Sanitize(currentDir.Name), 0, safeDirRel, true, null));
+                    output.Add((grant is null ? null : currentDir.FullName, FileNameSanitizer.Sanitize(currentDir.Name), 0, safeDirRel, true, null));
             }
         }
     }
@@ -429,7 +443,8 @@ public sealed class TransferQueueManager
         List<(string? Path, string Name, long Size, string? RelativePath, bool IsDirectory, string? Fingerprint)> validEntries,
         FileCollisionPolicy collisionPolicy,
         List<string> errors,
-        string? requestedBatchId = null)
+        string? requestedBatchId = null,
+        StorageGrant? grant = null)
     {
         if (validEntries.Count == 0) return (0, errors);
 
@@ -439,6 +454,7 @@ public sealed class TransferQueueManager
 
         lock (_lock)
         {
+            if (grant?.Token.IsCancellationRequested == true) return (0, ["Storage access denied."]);
             for (var i = 0; i < validEntries.Count; i++)
             {
                 var (fullPath, name, size, relPath, isDir, fingerprint) = validEntries[i];
@@ -458,6 +474,7 @@ public sealed class TransferQueueManager
                     TotalInBatch = validEntries.Count,
                     BatchTotalBytes = batchTotalBytes,
                     SourceFilePath = fullPath,
+                    Grant = grant,
                     RelativePath = relPath,
                     IsDirectory = isDir,
                     SourceFingerprint = fingerprint,
@@ -492,7 +509,7 @@ public sealed class TransferQueueManager
                 item.SmoothedSpeed = 0;
                 pausedQueued = true;
                 peerId = item.PeerDeviceId;
-                _checkpointStore?.Upsert(new TransferCheckpoint(
+                if (item.Grant is null) _checkpointStore?.Upsert(new TransferCheckpoint(
                     TransferId: item.EngineTransferId ?? item.QueueId,
                     PeerDeviceId: item.PeerDeviceId,
                     PeerDeviceName: item.PeerDeviceName,
@@ -510,7 +527,7 @@ public sealed class TransferQueueManager
                     BatchId: item.BatchId,
                     BatchIndex: item.QueuePosition,
                     BatchTotalFiles: item.TotalInBatch,
-                    BatchTotalBytes: item.BatchTotalBytes));
+                    BatchTotalBytes: item.BatchTotalBytes, LocalSend: true));
             }
             else
             {
@@ -545,6 +562,8 @@ public sealed class TransferQueueManager
             {
                 return false;
             }
+            using var pin = item.Grant?.Pin(item.SourceFilePath);
+            if (item.Grant is not null && pin is null) return false;
             if (!item.IsDirectory && !string.IsNullOrEmpty(item.SourceFingerprint) && !string.IsNullOrEmpty(item.SourceFilePath))
             {
                 if (!File.Exists(item.SourceFilePath) ||
@@ -690,6 +709,19 @@ public sealed class TransferQueueManager
         return removed;
     }
 
+    public void RevokeStorage(StorageGrant grant)
+    {
+        grant.Revoke();
+        List<string> ids;
+        lock (_lock)
+            ids = _items.Where(i => i.Grant == grant && !IsTerminal(i.State)).Select(i => i.QueueId).ToList();
+        foreach (var id in ids)
+        {
+            CancelItem(id);
+            _engine.CancelTransfer(id, "storage_revoked");
+        }
+    }
+
     public void CancelItem(string idOrTransferId)
     {
         string? engineId = null;
@@ -782,6 +814,7 @@ public sealed class TransferQueueManager
                 item.State is FileTransferState.Failed or FileTransferState.Cancelled or FileTransferState.Rejected or FileTransferState.Interrupted)
             {
                 peerId = item.PeerDeviceId;
+                if (item.Grant is not null) return false;
                 sourcePath = item.SourceFilePath;
             }
             else
@@ -873,7 +906,8 @@ public sealed class TransferQueueManager
             resumeFromOffset: nextToStart.BytesTransferred,
             collisionPolicy: nextToStart.CollisionPolicy,
             expectedFingerprint: nextToStart.SourceFingerprint,
-            clipboardAction: nextToStart.ClipboardAction);
+            clipboardAction: nextToStart.ClipboardAction,
+            grant: nextToStart.Grant);
 
         lock (_lock)
         {
@@ -1038,7 +1072,7 @@ public sealed class TransferQueueManager
             TimestampUtc: DateTimeOffset.UtcNow,
             FinalStatus: item.State,
             SavedFilePath: item.FinalFilePath,
-            SourceFilePath: item.SourceFilePath,
+            SourceFilePath: item.Grant is null ? item.SourceFilePath : null,
             ErrorMessage: item.ErrorMessage));
     }
 

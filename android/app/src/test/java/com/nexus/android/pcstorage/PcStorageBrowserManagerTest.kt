@@ -16,6 +16,28 @@ import org.junit.Test
 
 class PcStorageBrowserManagerTest {
     @Test
+    fun permissionChangesInvalidateOldRequests() {
+        val sent = mutableListOf<JsonElement?>()
+        val manager = PcStorageBrowserManager({ _, _, payload -> sent.add(payload) }, {}, {})
+        manager.ensureLoaded("host")
+        val id = ProtocolJson.json.decodeFromJsonElement<PhoneStorageListRequestPayload>(sent.single()!!).requestId
+        fun respond(code: String) = manager.handleIncomingMessage("host", MessageTypes.PC_STORAGE_LIST_RESPONSE,
+            ProtocolJson.json.encodeToJsonElement(PhoneStorageListResponsePayload(
+                path = "", entries = emptyList(), requestId = id, success = false, errorCode = code)))
+        respond("storage_disabled")
+        assertTrue(manager.uiState.value.errorMessage!!.startsWith("PC storage access is disabled."))
+        assertEquals(1, sent.size)
+        respond("storage_changed")
+        assertEquals(2, sent.size)
+        respond("storage_revoked")
+        respond("storage_disabled")
+        assertFalse(manager.uiState.value.isLoading)
+        assertEquals("Storage access has been removed by your computer.", manager.uiState.value.errorMessage)
+        manager.disconnect()
+        assertEquals(PcStorageUiState(), manager.uiState.value)
+    }
+
+    @Test
     fun `listing responses populate the browser and requested downloads use preapproved batch IDs`() {
         val sent = mutableListOf<Pair<String, JsonElement?>>()
         val preapproved = mutableSetOf<String>()

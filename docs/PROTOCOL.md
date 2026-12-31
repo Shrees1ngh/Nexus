@@ -150,8 +150,9 @@ Nexus requests **only** permissions required for implemented features:
   - `phone.gallery.access.request` / `.access.status`: `{ action }` / `{ granted, scope, message? }`.
   - `phone.gallery.albums.request` / `.albums.response`: `{ requestId }` / `{ albums, success, error?, requestId }`.
   - `phone.gallery.list.request` / `.list.response`: `{ collection, albumId?, searchQuery?, sortOrder, offset, pageSize, requestId }` / `{ collection, albumId?, items, success, error?, requestId, offset, hasMore }`.
-  - `phone.gallery.thumbnail.request` / `.thumbnail.response`: `{ itemId, mediaType, requestId }` / `{ itemId, requestId, mimeType?, width, height, dataBase64?, error? }`.
-  - `phone.gallery.transfer.request` / `.transfer.response`: `{ itemIds, batchId, purpose }` / `{ accepted, message?, batchId, queuedCount, errorCode? }`. Android reports `item_unavailable` when a listed MediaStore item disappears; Windows refreshes the current gallery query. Transfer is user-initiated; thumbnail data is only for bounded previews.
+  - `phone.gallery.thumbnail.request` carries `itemId`, `mediaType`, `requestId`, optional `previewSize` and `cancel`. Zero or omitted size requests a thumbnail. A positive size requests a bounded photo preview. Cancellation names the original request. A video request includes a nonnegative `videoOffset` and `videoCount` from 1 through 524288. The response uses ordered 8 KiB chunks with MIME type `application/octet-stream`. Older phone versions cannot stream video. Older Android hosts may return only a thumbnail.
+  - `phone.gallery.thumbnail.response` includes `itemId`, `requestId`, `mimeType`, `width`, `height`, `dataBase64` or `error`. Preview JPEG chunks include zero-based `chunkIndex` and `totalChunks` (up to 256 × 8 KiB). The receiver checks dimensions from the JPEG.
+  - `phone.gallery.transfer.request` carries `itemIds`, `batchId` and purpose `download` or `share`. Android rejects legacy preview transfers. The response includes `accepted`, `batchId`, `queuedCount`, optional `message` and `errorCode`. An `item_unavailable` error triggers a gallery refresh.
 - **Bounds:** Pages contain at most 20 media items; album responses contain at most 40 albums; search queries are at most 128 characters; listing payloads are at most 12 KiB; encoded thumbnails are at most 8 KiB; and each transfer request selects at most 20 media items.
 - **Android access scope:** Media is queried through MediaStore, not recursive filesystem scanning. Android photo/video permissions are user-granted in the app settings; the reported scope may be partial or denied. Access is limited to media exposed by the granted platform permission.
 
@@ -159,13 +160,14 @@ Nexus requests **only** permissions required for implemented features:
 
 - **Capability & Transport:** Android advertises `pc.storage.v1`; Windows advertises the same capability in `welcome`. Requests and listings use the authenticated local WSS session. File bytes use the existing peer-authenticated, pinned HTTPS transfer pipeline, so this feature works without internet or cloud services.
 - **Message types and payloads** use camelCase JSON and reuse the phone-storage payload DTOs:
-  - `pc.storage.list.request` *(Android → Windows)*: `{ path, requestId }`; an empty `path` requests the available drive roots.
+  - `pc.storage.list.request` *(Android → Windows)* carries `{ path, requestId }`. An empty path requests shared folders.
   - `pc.storage.list.response` *(Windows → Android)*: `{ path, parentPath?, entries, success, error?, requestId, chunkIndex, totalChunks }`.
   - `pc.storage.download.request` *(Android → Windows)*: `{ path, paths, batchId }`.
   - `pc.storage.download.response` *(Windows → Android)*: `{ path, accepted, message?, batchId, queuedCount }`.
   - Listing entries use `{ name, path, isDirectory, sizeBytes, lastModified, mimeType?, canRead, canWrite }`; `lastModified` is Unix epoch milliseconds. Directory responses may arrive as bounded chunks sharing `requestId` and `path`.
 - **Bounds & authorization:** Paths are at most 512 characters; each listing chunk contains at most 30 entries and 12 KiB of payload; listings are capped at 1,024 chunks; one request selects at most 128 paths, and recursive downloads are capped at 256 items. Windows accepts requests only from authenticated paired sessions that negotiated `pc.storage.v1`; capability advertisement is not authorization.
-- **Windows path scope:** The root listing includes only ready local fixed and removable drives accessible to the normal Windows process. Mapped network drives are excluded. Windows ACLs continue to apply; reparse points, symbolic links, junctions, paths outside the listed roots, and alternate data streams are rejected or skipped. Android can browse and download only; it cannot modify PC files.
+- **Windows path scope** uses virtual roots such as `Z:\<32 hex digits>` to preserve drive-shaped v1 paths. Physical paths are never accepted. Each device starts with no access. All storage operations are read-only. Roots must be explicitly shared. Removable storage also requires a separate switch.
+- Both response types can carry `errorCode` with `storage_disabled` or `permission_denied`. Unsolicited empty list responses with `storage_changed` or `storage_revoked` invalidate Android navigation and selection. Grants trigger a root refresh. Revocation stops pending work without deleting completed downloads.
 - **Transfer behavior:** Android pre-approves the unique requested transfer batch for the existing incoming-file pipeline. The existing Transfers UI provides progress, speed, status, cancellation, and large-file streaming; folder downloads retain their relative directory structure.
 
 ## Smart Clipboard 0.6.1

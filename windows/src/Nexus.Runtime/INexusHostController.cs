@@ -121,6 +121,8 @@ public interface INexusHostController : IAsyncDisposable
     event Action<AudioBridgeStatusSnapshot>? AudioBridgeStatusChanged { add { } remove { } }
     event Action<string>? PhoneStorageStateChanged { add { } remove { } }
     event Action<ClipboardCopyReadyEvent>? PhoneStorageClipboardCopyReady { add { } remove { } }
+    Stream? OpenGalleryVideo(string device, string item) => null;
+    event Action<(string Device, string Item)>? GalleryThumbnailChanged { add { } remove { } }
     event Action<string>? PhoneGalleryStateChanged { add { } remove { } }
     event Action<PhoneGalleryPreviewReadyEvent>? PhoneGalleryPreviewReady { add { } remove { } }
     event Action<PhoneGalleryShareReadyEvent>? PhoneGalleryShareReady { add { } remove { } }
@@ -136,6 +138,8 @@ public interface INexusHostController : IAsyncDisposable
     IReadOnlyList<TrustedDeviceRecord> ListTrustedDevices();
     IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions();
     Task<DisconnectDeviceOutcome> DisconnectDeviceAsync(string deviceId, CancellationToken ct = default);
+    PcStorage.StorageAccess GetStorageAccess(string id) => PcStorage.StorageAccess.Off;
+    void SetStorageAccess(string id, PcStorage.StorageAccess access) => throw new NotSupportedException();
     bool RevokeDevice(string deviceId);
 
     SendMessageOutcome SendChatMessage(string deviceId, string text);
@@ -326,9 +330,9 @@ public interface INexusHostController : IAsyncDisposable
         string deviceId,
         IReadOnlyList<string> itemIds,
         string destinationDirectory) => (false, "Not supported.");
-    (bool Sent, string? ErrorMessage) PreviewPhoneGalleryMedia(string deviceId, string itemId) => (false, "Not supported.");
+    (bool Sent, string? ErrorMessage) PreviewPhoneGalleryMedia(string deviceId, string itemId, int size = 1600) => (false, "Not supported.");
     (bool Sent, string? ErrorMessage) SharePhoneGalleryMedia(
         string deviceId,
         IReadOnlyList<string> itemIds) => (false, "Not supported.");
-    bool DeletePhoneGalleryPreview(string? path) => false;
+    void CancelGalleryImage(string deviceId, string? thumbnailId = null) { }
 }

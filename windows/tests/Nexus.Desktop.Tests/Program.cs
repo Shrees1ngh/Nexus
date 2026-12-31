@@ -49,6 +49,94 @@ var dispatcher = new ImmediateUiDispatcher();
 
 try
 {
+    if (args is ["--gallery-video"])
+    {
+        var composition = new Windows.Media.Editing.MediaComposition();
+        composition.Clips.Add(Windows.Media.Editing.MediaClip.CreateFromColor(
+            Windows.UI.Color.FromArgb(255, 220, 42, 42), TimeSpan.FromSeconds(2)));
+        var folder = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(tempRoot);
+        var file = await folder.CreateFileAsync("fixture.mp4");
+        var render = await composition.RenderToFileAsync(file, Windows.Media.Editing.MediaTrimmingPreference.Fast,
+            Windows.Media.MediaProperties.MediaEncodingProfile.CreateMp4(Windows.Media.MediaProperties.VideoEncodingQuality.Qvga));
+        Assert(render == Windows.Media.Transcoding.TranscodeFailureReason.None, "Synthetic video creation");
+        var clip = await File.ReadAllBytesAsync(file.Path);
+        PhoneGalleryEngine? engine = null;
+        void Receive(string type, object payload) => engine!.HandleIncomingControlMessage("phone", "session", type,
+            JsonSerializer.SerializeToElement(payload, ProtocolJson.Options));
+        engine = new PhoneGalleryEngine((_, _, type, payload) =>
+        {
+            if (payload is PhoneGalleryListRequestPayload list)
+                Receive(MessageTypes.PhoneGalleryListResponse, new PhoneGalleryListResponsePayload("all", null,
+                    [new PhoneGalleryMediaPayload("3", "fixture.mp4", "video", "video/mp4", clip.Length, 0,
+                        2000, 320, 240, null, null)], true, null, list.RequestId, 0, false));
+            if (payload is PhoneGalleryThumbnailRequestPayload { VideoOffset: long offset } req)
+            {
+                var chunks = (req.VideoCount + 8191) / 8192;
+                for (var i = 0; i < chunks; i++)
+                    Receive(MessageTypes.PhoneGalleryThumbnailResponse, new PhoneGalleryThumbnailResponsePayload(
+                        "3", req.RequestId, "application/octet-stream", 0, 0,
+                        Convert.ToBase64String(clip, (int)offset + i * 8192, Math.Min(8192, req.VideoCount - i * 8192)), null, i, chunks));
+            }
+            return type != MessageTypes.PhoneGalleryTransferRequest;
+        });
+        engine.OnPeerConnected("phone", [Capabilities.PhoneGalleryV1], "session");
+        Receive(MessageTypes.PhoneGalleryAccessStatus, new PhoneGalleryAccessStatusPayload(true, "full"));
+        using var video = engine.OpenVideo("phone", "3")!;
+        var frame = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var playback = new GalleryVideoPlayer(video, "video/mp4",
+            (pixels, width, height) => frame.TrySetResult(width > 0 && height > 0 && pixels[2] > pixels[0]),
+            () => frame.TrySetResult(false));
+        playback.Start();
+        Assert(await frame.Task.WaitAsync(TimeSpan.FromSeconds(20)), "Decoded synthetic video frame");
+        Pass("Gallery streamed and decoded an MP4 from synthetic range responses");
+        return 0;
+    }
+
+    if (args is ["--privacy-only"])
+    {
+        await PcStorageEngineTests.RunAllAsync(tempRoot, Pass, Assert);
+        await RunGalleryTestsAsync();
+        Exception? viewError = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var app = new Nexus.Desktop.App { ShutdownMode = System.Windows.ShutdownMode.OnExplicitShutdown };
+                app.InitializeComponent();
+                var vm = new MainViewModel(new FakeMessagesTreeController("fixture", "Synthetic"), dispatcher,
+                    qrRenderer: _ => null, settingsStore: new DesktopSettingsStore(Path.Combine(tempRoot, "views")));
+                _ = new Nexus.Desktop.Views.SettingsView { DataContext = vm };
+                _ = new Nexus.Desktop.Views.FilesView { DataContext = vm };
+                var encoder = new System.Windows.Media.Imaging.JpegBitmapEncoder();
+                var pixels = new byte[96 * 96 * 3];
+                var bitmap = System.Windows.Media.Imaging.BitmapSource.Create(96, 96, 96, 96,
+                    System.Windows.Media.PixelFormats.Bgr24, null, pixels, 288);
+                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                using var jpeg = new MemoryStream();
+                encoder.Save(jpeg);
+                var card = new PhoneGalleryItemView(new PhoneGalleryMediaSnapshot(
+                    new PhoneGalleryMediaPayload("1", "test.jpg", "image", "image/jpeg", jpeg.Length, 1,
+                        null, 96, 96, null, null)));
+                card.MarkThumbnailVisible(dispatcher);
+                var data = jpeg.ToArray();
+                for (var repeat = 0; repeat < 20; repeat++) card.UpdateThumbnail(data, dispatcher);
+                Assert(SpinWait.SpinUntil(() => card.Thumbnail is { IsFrozen: true, PixelWidth: 96 }, 5000),
+                    "Real JPEG decodes even during repeated gallery updates");
+                card.ReleaseThumbnail();
+                Assert(card.Thumbnail is null, "Unloaded gallery tiles release decoded pixels");
+                var viewer = new Nexus.Desktop.Views.PhoneGalleryViewerWindow(vm);
+                viewer.Close();
+                vm.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            catch (Exception ex) { viewError = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        Assert(viewError is null, $"Privacy view load failed: {viewError}");
+        Pass("Settings, Files and Gallery viewer load on a WPF thread");
+        return 0;
+    }
     if (args is ["--mirror-only"])
     {
         Nexus.Desktop.Tests.MirrorInputTests.Run(Pass, Assert);
@@ -139,6 +227,30 @@ try
         var store4 = new TrustedDeviceStore(Path.Combine(dir4, "nexus.db"));
         store4.CommitPairingTransactionally("pre-pair-1", DateTimeOffset.UtcNow.AddMinutes(2), new TrustedDeviceRecord(
             clientDeviceId, "Moto Edge", "android", clientSpkiB64, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null));
+
+        var policyDb = Path.Combine(dir4, "policies.db");
+        var policyStore = new TrustedDeviceStore(policyDb);
+        var record = new TrustedDeviceRecord(clientDeviceId, "Synthetic", "android", clientSpkiB64,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null);
+        policyStore.CommitPairingTransactionally("initial", DateTimeOffset.UtcNow.AddMinutes(1), record);
+        Assert(!policyStore.ReadStorageAccess(clientDeviceId).Enabled, "Pairing must default to denied");
+        var synthetic = Directory.CreateDirectory(Path.Combine(dir4, "synthetic"));
+        var policy = new StorageAccess(true, false, []).Add(synthetic.FullName);
+        policyStore.SaveStorageAccess(clientDeviceId, policy);
+        Assert(new TrustedDeviceStore(policyDb).ReadStorageAccess(clientDeviceId).Folders.Single() == policy.Folders.Single(),
+            "Encrypted grants survive restart");
+        policyStore.RevokeDevice(clientDeviceId, DateTimeOffset.UtcNow);
+        policyStore.CommitPairingTransactionally("again", DateTimeOffset.UtcNow.AddMinutes(1), record);
+        Assert(!policyStore.ReadStorageAccess(clientDeviceId).Enabled, "Re-pair requires fresh permission");
+        policyStore.SaveStorageAccess(clientDeviceId, policy);
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={policyDb}"))
+        {
+            connection.Open();
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = "UPDATE StorageGrants SET Policy = X'1234'";
+            cmd.ExecuteNonQuery();
+        }
+        Assert(!policyStore.ReadStorageAccess(clientDeviceId).Enabled, "Corrupted policy fails closed");
 
         const int livePort = 5844;
         await using var liveRt = new NexusHostRuntime(
@@ -1574,7 +1686,11 @@ try
     }
     Pass("Phone Storage listing and download routing stay correlated to the requested peer and batch");
 
-    // Phone Gallery validates bounded thumbnails and binds previews to the requested transfer.
+    await RunGalleryTestsAsync();
+
+    async Task RunGalleryTestsAsync()
+    {
+    // Gallery previews use image responses. Only explicit exports bind a file destination.
     {
         var sentGalleryMessages = new List<(string DeviceId, string SessionId, string Type, object Payload)>();
         using var phoneGallery = new PhoneGalleryEngine((deviceId, sessionId, type, payload) =>
@@ -1644,26 +1760,30 @@ try
         Assert(phoneGallery.GetSnapshot("gallery-phone").Items.Single().ThumbnailBytes is not null,
             "A valid visible thumbnail should be cached with its media item");
 
+        var before = Directory.GetFiles(tempRoot).Order().ToArray();
+        for (var i = 0; i < 32; i++)
+        {
+            Assert(phoneGallery.RequestPreview("gallery-phone", "123").Sent, "Rapid navigation requests image data");
+            phoneGallery.CancelImage("gallery-phone");
+        }
+        Assert(before.SequenceEqual(Directory.GetFiles(tempRoot).Order()), "Repeated previews create no files in test destination");
         var previewResult = phoneGallery.RequestPreview("gallery-phone", "123");
-        Assert(previewResult.Sent, "Explicit gallery preview should request a transfer");
-        var transferRequest = sentGalleryMessages.Last(message => message.Type == MessageTypes.PhoneGalleryTransferRequest)
-            .Payload as PhoneGalleryTransferRequestPayload;
-        Assert(transferRequest?.Purpose == "preview" && transferRequest.ItemIds.SequenceEqual(["123"]),
-            "Gallery preview transfer must target only the selected media item");
-        var previewOffer = new FileTransferSnapshot(
-            "gallery-preview-transfer",
-            "gallery-phone",
-            FileTransferDirection.AndroidToWindows,
-            "photo.jpg",
-            128,
-            0,
-            0,
-            null,
-            FileTransferState.Offered,
-            BatchId: transferRequest!.BatchId);
-        Assert(phoneGallery.TryBindIncomingTransferDestination(previewOffer, out var previewDirectory) &&
-               !string.IsNullOrWhiteSpace(previewDirectory),
-            "Preview transfer must bind only to its correlated temporary destination");
+        Assert(previewResult.Sent && sentGalleryMessages.Last().Payload is PhoneGalleryThumbnailRequestPayload { PreviewSize: > 0 } &&
+            !sentGalleryMessages.Any(message => message.Type == MessageTypes.PhoneGalleryTransferRequest),
+            "Preview only requests in-memory image data");
+        var preview = (PhoneGalleryThumbnailRequestPayload)sentGalleryMessages.Last().Payload;
+        PhoneGalleryPreviewReadyEvent? ready = null;
+        phoneGallery.PreviewReady += value => ready = value;
+        for (int part = 0; part < 2; part++)
+            phoneGallery.HandleIncomingControlMessage("gallery-phone", "gallery-session", MessageTypes.PhoneGalleryThumbnailResponse,
+                JsonSerializer.SerializeToElement(new PhoneGalleryThumbnailResponsePayload("123", preview.RequestId,
+                    "image/jpeg", 100, 100, "AQ==", null, part, 2), ProtocolJson.Options));
+        Assert(ready?.Bytes.Length == 2, "Preview assembles ordered chunks");
+        phoneGallery.CancelImage("gallery-phone");
+        Assert(ready!.Cancellation.IsCancellationRequested && !sentGalleryMessages.Any(m => m.Type == MessageTypes.PhoneGalleryTransferRequest),
+            "Closing preview invalidates image without transfer");
+        phoneGallery.RequestDownload("gallery-phone", ["123"], tempRoot);
+        var transferRequest = (PhoneGalleryTransferRequestPayload)sentGalleryMessages.Last().Payload;
         phoneGallery.HandleIncomingControlMessage(
             "gallery-phone",
             "gallery-session",
@@ -1760,8 +1880,14 @@ try
         Assert(phoneGallery.GetSnapshot("gallery-phone").Items.Single().ThumbnailBytes is not null &&
                !phoneGallery.RequestThumbnail("gallery-phone", "123", "image"),
             "Cached thumbnails must be reused after changing gallery filters");
+        Assert(phoneGallery.RequestDownload("gallery-phone", ["123", "456"], downloadDirectory).Sent &&
+            !phoneGallery.RequestDownload("gallery-phone", ["456"], downloadDirectory).Sent,
+            "Multiple originals can be queued, duplicate active downloads are rejected");
+        phoneGallery.OnPeerDisconnected("gallery-phone");
+        Assert(phoneGallery.GetSnapshot("gallery-phone").Items.Count == 0 &&
+               phoneGallery.GetThumbnailBytes("gallery-phone", "123") is null, "Disconnect clears gallery");
     }
-    Pass("Phone Gallery permission scope, thumbnail bounds, and preview transfer correlation are enforced");
+    Pass("Phone Gallery permission scope, thumbnail bounds, and memory preview isolation are enforced");
 
     // Gallery filters keep a visible default album and send each selected filter to the phone.
     {
@@ -1888,6 +2014,8 @@ try
             "Clear selection must clear the selected media IDs and checkbox state");
     }
     Pass("Phone Gallery filters, selection, and centered five-column virtualized grid stay consistent");
+
+    }
 
     // Folder Sync diffing & persistence
     {
