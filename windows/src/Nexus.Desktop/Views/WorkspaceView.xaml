@@ -51,15 +51,15 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox Text="{Binding ContinuityHandoffText, UpdateSourceTrigger=PropertyChanged}"
+                        <TextBox Text="{Binding WorkspaceVm.ContinuityHandoffText, UpdateSourceTrigger=PropertyChanged}"
                                  MinHeight="38"
                                  VerticalContentAlignment="Center"
                                  Margin="0,0,10,0"
                                  ToolTip="Paste a URL or text note to hand off to your phone" />
-                        <Button Grid.Column="1" Content="Send to phone" Command="{Binding SendContinuityTextCommand}" Padding="16,8" />
+                        <Button Grid.Column="1" Content="Send to phone" Command="{Binding WorkspaceVm.SendContinuityTextCommand}" Padding="16,8" />
                     </Grid>
-                    <TextBlock Text="{Binding ContinuityFeedbackText}"
-                               Visibility="{Binding HasContinuityFeedback, Converter={StaticResource BoolToVis}}"
+                    <TextBlock Text="{Binding WorkspaceVm.ContinuityFeedbackText}"
+                               Visibility="{Binding WorkspaceVm.HasContinuityFeedback, Converter={StaticResource BoolToVis}}"
                                FontSize="{StaticResource FontSizeCaption}"
                                Margin="0,8,0,0"
                                TextWrapping="Wrap">
@@ -67,7 +67,7 @@
                             <Style TargetType="TextBlock">
                                 <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ContinuityFeedbackIsError}" Value="True">
+                                    <DataTrigger Binding="{Binding WorkspaceVm.ContinuityFeedbackIsError}" Value="True">
                                         <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -109,7 +109,7 @@
             <Border Style="{DynamicResource CardBorderStyle}">
                 <StackPanel>
                     <TextBlock Text="Recent cross-device activity" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />
-                    <Border Visibility="{Binding HasNoContinuityActivity, Converter={StaticResource BoolToVis}}"
+                    <Border Visibility="{Binding WorkspaceVm.HasNoContinuityActivity, Converter={StaticResource BoolToVis}}"
                             Background="{DynamicResource SecondarySurfaceBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
@@ -118,8 +118,8 @@
                         <TextBlock Text="Transfers, clipboard clips, and mirrored messages will appear here automatically."
                                    Style="{StaticResource SecondaryTextStyle}" HorizontalAlignment="Center" />
                     </Border>
-                    <ItemsControl ItemsSource="{Binding ContinuityActivityItems}"
-                                  Visibility="{Binding HasContinuityActivity, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl ItemsSource="{Binding WorkspaceVm.ContinuityActivityItems}"
+                                  Visibility="{Binding WorkspaceVm.HasContinuityActivity, Converter={StaticResource BoolToVis}}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Background="{DynamicResource SecondarySurfaceBrush}"
@@ -156,7 +156,7 @@
             <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,14">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,12">
-                        <Button DockPanel.Dock="Right" Content="Pin item" Command="{Binding AddSharedWorkspaceItemCommand}" Padding="16,7" />
+                        <Button DockPanel.Dock="Right" Content="Pin item" Command="{Binding WorkspaceVm.AddSharedWorkspaceItemCommand}" Padding="16,7" />
                         <StackPanel>
                             <TextBlock Text="Pin a note or link" Style="{StaticResource SectionHeadingStyle}" />
                             <TextBlock Text="Save quick links and notes locally so you can copy, open, or send them to your phone anytime."
@@ -171,15 +171,15 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="Title (optional)" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,4" />
-                            <TextBox Text="{Binding NewSharedItemTitle, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" VerticalContentAlignment="Center" />
+                            <TextBox Text="{Binding WorkspaceVm.NewSharedItemTitle, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" VerticalContentAlignment="Center" />
                         </StackPanel>
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="Note or URL" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,4" />
-                            <TextBox Text="{Binding NewSharedItemContent, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" VerticalContentAlignment="Center" />
+                            <TextBox Text="{Binding WorkspaceVm.NewSharedItemContent, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" VerticalContentAlignment="Center" />
                         </StackPanel>
                     </Grid>
-                    <TextBlock Text="{Binding SharedWorkspaceFeedbackText}"
-                               Visibility="{Binding HasSharedWorkspaceFeedback, Converter={StaticResource BoolToVis}}"
+                    <TextBlock Text="{Binding WorkspaceVm.SharedWorkspaceFeedbackText}"
+                               Visibility="{Binding WorkspaceVm.HasSharedWorkspaceFeedback, Converter={StaticResource BoolToVis}}"
                                FontSize="{StaticResource FontSizeCaption}"
                                Margin="0,8,0,0"
                                TextWrapping="Wrap">
@@ -187,7 +187,7 @@
                             <Style TargetType="TextBlock">
                                 <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding SharedWorkspaceFeedbackIsError}" Value="True">
+                                    <DataTrigger Binding="{Binding WorkspaceVm.SharedWorkspaceFeedbackIsError}" Value="True">
                                         <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -200,7 +200,7 @@
             <Border Style="{DynamicResource CardBorderStyle}">
                 <StackPanel>
                     <TextBlock Text="Pinned items" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />
-                    <Border Visibility="{Binding HasNoSharedWorkspaceItems, Converter={StaticResource BoolToVis}}"
+                    <Border Visibility="{Binding WorkspaceVm.HasNoSharedWorkspaceItems, Converter={StaticResource BoolToVis}}"
                             Background="{DynamicResource SecondarySurfaceBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
@@ -212,8 +212,8 @@
                                        Style="{StaticResource CaptionTextStyle}" HorizontalAlignment="Center" Margin="0,4,0,0" />
                         </StackPanel>
                     </Border>
-                    <ItemsControl ItemsSource="{Binding SharedWorkspaceItems}"
-                                  Visibility="{Binding HasSharedWorkspaceItems, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl ItemsSource="{Binding WorkspaceVm.SharedWorkspaceItems}"
+                                  Visibility="{Binding WorkspaceVm.HasSharedWorkspaceItems, Converter={StaticResource BoolToVis}}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Background="{DynamicResource SecondarySurfaceBrush}"
@@ -240,19 +240,19 @@
                                         <WrapPanel Grid.Column="1" VerticalAlignment="Center">
                                             <Button Content="Open"
                                                     Visibility="{Binding IsLink, Converter={StaticResource BoolToVis}}"
-                                                    Command="{Binding DataContext.OpenSharedWorkspaceItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.WorkspaceVm.OpenSharedWorkspaceItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding Id}"
                                                     Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                             <Button Content="Copy"
-                                                    Command="{Binding DataContext.CopySharedWorkspaceItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.WorkspaceVm.CopySharedWorkspaceItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding Id}"
                                                     Style="{StaticResource SecondaryButtonStyle}" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                             <Button Content="Send"
-                                                    Command="{Binding DataContext.SendSharedWorkspaceItemToPhoneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.WorkspaceVm.SendSharedWorkspaceItemToPhoneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding Id}"
                                                     MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                             <Button Content="Delete"
-                                                    Command="{Binding DataContext.DeleteSharedWorkspaceItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.WorkspaceVm.DeleteSharedWorkspaceItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding Id}"
                                                     Style="{StaticResource DangerButtonStyle}" MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
                                         </WrapPanel>
@@ -285,28 +285,28 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox Tag="Search files, photos, notes, messages, clipboard…"
-                                 Text="{Binding CrossDeviceSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                        <TextBox Tag="Search files, photos, notes, messages, clipboardâ€¦"
+                                 Text="{Binding WorkspaceVm.CrossDeviceSearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                  Style="{StaticResource SearchTextBoxStyle}" />
                         <Button Grid.Column="1" Content="Clear"
-                                Command="{Binding ClearCrossDeviceSearchCommand}"
-                                Visibility="{Binding HasCrossDeviceSearchQuery, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding WorkspaceVm.ClearCrossDeviceSearchCommand}"
+                                Visibility="{Binding WorkspaceVm.HasCrossDeviceSearchQuery, Converter={StaticResource BoolToVis}}"
                                 Style="{StaticResource SecondaryButtonStyle}"
                                 Margin="8,0,0,0" Padding="12,6" />
                     </Grid>
 
                     <WrapPanel Margin="0,0,0,10">
-                        <RadioButton Content="All" IsChecked="{Binding IsSearchFilterAll, Mode=OneWay}" Command="{Binding SelectCrossDeviceSearchFilterCommand}" CommandParameter="all" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
-                        <RadioButton Content="Files" IsChecked="{Binding IsSearchFilterFiles, Mode=OneWay}" Command="{Binding SelectCrossDeviceSearchFilterCommand}" CommandParameter="files" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
-                        <RadioButton Content="Gallery" IsChecked="{Binding IsSearchFilterGallery, Mode=OneWay}" Command="{Binding SelectCrossDeviceSearchFilterCommand}" CommandParameter="gallery" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
-                        <RadioButton Content="Notes &amp; Links" IsChecked="{Binding IsSearchFilterNotes, Mode=OneWay}" Command="{Binding SelectCrossDeviceSearchFilterCommand}" CommandParameter="notes" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
-                        <RadioButton Content="Messages" IsChecked="{Binding IsSearchFilterMessages, Mode=OneWay}" Command="{Binding SelectCrossDeviceSearchFilterCommand}" CommandParameter="messages" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
-                        <RadioButton Content="Clipboard" IsChecked="{Binding IsSearchFilterClipboard, Mode=OneWay}" Command="{Binding SelectCrossDeviceSearchFilterCommand}" CommandParameter="clipboard" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,0,6" />
+                        <RadioButton Content="All" IsChecked="{Binding WorkspaceVm.IsSearchFilterAll, Mode=OneWay}" Command="{Binding WorkspaceVm.SelectCrossDeviceSearchFilterCommand}" CommandParameter="all" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                        <RadioButton Content="Files" IsChecked="{Binding WorkspaceVm.IsSearchFilterFiles, Mode=OneWay}" Command="{Binding WorkspaceVm.SelectCrossDeviceSearchFilterCommand}" CommandParameter="files" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                        <RadioButton Content="Gallery" IsChecked="{Binding WorkspaceVm.IsSearchFilterGallery, Mode=OneWay}" Command="{Binding WorkspaceVm.SelectCrossDeviceSearchFilterCommand}" CommandParameter="gallery" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                        <RadioButton Content="Notes &amp; Links" IsChecked="{Binding WorkspaceVm.IsSearchFilterNotes, Mode=OneWay}" Command="{Binding WorkspaceVm.SelectCrossDeviceSearchFilterCommand}" CommandParameter="notes" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                        <RadioButton Content="Messages" IsChecked="{Binding WorkspaceVm.IsSearchFilterMessages, Mode=OneWay}" Command="{Binding WorkspaceVm.SelectCrossDeviceSearchFilterCommand}" CommandParameter="messages" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,6,6" />
+                        <RadioButton Content="Clipboard" IsChecked="{Binding WorkspaceVm.IsSearchFilterClipboard, Mode=OneWay}" Command="{Binding WorkspaceVm.SelectCrossDeviceSearchFilterCommand}" CommandParameter="clipboard" GroupName="WorkspaceSearchFilter" Style="{StaticResource SegmentedTabStyle}" Margin="0,0,0,6" />
                     </WrapPanel>
 
-                    <TextBlock Text="{Binding CrossDeviceSearchSummaryText}" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,10" />
+                    <TextBlock Text="{Binding WorkspaceVm.CrossDeviceSearchSummaryText}" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,10" />
 
-                    <Border Visibility="{Binding HasNoCrossDeviceSearchResults, Converter={StaticResource BoolToVis}}"
+                    <Border Visibility="{Binding WorkspaceVm.HasNoCrossDeviceSearchResults, Converter={StaticResource BoolToVis}}"
                             Background="{DynamicResource SecondarySurfaceBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
@@ -319,8 +319,8 @@
                         </StackPanel>
                     </Border>
 
-                    <ItemsControl ItemsSource="{Binding CrossDeviceSearchResults}"
-                                  Visibility="{Binding HasCrossDeviceSearchResults, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl ItemsSource="{Binding WorkspaceVm.CrossDeviceSearchResults}"
+                                  Visibility="{Binding WorkspaceVm.HasCrossDeviceSearchResults, Converter={StaticResource BoolToVis}}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Background="{DynamicResource SecondarySurfaceBrush}"
@@ -344,7 +344,7 @@
                                         </StackPanel>
                                         <Button Grid.Column="2"
                                                 Content="{Binding ActionLabel}"
-                                                Command="{Binding DataContext.OpenCrossDeviceSearchResultCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                Command="{Binding DataContext.WorkspaceVm.OpenCrossDeviceSearchResultCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding}"
                                                 Style="{StaticResource SecondaryButtonStyle}"
                                                 MinHeight="28" Padding="11,4" FontSize="{StaticResource FontSizeCaption}" />
@@ -362,7 +362,7 @@
             <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,14">
                 <StackPanel>
                     <DockPanel Margin="0,0,0,12">
-                        <Button DockPanel.Dock="Right" Content="Add rule" Command="{Binding AddAutomationRuleCommand}" Padding="16,7" />
+                        <Button DockPanel.Dock="Right" Content="Add rule" Command="{Binding WorkspaceVm.AddAutomationRuleCommand}" Padding="16,7" />
                         <StackPanel>
                             <TextBlock Text="Create automation rule" Style="{StaticResource SectionHeadingStyle}" />
                             <TextBlock Text="Trigger local actions automatically on connection, battery, or charging changes."
@@ -380,13 +380,13 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Grid.Column="0">
                             <TextBlock Text="Rule name (optional)" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,4" />
-                            <TextBox Text="{Binding NewAutomationRuleName, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" VerticalContentAlignment="Center" />
+                            <TextBox Text="{Binding WorkspaceVm.NewAutomationRuleName, UpdateSourceTrigger=PropertyChanged}" MinHeight="34" VerticalContentAlignment="Center" />
                         </StackPanel>
                         <StackPanel Grid.Column="2">
                             <TextBlock Text="When (trigger)" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,4" />
-                            <ComboBox ItemsSource="{Binding AutomationTriggerOptions}"
+                            <ComboBox ItemsSource="{Binding WorkspaceVm.AutomationTriggerOptions}"
                                       SelectedValuePath="Value"
-                                      SelectedValue="{Binding NewAutomationTrigger, Mode=TwoWay}"
+                                      SelectedValue="{Binding WorkspaceVm.NewAutomationTrigger, Mode=TwoWay}"
                                       MinHeight="34">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
@@ -397,9 +397,9 @@
                         </StackPanel>
                         <StackPanel Grid.Column="4">
                             <TextBlock Text="Then (action)" Style="{StaticResource CaptionTextStyle}" Margin="2,0,0,4" />
-                            <ComboBox ItemsSource="{Binding AutomationActionOptions}"
+                            <ComboBox ItemsSource="{Binding WorkspaceVm.AutomationActionOptions}"
                                       SelectedValuePath="Value"
-                                      SelectedValue="{Binding NewAutomationAction, Mode=TwoWay}"
+                                      SelectedValue="{Binding WorkspaceVm.NewAutomationAction, Mode=TwoWay}"
                                       MinHeight="34">
                                 <ComboBox.ItemTemplate>
                                     <DataTemplate>
@@ -410,8 +410,8 @@
                         </StackPanel>
                     </Grid>
 
-                    <TextBlock Text="{Binding AutomationFeedbackText}"
-                               Visibility="{Binding HasAutomationFeedback, Converter={StaticResource BoolToVis}}"
+                    <TextBlock Text="{Binding WorkspaceVm.AutomationFeedbackText}"
+                               Visibility="{Binding WorkspaceVm.HasAutomationFeedback, Converter={StaticResource BoolToVis}}"
                                FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource PrimaryAccentBrush}"
                                Margin="0,8,0,0" TextWrapping="Wrap" />
@@ -421,7 +421,7 @@
             <Border Style="{DynamicResource CardBorderStyle}">
                 <StackPanel>
                     <TextBlock Text="Active rules" Style="{StaticResource SectionHeadingStyle}" Margin="0,0,0,10" />
-                    <Border Visibility="{Binding HasNoAutomationRules, Converter={StaticResource BoolToVis}}"
+                    <Border Visibility="{Binding WorkspaceVm.HasNoAutomationRules, Converter={StaticResource BoolToVis}}"
                             Background="{DynamicResource SecondarySurfaceBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                             BorderThickness="1"
@@ -433,8 +433,8 @@
                                        Style="{StaticResource CaptionTextStyle}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,4,0,0" />
                         </StackPanel>
                     </Border>
-                    <ItemsControl ItemsSource="{Binding AutomationRules}"
-                                  Visibility="{Binding HasAutomationRules, Converter={StaticResource BoolToVis}}">
+                    <ItemsControl ItemsSource="{Binding WorkspaceVm.AutomationRules}"
+                                  Visibility="{Binding WorkspaceVm.HasAutomationRules, Converter={StaticResource BoolToVis}}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Background="{DynamicResource SecondarySurfaceBrush}"
@@ -454,31 +454,31 @@
                                                 <Border Style="{StaticResource WorkspaceBadgeStyle}" Margin="8,0,0,0">
                                                     <TextBlock Text="{Binding TriggerLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
                                                 </Border>
-                                                <TextBlock Text=" → " Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Text=" â†’ " Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
                                                 <Border Style="{StaticResource WorkspaceBadgeStyle}">
                                                     <TextBlock Text="{Binding ActionLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
                                                 </Border>
                                             </WrapPanel>
                                             <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,3,0,0">
                                                 <Run Text="{Binding LastRunDisplay, Mode=OneWay}" />
-                                                <Run Text=" · " />
+                                                <Run Text=" Â· " />
                                                 <Run Text="{Binding StatusText, Mode=OneWay}" />
                                             </TextBlock>
                                         </StackPanel>
                                         <WrapPanel Grid.Column="1" VerticalAlignment="Center">
                                             <CheckBox Content="On"
                                                       IsChecked="{Binding IsEnabled, Mode=OneWay}"
-                                                      Command="{Binding DataContext.ToggleAutomationRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                      Command="{Binding DataContext.WorkspaceVm.ToggleAutomationRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                       CommandParameter="{Binding Id}"
                                                       Style="{StaticResource ToggleSwitchStyle}"
                                                       Margin="0,0,10,0" />
                                             <Button Content="Run now"
-                                                    Command="{Binding DataContext.RunAutomationRuleNowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.WorkspaceVm.RunAutomationRuleNowCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding Id}"
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                             <Button Content="Delete"
-                                                    Command="{Binding DataContext.RemoveAutomationRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.WorkspaceVm.RemoveAutomationRuleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding Id}"
                                                     Style="{StaticResource DangerButtonStyle}"
                                                     MinHeight="28" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" />
@@ -492,17 +492,17 @@
             </Border>
         </StackPanel>
 
-        <!-- 5. DEVICE HEALTH (Feature 14 — Live Storage, Battery, Charging, Link & Readiness) -->
+        <!-- 5. DEVICE HEALTH (Feature 14 â€” Live Storage, Battery, Charging, Link & Readiness) -->
         <StackPanel Visibility="{Binding IsWorkspaceHealthSelected, Converter={StaticResource BoolToVis}}">
             <!-- Device Identity Header Card -->
             <Border Style="{DynamicResource CardBorderStyle}" Padding="20" Margin="0,0,0,14">
                 <DockPanel>
                     <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center">
                         <Border Style="{StaticResource WorkspaceBadgeStyle}" Margin="0,0,10,0">
-                            <TextBlock Text="{Binding HealthConnectionBadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                            <TextBlock Text="{Binding WorkspaceVm.HealthConnectionBadgeText}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
                         </Border>
                         <Button Content="Diagnostics" Command="{Binding OpenDiagnosticsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,0" />
-                        <Button Content="Refresh status" Command="{Binding RefreshDeviceTelemetryCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                        <Button Content="Refresh status" Command="{Binding DevicesVm.RefreshDeviceTelemetryCommand}" Style="{StaticResource SecondaryButtonStyle}" />
                     </WrapPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Border Width="42" Height="42" CornerRadius="11"
@@ -521,8 +521,8 @@
                             </Viewbox>
                         </Border>
                         <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="{Binding HealthDeviceIdentityValueText}" Style="{StaticResource SectionHeadingStyle}" />
-                            <TextBlock Text="{Binding HealthDeviceIdentitySubtext}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding DevicesVm.HealthDeviceIdentityValueText}" Style="{StaticResource SectionHeadingStyle}" />
+                            <TextBlock Text="{Binding DevicesVm.HealthDeviceIdentitySubtext}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
                         </StackPanel>
                     </StackPanel>
                 </DockPanel>
@@ -539,25 +539,25 @@
                                         <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
                                         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HealthStorageIsHigh}" Value="True">
+                                            <DataTrigger Binding="{Binding WorkspaceVm.HealthStorageIsHigh}" Value="True">
                                                 <Setter Property="BorderBrush" Value="{DynamicResource WarningBrush}" />
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding HealthStorageIsCritical}" Value="True">
+                                            <DataTrigger Binding="{Binding WorkspaceVm.HealthStorageIsCritical}" Value="True">
                                                 <Setter Property="Background" Value="{DynamicResource ErrorSurfaceBrush}" />
                                                 <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </Border.Style>
-                                <TextBlock Text="{Binding HealthStoragePercentLabel}" FontSize="10.5" FontWeight="SemiBold">
+                                <TextBlock Text="{Binding WorkspaceVm.HealthStoragePercentLabel}" FontSize="10.5" FontWeight="SemiBold">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding HealthStorageIsHigh}" Value="True">
+                                                <DataTrigger Binding="{Binding WorkspaceVm.HealthStorageIsHigh}" Value="True">
                                                     <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
                                                 </DataTrigger>
-                                                <DataTrigger Binding="{Binding HealthStorageIsCritical}" Value="True">
+                                                <DataTrigger Binding="{Binding WorkspaceVm.HealthStorageIsCritical}" Value="True">
                                                     <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -572,7 +572,7 @@
                         </WrapPanel>
                         <StackPanel>
                             <TextBlock Text="Phone storage" Style="{StaticResource CaptionTextStyle}" />
-                            <TextBlock Text="{Binding HealthStorageFreeValueText}" FontSize="26" FontWeight="SemiBold" Margin="0,2,0,0" />
+                            <TextBlock Text="{Binding WorkspaceVm.HealthStorageFreeValueText}" FontSize="26" FontWeight="SemiBold" Margin="0,2,0,0" />
                         </StackPanel>
                     </DockPanel>
 
@@ -582,8 +582,8 @@
                             Background="{DynamicResource SecondarySurfaceBrush}"
                             Height="10"
                             Margin="0,0,0,14"
-                            Visibility="{Binding HasHealthStorageData, Converter={StaticResource BoolToVis}}">
-                        <ProgressBar Value="{Binding HealthStorageUsedPercent, Mode=OneWay}"
+                            Visibility="{Binding WorkspaceVm.HasHealthStorageData, Converter={StaticResource BoolToVis}}">
+                        <ProgressBar Value="{Binding WorkspaceVm.HealthStorageUsedPercent, Mode=OneWay}"
                                      Minimum="0" Maximum="100"
                                      Background="Transparent"
                                      BorderThickness="0">
@@ -591,10 +591,10 @@
                                 <Style TargetType="ProgressBar">
                                     <Setter Property="Foreground" Value="{DynamicResource PrimaryAccentBrush}" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HealthStorageIsHigh}" Value="True">
+                                        <DataTrigger Binding="{Binding WorkspaceVm.HealthStorageIsHigh}" Value="True">
                                             <Setter Property="Foreground" Value="{DynamicResource WarningBrush}" />
                                         </DataTrigger>
-                                        <DataTrigger Binding="{Binding HealthStorageIsCritical}" Value="True">
+                                        <DataTrigger Binding="{Binding WorkspaceVm.HealthStorageIsCritical}" Value="True">
                                             <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -605,28 +605,28 @@
 
                     <!-- Breakdown Strip -->
                     <UniformGrid Columns="3" Margin="-5,0,-5,8"
-                                 Visibility="{Binding HasHealthStorageData, Converter={StaticResource BoolToVis}}">
+                                 Visibility="{Binding WorkspaceVm.HasHealthStorageData, Converter={StaticResource BoolToVis}}">
                         <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5,0">
                             <StackPanel>
                                 <TextBlock Text="Used" Style="{StaticResource CaptionTextStyle}" />
-                                <TextBlock Text="{Binding HealthStorageUsedDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                <TextBlock Text="{Binding WorkspaceVm.HealthStorageUsedDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
                         <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5,0">
                             <StackPanel>
                                 <TextBlock Text="Free" Style="{StaticResource CaptionTextStyle}" />
-                                <TextBlock Text="{Binding HealthStorageFreeDisplay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" Margin="0,2,0,0" />
+                                <TextBlock Text="{Binding WorkspaceVm.HealthStorageFreeDisplay}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
                         <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5,0">
                             <StackPanel>
                                 <TextBlock Text="Total capacity" Style="{StaticResource CaptionTextStyle}" />
-                                <TextBlock Text="{Binding HealthStorageTotalDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,2,0,0" />
+                                <TextBlock Text="{Binding WorkspaceVm.HealthStorageTotalDisplay}" FontSize="15" FontWeight="SemiBold" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
                     </UniformGrid>
 
-                    <TextBlock Text="{Binding HealthStorageStatusText}"
+                    <TextBlock Text="{Binding WorkspaceVm.HealthStorageStatusText}"
                                FontSize="{StaticResource FontSizeCaption}"
                                Foreground="{DynamicResource MutedTextBrush}"
                                TextWrapping="Wrap" />
@@ -639,38 +639,38 @@
                     <StackPanel>
                         <DockPanel>
                             <Border DockPanel.Dock="Right" Style="{StaticResource WorkspaceBadgeStyle}">
-                                <TextBlock Text="{Binding HealthBatteryPercentBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                <TextBlock Text="{Binding WorkspaceVm.HealthBatteryPercentBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
                             </Border>
                             <TextBlock Text="Battery health" Style="{StaticResource CaptionTextStyle}" VerticalAlignment="Center" />
                         </DockPanel>
-                        <TextBlock Text="{Binding HealthBatteryValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
-                        <TextBlock Text="{Binding HealthBatterySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding DevicesVm.HealthBatteryValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding DevicesVm.HealthBatterySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
                 <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
                     <StackPanel>
                         <DockPanel>
                             <Border DockPanel.Dock="Right" Style="{StaticResource WorkspaceBadgeStyle}">
-                                <TextBlock Text="{Binding HealthPowerSourceBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                <TextBlock Text="{Binding WorkspaceVm.HealthPowerSourceBadge}" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
                             </Border>
                             <TextBlock Text="Charging &amp; power" Style="{StaticResource CaptionTextStyle}" VerticalAlignment="Center" />
                         </DockPanel>
-                        <TextBlock Text="{Binding HealthChargingValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
-                        <TextBlock Text="{Binding HealthChargingSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding WorkspaceVm.HealthChargingValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding WorkspaceVm.HealthChargingSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
                 <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
                     <StackPanel>
                         <TextBlock Text="Link quality" Style="{StaticResource CaptionTextStyle}" />
-                        <TextBlock Text="{Binding HealthLinkQualityValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
-                        <TextBlock Text="{Binding HealthLinkQualitySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding DevicesVm.HealthLinkQualityValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding DevicesVm.HealthLinkQualitySubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
                 <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="12" Padding="16" Margin="6">
                     <StackPanel>
                         <TextBlock Text="Storage &amp; sync readiness" Style="{StaticResource CaptionTextStyle}" />
-                        <TextBlock Text="{Binding HealthStorageReadinessValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
-                        <TextBlock Text="{Binding HealthStorageReadinessSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding WorkspaceVm.HealthStorageReadinessValueText}" FontSize="22" FontWeight="SemiBold" Margin="0,6,0,3" />
+                        <TextBlock Text="{Binding WorkspaceVm.HealthStorageReadinessSubtext}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
             </UniformGrid>

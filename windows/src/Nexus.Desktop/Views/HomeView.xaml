@@ -60,20 +60,20 @@
         </Border>
 
         <!-- In-App QR Pairing Card (shown only while pairing) -->
-        <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,14" Visibility="{Binding IsPairingVisible, Converter={StaticResource BoolToVis}}">
+        <Border Style="{DynamicResource CardBorderStyle}" Margin="0,0,0,14" Visibility="{Binding DevicesVm.IsPairingVisible, Converter={StaticResource BoolToVis}}">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
                 <Border Background="#FFFFFF" CornerRadius="10" Padding="8" Margin="0,0,20,0">
-                    <Image Source="{Binding PairingQrImage}" Width="168" Height="168" Stretch="Uniform" />
+                    <Image Source="{Binding DevicesVm.PairingQrImage}" Width="168" Height="168" Stretch="Uniform" />
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock Text="Scan QR code with Nexus on your phone" Style="{StaticResource SectionHeadingStyle}" />
-                    <TextBlock Text="{Binding PairingCountdownText}" Foreground="{DynamicResource WarningBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
-                    <TextBlock Text="{Binding PairingStatusText}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,6,0,14" />
-                    <Button Content="Cancel" Command="{Binding CancelPairingCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding DevicesVm.PairingCountdownText}" Foreground="{DynamicResource WarningBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
+                    <TextBlock Text="{Binding DevicesVm.PairingStatusText}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,6,0,14" />
+                    <Button Content="Cancel" Command="{Binding DevicesVm.CancelPairingCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -82,13 +82,13 @@
         <Border Style="{DynamicResource CardBorderStyle}" BorderBrush="{DynamicResource WarningBrush}" Margin="0,0,0,14" Visibility="{Binding HasPendingApproval, Converter={StaticResource BoolToVis}}">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Content="Approve" Command="{Binding ApprovePairingCommand}" Margin="0,0,8,0" />
-                    <Button Content="Reject" Command="{Binding RejectPairingCommand}" Style="{StaticResource DangerButtonStyle}" />
+                    <Button Content="Approve" Command="{Binding DevicesVm.ApprovePairingCommand}" Margin="0,0,8,0" />
+                    <Button Content="Reject" Command="{Binding DevicesVm.RejectPairingCommand}" Style="{StaticResource DangerButtonStyle}" />
                 </StackPanel>
                 <StackPanel>
                     <TextBlock Text="Confirm pairing request" Style="{StaticResource SectionHeadingStyle}" Foreground="{DynamicResource WarningBrush}" />
-                    <TextBlock Text="{Binding PendingApproval.DeviceName, StringFormat='Device: {0}'}" FontWeight="SemiBold" Margin="0,4,0,0" />
-                    <TextBlock Text="{Binding PendingApproval.DeviceKind, StringFormat='Platform: {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                    <TextBlock Text="{Binding DevicesVm.PendingApproval.DeviceName, StringFormat='Device: {0}'}" FontWeight="SemiBold" Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding DevicesVm.PendingApproval.DeviceKind, StringFormat='Platform: {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -138,10 +138,10 @@
                                             VerticalAlignment="Top">
                                         <Button.ContextMenu>
                                             <ContextMenu>
-                                                <MenuItem Header="Pair new device" Command="{Binding PairPhoneCommand}" />
-                                                <MenuItem Header="Refresh battery &amp; status" Command="{Binding RefreshDeviceTelemetryCommand}" />
-                                                <MenuItem Header="Test connection" Command="{Binding SendPingCommand}" />
-                                                <MenuItem Header="Disconnect" Command="{Binding DisconnectDeviceCommand}" />
+                                                <MenuItem Header="Pair new device" Command="{Binding DevicesVm.PairPhoneCommand}" />
+                                                <MenuItem Header="Refresh battery &amp; status" Command="{Binding DevicesVm.RefreshDeviceTelemetryCommand}" />
+                                                <MenuItem Header="Test connection" Command="{Binding DevicesVm.SendPingCommand}" />
+                                                <MenuItem Header="Disconnect" Command="{Binding DevicesVm.DisconnectDeviceCommand}" />
                                                 <Separator />
                                                 <MenuItem Header="Manage devices" Command="{Binding OpenDevicesCommand}" />
                                             </ContextMenu>
@@ -154,7 +154,7 @@
                                     </Button>
 
                                     <StackPanel>
-                                        <TextBlock Text="{Binding SelectedDeviceDisplayName}"
+                                        <TextBlock Text="{Binding DevicesVm.SelectedDeviceDisplayName}"
                                                    FontSize="22"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"
@@ -167,23 +167,23 @@
                                                     <Style TargetType="Ellipse">
                                                         <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding SelectedDeviceIsOnline}" Value="True">
+                                                            <DataTrigger Binding="{Binding DevicesVm.SelectedDeviceIsOnline}" Value="True">
                                                                 <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </Ellipse.Style>
                                             </Ellipse>
-                                            <TextBlock Text="{Binding SelectedDeviceStatusLabel}"
+                                            <TextBlock Text="{Binding DevicesVm.SelectedDeviceStatusLabel}"
                                                        FontSize="{StaticResource FontSizeSecondary}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}" />
-                                            <TextBlock Text=" · "
+                                            <TextBlock Text=" Â· "
                                                        Foreground="{DynamicResource MutedTextBrush}"
-                                                       Visibility="{Binding HasPairedDevices, Converter={StaticResource BoolToVis}}" />
-                                            <TextBlock Text="{Binding SelectedDeviceKindLabel}"
+                                                       Visibility="{Binding DevicesVm.HasPairedDevices, Converter={StaticResource BoolToVis}}" />
+                                            <TextBlock Text="{Binding DevicesVm.SelectedDeviceKindLabel}"
                                                        FontSize="{StaticResource FontSizeSecondary}"
                                                        Foreground="{DynamicResource MutedTextBrush}"
-                                                       Visibility="{Binding HasPairedDevices, Converter={StaticResource BoolToVis}}" />
+                                                       Visibility="{Binding DevicesVm.HasPairedDevices, Converter={StaticResource BoolToVis}}" />
                                         </StackPanel>
                                     </StackPanel>
                                 </DockPanel>
@@ -228,18 +228,18 @@
                                 <!-- Clean Primary Device Action Row -->
                                 <WrapPanel>
                                     <Button Content="Pair phone"
-                                            Command="{Binding PairPhoneCommand}"
-                                            Visibility="{Binding HasNoPairedDevices, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding DevicesVm.PairPhoneCommand}"
+                                            Visibility="{Binding DevicesVm.HasNoPairedDevices, Converter={StaticResource BoolToVis}}"
                                             Margin="0,0,8,4" />
                                     <Button Content="Disconnect"
-                                            Command="{Binding DisconnectDeviceCommand}"
+                                            Command="{Binding DevicesVm.DisconnectDeviceCommand}"
                                             Style="{StaticResource HeroSecondaryButtonStyle}"
-                                            Visibility="{Binding SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
+                                            Visibility="{Binding DevicesVm.SelectedDeviceIsOnline, Converter={StaticResource BoolToVis}}"
                                             Margin="0,0,8,4" />
                                     <Button Content="Device settings"
                                             Command="{Binding OpenDevicesCommand}"
                                             Style="{StaticResource HeroSecondaryButtonStyle}"
-                                            Visibility="{Binding HasPairedDevices, Converter={StaticResource BoolToVis}}"
+                                            Visibility="{Binding DevicesVm.HasPairedDevices, Converter={StaticResource BoolToVis}}"
                                             Margin="0,0,0,4" />
                                 </WrapPanel>
                             </StackPanel>
@@ -281,7 +281,7 @@
                                                     <Style TargetType="Viewbox">
                                                         <Setter Property="Visibility" Value="Visible" />
                                                         <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding HasMediaArtwork}" Value="True">
+                                                            <DataTrigger Binding="{Binding Media.HasMediaArtwork}" Value="True">
                                                                 <Setter Property="Visibility" Value="Collapsed" />
                                                             </DataTrigger>
                                                         </Style.Triggers>
@@ -291,33 +291,33 @@
                                                     <Path Data="{StaticResource IconPlay}" Stroke="{DynamicResource MutedTextBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                                 </Canvas>
                                             </Viewbox>
-                                            <Image Source="{Binding MediaArtworkImage}"
+                                            <Image Source="{Binding Media.MediaArtworkImage}"
                                                    Stretch="UniformToFill"
                                                    HorizontalAlignment="Center"
                                                    VerticalAlignment="Center"
                                                    RenderOptions.BitmapScalingMode="HighQuality"
-                                                   Visibility="{Binding HasMediaArtwork, Converter={StaticResource BoolToVis}}" />
+                                                   Visibility="{Binding Media.HasMediaArtwork, Converter={StaticResource BoolToVis}}" />
                                         </Grid>
                                     </Border>
 
                                     <!-- Spacious Track Title & Artist -->
                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
-                                        <TextBlock Text="{Binding MediaTitleText}"
+                                        <TextBlock Text="{Binding Media.MediaTitleText}"
                                                    FontSize="14"
                                                    FontWeight="SemiBold"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                                    TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding MediaSubtitleText}"
+                                        <TextBlock Text="{Binding Media.MediaSubtitleText}"
                                                    FontSize="12"
                                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                                    TextTrimming="CharacterEllipsis"
                                                    Margin="0,3,0,0" />
-                                        <TextBlock Text="{Binding MediaFeedbackText}"
+                                        <TextBlock Text="{Binding Media.MediaFeedbackText}"
                                                    FontSize="{StaticResource FontSizeMicro}"
                                                    Foreground="{DynamicResource WarningBrush}"
                                                    TextTrimming="CharacterEllipsis"
                                                    Margin="0,3,0,0"
-                                                   Visibility="{Binding HasMediaFeedback, Converter={StaticResource BoolToVis}}" />
+                                                   Visibility="{Binding Media.HasMediaFeedback, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
 
                                     <!-- Top-right Source Switcher / Refresh / Quick Enable -->
@@ -328,39 +328,39 @@
                                                 Padding="8,4"
                                                 Margin="0,0,4,0"
                                                 FontSize="{StaticResource FontSizeMicro}"
-                                                Visibility="{Binding MediaShowSessionPicker, Converter={StaticResource BoolToVis}}"
+                                                Visibility="{Binding Media.MediaShowSessionPicker, Converter={StaticResource BoolToVis}}"
                                                 ToolTip="Switch active phone media player">
                                             <Button.ContextMenu>
-                                                <ContextMenu ItemsSource="{Binding ActiveMediaSessions}">
+                                                <ContextMenu ItemsSource="{Binding Media.ActiveMediaSessions}">
                                                     <ContextMenu.ItemContainerStyle>
                                                         <Style TargetType="MenuItem">
                                                             <Setter Property="Header" Value="{Binding DisplayLabel}" />
                                                             <Setter Property="IsCheckable" Value="True" />
                                                             <Setter Property="IsChecked" Value="{Binding IsSelected, Mode=OneWay}" />
-                                                            <Setter Property="Command" Value="{Binding DataContext.SelectMediaSessionCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                                                            <Setter Property="Command" Value="{Binding DataContext.Media.SelectMediaSessionCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                                             <Setter Property="CommandParameter" Value="{Binding SessionKey}" />
                                                         </Style>
                                                     </ContextMenu.ItemContainerStyle>
                                                 </ContextMenu>
                                             </Button.ContextMenu>
                                             <StackPanel Orientation="Horizontal">
-                                                <TextBlock Text="{Binding MediaAppName}" Foreground="{DynamicResource PrimaryAccentBrush}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Media.MediaAppName}" Foreground="{DynamicResource PrimaryAccentBrush}" FontWeight="SemiBold" />
                                                 <Path Width="9" Height="9" Margin="4,1,0,0" Stretch="Uniform" Data="{StaticResource IconChevronDown}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="2" />
                                             </StackPanel>
                                         </Button>
-                                        <Button Command="{Binding EnableMediaControlsCommand}"
+                                        <Button Command="{Binding Media.EnableMediaControlsCommand}"
                                                 Content="Enable"
                                                 Style="{StaticResource TextIconButtonStyle}"
                                                 Padding="8,4"
                                                 Margin="0,0,4,0"
                                                 FontSize="{StaticResource FontSizeMicro}"
                                                 Foreground="{DynamicResource PrimaryAccentBrush}"
-                                                Visibility="{Binding CanOfferQuickEnableMedia, Converter={StaticResource BoolToVis}}" />
-                                        <Button Command="{Binding RefreshMediaCommand}"
+                                                Visibility="{Binding Media.CanOfferQuickEnableMedia, Converter={StaticResource BoolToVis}}" />
+                                        <Button Command="{Binding Media.RefreshMediaCommand}"
                                                 Style="{StaticResource CompactIconButtonStyle}"
                                                 Width="28" Height="28"
                                                 ToolTip="Refresh phone media state"
-                                                Visibility="{Binding CanRefreshMediaButton, Converter={StaticResource BoolToVis}}">
+                                                Visibility="{Binding Media.CanRefreshMediaButton, Converter={StaticResource BoolToVis}}">
                                             <Viewbox Width="12" Height="12">
                                                 <Canvas Width="24" Height="24">
                                                     <Path Data="{StaticResource IconRefresh}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
@@ -378,24 +378,24 @@
                                     </Grid.ColumnDefinitions>
 
                                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,16,0">
-                                        <controls:SquigglyProgressBar Value="{Binding MediaProgressPercent, Mode=OneWay}"
-                                                                      IsPlaying="{Binding IsMediaPlaying, Mode=OneWay}"
-                                                                      IsEnabled="{Binding MediaHasActiveSession}"
+                                        <controls:SquigglyProgressBar Value="{Binding Media.MediaProgressPercent, Mode=OneWay}"
+                                                                      IsPlaying="{Binding Media.IsMediaPlaying, Mode=OneWay}"
+                                                                      IsEnabled="{Binding Media.MediaHasActiveSession}"
                                                                       WaveBrush="{DynamicResource PrimaryAccentBrush}"
                                                                       TrackBrush="{DynamicResource BorderSubtleBrush}"
                                                                       ThumbBrush="{DynamicResource PrimaryTextBrush}"
                                                                       Height="14" />
-                                        <TextBlock Text="{Binding MediaPositionText}"
+                                        <TextBlock Text="{Binding Media.MediaPositionText}"
                                                    FontSize="11"
                                                    Foreground="{DynamicResource MutedTextBrush}"
                                                    Margin="0,5,0,0"
-                                                   Visibility="{Binding HasMediaPositionText, Converter={StaticResource BoolToVis}}" />
+                                                   Visibility="{Binding Media.HasMediaPositionText, Converter={StaticResource BoolToVis}}" />
                                     </StackPanel>
 
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Style="{StaticResource CompactIconButtonStyle}"
-                                            Command="{Binding MediaSeekBackwardCommand}"
-                                            Visibility="{Binding CanMediaSeek, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding Media.MediaSeekBackwardCommand}"
+                                            Visibility="{Binding Media.CanMediaSeek, Converter={StaticResource BoolToVis}}"
                                             ToolTip="Rewind 10s"
                                             Margin="0,0,4,0">
                                         <Viewbox Width="12" Height="12">
@@ -405,7 +405,7 @@
                                         </Viewbox>
                                     </Button>
                                     <Button Style="{StaticResource CompactIconButtonStyle}"
-                                            Command="{Binding MediaPreviousCommand}"
+                                            Command="{Binding Media.MediaPreviousCommand}"
                                             ToolTip="Previous track"
                                             Margin="0,0,6,0">
                                         <Viewbox Width="13" Height="13">
@@ -415,7 +415,7 @@
                                         </Viewbox>
                                     </Button>
                                     <!-- Prominent Circular Citron Play / Pause button -->
-                                    <Button Command="{Binding MediaPlayPauseCommand}"
+                                    <Button Command="{Binding Media.MediaPlayPauseCommand}"
                                             ToolTip="Play / Pause"
                                             FocusVisualStyle="{x:Null}"
                                             Width="38" Height="38"
@@ -433,7 +433,7 @@
                                                                     <Style TargetType="Path">
                                                                         <Setter Property="Data" Value="{StaticResource IconPlay}" />
                                                                         <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding IsMediaPlaying}" Value="True">
+                                                                            <DataTrigger Binding="{Binding Media.IsMediaPlaying}" Value="True">
                                                                                 <Setter Property="Data" Value="{StaticResource IconPause}" />
                                                                             </DataTrigger>
                                                                         </Style.Triggers>
@@ -455,7 +455,7 @@
                                         </Button.Template>
                                     </Button>
                                     <Button Style="{StaticResource CompactIconButtonStyle}"
-                                            Command="{Binding MediaNextCommand}"
+                                            Command="{Binding Media.MediaNextCommand}"
                                             ToolTip="Next track">
                                         <Viewbox Width="13" Height="13">
                                             <Canvas Width="24" Height="24">
@@ -464,8 +464,8 @@
                                         </Viewbox>
                                     </Button>
                                     <Button Style="{StaticResource CompactIconButtonStyle}"
-                                            Command="{Binding MediaSeekForwardCommand}"
-                                            Visibility="{Binding CanMediaSeek, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding Media.MediaSeekForwardCommand}"
+                                            Visibility="{Binding Media.CanMediaSeek, Converter={StaticResource BoolToVis}}"
                                             ToolTip="Forward 10s"
                                             Margin="4,0,0,0">
                                         <Viewbox Width="12" Height="12">
@@ -475,8 +475,8 @@
                                         </Viewbox>
                                     </Button>
                                     <Button Style="{StaticResource CompactIconButtonStyle}"
-                                            Command="{Binding MediaStopCommand}"
-                                            Visibility="{Binding CanMediaStop, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding Media.MediaStopCommand}"
+                                            Visibility="{Binding Media.CanMediaStop, Converter={StaticResource BoolToVis}}"
                                             ToolTip="Stop playback"
                                             Margin="4,0,0,0">
                                         <Viewbox Width="12" Height="12">
@@ -517,7 +517,7 @@
                             </Button>
 
                             <!-- Implemented: Send clipboard -->
-                            <Button Command="{Binding SendClipboardCommand}"
+                            <Button Command="{Binding Clipboard.SendClipboardCommand}"
                                     Style="{StaticResource SecondaryButtonStyle}"
                                     Margin="4" Padding="10,12" Height="82"
                                     ToolTip="Send current Windows clipboard to your connected phone">
@@ -532,19 +532,19 @@
                             </Button>
 
                             <!-- Implemented: Find phone -->
-                            <Button Command="{Binding TriggerFindPhoneCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="{Binding FindPhoneToolTip}">
+                            <Button Command="{Binding DevicesVm.TriggerFindPhoneCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="{Binding DevicesVm.FindPhoneToolTip}">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
                                             <Path Data="{StaticResource IconLocate}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                         </Canvas>
                                     </Viewbox>
-                                    <TextBlock Text="{Binding FindPhoneTileLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
+                                    <TextBlock Text="{Binding DevicesVm.FindPhoneTileLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="Medium" HorizontalAlignment="Center" />
                                 </StackPanel>
                             </Button>
 
                             <!-- Implemented: Mirror screen -->
-                            <Button Command="{Binding OpenScreenMirrorWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="{Binding ScreenMirrorStatusText}">
+                            <Button Command="{Binding ScreenShareVm.OpenScreenMirrorWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="{Binding ScreenShareVm.ScreenMirrorStatusText}">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
@@ -556,7 +556,7 @@
                             </Button>
 
                             <!-- Implemented: Cross Control -->
-                            <Button Command="{Binding ToggleCrossControlCommand}"
+                            <Button Command="{Binding CrossControlVm.ToggleCrossControlCommand}"
                                     Style="{StaticResource SecondaryButtonStyle}"
                                     Margin="4" Padding="10,10" Height="82"
                                     ToolTip="Toggle Cross Control mouse sharing (open Tools for arrangement and sensitivity)">
@@ -567,15 +567,15 @@
                                         </Canvas>
                                     </Viewbox>
                                     <TextBlock Text="Cross Control" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                    <TextBlock Text="{Binding CrossControlHomeStateLabel}" FontSize="10" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Center" Margin="0,1,0,0" />
+                                    <TextBlock Text="{Binding CrossControlVm.CrossControlHomeStateLabel}" FontSize="10" Foreground="{DynamicResource MutedTextBrush}" HorizontalAlignment="Center" Margin="0,1,0,0" />
                                 </StackPanel>
                             </Button>
 
                             <!-- Implemented: Wireless webcam -->
-                            <Button Command="{Binding OpenWebcamWorkspaceCommand}"
+                            <Button Command="{Binding WebcamVm.OpenWebcamWorkspaceCommand}"
                                     Style="{StaticResource SecondaryButtonStyle}"
                                     Margin="4" Padding="10,12" Height="82"
-                                    ToolTip="{Binding WebcamTileSubtitleText}">
+                                    ToolTip="{Binding WebcamVm.WebcamTileSubtitleText}">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
@@ -587,7 +587,7 @@
                             </Button>
 
                             <!-- Implemented: Second screen -->
-                            <Button Command="{Binding OpenPcDisplayWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Cast a Windows display to your connected phone">
+                            <Button Command="{Binding PcDisplayVm.OpenPcDisplayWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Cast a Windows display to your connected phone">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
@@ -599,7 +599,7 @@
                             </Button>
 
                             <!-- Implemented: Control phone -->
-                            <Button Command="{Binding OpenPhoneControlsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Focus and refresh live Phone controls">
+                            <Button Command="{Binding DevicesVm.OpenPhoneControlsCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Focus and refresh live Phone controls">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
@@ -611,7 +611,7 @@
                             </Button>
 
                             <!-- Implemented: PC remote -->
-                            <Button Command="{Binding OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Configure phone trackpad, keyboard, presentation &amp; PC audio remote">
+                            <Button Command="{Binding PcRemoteVm.OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="4" Padding="10,12" Height="82" ToolTip="Configure phone trackpad, keyboard, presentation &amp; PC audio remote">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <Viewbox Width="20" Height="20" HorizontalAlignment="Center" Margin="0,0,0,6">
                                         <Canvas Width="24" Height="24">
@@ -632,7 +632,7 @@
                     <Border.Style>
                         <Style TargetType="Border" BasedOn="{StaticResource CardBorderStyle}">
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsPhoneControlsHighlighted}" Value="True">
+                                <DataTrigger Binding="{Binding DevicesVm.IsPhoneControlsHighlighted}" Value="True">
                                     <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
                                     <Setter Property="BorderThickness" Value="1.5" />
                                 </DataTrigger>
@@ -643,19 +643,19 @@
                         <DockPanel Margin="0,0,0,12">
                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Content="Enable"
-                                        Command="{Binding EnablePhoneControlsCommand}"
+                                        Command="{Binding DevicesVm.EnablePhoneControlsCommand}"
                                         Style="{StaticResource TextIconButtonStyle}"
                                         Padding="8,3"
                                         Margin="0,0,6,0"
                                         FontSize="{StaticResource FontSizeMicro}"
                                         Foreground="{DynamicResource PrimaryAccentBrush}"
-                                        Visibility="{Binding CanOfferQuickEnableDeviceControls, Converter={StaticResource BoolToVis}}" />
-                                <Button Command="{Binding RefreshPhoneControlsCommand}"
+                                        Visibility="{Binding DevicesVm.CanOfferQuickEnableDeviceControls, Converter={StaticResource BoolToVis}}" />
+                                <Button Command="{Binding DevicesVm.RefreshPhoneControlsCommand}"
                                         Style="{StaticResource TextIconButtonStyle}"
                                         Padding="5,3"
                                         Margin="0,0,6,0"
                                         ToolTip="Refresh phone controls state"
-                                        Visibility="{Binding CanRefreshPhoneControls, Converter={StaticResource BoolToVis}}">
+                                        Visibility="{Binding DevicesVm.CanRefreshPhoneControls, Converter={StaticResource BoolToVis}}">
                                     <Viewbox Width="12" Height="12">
                                         <Canvas Width="24" Height="24">
                                             <Path Data="{StaticResource IconRefresh}" Stroke="{DynamicResource SecondaryTextBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
@@ -663,7 +663,7 @@
                                     </Viewbox>
                                 </Button>
                                 <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="8" Padding="8,3">
-                                    <TextBlock Text="{Binding PhoneControlsBadgeText}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    <TextBlock Text="{Binding DevicesVm.PhoneControlsBadgeText}" FontSize="{StaticResource FontSizeMicro}" Foreground="{DynamicResource SecondaryTextBrush}" />
                                 </Border>
                             </StackPanel>
                             <TextBlock Text="Phone controls" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
@@ -672,7 +672,7 @@
                         <!-- Quick Toggle Tiles (Active state glows in Citron) -->
                         <UniformGrid Columns="3" Margin="-4,0,-4,12">
                             <!-- DND Tile -->
-                            <Button Command="{Binding TogglePhoneDndCommand}"
+                            <Button Command="{Binding DevicesVm.TogglePhoneDndCommand}"
                                     FocusVisualStyle="{x:Null}"
                                     Margin="4,0"
                                     Height="68"
@@ -696,7 +696,7 @@
                                             </StackPanel>
                                         </Border>
                                         <ControlTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding HomeDndEnabled}" Value="True">
+                                            <DataTrigger Binding="{Binding DevicesVm.HomeDndEnabled}" Value="True">
                                                 <Setter TargetName="DndBd" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
                                                 <Setter TargetName="DndBd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
                                                 <Setter TargetName="DndIcon" Property="Stroke" Value="#141617" />
@@ -714,7 +714,7 @@
                             </Button>
 
                             <!-- Torch Tile -->
-                            <Button Command="{Binding TogglePhoneTorchCommand}"
+                            <Button Command="{Binding DevicesVm.TogglePhoneTorchCommand}"
                                     FocusVisualStyle="{x:Null}"
                                     Margin="4,0"
                                     Height="68"
@@ -738,7 +738,7 @@
                                             </StackPanel>
                                         </Border>
                                         <ControlTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding HomeTorchEnabled}" Value="True">
+                                            <DataTrigger Binding="{Binding DevicesVm.HomeTorchEnabled}" Value="True">
                                                 <Setter TargetName="TorchBd" Property="Background" Value="{DynamicResource PrimaryAccentBrush}" />
                                                 <Setter TargetName="TorchBd" Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
                                                 <Setter TargetName="TorchIcon" Property="Stroke" Value="#141617" />
@@ -756,12 +756,12 @@
                             </Button>
 
                             <!-- Audio Output Status / In-Call Switch -->
-                            <Button Command="{Binding TogglePhoneAudioRouteCommand}"
+                            <Button Command="{Binding DevicesVm.TogglePhoneAudioRouteCommand}"
                                     FocusVisualStyle="{x:Null}"
                                     Margin="4,0"
                                     Height="68"
                                     Cursor="Hand"
-                                    ToolTip="{Binding HomeAudioRouteTooltip}">
+                                    ToolTip="{Binding DevicesVm.HomeAudioRouteTooltip}">
                                 <Button.Template>
                                     <ControlTemplate TargetType="Button">
                                         <Border x:Name="AudioBd"
@@ -776,7 +776,7 @@
                                                         <Path Data="{StaticResource IconVolume}" Stroke="{DynamicResource PrimaryAccentBrush}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
                                                     </Canvas>
                                                 </Viewbox>
-                                                <TextBlock Text="{Binding HomeAudioRouteLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding DevicesVm.HomeAudioRouteLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             </StackPanel>
                                         </Border>
                                         <ControlTemplate.Triggers>
@@ -802,10 +802,10 @@
                             <UniformGrid Columns="3">
                                 <RadioButton Content="Ring"
                                              GroupName="PhoneRingSegment"
-                                             IsChecked="{Binding IsPhoneRingNormal, Mode=OneWay}"
-                                             Command="{Binding SetPhoneRingModeCommand}"
+                                             IsChecked="{Binding DevicesVm.IsPhoneRingNormal, Mode=OneWay}"
+                                             Command="{Binding DevicesVm.SetPhoneRingModeCommand}"
                                              CommandParameter="normal"
-                                             IsEnabled="{Binding CanOperatePhoneControls}"
+                                             IsEnabled="{Binding DevicesVm.CanOperatePhoneControls}"
                                              FocusVisualStyle="{x:Null}"
                                              Cursor="Hand">
                                     <RadioButton.Style>
@@ -834,10 +834,10 @@
 
                                 <RadioButton Content="Vibrate"
                                              GroupName="PhoneRingSegment"
-                                             IsChecked="{Binding IsPhoneRingVibrate, Mode=OneWay}"
-                                             Command="{Binding SetPhoneRingModeCommand}"
+                                             IsChecked="{Binding DevicesVm.IsPhoneRingVibrate, Mode=OneWay}"
+                                             Command="{Binding DevicesVm.SetPhoneRingModeCommand}"
                                              CommandParameter="vibrate"
-                                             IsEnabled="{Binding CanOperatePhoneControls}"
+                                             IsEnabled="{Binding DevicesVm.CanOperatePhoneControls}"
                                              FocusVisualStyle="{x:Null}"
                                              Cursor="Hand">
                                     <RadioButton.Style>
@@ -866,10 +866,10 @@
 
                                 <RadioButton Content="Silent"
                                              GroupName="PhoneRingSegment"
-                                             IsChecked="{Binding IsPhoneRingSilent, Mode=OneWay}"
-                                             Command="{Binding SetPhoneRingModeCommand}"
+                                             IsChecked="{Binding DevicesVm.IsPhoneRingSilent, Mode=OneWay}"
+                                             Command="{Binding DevicesVm.SetPhoneRingModeCommand}"
                                              CommandParameter="silent"
-                                             IsEnabled="{Binding CanOperatePhoneControls}"
+                                             IsEnabled="{Binding DevicesVm.CanOperatePhoneControls}"
                                              FocusVisualStyle="{x:Null}"
                                              Cursor="Hand">
                                     <RadioButton.Style>
@@ -902,9 +902,9 @@
                         <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="14" Padding="14,10" Margin="0,0,0,8">
                             <DockPanel>
                                 <ToggleButton DockPanel.Dock="Right"
-                                              IsChecked="{Binding AudioAsSpeakerActive, Mode=OneWay}"
-                                              Command="{Binding TogglePhoneAsSpeakerCommand}"
-                                              IsEnabled="{Binding CanToggleAudioBridge}"
+                                              IsChecked="{Binding AudioBridgeVm.AudioAsSpeakerActive, Mode=OneWay}"
+                                              Command="{Binding AudioBridgeVm.TogglePhoneAsSpeakerCommand}"
+                                              IsEnabled="{Binding AudioBridgeVm.CanToggleAudioBridge}"
                                               VerticalAlignment="Center"
                                               Cursor="Hand"
                                               FocusVisualStyle="{x:Null}">
@@ -945,9 +945,9 @@
                         <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="14" Padding="14,10" Margin="0,0,0,10">
                             <DockPanel>
                                 <ToggleButton DockPanel.Dock="Right"
-                                              IsChecked="{Binding AudioPhoneSoundActive, Mode=OneWay}"
-                                              Command="{Binding TogglePhoneSoundOnPcCommand}"
-                                              IsEnabled="{Binding CanToggleAudioBridge}"
+                                              IsChecked="{Binding AudioBridgeVm.AudioPhoneSoundActive, Mode=OneWay}"
+                                              Command="{Binding AudioBridgeVm.TogglePhoneSoundOnPcCommand}"
+                                              IsEnabled="{Binding AudioBridgeVm.CanToggleAudioBridge}"
                                               VerticalAlignment="Center"
                                               Cursor="Hand"
                                               FocusVisualStyle="{x:Null}">
@@ -988,9 +988,9 @@
                         <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="14" Padding="14,10" Margin="0,0,0,10">
                             <DockPanel>
                                 <ToggleButton DockPanel.Dock="Right"
-                                              IsChecked="{Binding AudioPhoneMicActive, Mode=OneWay}"
-                                              Command="{Binding TogglePhoneMicOnPcCommand}"
-                                              IsEnabled="{Binding CanToggleAudioBridge}"
+                                              IsChecked="{Binding AudioBridgeVm.AudioPhoneMicActive, Mode=OneWay}"
+                                              Command="{Binding AudioBridgeVm.TogglePhoneMicOnPcCommand}"
+                                              IsEnabled="{Binding AudioBridgeVm.CanToggleAudioBridge}"
                                               VerticalAlignment="Center"
                                               Cursor="Hand"
                                               FocusVisualStyle="{x:Null}">
@@ -1051,8 +1051,8 @@
                                                          Tilt="0.30"
                                                          Splash="0.20"
                                                          Unit="%"
-                                                         Value="{Binding HomeMediaVolumePercent, Mode=TwoWay}"
-                                                         IsEnabled="{Binding CanAdjustPhoneVolume}"
+                                                         Value="{Binding DevicesVm.HomeMediaVolumePercent, Mode=TwoWay}"
+                                                         IsEnabled="{Binding DevicesVm.CanAdjustPhoneVolume}"
                                                          DragStarted="OnVolumeGaugeDragStarted"
                                                          DragCompleted="OnVolumeGaugeDragCompleted" />
                                 </StackPanel>
@@ -1079,15 +1079,15 @@
                                                          Tilt="0.30"
                                                          Splash="0.20"
                                                          Unit="%"
-                                                         Value="{Binding HomeBrightnessPercent, Mode=TwoWay}"
-                                                         IsEnabled="{Binding CanAdjustPhoneBrightness}"
+                                                         Value="{Binding DevicesVm.HomeBrightnessPercent, Mode=TwoWay}"
+                                                         IsEnabled="{Binding DevicesVm.CanAdjustPhoneBrightness}"
                                                          DragStarted="OnBrightnessGaugeDragStarted"
                                                          DragCompleted="OnBrightnessGaugeDragCompleted" />
                                 </StackPanel>
                             </Border>
                         </UniformGrid>
 
-                        <TextBlock Text="{Binding PhoneControlsFooterText}"
+                        <TextBlock Text="{Binding DevicesVm.PhoneControlsFooterText}"
                                    FontSize="{StaticResource FontSizeMicro}"
                                    Foreground="{DynamicResource MutedTextBrush}"
                                    TextWrapping="Wrap"
@@ -1106,7 +1106,7 @@
                             <Button DockPanel.Dock="Right" Content="Open Files" Command="{Binding OpenFilesCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" FontSize="{StaticResource FontSizeCaption}" />
                             <TextBlock Text="Active transfers" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
                         </DockPanel>
-                        <ItemsControl ItemsSource="{Binding ActiveHomeTransfers}">
+                        <ItemsControl ItemsSource="{Binding Files.ActiveHomeTransfers}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,6">
@@ -1127,26 +1127,26 @@
 
                 <Border Style="{DynamicResource CardBorderStyle}"
                         Margin="0,14,0,0"
-                        Visibility="{Binding HasNotifications, Converter={StaticResource BoolToVis}}">
+                        Visibility="{Binding MessagesVm.HasNotifications, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <DockPanel Margin="0,0,0,10">
                             <Button DockPanel.Dock="Right" Content="Open Messages" Command="{Binding OpenMessagesCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,5" FontSize="{StaticResource FontSizeCaption}" />
                             <TextBlock Text="Phone messages &amp; alerts" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
                         </DockPanel>
-                        <ItemsControl ItemsSource="{Binding Notifications}">
+                        <ItemsControl ItemsSource="{Binding MessagesVm.Notifications}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,6">
                                         <DockPanel>
                                             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
                                                 <Button Content="Mark read"
-                                                        Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        Command="{Binding DataContext.MessagesVm.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding Id}"
                                                         IsEnabled="{Binding CanClickMarkRead}"
-                                                        ToolTip="Mark as read — hide current messages until new ones arrive"
+                                                        ToolTip="Mark as read â€” hide current messages until new ones arrive"
                                                         Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                                 <Button Content="Dismiss"
-                                                        Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        Command="{Binding DataContext.MessagesVm.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding Id}"
                                                         IsEnabled="{Binding CanClickDismiss}"
                                                         Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"
@@ -1157,7 +1157,7 @@
                                                     <TextBlock DockPanel.Dock="Right" Text="{Binding TimestampDisplay}" Style="{StaticResource CaptionTextStyle}" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
                                                     <TextBlock FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" TextTrimming="CharacterEllipsis">
                                                         <Run Text="{Binding AppName, Mode=OneWay}" Foreground="{DynamicResource PrimaryAccentBrush}" />
-                                                        <Run Text=" · " Foreground="{DynamicResource MutedTextBrush}" />
+                                                        <Run Text=" Â· " Foreground="{DynamicResource MutedTextBrush}" />
                                                         <Run Text="{Binding TitleDisplay, Mode=OneWay}" />
                                                     </TextBlock>
                                                 </DockPanel>

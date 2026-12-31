@@ -198,6 +198,13 @@ public sealed class SecureWebSocketHandler
         }
     }
 
+    private SessionClient? FindNewestMatchingSessionLocked(Func<SessionClient, bool> predicate) =>
+        _activeSessions.Values
+            .Where(predicate)
+            .OrderByDescending(s => s.AuthenticatedAtUtc)
+            .ThenBy(s => s.SessionId, StringComparer.Ordinal)
+            .FirstOrDefault();
+
     public bool SendRawEnvelopeToDevice(string deviceId, string rawJson, string? sessionId = null)
     {
         if (string.IsNullOrEmpty(rawJson) ||
@@ -214,7 +221,7 @@ public sealed class SecureWebSocketHandler
             {
                 return false;
             }
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.NotificationsClosing &&
@@ -255,7 +262,7 @@ public sealed class SecureWebSocketHandler
         {
             var record = _deviceStore.GetDevice(deviceId);
             if (record is null || record.RevokedAtUtc is not null) return false;
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.FindPhoneClosing &&
@@ -297,7 +304,7 @@ public sealed class SecureWebSocketHandler
         {
             var record = _deviceStore.GetDevice(deviceId);
             if (record is null || record.RevokedAtUtc is not null) return false;
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.CallsClosing &&
@@ -339,7 +346,7 @@ public sealed class SecureWebSocketHandler
         {
             var record = _deviceStore.GetDevice(deviceId);
             if (record is null || record.RevokedAtUtc is not null) return false;
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.PcRemoteClosing &&
@@ -365,7 +372,7 @@ public sealed class SecureWebSocketHandler
         var prev = Interlocked.Read(ref _lastCrossControlLogTick);
         if (now - prev >= 1000 && Interlocked.CompareExchange(ref _lastCrossControlLogTick, now, prev) == prev)
         {
-            _log($"[CrossControl] {message}");
+            _log?.Invoke($"[CrossControl] {message}");
         }
     }
 
@@ -465,7 +472,7 @@ public sealed class SecureWebSocketHandler
             {
                 return false;
             }
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.TelemetryClosing &&
@@ -510,7 +517,7 @@ public sealed class SecureWebSocketHandler
             {
                 return false;
             }
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.MediaClosing &&
@@ -555,7 +562,7 @@ public sealed class SecureWebSocketHandler
             {
                 return false;
             }
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 !s.DeviceControlsClosing &&
@@ -576,7 +583,7 @@ public sealed class SecureWebSocketHandler
             {
                 return false;
             }
-            target = _activeSessions.Values.FirstOrDefault(s =>
+            target = FindNewestMatchingSessionLocked(s =>
                 s.State == ConnectionState.PairedReady &&
                 s.AuthenticatedDeviceId == deviceId &&
                 (sessionId == null || s.SessionId == sessionId));
@@ -590,7 +597,12 @@ public sealed class SecureWebSocketHandler
             TimestampUtc: _utcNow(),
             Payload: JsonSerializer.SerializeToElement(payload, ProtocolJson.Options));
 
-        return target.TryEnqueue(JsonSerializer.Serialize(env, ProtocolJson.Options));
+        var raw = JsonSerializer.Serialize(env, ProtocolJson.Options);
+        if (Encoding.UTF8.GetByteCount(raw) > NotificationProtocolBounds.MaxEnvelopeBytes)
+        {
+            return false;
+        }
+        return target.TryEnqueue(raw);
     }
 
     public bool SendPingToDevice(string deviceId)
@@ -666,7 +678,7 @@ public sealed class SecureWebSocketHandler
         }
         if (revoked)
         {
-            DeviceRevoked?.Invoke(deviceId);
+            try { DeviceRevoked?.Invoke(deviceId); } catch { }
         }
 
         return revoked;
@@ -701,8 +713,8 @@ public sealed class SecureWebSocketHandler
                 client.PcRemoteClosing = true;
                 client.CrossControlClosing = true;
             }
-            CrossControlDisconnected?.Invoke(deviceId);
         }
+        try { CrossControlDisconnected?.Invoke(deviceId); } catch { }
 
         if (targets.Count == 0)
         {
@@ -1129,9 +1141,12 @@ public sealed class SecureWebSocketHandler
                     // Proactive server-side ping wakes quiet Android links and resets RTT/liveness.
                     var pingId = Guid.NewGuid().ToString("N");
                     client.RecordPendingPing(pingId, Stopwatch.GetTimestamp());
-                    client.TryEnqueue(JsonSerializer.Serialize(
+                    if (!client.TryEnqueue(JsonSerializer.Serialize(
                         new ProtocolEnvelope(V: 1, Type: MessageTypes.Ping, Id: pingId, TimestampUtc: _utcNow()),
-                        ProtocolJson.Options));
+                        ProtocolJson.Options)))
+                    {
+                        client.RemovePendingPing(pingId);
+                    }
                 }
             }
             if (timedOut)
@@ -1160,7 +1175,10 @@ public sealed class SecureWebSocketHandler
             }
             catch (JsonException)
             {
-                RecordAuthFailure(ipKey, _utcNow());
+                if (client.State != ConnectionState.PairedReady)
+                {
+                    RecordAuthFailure(ipKey, _utcNow());
+                }
                 client.EnqueueError(null, ProtocolErrorCodes.InvalidEnvelope, "Malformed JSON.");
                 continue;
             }
@@ -1168,7 +1186,10 @@ public sealed class SecureWebSocketHandler
             var envValidation = ProtocolValidator.ValidateEnvelope(env);
             if (!envValidation.IsValid)
             {
-                RecordAuthFailure(ipKey, _utcNow());
+                if (client.State != ConnectionState.PairedReady)
+                {
+                    RecordAuthFailure(ipKey, _utcNow());
+                }
                 client.EnqueueError(env?.Id, envValidation.ErrorCode!, envValidation.ErrorMessage!);
                 continue;
             }
@@ -1953,7 +1974,16 @@ public sealed class SecureWebSocketHandler
             }
             if (_authIpFailures.Count >= MaxTrackedAuthIps)
             {
-                _authIpFailures.Clear();
+                // Bounded eviction: never wipe active cooldowns globally.
+                var toEvict = _authIpFailures
+                    .OrderBy(kvp => kvp.Value.CooldownUntilUtc)
+                    .Take(Math.Max(1, MaxTrackedAuthIps / 4))
+                    .Select(kvp => kvp.Key)
+                    .ToList();
+                foreach (var key in toEvict)
+                {
+                    _authIpFailures.TryRemove(key, out _);
+                }
             }
         }
 
@@ -1986,36 +2016,54 @@ public sealed class SecureWebSocketHandler
 
     private static async Task<ReceiveOutcome> ReceiveCompleteTextMessageAsync(WebSocket socket, CancellationToken ct)
     {
-        var buffer = new byte[2048];
-        using var ms = new MemoryStream();
-
-        while (true)
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(2048);
+        MemoryStream? ms = null;
+        try
         {
-            var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
-            if (result.MessageType == WebSocketMessageType.Close)
+            while (true)
             {
-                return new ReceiveOutcome(ReceiveStatus.Closed, null);
-            }
+                var result = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
+                if (result.MessageType == WebSocketMessageType.Close)
+                {
+                    return new ReceiveOutcome(ReceiveStatus.Closed, null);
+                }
 
-            if (result.MessageType == WebSocketMessageType.Binary)
-            {
-                return new ReceiveOutcome(ReceiveStatus.BinaryNotSupported, null);
-            }
+                if (result.MessageType == WebSocketMessageType.Binary)
+                {
+                    return new ReceiveOutcome(ReceiveStatus.BinaryNotSupported, null);
+                }
 
-            if (ms.Length + result.Count > MaxIncomingMessageBytes)
-            {
-                return new ReceiveOutcome(ReceiveStatus.TooLarge, null);
-            }
+                var accumulatedLength = ms?.Length ?? 0;
+                if (accumulatedLength + result.Count > MaxIncomingMessageBytes)
+                {
+                    return new ReceiveOutcome(ReceiveStatus.TooLarge, null);
+                }
 
-            if (result.Count > 0)
-            {
-                ms.Write(buffer, 0, result.Count);
-            }
+                // Single-frame fast path: zero MemoryStream and zero byte[] copy.
+                if (result.EndOfMessage && ms is null)
+                {
+                    return new ReceiveOutcome(ReceiveStatus.Text, Encoding.UTF8.GetString(buffer, 0, result.Count));
+                }
 
-            if (result.EndOfMessage)
-            {
-                return new ReceiveOutcome(ReceiveStatus.Text, Encoding.UTF8.GetString(ms.ToArray()));
+                if (result.Count > 0)
+                {
+                    ms ??= new MemoryStream(Math.Min(MaxIncomingMessageBytes, result.Count * 2));
+                    ms.Write(buffer, 0, result.Count);
+                }
+
+                if (result.EndOfMessage)
+                {
+                    var text = ms!.TryGetBuffer(out var seg)
+                        ? Encoding.UTF8.GetString(seg.Array!, seg.Offset, seg.Count)
+                        : Encoding.UTF8.GetString(ms.ToArray());
+                    return new ReceiveOutcome(ReceiveStatus.Text, text);
+                }
             }
+        }
+        finally
+        {
+            ms?.Dispose();
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
     }
 
@@ -2155,7 +2203,22 @@ public sealed class SecureWebSocketHandler
         {
             if (_pendingPings.Count >= 32)
             {
-                _pendingPings.Clear();
+                var expiredCutoff = TimeSpan.FromMinutes(2);
+                foreach (var kvp in _pendingPings)
+                {
+                    if (Stopwatch.GetElapsedTime(kvp.Value) > expiredCutoff)
+                    {
+                        _pendingPings.TryRemove(kvp.Key, out _);
+                    }
+                }
+                if (_pendingPings.Count >= 32)
+                {
+                    var oldest = _pendingPings.OrderBy(kvp => kvp.Value).FirstOrDefault();
+                    if (!string.IsNullOrEmpty(oldest.Key))
+                    {
+                        _pendingPings.TryRemove(oldest.Key, out _);
+                    }
+                }
             }
             _pendingPings[pingId] = timestamp;
         }
@@ -2168,6 +2231,7 @@ public sealed class SecureWebSocketHandler
         public void MarkDisposing()
         {
             lock (_ctsLock) { _disposing = true; }
+            _pendingPings.Clear();
             foreach (var kvp in _pendingDisconnectAcks)
             {
                 if (_pendingDisconnectAcks.TryRemove(kvp.Key, out var tcs))

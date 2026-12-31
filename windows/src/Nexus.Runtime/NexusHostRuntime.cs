@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.Versioning;
 using System.Security.Cryptography.X509Certificates;
+using System.Threading.Channels;
 using Microsoft.Win32;
 using Nexus.Core.Networking;
 using Nexus.Core.Protocol;
@@ -49,6 +50,15 @@ public sealed class NexusHostRuntime : INexusHostController
     private X509Certificate2? _hostCert;
     private HostIdentityManager? _hostIdentity;
     private TrustedDeviceStore? _deviceStore;
+    private TrustedDeviceStore? _stoppedDeviceStore;
+    private readonly Channel<string> _logChannel = Channel.CreateBounded<string>(new BoundedChannelOptions(512)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest,
+        SingleReader = true,
+        SingleWriter = false
+    });
+    private Task? _logWriterTask;
+    private int _logWriterStarted;
     private PairingQrImageManager? _qrImageManager;
     private PairingManager? _pairingManager;
     private SecureWebSocketHandler? _wsHandler;
@@ -158,17 +168,17 @@ public sealed class NexusHostRuntime : INexusHostController
         try
         {
             if (_disposed) return false;
-            try { _hostTelemetryPublisher?.Dispose(); } catch { }
-        _hostTelemetryPublisher = null;
-        try { _webcamStreamingService?.Dispose(); } catch { }
-        _webcamStreamingService = null;
-        try { _audioBridgeService?.Dispose(); } catch { }
-        _audioBridgeService = null;
-
-        if (_lanHost is not null)
+            if (_lanHost is not null)
             {
                 return CurrentStatus.LifecycleState is HostLifecycleState.Running or HostLifecycleState.PausedNoLan;
             }
+
+            try { _hostTelemetryPublisher?.Dispose(); } catch { }
+            _hostTelemetryPublisher = null;
+            try { _webcamStreamingService?.Dispose(); } catch { }
+            _webcamStreamingService = null;
+            try { _audioBridgeService?.Dispose(); } catch { }
+            _audioBridgeService = null;
 
             _port = port;
             EmitLog($"Starting Nexus host runtime on port {port}...");
@@ -186,6 +196,7 @@ public sealed class NexusHostRuntime : INexusHostController
                 _hostCert = CertificateManager.LoadOrCreateCertificate(_dataDir);
                 _hostIdentity = HostIdentityManager.LoadOrCreate(_dataDir);
                 var fingerprint = CertificateManager.ComputeSha256Fingerprint(_hostCert);
+                _stoppedDeviceStore = null;
                 _deviceStore = new TrustedDeviceStore(Path.Combine(_dataDir, "nexus.db"));
                 _qrImageManager = new PairingQrImageManager(_dataDir);
 
@@ -682,7 +693,16 @@ public sealed class NexusHostRuntime : INexusHostController
             return _deviceStore.ListDevices();
         }
         var dbPath = Path.Combine(_dataDir, "nexus.db");
-        return File.Exists(dbPath) ? new TrustedDeviceStore(dbPath).ListDevices() : [];
+        if (!File.Exists(dbPath)) return [];
+        var store = _stoppedDeviceStore;
+        if (store is null)
+        {
+            lock (_logFileLock)
+            {
+                store = _stoppedDeviceStore ??= new TrustedDeviceStore(dbPath);
+            }
+        }
+        return store.ListDevices();
     }
 
     public IReadOnlyList<AuthenticatedSessionInfo> GetAuthenticatedSessions() =>
@@ -712,7 +732,14 @@ public sealed class NexusHostRuntime : INexusHostController
         var handler = _wsHandler;
         if (handler is null)
         {
-            var store = _deviceStore ?? new TrustedDeviceStore(Path.Combine(_dataDir, "nexus.db"));
+            var store = _deviceStore;
+            if (store is null)
+            {
+                lock (_logFileLock)
+                {
+                    store = _stoppedDeviceStore ??= new TrustedDeviceStore(Path.Combine(_dataDir, "nexus.db"));
+                }
+            }
             var revokedOffline = store.RevokeDevice(deviceId, DateTimeOffset.UtcNow);
             if (revokedOffline) RaiseSafe(DevicesChanged);
             return revokedOffline;
@@ -1255,25 +1282,50 @@ public sealed class NexusHostRuntime : INexusHostController
     private void EmitLog(string message)
     {
         RaiseSafe(LogEmitted, message);
+        if (_disposed) return;
+
+        var line = $"[{DateTimeOffset.Now:HH:mm:ss.fff}] {message}{Environment.NewLine}";
+        if (Interlocked.CompareExchange(ref _logWriterStarted, 1, 0) == 0)
+        {
+            _logWriterTask = Task.Run(DrainLogChannelAsync);
+        }
+        _logChannel.Writer.TryWrite(line);
+    }
+
+    private async Task DrainLogChannelAsync()
+    {
+        const long MaxLogBytes = 256 * 1024;
+        var logPath = Path.Combine(_dataDir, "host-runtime.log");
+        var rotatedPath = Path.Combine(_dataDir, "host-runtime.log.1");
         try
         {
-            var logPath = Path.Combine(_dataDir, "host-runtime.log");
-            var line = $"[{DateTimeOffset.Now:HH:mm:ss.fff}] {message}{Environment.NewLine}";
-            lock (_logFileLock)
+            await foreach (var firstLine in _logChannel.Reader.ReadAllAsync())
             {
-                if (File.Exists(logPath) && new FileInfo(logPath).Length > 256 * 1024)
+                try
                 {
-                    File.WriteAllText(logPath, line);
+                    Directory.CreateDirectory(_dataDir);
+                    if (File.Exists(logPath) && new FileInfo(logPath).Length > MaxLogBytes)
+                    {
+                        File.Move(logPath, rotatedPath, overwrite: true);
+                    }
+                    await using var fs = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.Read);
+                    await using var writer = new StreamWriter(fs);
+                    await writer.WriteAsync(firstLine);
+                    while (_logChannel.Reader.TryRead(out var next))
+                    {
+                        await writer.WriteAsync(next);
+                    }
+                    await writer.FlushAsync();
                 }
-                else
+                catch
                 {
-                    File.AppendAllText(logPath, line);
+                    // Ignore file-logging I/O errors so runtime never crashes.
                 }
             }
         }
         catch
         {
-            // Ignore file-logging I/O errors.
+            // Ignore channel teardown exceptions.
         }
     }
 
@@ -1441,6 +1493,11 @@ public sealed class NexusHostRuntime : INexusHostController
         _disposed = true;
         _crossControlService?.Dispose();
         await StopAsync();
+        _logChannel.Writer.TryComplete();
+        if (_logWriterTask is not null)
+        {
+            try { await _logWriterTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+        }
         _lifecycleGate.Dispose();
     }
 }

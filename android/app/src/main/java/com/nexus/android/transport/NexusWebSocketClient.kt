@@ -406,6 +406,7 @@ class NexusWebSocketClient(
     private var reconnectFuture: ScheduledFuture<*>? = null
     private var heartbeatFuture: ScheduledFuture<*>? = null
     private var heartbeatDeadlineFuture: ScheduledFuture<*>? = null
+    private var handshakeTimeoutFuture: ScheduledFuture<*>? = null
     private var activeHeartbeatPingId: String? = null
     private var isForeground = true
 
@@ -815,19 +816,29 @@ class NexusWebSocketClient(
         if (obsoleteCreated) {
             closeSocketAsync(newWs, okClient, "Superseded connection")
         } else if (intent != ConnectIntent.PAIRING) {
-            scheduler.schedule({
-                val timedOut = synchronized(stateLock) {
-                    gen == sessionGeneration.get() &&
-                        activeWebSocket === newWs &&
-                        (_state.value == ConnectionState.Connecting ||
-                            _state.value == ConnectionState.PinningVerified ||
-                            _state.value == ConnectionState.Authenticating)
+            synchronized(stateLock) {
+                handshakeTimeoutFuture?.cancel(false)
+                handshakeTimeoutFuture = null
+                if (gen == sessionGeneration.get() && activeWebSocket === newWs && !scheduler.isShutdown) {
+                    handshakeTimeoutFuture = try {
+                        scheduler.schedule({
+                            val timedOut = synchronized(stateLock) {
+                                gen == sessionGeneration.get() &&
+                                    activeWebSocket === newWs &&
+                                    (_state.value == ConnectionState.Connecting ||
+                                        _state.value == ConnectionState.PinningVerified ||
+                                        _state.value == ConnectionState.Authenticating)
+                            }
+                            if (timedOut) {
+                                onStatusLog("Connection handshake timeout (${HANDSHAKE_TIMEOUT_MS}ms); cancelling stalled attempt.")
+                                newWs.cancel()
+                            }
+                        }, HANDSHAKE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        null
+                    }
                 }
-                if (timedOut) {
-                    onStatusLog("Connection handshake timeout (${HANDSHAKE_TIMEOUT_MS}ms); cancelling stalled attempt.")
-                    newWs.cancel()
-                }
-            }, HANDSHAKE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }
         }
     }
 
@@ -1025,6 +1036,8 @@ class NexusWebSocketClient(
     private fun cancelTimersLocked() {
         reconnectFuture?.cancel(false)
         reconnectFuture = null
+        handshakeTimeoutFuture?.cancel(false)
+        handshakeTimeoutFuture = null
         cancelHeartbeatLocked()
     }
 

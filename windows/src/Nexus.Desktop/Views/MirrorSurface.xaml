@@ -6,24 +6,24 @@
     </UserControl.Resources>
     <DockPanel>
         <DockPanel DockPanel.Dock="Top" Margin="8,8,8,12" LastChildFill="True">
-            <Button Content="{Binding MirrorControlLabel}" Click="ToggleControl"
+            <Button Content="{Binding ScreenShareVm.MirrorControlLabel}" Click="ToggleControl"
                     Style="{StaticResource SecondaryButtonStyle}" Padding="12,7"/>
-            <StackPanel Orientation="Horizontal" Visibility="{Binding IsMirrorControlled, Converter={StaticResource BoolToVis}}">
+            <StackPanel Orientation="Horizontal" Visibility="{Binding ScreenShareVm.IsMirrorControlled, Converter={StaticResource BoolToVis}}">
                 <Button Content="Back" Click="GoBack" Style="{StaticResource SecondaryButtonStyle}" Padding="10,7" Margin="6,0"/>
                 <Button Content="Home" Click="GoHome" Style="{StaticResource SecondaryButtonStyle}" Padding="10,7"/>
             </StackPanel>
-            <TextBlock Text="{Binding MirrorControlHint}" Foreground="#D1D8DC" FontSize="12" Margin="12,0,0,0"
+            <TextBlock Text="{Binding ScreenShareVm.MirrorControlHint}" Foreground="#D1D8DC" FontSize="12" Margin="12,0,0,0"
                        TextWrapping="Wrap" VerticalAlignment="Center"/>
         </DockPanel>
-        <Image x:Name="Preview" Source="{Binding ScreenMirrorPreviewImage}" Stretch="Uniform"
-               RenderOptions.BitmapScalingMode="HighQuality" Focusable="{Binding IsMirrorControlled}"
+        <Image x:Name="Preview" Source="{Binding ScreenShareVm.ScreenMirrorPreviewImage}" Stretch="Uniform"
+               RenderOptions.BitmapScalingMode="HighQuality" Focusable="{Binding ScreenShareVm.IsMirrorControlled}"
                AutomationProperties.Name="Phone screen" MouseDown="PointerDown" MouseUp="PointerUp"
                LostMouseCapture="CancelPointer" PreviewMouseWheel="ScrollPhone"
                PreviewKeyDown="KeyPressed" PreviewTextInput="TypeText">
             <Image.Style>
                 <Style TargetType="Image">
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsMirrorControlled}" Value="True">
+                        <DataTrigger Binding="{Binding ScreenShareVm.IsMirrorControlled}" Value="True">
                             <Setter Property="Cursor" Value="Hand"/>
                         </DataTrigger>
                     </Style.Triggers>

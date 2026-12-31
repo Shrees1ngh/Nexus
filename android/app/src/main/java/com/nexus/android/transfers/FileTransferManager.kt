@@ -1552,6 +1552,8 @@ class FileTransferManager(
             if (!item.cancelled.get()) {
                 failTransfer(item.transferId, "permission_denied", "Read permission for the selected file was revoked.", notifyPeer = true)
             }
+        } catch (ex: kotlinx.coroutines.CancellationException) {
+            throw ex
         } catch (ex: Exception) {
             if (!item.cancelled.get() && !item.paused.get()) {
                 pauseOrDisconnect(item, isManualPause = false, "Upload interrupted: ${ex.message ?: "stream error"}")
@@ -1748,6 +1750,13 @@ class FileTransferManager(
                 onClipboardImageReceived(completedSnap)
             }
             onTransferCompleted(completedSnap)
+        } catch (ex: kotlinx.coroutines.CancellationException) {
+            if (item.cancelled.get()) {
+                environment.deletePendingDestination(pendingTarget)
+                synchronized(lock) { item.pendingTarget = null }
+                checkpointStore?.remove(item.transferId)
+            }
+            throw ex
         } catch (ex: Exception) {
             if (item.cancelled.get()) {
                 environment.deletePendingDestination(pendingTarget)

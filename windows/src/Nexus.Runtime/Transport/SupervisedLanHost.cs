@@ -57,6 +57,8 @@ public sealed class SupervisedLanHost : IDisposable
     private HostLifecycleState _lifecycleState = HostLifecycleState.Stopped;
     private string? _lastError;
     private bool _disposed;
+    private int _partialBindRetries;
+    private const int MaxPartialBindRetries = 5;
 
     public SupervisedLanHost(
         int port,
@@ -180,7 +182,7 @@ public sealed class SupervisedLanHost : IDisposable
     public Task TriggerRebindCheckAsync(CancellationToken ct = default) =>
         RebindCoreAsync(isInitialStart: false, ct);
 
-    private void OnNetworkAddressChanged(object? sender, EventArgs e)
+    private void ScheduleDeferredRebind(TimeSpan delay)
     {
         var stoppingToken = _appStoppingCts?.Token ?? CancellationToken.None;
         if (_disposed || stoppingToken.IsCancellationRequested) return;
@@ -199,14 +201,20 @@ public sealed class SupervisedLanHost : IDisposable
         {
             try
             {
-                await Task.Delay(RebindDebounce, token);
+                await Task.Delay(delay, token);
                 await RebindCoreAsync(isInitialStart: false, stoppingToken);
             }
             catch (OperationCanceledException)
             {
-                // Debounced by newer network change or shutdown.
+                // Coalesced by newer network change or shutdown.
             }
         }, token);
+    }
+
+    private void OnNetworkAddressChanged(object? sender, EventArgs e)
+    {
+        _partialBindRetries = 0;
+        ScheduleDeferredRebind(RebindDebounce);
     }
 
     private async Task RebindCoreAsync(bool isInitialStart, CancellationToken ct)
@@ -264,9 +272,22 @@ public sealed class SupervisedLanHost : IDisposable
             if (bindableIps.Count > 0 && bindableIps.Count < lanIps.Count)
             {
                 var skipped = lanIps.Where(ip => !bindableIps.Contains(ip)).Select(ip => ip.ToString());
-                _log?.Invoke($"[Host] Skipping unready interface IP(s): {string.Join(", ", skipped)}; scheduling recheck.");
-                OnNetworkAddressChanged(this, EventArgs.Empty);
+                if (_partialBindRetries < MaxPartialBindRetries)
+                {
+                    _partialBindRetries++;
+                    var delay = TimeSpan.FromMilliseconds(Math.Min(1500 * (1 << (_partialBindRetries - 1)), 30_000));
+                    _log?.Invoke($"[Host] Skipping unready interface IP(s): {string.Join(", ", skipped)}; scheduling bounded recheck ({_partialBindRetries}/{MaxPartialBindRetries}) in {delay.TotalSeconds:0.#}s.");
+                    ScheduleDeferredRebind(delay);
+                }
+                else
+                {
+                    _log?.Invoke($"[Host] Skipping persistently unready interface IP(s): {string.Join(", ", skipped)}; max rechecks reached until network changes.");
+                }
                 lanIps = bindableIps;
+            }
+            else
+            {
+                _partialBindRetries = 0;
             }
 
             var targetUrls = lanIps.Select(ip => $"https://{ip}:{_port}").ToArray();

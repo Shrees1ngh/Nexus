@@ -18,7 +18,9 @@ import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import com.nexus.android.R
 import okhttp3.Request
@@ -59,8 +61,11 @@ class AudioBridgeService : Service() {
     private var playbackThread: Thread? = null
 
     private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
     private var audioRecord: AudioRecord? = null
     private var captureThread: Thread? = null
+    private val stopping = AtomicBoolean(false)
+    private val stateLock = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,25 +78,38 @@ class AudioBridgeService : Service() {
             }
 
             ACTION_START_PC_TO_PHONE -> {
-                val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: return START_NOT_STICKY
-                val tok = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
-                val url = intent.getStringExtra(EXTRA_WS_URL) ?: return START_NOT_STICKY
                 startForegroundWithType(
                     mode = AudioBridgeProtocol.MODE_PC_TO_PHONE,
                     fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
                 )
+                val sid = intent.getStringExtra(EXTRA_SESSION_ID)
+                val tok = intent.getStringExtra(EXTRA_TOKEN)
+                val url = intent.getStringExtra(EXTRA_WS_URL)
+                if (sid == null || tok == null || url == null) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 startPcToPhone(sid, tok, url)
             }
 
             ACTION_START_PHONE_TO_PC -> {
-                val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: return START_NOT_STICKY
-                val tok = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
-                val url = intent.getStringExtra(EXTRA_WS_URL) ?: return START_NOT_STICKY
+                val sid = intent.getStringExtra(EXTRA_SESSION_ID)
+                val tok = intent.getStringExtra(EXTRA_TOKEN)
+                val url = intent.getStringExtra(EXTRA_WS_URL)
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
                 @Suppress("DEPRECATION")
                 val resultData: Intent? = intent.getParcelableExtra(EXTRA_RESULT_DATA)
-                if (resultCode != Activity.RESULT_OK || resultData == null) {
-                    AudioBridgeController.sendState(sid, "denied", "Missing MediaProjection grant.")
+                if (sid == null || tok == null || url == null || resultCode != Activity.RESULT_OK || resultData == null) {
+                    // Android 14+ throws SecurityException if FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                    // is started without a valid consent token; satisfy Android 8+ startForeground using
+                    // non-privileged mediaPlayback type and stop immediately.
+                    startForegroundWithType(
+                        mode = AudioBridgeProtocol.MODE_PHONE_TO_PC,
+                        fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+                    )
+                    if (sid != null) {
+                        AudioBridgeController.sendState(sid, "denied", "Missing MediaProjection grant.")
+                    }
                     stopSelf()
                     return START_NOT_STICKY
                 }
@@ -103,9 +121,17 @@ class AudioBridgeService : Service() {
             }
 
             ACTION_START_MIC_TO_PC -> {
-                val sid = intent.getStringExtra(EXTRA_SESSION_ID) ?: return START_NOT_STICKY
-                val tok = intent.getStringExtra(EXTRA_TOKEN) ?: return START_NOT_STICKY
-                val url = intent.getStringExtra(EXTRA_WS_URL) ?: return START_NOT_STICKY
+                val sid = intent.getStringExtra(EXTRA_SESSION_ID)
+                val tok = intent.getStringExtra(EXTRA_TOKEN)
+                val url = intent.getStringExtra(EXTRA_WS_URL)
+                if (sid == null || tok == null || url == null) {
+                    startForegroundWithType(
+                        mode = AudioBridgeProtocol.MODE_MIC_TO_PC,
+                        fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+                    )
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 val micType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 } else {
@@ -219,7 +245,19 @@ class AudioBridgeService : Service() {
             stopSelf()
             return
         }
-        mediaProjection = projection
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                if (!stopping.get() && mediaProjection === projection) {
+                    stopBridge(notifyPeer = true, error = "Audio capture stopped.")
+                    stopSelf()
+                }
+            }
+        }
+        projection.registerCallback(callback, Handler(Looper.getMainLooper()))
+        synchronized(stateLock) {
+            mediaProjection = projection
+            projectionCallback = callback
+        }
 
         val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -239,13 +277,24 @@ class AudioBridgeService : Service() {
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(AudioBridgeProtocol.PCM_BYTES_PER_FRAME * 4)
 
-        val record = AudioRecord.Builder()
-            .setAudioFormat(format)
-            .setBufferSizeInBytes(minBuf)
-            .setAudioPlaybackCaptureConfig(captureConfig)
-            .build()
+        val record = runCatching {
+            AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(minBuf)
+                .setAudioPlaybackCaptureConfig(captureConfig)
+                .build()
+        }.getOrNull()
 
-        audioRecord = record
+        if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+            runCatching { record?.release() }
+            stopBridge(notifyPeer = true, error = "Unable to initialize playback audio capture.")
+            stopSelf()
+            return
+        }
+
+        synchronized(stateLock) {
+            audioRecord = record
+        }
         connectWebSocket(sessionId, token, wsUrl, AudioBridgeProtocol.MODE_PHONE_TO_PC)
 
         val seq = AtomicInteger(0)
@@ -399,35 +448,69 @@ class AudioBridgeService : Service() {
     }
 
     private fun stopBridge(notifyPeer: Boolean, error: String?) {
-        val sid = activeSessionId
-        running.set(false)
-        activeSessionId = null
-        activeMode = null
+        if (!stopping.compareAndSet(false, true)) return
+        try {
+            val sid: String?
+            val ws: WebSocket?
+            val pThread: Thread?
+            val track: AudioTrack?
+            val cThread: Thread?
+            val record: AudioRecord?
+            val proj: MediaProjection?
+            val projCb: MediaProjection.Callback?
 
-        runCatching { webSocket?.close(1000, "Stopped") }
-        webSocket = null
+            synchronized(stateLock) {
+                sid = activeSessionId
+                running.set(false)
+                activeSessionId = null
+                activeMode = null
+                ws = webSocket
+                webSocket = null
+                pThread = playbackThread
+                playbackThread = null
+                track = audioTrack
+                audioTrack = null
+                cThread = captureThread
+                captureThread = null
+                record = audioRecord
+                audioRecord = null
+                proj = mediaProjection
+                mediaProjection = null
+                projCb = projectionCallback
+                projectionCallback = null
+            }
 
-        runCatching { playbackThread?.join(500) }
-        playbackThread = null
-        playbackQueue.clear()
-        runCatching {
-            audioTrack?.stop()
-            audioTrack?.release()
-        }
-        audioTrack = null
+            runCatching { ws?.close(1000, "Stopped") }
+            playbackQueue.clear()
 
-        runCatching { captureThread?.join(500) }
-        captureThread = null
-        runCatching {
-            audioRecord?.stop()
-            audioRecord?.release()
-        }
-        audioRecord = null
-        runCatching { mediaProjection?.stop() }
-        mediaProjection = null
+            // Stop native audio streams first so blocking read/write calls wake up promptly.
+            runCatching { track?.stop() }
+            runCatching { record?.stop() }
+            if (proj != null && projCb != null) {
+                runCatching { proj.unregisterCallback(projCb) }
+            }
+            runCatching { proj?.stop() }
 
-        if (notifyPeer && sid != null) {
-            AudioBridgeController.sendStop(sid, error)
+            val cleanup = Runnable {
+                runCatching { pThread?.join(500) }
+                runCatching { track?.release() }
+                runCatching { cThread?.join(500) }
+                runCatching { record?.release() }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper() && (pThread != null || cThread != null)) {
+                Thread(cleanup, "NexusAudioTeardown").apply {
+                    isDaemon = true
+                    start()
+                }
+            } else {
+                cleanup.run()
+            }
+
+            if (notifyPeer && sid != null) {
+                AudioBridgeController.sendStop(sid, error)
+            }
+        } finally {
+            stopping.set(false)
         }
     }
 

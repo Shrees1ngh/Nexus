@@ -32,14 +32,14 @@
                         <GradientStop Offset="1" Color="#64C1B5"/>
                     </LinearGradientBrush>
                 </Border.Background>
-                <TextBlock Text="{Binding ActiveCallerInitials}" FontSize="19" FontWeight="SemiBold"
+                <TextBlock Text="{Binding Calls.ActiveCallerInitials}" FontSize="19" FontWeight="SemiBold"
                            HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="#103C39"/>
             </Border>
         </Grid>
         <DataTemplate.Triggers>
             <MultiDataTrigger>
                 <MultiDataTrigger.Conditions>
-                    <Condition Binding="{Binding IsIncomingCallPopupVisible}" Value="True"/>
+                    <Condition Binding="{Binding Calls.IsIncomingCallPopupVisible}" Value="True"/>
                     <Condition Binding="{Binding Source={x:Static SystemParameters.ClientAreaAnimation}}" Value="True"/>
                 </MultiDataTrigger.Conditions>
                 <MultiDataTrigger.EnterActions>
@@ -57,8 +57,8 @@
         </DataTemplate.Triggers>
     </DataTemplate>
     <Style x:Key="CallerName" TargetType="TextBlock">
-        <Setter Property="Text" Value="{Binding IncomingCallerDisplayName}"/>
-        <Setter Property="ToolTip" Value="{Binding IncomingCallerSubline}"/>
+        <Setter Property="Text" Value="{Binding Calls.IncomingCallerDisplayName}"/>
+        <Setter Property="ToolTip" Value="{Binding Calls.IncomingCallerSubline}"/>
         <Setter Property="FontSize" Value="20"/>
         <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
@@ -135,7 +135,7 @@
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
-        <Setter Property="Command" Value="{Binding SwitchCallAudioCommand}"/>
+        <Setter Property="Command" Value="{Binding Calls.SwitchCallAudioCommand}"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Button">
@@ -157,7 +157,7 @@
         </Setter>
     </Style>
     <Style x:Key="HangUp" TargetType="Button" BasedOn="{StaticResource RoundAction}">
-        <Setter Property="Command" Value="{Binding EndCallCommand}"/>
+        <Setter Property="Command" Value="{Binding Calls.EndCallCommand}"/>
         <Setter Property="Background" Value="#E83D50"/>
         <Setter Property="ContentTemplate">
             <Setter.Value>

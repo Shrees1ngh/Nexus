@@ -2262,6 +2262,11 @@ try
     }
     Pass("SignatureStartupTimeline frame-clock lifecycle, stall clamping, and responsive sizing verified");
 
+    await Nexus.Desktop.Tests.ViewModelLifecycleTests.RunAllAsync(Pass, Assert, tempRoot, dispatcher);
+    await Nexus.Desktop.Tests.Phase15P1Tests.RunAllAsync(Pass, Assert);
+    await Nexus.Desktop.Tests.Phase16HardeningTests.RunAllAsync(Pass, Assert, tempRoot);
+    Nexus.Desktop.Tests.Phase18SecurityTests.Run(Pass, Assert, tempRoot);
+
     Console.WriteLine($"ALL {passed} NEXUS.DESKTOP TESTS PASSED.");
     return 0;
 }

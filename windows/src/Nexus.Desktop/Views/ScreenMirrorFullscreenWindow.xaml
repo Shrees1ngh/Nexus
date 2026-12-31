@@ -18,6 +18,6 @@
                 VerticalAlignment="Top"
                 Margin="8"
                 Padding="12,6" />
-        <views:MirrorSurface Visibility="{Binding HasScreenMirrorFrame, Converter={StaticResource MirrorVisibility}}"/>
+        <views:MirrorSurface Visibility="{Binding ScreenShareVm.HasScreenMirrorFrame, Converter={StaticResource MirrorVisibility}}"/>
     </DockPanel>
 </Window>

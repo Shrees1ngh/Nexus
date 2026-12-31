@@ -42,7 +42,7 @@ if (-not (Test-Path -LiteralPath $ExePath)) {
 # Remove older auto-generated unrestricted rules for the same executable path
 Get-NetFirewallApplicationFilter |
     Where-Object { $_.Program -eq $ExePath } |
-    ForEach-Object { $_ | Get-NetFirewallRule | Remove-NetFirewallRule }
+    ForEach-Object { $_ | Get-NetFirewallRule | Where-Object { $_.DisplayName -like "Project Nexus (*)" } | Remove-NetFirewallRule }
 
 New-NetFirewallRule `
     -DisplayName "Project Nexus (TCP 5443 - Private)" `

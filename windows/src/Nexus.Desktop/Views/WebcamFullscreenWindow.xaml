@@ -7,12 +7,12 @@
         Background="#141617"
         KeyDown="OnKeyDown">
     <Grid>
-        <Image Source="{Binding WebcamPreviewBitmap}"
+        <Image Source="{Binding WebcamVm.WebcamPreviewBitmap}"
                Stretch="Uniform"
                RenderOptions.BitmapScalingMode="Linear"
                RenderTransformOrigin="0.5,0.5">
             <Image.RenderTransform>
-                <ScaleTransform ScaleX="{Binding WebcamPreviewMirrorScaleX}" ScaleY="1" />
+                <ScaleTransform ScaleX="{Binding WebcamVm.WebcamPreviewMirrorScaleX}" ScaleY="1" />
             </Image.RenderTransform>
         </Image>
         <Button Content="Exit fullscreen (Esc)"

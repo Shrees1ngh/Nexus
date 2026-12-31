@@ -30,7 +30,7 @@
                         <Setter Property="Background" Value="{DynamicResource OfflineSurfaceBrush}" />
                         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                            <DataTrigger Binding="{Binding PcRemoteVm.PcRemoteIsReady}" Value="True">
                                 <Setter Property="Background" Value="{DynamicResource SuccessSurfaceBrush}" />
                                 <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
                             </DataTrigger>
@@ -43,21 +43,21 @@
                             <Style TargetType="Ellipse">
                                 <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                    <DataTrigger Binding="{Binding PcRemoteVm.PcRemoteIsReady}" Value="True">
                                         <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Ellipse.Style>
                     </Ellipse>
-                    <TextBlock Text="{Binding PcRemoteStatusPillText}"
+                    <TextBlock Text="{Binding PcRemoteVm.PcRemoteStatusPillText}"
                                FontSize="{StaticResource FontSizeCaption}"
                                FontWeight="SemiBold">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                    <DataTrigger Binding="{Binding PcRemoteVm.PcRemoteIsReady}" Value="True">
                                         <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -79,7 +79,7 @@
                 <CheckBox DockPanel.Dock="Right"
                           VerticalAlignment="Center"
                           Style="{StaticResource ToggleSwitchStyle}"
-                          IsChecked="{Binding PcRemoteEnabledForSelectedDevice}" />
+                          IsChecked="{Binding PcRemoteVm.PcRemoteEnabledForSelectedDevice}" />
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <Border Width="42" Height="42" CornerRadius="11" Margin="0,0,14,0">
@@ -87,7 +87,7 @@
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                    <DataTrigger Binding="{Binding PcRemoteVm.PcRemoteIsReady}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -114,7 +114,7 @@
                             Padding="8,3"
                             Margin="12,0,0,0"
                             VerticalAlignment="Center">
-                        <TextBlock Text="{Binding PcRemoteSelectedDeviceName}"
+                        <TextBlock Text="{Binding PcRemoteVm.PcRemoteSelectedDeviceName}"
                                    FontSize="{StaticResource FontSizeMicro}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryAccentBrush}" />
@@ -136,7 +136,7 @@
                 <StackPanel>
                     <DockPanel Margin="0,0,0,14">
                         <TextBlock DockPanel.Dock="Right"
-                                   Text="{Binding PcRemoteVolumeText}"
+                                   Text="{Binding PcRemoteVm.PcRemoteVolumeText}"
                                    FontSize="22"
                                    FontWeight="SemiBold"
                                    VerticalAlignment="Center" />
@@ -150,7 +150,7 @@
                                                 <Setter Property="Data" Value="{StaticResource IconVolume}" />
                                                 <Setter Property="Stroke" Value="{DynamicResource PrimaryAccentBrush}" />
                                                 <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding PcRemoteIsMuted}" Value="True">
+                                                    <DataTrigger Binding="{Binding PcRemoteVm.PcRemoteIsMuted}" Value="True">
                                                         <Setter Property="Data" Value="{StaticResource IconVolumeMute}" />
                                                         <Setter Property="Stroke" Value="{DynamicResource DangerBrush}" />
                                                     </DataTrigger>
@@ -168,7 +168,7 @@
 
                     <ProgressBar Minimum="0"
                                  Maximum="100"
-                                 Value="{Binding PcRemoteVolumePercent, Mode=OneWay}"
+                                 Value="{Binding PcRemoteVm.PcRemoteVolumePercent, Mode=OneWay}"
                                  Height="7" />
                 </StackPanel>
             </Border>
@@ -184,13 +184,13 @@
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                                    <DataTrigger Binding="{Binding PcRemoteVm.PcRemoteIsReady}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <TextBlock Text="{Binding PcRemoteCapabilityText}"
+                        <TextBlock Text="{Binding PcRemoteVm.PcRemoteCapabilityText}"
                                    FontSize="{StaticResource FontSizeMicro}"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryAccentBrush}" />
@@ -206,7 +206,7 @@
                                       StrokeEndLineCap="Round" />
                             </Canvas>
                         </Viewbox>
-                        <TextBlock Text="{Binding PcRemoteSelectedDeviceName}"
+                        <TextBlock Text="{Binding PcRemoteVm.PcRemoteSelectedDeviceName}"
                                    FontSize="16"
                                    FontWeight="SemiBold"
                                    TextTrimming="CharacterEllipsis"
@@ -222,7 +222,7 @@
                 <Style TargetType="UniformGrid">
                     <Setter Property="Opacity" Value="0.55" />
                     <Style.Triggers>
-                        <DataTrigger Binding="{Binding PcRemoteIsReady}" Value="True">
+                        <DataTrigger Binding="{Binding PcRemoteVm.PcRemoteIsReady}" Value="True">
                             <Setter Property="Opacity" Value="1.0" />
                         </DataTrigger>
                     </Style.Triggers>
@@ -295,12 +295,12 @@
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Stop ringing"
-                            Command="{Binding StopPcRingCommand}"
-                            Visibility="{Binding PcIsRinging, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding PcRemoteVm.StopPcRingCommand}"
+                            Visibility="{Binding PcRemoteVm.PcIsRinging, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource DangerButtonStyle}"
                             Margin="0,0,12,0" />
                     <CheckBox Style="{StaticResource ToggleSwitchStyle}"
-                              IsChecked="{Binding PcRemotePowerActionsEnabledForSelectedDevice}" />
+                              IsChecked="{Binding PcRemoteVm.PcRemotePowerActionsEnabledForSelectedDevice}" />
                 </StackPanel>
 
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -320,7 +320,7 @@
                         <TextBlock Text="Allow Sleep, Hibernate, Restart &amp; Shut down"
                                    FontWeight="SemiBold"
                                    FontSize="{StaticResource FontSizeBody}" />
-                        <TextBlock Text="{Binding PcRemotePowerSupportText}"
+                        <TextBlock Text="{Binding PcRemoteVm.PcRemotePowerSupportText}"
                                    Style="{StaticResource CaptionTextStyle}"
                                    Margin="0,2,0,0" />
                     </StackPanel>

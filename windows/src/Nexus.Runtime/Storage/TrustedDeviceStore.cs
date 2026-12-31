@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using Nexus.Core.Security;
 
@@ -19,6 +20,8 @@ public sealed record TrustedDeviceRecord(
 public sealed class TrustedDeviceStore
 {
     private readonly string _connectionString;
+    private readonly ConcurrentDictionary<string, TrustedDeviceRecord> _deviceCache = new(StringComparer.Ordinal);
+    private volatile bool _cacheLoaded;
 
     public TrustedDeviceStore(string dbPath)
     {
@@ -133,6 +136,7 @@ public sealed class TrustedDeviceStore
         }
 
         tx.Commit();
+        _deviceCache[device.DeviceId] = device with { RevokedAtUtc = null };
     }
 
     public bool IsCommittedPairingForDevice(
@@ -170,17 +174,30 @@ public sealed class TrustedDeviceStore
 
     public TrustedDeviceRecord? GetDevice(string deviceId)
     {
-        using var conn = OpenConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
-            SELECT DeviceId, DeviceName, DeviceKind, PublicKeySpkiBase64, PairedAtUtc, LastSeenAtUtc, RevokedAtUtc
-            FROM TrustedDevices
-            WHERE DeviceId = $id;
-            """;
-        cmd.Parameters.AddWithValue("$id", deviceId);
+        EnsureCacheLoaded();
+        return _deviceCache.TryGetValue(deviceId, out var cached) ? cached : null;
+    }
 
-        using var reader = cmd.ExecuteReader();
-        return reader.Read() ? ReadRecord(reader) : null;
+    private void EnsureCacheLoaded()
+    {
+        if (_cacheLoaded) return;
+        lock (_deviceCache)
+        {
+            if (_cacheLoaded) return;
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = """
+                SELECT DeviceId, DeviceName, DeviceKind, PublicKeySpkiBase64, PairedAtUtc, LastSeenAtUtc, RevokedAtUtc
+                FROM TrustedDevices;
+                """;
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var rec = ReadRecord(reader);
+                _deviceCache[rec.DeviceId] = rec;
+            }
+            _cacheLoaded = true;
+        }
     }
 
     public IReadOnlyList<TrustedDeviceRecord> ListDevices()
@@ -210,6 +227,10 @@ public sealed class TrustedDeviceStore
         cmd.Parameters.AddWithValue("$seen", utcNow.ToString("O"));
         cmd.Parameters.AddWithValue("$id", deviceId);
         cmd.ExecuteNonQuery();
+        if (_deviceCache.TryGetValue(deviceId, out var prev))
+        {
+            _deviceCache.TryUpdate(deviceId, prev with { LastSeenAtUtc = utcNow }, prev);
+        }
     }
 
     public bool RevokeDevice(string deviceId, DateTimeOffset utcNow)
@@ -223,7 +244,15 @@ public sealed class TrustedDeviceStore
             """;
         cmd.Parameters.AddWithValue("$revoked", utcNow.ToString("O"));
         cmd.Parameters.AddWithValue("$id", deviceId);
-        return cmd.ExecuteNonQuery() > 0;
+        var updated = cmd.ExecuteNonQuery() > 0;
+        if (updated)
+        {
+            _deviceCache.AddOrUpdate(
+                deviceId,
+                _ => new TrustedDeviceRecord(deviceId, string.Empty, string.Empty, string.Empty, utcNow, utcNow, utcNow),
+                (_, prev) => prev with { RevokedAtUtc = utcNow });
+        }
+        return updated;
     }
 
     private SqliteConnection OpenConnection()

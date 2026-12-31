@@ -407,7 +407,7 @@ static class QuickActionsEngineTests
                     }
                     msgVm.OpenNotificationDetailCommand.Execute("dev-msg-ui::k-ui-1");
                     msgView.UpdateLayout();
-                    if (listRoot.Visibility != Visibility.Collapsed || detailRoot.Visibility != Visibility.Visible)
+                    if (listRoot.Visibility != Visibility.Visible || detailRoot.Visibility != Visibility.Visible)
                     {
                         throw new InvalidOperationException($"MessagesView detail-open visibility wrong: list={listRoot.Visibility}, detail={detailRoot.Visibility}");
                     }

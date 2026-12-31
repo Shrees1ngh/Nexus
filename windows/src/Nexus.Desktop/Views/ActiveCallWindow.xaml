@@ -14,24 +14,24 @@
                 <ContentControl DockPanel.Dock="Left" Content="{Binding}" ContentTemplate="{StaticResource CallAvatar}" Focusable="False"/>
                 <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                     <TextBlock Style="{StaticResource CallerName}"/>
-                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0" ToolTip="{Binding CallsAudioStateSummary}">
+                    <StackPanel Orientation="Horizontal" Margin="0,4,0,0" ToolTip="{Binding Calls.CallsAudioStateSummary}">
                         <Ellipse Fill="{DynamicResource SuccessBrush}" Width="7" Height="7" Margin="0,0,6,0"/>
-                        <TextBlock Text="{Binding CallDurationText}" FontFamily="{DynamicResource MonoFontFamily}"
+                        <TextBlock Text="{Binding Calls.CallDurationText}" FontFamily="{DynamicResource MonoFontFamily}"
                                    Foreground="{DynamicResource SuccessBrush}" FontSize="13"/>
                         <TextBlock Text="·" Margin="6,0" Foreground="{DynamicResource SecondaryTextBrush}"/>
-                        <TextBlock Text="{Binding PopupAudioStatus}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13"/>
+                        <TextBlock Text="{Binding Calls.PopupAudioStatus}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13"/>
                     </StackPanel>
                 </StackPanel>
             </DockPanel>
 
             <UniformGrid Columns="3" Margin="0,16,0,0">
                 <StackPanel>
-                    <Button Command="{Binding ToggleCallMuteCommand}" ToolTip="{Binding CallMuteButtonLabel}"
-                            AutomationProperties.Name="{Binding CallMuteButtonLabel}">
+                    <Button Command="{Binding Calls.ToggleCallMuteCommand}" ToolTip="{Binding Calls.CallMuteButtonLabel}"
+                            AutomationProperties.Name="{Binding Calls.CallMuteButtonLabel}">
                         <Button.Style>
                             <Style TargetType="Button" BasedOn="{StaticResource RoundAction}">
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsCallMicMuted}" Value="True">
+                                    <DataTrigger Binding="{Binding Calls.IsCallMicMuted}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource PrimaryTextBrush}"/>
                                         <Setter Property="Foreground" Value="{DynamicResource PrimarySurfaceBrush}"/>
                                     </DataTrigger>
@@ -41,16 +41,16 @@
                         <Grid>
                             <Path Style="{StaticResource CallIcon}" Data="{DynamicResource IconMicrophone}"/>
                             <Path Style="{StaticResource CallIcon}" Data="M1,1 L23,23" StrokeThickness="2.5"
-                                  Visibility="{Binding IsCallMicMuted, Converter={StaticResource CallVisibility}}"/>
+                                  Visibility="{Binding Calls.IsCallMicMuted, Converter={StaticResource CallVisibility}}"/>
                             <Ellipse Width="7" Height="7" Fill="{DynamicResource SuccessBrush}" Margin="0,-4,-6,0"
                                      VerticalAlignment="Top" HorizontalAlignment="Right" ToolTip="PC microphone in use"
-                                     Visibility="{Binding IsCallMicCapturing, Converter={StaticResource CallVisibility}}"/>
+                                     Visibility="{Binding Calls.IsCallMicCapturing, Converter={StaticResource CallVisibility}}"/>
                         </Grid>
                     </Button>
-                    <TextBlock Style="{StaticResource ActionLabel}" Text="{Binding CallMuteButtonLabel}"/>
+                    <TextBlock Style="{StaticResource ActionLabel}" Text="{Binding Calls.CallMuteButtonLabel}"/>
                 </StackPanel>
                 <StackPanel>
-                    <ToggleButton x:Name="DeviceToggle" ToolTip="{Binding CallAudioRouteCaption}" AutomationProperties.Name="Audio devices">
+                    <ToggleButton x:Name="DeviceToggle" ToolTip="{Binding Calls.CallAudioRouteCaption}" AutomationProperties.Name="Audio devices">
                         <ToggleButton.Style>
                             <Style TargetType="ToggleButton" BasedOn="{StaticResource RoundAction}">
                                 <Style.Triggers>
@@ -74,43 +74,43 @@
             <StackPanel x:Name="DevicePanel" Margin="0,14,0,0"
                         Visibility="{Binding IsChecked, ElementName=DeviceToggle, Converter={StaticResource CallVisibility}}">
                 <Border CornerRadius="20" Padding="3" Background="{DynamicResource SecondarySurfaceBrush}"
-                        Visibility="{Binding CanSwitchCallAudio, Converter={StaticResource CallVisibility}}">
+                        Visibility="{Binding Calls.CanSwitchCallAudio, Converter={StaticResource CallVisibility}}">
                     <UniformGrid Columns="2">
-                        <Button Content="Phone" Style="{StaticResource RouteChoice}" IsEnabled="{Binding IsPcCallRoute}"
+                        <Button Content="Phone" Style="{StaticResource RouteChoice}" IsEnabled="{Binding Calls.IsPcCallRoute}"
                                 ToolTip="Use phone or connected headset"/>
-                        <Button Content="PC" Style="{StaticResource RouteChoice}" IsEnabled="{Binding IsPhoneCallRoute}"
+                        <Button Content="PC" Style="{StaticResource RouteChoice}" IsEnabled="{Binding Calls.IsPhoneCallRoute}"
                                 ToolTip="Use PC audio"/>
                     </UniformGrid>
                 </Border>
-                <TextBlock Text="{Binding CallsAudioStateSummary}" TextWrapping="Wrap" FontSize="12"
+                <TextBlock Text="{Binding Calls.CallsAudioStateSummary}" TextWrapping="Wrap" FontSize="12"
                            Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,6,0,0">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsCallAudioRelayActive}" Value="True">
+                                <DataTrigger Binding="{Binding Calls.IsCallAudioRelayActive}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                 </DataTrigger>
-                                <DataTrigger Binding="{Binding IsPhoneCallRoute}" Value="True">
+                                <DataTrigger Binding="{Binding Calls.IsPhoneCallRoute}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </TextBlock.Style>
                 </TextBlock>
-                <StackPanel Visibility="{Binding HasCallAudioDeviceOptions, Converter={StaticResource CallVisibility}}">
+                <StackPanel Visibility="{Binding Calls.HasCallAudioDeviceOptions, Converter={StaticResource CallVisibility}}">
                     <DockPanel Margin="0,10,0,0">
                         <Path Data="{DynamicResource IconVolume}" Stroke="{DynamicResource SecondaryTextBrush}"
                               Width="18" Height="18" StrokeThickness="1.5" Stretch="Uniform" Margin="6,0,10,0"/>
-                        <ComboBox ItemsSource="{Binding CallSpeakers}" AutomationProperties.Name="PC speaker"
-                                  SelectedItem="{Binding SelectedCallSpeaker, Mode=TwoWay}" DisplayMemberPath="Name"
-                                  ToolTip="{Binding CurrentCallSpeaker}"/>
+                        <ComboBox ItemsSource="{Binding Calls.CallSpeakers}" AutomationProperties.Name="PC speaker"
+                                  SelectedItem="{Binding Calls.SelectedCallSpeaker, Mode=TwoWay}" DisplayMemberPath="Name"
+                                  ToolTip="{Binding Calls.CurrentCallSpeaker}"/>
                     </DockPanel>
                     <DockPanel Margin="0,7,0,0">
                         <Path Data="{DynamicResource IconMicrophone}" Stroke="{DynamicResource SecondaryTextBrush}"
                               Width="18" Height="18" StrokeThickness="1.5" Stretch="Uniform" Margin="6,0,10,0"/>
-                        <ComboBox ItemsSource="{Binding CallMicrophones}" AutomationProperties.Name="PC microphone"
-                                  SelectedItem="{Binding SelectedCallMicrophone, Mode=TwoWay}" DisplayMemberPath="Name"
-                                  ToolTip="{Binding CurrentCallMic}"/>
+                        <ComboBox ItemsSource="{Binding Calls.CallMicrophones}" AutomationProperties.Name="PC microphone"
+                                  SelectedItem="{Binding Calls.SelectedCallMicrophone, Mode=TwoWay}" DisplayMemberPath="Name"
+                                  ToolTip="{Binding Calls.CurrentCallMic}"/>
                     </DockPanel>
                 </StackPanel>
             </StackPanel>

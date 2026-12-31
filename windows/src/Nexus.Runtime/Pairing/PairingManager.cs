@@ -93,7 +93,7 @@ public sealed class PairingManager
 
         if (previousPairingId is not null)
         {
-            _onSessionClosed?.Invoke(previousPairingId);
+            try { _onSessionClosed?.Invoke(previousPairingId); } catch { }
         }
 
         return new QrPairingPayload(
@@ -156,6 +156,7 @@ public sealed class PairingManager
         }
 
         ActiveSession? session;
+        string? expiredPairingId = null;
         bool isRecovery = false;
 
         lock (_lock)
@@ -170,48 +171,55 @@ public sealed class PairingManager
             if (now > session.ExpiresAtUtc)
             {
                 session.State = SessionState.Expired;
-                _onSessionClosed?.Invoke(session.PairingId);
-                return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingExpired, ErrorMessage: "Pairing session has expired.");
-            }
-
-            var expectedHmac = DeviceIdentity.ComputePairingProofHmac(
-                session.SecretBytes,
-                request.PairingId,
-                request.DeviceId,
-                _hostIdentity.DeviceId,
-                request.PublicKeySpkiBase64);
-
-            if (hmacProvided.Length != expectedHmac.Length
-                || !CryptographicOperations.FixedTimeEquals(hmacProvided, expectedHmac))
-            {
-                RecordFailure(ipKey, now);
-                return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.Unauthorized, ErrorMessage: "Invalid pairing secret proof.");
-            }
-
-            if (session.State == SessionState.Consumed)
-            {
-                if (_store.IsCommittedPairingForDevice(request.PairingId, request.DeviceId, request.PublicKeySpkiBase64, now))
-                {
-                    isRecovery = true;
-                }
-                else
-                {
-                    return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Pairing session already consumed.");
-                }
-            }
-            else if (session.State != SessionState.Active)
-            {
-                return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Another pairing attempt is already in progress.");
+                expiredPairingId = session.PairingId;
             }
             else
             {
-                session.State = SessionState.AwaitingApproval;
-                session.PendingConnectionId = connectionSessionId;
-                session.PendingDeviceId = request.DeviceId;
-                session.PendingDeviceName = request.DeviceName;
-                session.PendingDeviceKind = request.DeviceKind;
-                session.PendingPublicKeySpkiBase64 = request.PublicKeySpkiBase64;
+                var expectedHmac = DeviceIdentity.ComputePairingProofHmac(
+                    session.SecretBytes,
+                    request.PairingId,
+                    request.DeviceId,
+                    _hostIdentity.DeviceId,
+                    request.PublicKeySpkiBase64);
+
+                if (hmacProvided.Length != expectedHmac.Length
+                    || !CryptographicOperations.FixedTimeEquals(hmacProvided, expectedHmac))
+                {
+                    RecordFailure(ipKey, now);
+                    return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.Unauthorized, ErrorMessage: "Invalid pairing secret proof.");
+                }
+
+                if (session.State == SessionState.Consumed)
+                {
+                    if (_store.IsCommittedPairingForDevice(request.PairingId, request.DeviceId, request.PublicKeySpkiBase64, now))
+                    {
+                        isRecovery = true;
+                    }
+                    else
+                    {
+                        return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Pairing session already consumed.");
+                    }
+                }
+                else if (session.State != SessionState.Active)
+                {
+                    return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingRejected, ErrorMessage: "Another pairing attempt is already in progress.");
+                }
+                else
+                {
+                    session.State = SessionState.AwaitingApproval;
+                    session.PendingConnectionId = connectionSessionId;
+                    session.PendingDeviceId = request.DeviceId;
+                    session.PendingDeviceName = request.DeviceName;
+                    session.PendingDeviceKind = request.DeviceKind;
+                    session.PendingPublicKeySpkiBase64 = request.PublicKeySpkiBase64;
+                }
             }
+        }
+
+        if (expiredPairingId is not null)
+        {
+            try { _onSessionClosed?.Invoke(expiredPairingId); } catch { }
+            return new PairingRequestOutcome(false, ErrorCode: ProtocolErrorCodes.PairingExpired, ErrorMessage: "Pairing session has expired.");
         }
 
         if (!isRecovery)
@@ -516,7 +524,16 @@ public sealed class PairingManager
             }
             if (_ipFailures.Count >= MaxTrackedIpFailures)
             {
-                _ipFailures.Clear();
+                // Bounded eviction: never wipe active cooldowns globally.
+                var toEvict = _ipFailures
+                    .OrderBy(kvp => kvp.Value.CooldownUntilUtc)
+                    .Take(Math.Max(1, MaxTrackedIpFailures / 4))
+                    .Select(kvp => kvp.Key)
+                    .ToList();
+                foreach (var key in toEvict)
+                {
+                    _ipFailures.TryRemove(key, out _);
+                }
             }
         }
 

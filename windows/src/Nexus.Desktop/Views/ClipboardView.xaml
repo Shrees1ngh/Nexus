@@ -11,22 +11,22 @@
         <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,0,0,18">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
-                    <Button Content="{Binding ClipboardPauseButtonText}"
-                            Command="{Binding ToggleClipboardPauseCommand}"
+                    <Button Content="{Binding Clipboard.ClipboardPauseButtonText}"
+                            Command="{Binding Clipboard.ToggleClipboardPauseCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Margin="0,0,8,0" />
                     <Button Content="Copy received text"
-                            Command="{Binding CopyReceivedClipboardCommand}"
-                            Visibility="{Binding HasPendingReceivedClipboard, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding Clipboard.CopyReceivedClipboardCommand}"
+                            Visibility="{Binding Clipboard.HasPendingReceivedClipboard, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Margin="0,0,8,0" />
                     <Button Content="Send clipboard"
-                            Command="{Binding SendClipboardCommand}" />
+                            Command="{Binding Clipboard.SendClipboardCommand}" />
                 </StackPanel>
                 <StackPanel VerticalAlignment="Center">
                     <TextBlock Text="Smart Clipboard" FontSize="21" FontWeight="SemiBold" />
                     <TextBlock Text="{Binding HomeClipboardSummary}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" />
-                    <TextBlock Text="{Binding ClipboardAvailabilityText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                    <TextBlock Text="{Binding Clipboard.ClipboardAvailabilityText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" />
                 </StackPanel>
             </DockPanel>
         </Border>
@@ -36,20 +36,20 @@
             <StackPanel>
                 <DockPanel MinHeight="58" Margin="0,2">
                     <CheckBox DockPanel.Dock="Right"
-                              IsChecked="{Binding ClipboardSyncForSelectedDevice}"
+                              IsChecked="{Binding Clipboard.ClipboardSyncForSelectedDevice}"
                               Style="{StaticResource ToggleSwitchStyle}"
                               VerticalAlignment="Center" />
                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                         <TextBlock Text="Sync clipboard with selected device" FontSize="14" FontWeight="Medium" />
-                        <TextBlock Text="{Binding ClipboardStatusText}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                        <TextBlock Text="{Binding Clipboard.ClipboardStatusText}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
                     </StackPanel>
                 </DockPanel>
 
                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-                <DockPanel MinHeight="56" Margin="0,2" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
+                <DockPanel MinHeight="56" Margin="0,2" IsEnabled="{Binding Clipboard.ClipboardSyncForSelectedDevice}">
                     <CheckBox DockPanel.Dock="Right"
-                              IsChecked="{Binding ClipboardAutoSendForSelectedDevice}"
+                              IsChecked="{Binding Clipboard.ClipboardAutoSendForSelectedDevice}"
                               Style="{StaticResource ToggleSwitchStyle}"
                               VerticalAlignment="Center" />
                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
@@ -60,9 +60,9 @@
 
                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-                <DockPanel MinHeight="56" Margin="0,2" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
+                <DockPanel MinHeight="56" Margin="0,2" IsEnabled="{Binding Clipboard.ClipboardSyncForSelectedDevice}">
                     <CheckBox DockPanel.Dock="Right"
-                              IsChecked="{Binding ClipboardAutoReceiveForSelectedDevice}"
+                              IsChecked="{Binding Clipboard.ClipboardAutoReceiveForSelectedDevice}"
                               Style="{StaticResource ToggleSwitchStyle}"
                               VerticalAlignment="Center" />
                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
@@ -75,7 +75,7 @@
 
                 <DockPanel MinHeight="56" Margin="0,2">
                     <CheckBox DockPanel.Dock="Right"
-                              IsChecked="{Binding ClipboardHistoryEnabled}"
+                              IsChecked="{Binding Clipboard.ClipboardHistoryEnabled}"
                               Style="{StaticResource ToggleSwitchStyle}"
                               VerticalAlignment="Center" />
                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
@@ -92,8 +92,8 @@
                 <DockPanel Margin="0,0,0,14">
                     <Button DockPanel.Dock="Right"
                             Content="Clear history"
-                            Command="{Binding ClearClipboardHistoryCommand}"
-                            Visibility="{Binding ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding Clipboard.ClearClipboardHistoryCommand}"
+                            Visibility="{Binding Clipboard.ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Padding="12,5"
                             MinHeight="30"
@@ -108,7 +108,7 @@
                         <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
                             <Setter Property="Visibility" Value="Collapsed" />
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding ClipboardHistoryEnabled}" Value="False">
+                                <DataTrigger Binding="{Binding Clipboard.ClipboardHistoryEnabled}" Value="False">
                                     <Setter Property="Visibility" Value="Visible" />
                                 </DataTrigger>
                             </Style.Triggers>
@@ -117,13 +117,13 @@
                 </TextBlock>
 
                 <!-- Empty State (Enabled) -->
-                <StackPanel Visibility="{Binding ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Clipboard.ClipboardHistoryEnabled, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="No saved clipboard items yet. Copied or received clips will appear here.">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ClipboardHistoryEntries.Count}" Value="0">
+                                    <DataTrigger Binding="{Binding Clipboard.ClipboardHistoryEntries.Count}" Value="0">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -131,7 +131,7 @@
                         </TextBlock.Style>
                     </TextBlock>
 
-                    <ItemsControl ItemsSource="{Binding ClipboardHistoryEntries}">
+                    <ItemsControl ItemsSource="{Binding Clipboard.ClipboardHistoryEntries}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Background="{DynamicResource SecondarySurfaceBrush}"
@@ -143,7 +143,7 @@
                                     <DockPanel>
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                                             <Button Content="{Binding DetectedKind}"
-                                                    Command="{Binding DataContext.RunHistoryContextActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Command="{Binding DataContext.Clipboard.RunHistoryContextActionCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}"
                                                     Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0">
                                                 <Button.Style>
@@ -157,12 +157,12 @@
                                                 </Button.Style>
                                             </Button>
                                             <Button Content="Copy"
-                                                    Command="{Binding DataContext.CopyHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Command="{Binding DataContext.Clipboard.CopyHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}"
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                             <Button Content="Delete"
-                                                    Command="{Binding DataContext.DeleteHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                    Command="{Binding DataContext.Clipboard.DeleteHistoryEntryCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                     CommandParameter="{Binding}"
                                                     Style="{StaticResource SecondaryButtonStyle}"
                                                     Padding="10,4" MinHeight="28" FontSize="{StaticResource FontSizeCaption}" />

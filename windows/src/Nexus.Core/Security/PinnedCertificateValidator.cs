@@ -49,16 +49,26 @@ public static class PinnedCertificateValidator
             return false;
         }
 
-        using var cert2 = certificate as X509Certificate2 ?? new X509Certificate2(certificate);
-
-        if (!IsValidServerProfile(cert2, utcNow ?? DateTimeOffset.UtcNow, out _))
+        var ownsCert = certificate is not X509Certificate2;
+        var cert2 = certificate as X509Certificate2 ?? new X509Certificate2(certificate);
+        try
         {
-            return false;
-        }
+            if (!IsValidServerProfile(cert2, utcNow ?? DateTimeOffset.UtcNow, out _))
+            {
+                return false;
+            }
 
-        var actualHash = cert2.GetCertHash(HashAlgorithmName.SHA256);
-        return actualHash.Length == expectedHash.Length
-            && CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+            var actualHash = cert2.GetCertHash(HashAlgorithmName.SHA256);
+            return actualHash.Length == expectedHash.Length
+                && CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+        }
+        finally
+        {
+            if (ownsCert)
+            {
+                cert2.Dispose();
+            }
+        }
     }
 
     /// <summary>

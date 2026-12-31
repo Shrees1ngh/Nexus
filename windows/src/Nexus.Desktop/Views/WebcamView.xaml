@@ -206,69 +206,69 @@
         <!-- Compact icon-driven header -->
         <DockPanel Margin="0,0,0,14">
             <Button DockPanel.Dock="Left"
-                    Command="{Binding CloseWebcamWorkspaceCommand}"
+                    Command="{Binding WebcamVm.CloseWebcamWorkspaceCommand}"
                     Style="{StaticResource WebcamCircleIconBtn}"
                     Width="40" Height="40"
                     ToolTip="Back to Tools"
                     Margin="0,0,12,0">
-                <TextBlock Text="←" FontSize="16" FontWeight="SemiBold" />
+                <TextBlock Text="â†" FontSize="16" FontWeight="SemiBold" />
             </Button>
 
             <StackPanel VerticalAlignment="Center">
                 <TextBlock Text="Wireless webcam" FontSize="19" FontWeight="SemiBold" />
-                <TextBlock Text="{Binding WebcamConnectedPhoneText}" Style="{StaticResource CaptionTextStyle}" Margin="0,1,0,0" />
+                <TextBlock Text="{Binding WebcamVm.WebcamConnectedPhoneText}" Style="{StaticResource CaptionTextStyle}" Margin="0,1,0,0" />
             </StackPanel>
         </DockPanel>
 
         <!-- Error banner (visible only on real stream/decoder error) -->
-        <Border Visibility="{Binding HasWebcamError, Converter={StaticResource BoolToVis}}"
+        <Border Visibility="{Binding WebcamVm.HasWebcamError, Converter={StaticResource BoolToVis}}"
                 CornerRadius="12"
                 Padding="14,10"
                 Margin="0,0,0,12"
                 BorderBrush="{DynamicResource DangerBrush}"
                 BorderThickness="1"
                 Background="{DynamicResource ErrorSurfaceBrush}">
-            <TextBlock Text="{Binding WebcamActiveErrorText}"
+            <TextBlock Text="{Binding WebcamVm.WebcamActiveErrorText}"
                        Foreground="{DynamicResource DangerBrush}"
                        TextWrapping="Wrap"
                        FontSize="13" />
         </Border>
 
         <!-- Non-blocking External Virtual Camera Setup Banner -->
-        <Border Visibility="{Binding HasVirtualCameraSetupNotice, Converter={StaticResource BoolToVis}}"
+        <Border Visibility="{Binding WebcamVm.HasVirtualCameraSetupNotice, Converter={StaticResource BoolToVis}}"
                 Style="{DynamicResource CardBorderStyle}"
                 CornerRadius="12"
                 Padding="14,10"
                 Margin="0,0,0,12">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-                    <Button Content="{Binding VirtualCameraSetupButtonText}"
-                            Command="{Binding SetupVirtualCameraCommand}"
-                            Visibility="{Binding CanSetupVirtualCamera, Converter={StaticResource BoolToVis}}"
+                    <Button Content="{Binding WebcamVm.VirtualCameraSetupButtonText}"
+                            Command="{Binding WebcamVm.SetupVirtualCameraCommand}"
+                            Visibility="{Binding WebcamVm.CanSetupVirtualCamera, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Padding="12,6"
                             FontSize="12"
                             Margin="0,0,8,0" />
                     <Button Content="Copy build cmd"
-                            Command="{Binding CopyVirtualCameraBuildCommand}"
-                            Visibility="{Binding IsVirtualCameraComponentMissing, Converter={StaticResource BoolToVis}}"
+                            Command="{Binding WebcamVm.CopyVirtualCameraBuildCommand}"
+                            Visibility="{Binding WebcamVm.IsVirtualCameraComponentMissing, Converter={StaticResource BoolToVis}}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Padding="12,6"
                             FontSize="12"
                             Margin="0,0,8,0" />
                     <Button Content="Troubleshooting"
-                            Command="{Binding OpenWebcamTroubleshootingCommand}"
+                            Command="{Binding WebcamVm.OpenWebcamTroubleshootingCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Padding="12,6"
                             FontSize="12"
                             Margin="0,0,8,0" />
                     <Button Content="Refresh"
-                            Command="{Binding RefreshVirtualCameraStatusCommand}"
+                            Command="{Binding WebcamVm.RefreshVirtualCameraStatusCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Padding="10,6"
                             FontSize="12" />
                 </StackPanel>
-                <TextBlock Text="{Binding VirtualCameraSetupBannerText}"
+                <TextBlock Text="{Binding WebcamVm.VirtualCameraSetupBannerText}"
                            Foreground="{DynamicResource SecondaryTextBrush}"
                            TextWrapping="Wrap"
                            VerticalAlignment="Center"
@@ -305,7 +305,7 @@
                         <!-- Aspect-locked 16:9 wrapper guarantees zero left/right mirror shift or black bars -->
                         <Viewbox x:Name="PreviewClipHost" Stretch="Uniform">
                             <Grid Width="1280" Height="720" ClipToBounds="True">
-                                <Image Source="{Binding WebcamPreviewBitmap}"
+                                <Image Source="{Binding WebcamVm.WebcamPreviewBitmap}"
                                        Width="1280"
                                        Height="720"
                                        Stretch="UniformToFill"
@@ -313,9 +313,9 @@
                                        VerticalAlignment="Center"
                                        RenderOptions.BitmapScalingMode="Linear"
                                        RenderTransformOrigin="0.5,0.5"
-                                       Visibility="{Binding HasWebcamPreviewFrame, Converter={StaticResource BoolToVis}}">
+                                       Visibility="{Binding WebcamVm.HasWebcamPreviewFrame, Converter={StaticResource BoolToVis}}">
                                     <Image.RenderTransform>
-                                        <ScaleTransform ScaleX="{Binding WebcamPreviewMirrorScaleX}" ScaleY="1" />
+                                        <ScaleTransform ScaleX="{Binding WebcamVm.WebcamPreviewMirrorScaleX}" ScaleY="1" />
                                     </Image.RenderTransform>
                                 </Image>
                             </Grid>
@@ -334,15 +334,15 @@
                                 <Style TargetType="Border">
                                     <Setter Property="BorderBrush" Value="#44FFFFFF" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding WebcamTileStateLabel}" Value="Streaming">
+                                        <DataTrigger Binding="{Binding WebcamVm.WebcamTileStateLabel}" Value="Streaming">
                                             <Setter Property="BorderBrush" Value="#9925D366" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Ellipse Width="7" Height="7" Fill="{Binding WebcamStatusDotBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding WebcamTileStateLabel}"
+                                <Ellipse Width="7" Height="7" Fill="{Binding WebcamVm.WebcamStatusDotBrush}" Margin="0,0,7,0" VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding WebcamVm.WebcamTileStateLabel}"
                                            FontSize="11"
                                            FontWeight="SemiBold"
                                            Foreground="#F0F1E9"
@@ -351,7 +351,7 @@
                         </Border>
 
                         <!-- Borderless clean fullscreen icon button (no focus box) -->
-                        <Button Command="{Binding OpenWebcamFullscreenCommand}"
+                        <Button Command="{Binding WebcamVm.OpenWebcamFullscreenCommand}"
                                 FocusVisualStyle="{x:Null}"
                                 ToolTip="Fullscreen"
                                 HorizontalAlignment="Right"
@@ -359,13 +359,13 @@
                                 Margin="14"
                                 Width="36" Height="36"
                                 Cursor="Hand"
-                                IsEnabled="{Binding HasWebcamPreviewFrame}">
+                                IsEnabled="{Binding WebcamVm.HasWebcamPreviewFrame}">
                             <Button.Template>
                                 <ControlTemplate TargetType="Button">
                                     <Border x:Name="FsBd"
                                             Background="#99141617"
                                             CornerRadius="18">
-                                        <TextBlock Text="⛶" FontSize="15" Foreground="#F0F1E9" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <TextBlock Text="â›¶" FontSize="15" Foreground="#F0F1E9" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
@@ -382,7 +382,7 @@
                         <!-- Minimal icon-only placeholder -->
                         <StackPanel VerticalAlignment="Center"
                                     HorizontalAlignment="Center"
-                                    Visibility="{Binding ShowWebcamPreviewPlaceholder, Converter={StaticResource BoolToVis}}">
+                                    Visibility="{Binding WebcamVm.ShowWebcamPreviewPlaceholder, Converter={StaticResource BoolToVis}}">
                             <Border Width="70" Height="70"
                                     CornerRadius="35"
                                     Background="#232729"
@@ -407,8 +407,8 @@
                 <Grid Margin="0,16,0,4">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <!-- Flip front / rear camera -->
-                        <Button Command="{Binding SwitchWebcamCameraCommand}"
-                                IsEnabled="{Binding CanControlActiveWebcam}"
+                        <Button Command="{Binding WebcamVm.SwitchWebcamCameraCommand}"
+                                IsEnabled="{Binding WebcamVm.CanControlActiveWebcam}"
                                 Style="{StaticResource WebcamCircleIconBtn}"
                                 ToolTip="Flip front / rear camera"
                                 Margin="0,0,18,0">
@@ -425,14 +425,14 @@
                         </Button>
 
                         <!-- Start webcam (shown when stopped) -->
-                        <Button Command="{Binding StartWebcamFromWindowsCommand}"
-                                IsEnabled="{Binding CanStartWebcamFromWindows}"
+                        <Button Command="{Binding WebcamVm.StartWebcamFromWindowsCommand}"
+                                IsEnabled="{Binding WebcamVm.CanStartWebcamFromWindows}"
                                 ToolTip="Start webcam"
                                 Margin="0,0,18,0">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource WebcamPrimaryCircleStartBtn}">
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding CanStopWebcamSession}" Value="True">
+                                        <DataTrigger Binding="{Binding WebcamVm.CanStopWebcamSession}" Value="True">
                                             <Setter Property="Visibility" Value="Collapsed" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -447,15 +447,15 @@
                         </Button>
 
                         <!-- Stop webcam (shown when active) -->
-                        <Button Command="{Binding StopWebcamSessionCommand}"
-                                IsEnabled="{Binding CanStopWebcamSession}"
+                        <Button Command="{Binding WebcamVm.StopWebcamSessionCommand}"
+                                IsEnabled="{Binding WebcamVm.CanStopWebcamSession}"
                                 ToolTip="Stop webcam"
                                 Margin="0,0,18,0">
                             <Button.Style>
                                 <Style TargetType="Button" BasedOn="{StaticResource WebcamPrimaryCircleStopBtn}">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding CanStopWebcamSession}" Value="True">
+                                        <DataTrigger Binding="{Binding WebcamVm.CanStopWebcamSession}" Value="True">
                                             <Setter Property="Visibility" Value="Visible" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -470,11 +470,11 @@
                         </Button>
 
                         <!-- Pause / Resume -->
-                        <Button Command="{Binding ToggleWebcamPauseCommand}"
-                                IsEnabled="{Binding CanPauseOrResumeWebcam}"
+                        <Button Command="{Binding WebcamVm.ToggleWebcamPauseCommand}"
+                                IsEnabled="{Binding WebcamVm.CanPauseOrResumeWebcam}"
                                 Style="{StaticResource WebcamCircleIconBtn}"
-                                ToolTip="{Binding WebcamPauseResumeLabel}">
-                            <TextBlock Text="❚❚" FontSize="13" FontWeight="Bold" />
+                                ToolTip="{Binding WebcamVm.WebcamPauseResumeLabel}">
+                            <TextBlock Text="âšâš" FontSize="13" FontWeight="Bold" />
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -491,7 +491,7 @@
                                     CornerRadius="999"
                                     Background="{DynamicResource SecondarySurfaceBrush}"
                                     Padding="9,3">
-                                <TextBlock Text="{Binding WebcamZoomLabel}"
+                                <TextBlock Text="{Binding WebcamVm.WebcamZoomLabel}"
                                            FontSize="12"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryAccentBrush}" />
@@ -508,17 +508,17 @@
                         </DockPanel>
                         <DockPanel>
                             <Button DockPanel.Dock="Right"
-                                    Content="1×"
-                                    Command="{Binding ResetWebcamZoomCommand}"
-                                    IsEnabled="{Binding CanAdjustWebcamZoom}"
+                                    Content="1Ã—"
+                                    Command="{Binding WebcamVm.ResetWebcamZoomCommand}"
+                                    IsEnabled="{Binding WebcamVm.CanAdjustWebcamZoom}"
                                     Style="{StaticResource SecondaryButtonStyle}"
                                     Margin="10,0,0,0"
                                     Padding="10,4"
                                     FontSize="12" />
-                            <Slider Minimum="{Binding WebcamMinZoom}"
-                                    Maximum="{Binding WebcamMaxZoom}"
-                                    Value="{Binding WebcamZoomValue, Mode=TwoWay}"
-                                    IsEnabled="{Binding CanAdjustWebcamZoom}"
+                            <Slider Minimum="{Binding WebcamVm.WebcamMinZoom}"
+                                    Maximum="{Binding WebcamVm.WebcamMaxZoom}"
+                                    Value="{Binding WebcamVm.WebcamZoomValue, Mode=TwoWay}"
+                                    IsEnabled="{Binding WebcamVm.CanAdjustWebcamZoom}"
                                     Style="{StaticResource WebcamZoomSlider}"
                                     VerticalAlignment="Center" />
                         </DockPanel>
@@ -526,8 +526,8 @@
                 </Border>
 
                 <!-- Clean full-width Light card -->
-                <Button Command="{Binding ToggleWebcamFlashCommand}"
-                        IsEnabled="{Binding CanToggleWebcamFlash}"
+                <Button Command="{Binding WebcamVm.ToggleWebcamFlashCommand}"
+                        IsEnabled="{Binding WebcamVm.CanToggleWebcamFlash}"
                         Style="{StaticResource SecondaryButtonStyle}"
                         ToolTip="Toggle phone flashlight"
                         Margin="0,0,0,12"
@@ -547,7 +547,7 @@
                 <!-- Quality Pills Card (highlights active resolution in Citron) -->
                 <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="22" Padding="14">
                     <StackPanel>
-                        <TextBlock Text="{Binding WebcamActiveCameraText}"
+                        <TextBlock Text="{Binding WebcamVm.WebcamActiveCameraText}"
                                    FontSize="12"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    HorizontalAlignment="Center"
@@ -555,22 +555,22 @@
                         <UniformGrid Columns="3">
                             <RadioButton Content="480p"
                                          GroupName="WebcamQuality"
-                                         IsChecked="{Binding IsWebcamQuality480p, Mode=OneWay}"
-                                         Command="{Binding SetWebcamQualityCommand}"
+                                         IsChecked="{Binding WebcamVm.IsWebcamQuality480p, Mode=OneWay}"
+                                         Command="{Binding WebcamVm.SetWebcamQualityCommand}"
                                          CommandParameter="data_saver"
                                          Style="{StaticResource WebcamQualityPill}"
                                          Margin="0,0,6,0" />
                             <RadioButton Content="720p"
                                          GroupName="WebcamQuality"
-                                         IsChecked="{Binding IsWebcamQuality720p, Mode=OneWay}"
-                                         Command="{Binding SetWebcamQualityCommand}"
+                                         IsChecked="{Binding WebcamVm.IsWebcamQuality720p, Mode=OneWay}"
+                                         Command="{Binding WebcamVm.SetWebcamQualityCommand}"
                                          CommandParameter="balanced"
                                          Style="{StaticResource WebcamQualityPill}"
                                          Margin="0,0,6,0" />
                             <RadioButton Content="1080p"
                                          GroupName="WebcamQuality"
-                                         IsChecked="{Binding IsWebcamQuality1080p, Mode=OneWay}"
-                                         Command="{Binding SetWebcamQualityCommand}"
+                                         IsChecked="{Binding WebcamVm.IsWebcamQuality1080p, Mode=OneWay}"
+                                         Command="{Binding WebcamVm.SetWebcamQualityCommand}"
                                          CommandParameter="high_quality"
                                          Style="{StaticResource WebcamQualityPill}" />
                         </UniformGrid>

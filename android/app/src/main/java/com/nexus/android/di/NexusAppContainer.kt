@@ -1487,8 +1487,11 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
     }
 
     override fun appendDiagnosticLog(entry: String) {
-        android.util.Log.i("Nexus", entry)
-        _diagnosticLogs.update { current -> DiagnosticLogSanitizer.appendBounded(current, entry) }
+        val clean = DiagnosticLogSanitizer.sanitize(entry)
+        if (com.nexus.android.BuildConfig.DEBUG) {
+            android.util.Log.i("Nexus", clean)
+        }
+        _diagnosticLogs.update { current -> DiagnosticLogSanitizer.appendBounded(current, clean) }
     }
 
     override fun clearDiagnosticLogs() {

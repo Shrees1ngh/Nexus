@@ -196,6 +196,24 @@ try
     Assert(File.ReadAllBytes(certFile).SequenceEqual(corrupted), "Host must not silently overwrite corrupted certificate file");
     Pass("Corrupted DPAPI data fails closed without silent replacement");
 
+    // W-P1-2 regression: Validate must not dispose a caller-owned X509Certificate2
+    using (var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256))
+    {
+        var req = new CertificateRequest("CN=nexus-test", ecdsa, HashAlgorithmName.SHA256);
+        req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        req.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
+        req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
+            [new Oid("1.3.6.1.5.5.7.3.1")], true));
+        using var callerCert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+        var pin = Convert.ToHexString(callerCert.GetCertHash(HashAlgorithmName.SHA256));
+        Assert(PinnedCertificateValidator.Validate(callerCert, SslPolicyErrors.None, pin),
+            "PinnedCertificateValidator must accept valid self-signed ECDSA P-256 cert");
+        // Accessing Subject / Thumbprint must NOT throw ObjectDisposedException
+        Assert(!string.IsNullOrEmpty(callerCert.Thumbprint),
+            "Caller-owned X509Certificate2 must remain undisposed after Validate");
+    }
+    Pass("PinnedCertificateValidator.Validate does not dispose caller-owned X509Certificate2");
+
     Console.WriteLine($"ALL {passed} SUBPHASE 3B TLS/WSS TESTS PASSED.");
 }
 finally

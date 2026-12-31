@@ -12,7 +12,7 @@
         <DockPanel>
             <ContentControl DockPanel.Dock="Left" Content="{Binding}" ContentTemplate="{StaticResource CallAvatar}" Focusable="False"/>
             <Button DockPanel.Dock="Right" Style="{StaticResource RoundAction}" Width="48" Height="48"
-                    Background="#168653" Command="{Binding AnswerCallCommand}" AutomationProperties.Name="Answer" ToolTip="Answer">
+                    Background="#168653" Command="{Binding Calls.AnswerCallCommand}" AutomationProperties.Name="Answer" ToolTip="Answer">
                 <Path Data="{DynamicResource IconPhone}" Fill="White" Width="20" Height="20" Stretch="Uniform"/>
             </Button>
             <Button DockPanel.Dock="Right" Style="{StaticResource HangUp}" Width="48" Height="48" Margin="8,0,10,0"

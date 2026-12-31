@@ -28,13 +28,13 @@
                 Padding="12"
                 VerticalAlignment="Stretch">
             <StackPanel>
-                <RadioButton Content="Appearance" Tag="{StaticResource IconSliders}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding IsSettingsAppearanceSelected}" GroupName="SettingsCat" />
-                <RadioButton Content="General" Tag="{StaticResource IconSettings}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding IsSettingsGeneralSelected}" GroupName="SettingsCat" />
-                <RadioButton Content="Devices" Tag="{StaticResource IconSmartphone}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding IsSettingsDevicesSelected}" GroupName="SettingsCat" />
-                <RadioButton Content="Notifications" Tag="{StaticResource IconBell}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding IsSettingsNotificationsSelected}" GroupName="SettingsCat" />
-                <RadioButton Content="Files &amp; Sync" Tag="{StaticResource IconFiles}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding IsSettingsFilesSelected}" GroupName="SettingsCat" />
-                <RadioButton Content="Storage &amp; Privacy" Tag="{StaticResource IconShield}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding IsSettingsStorageSelected}" GroupName="SettingsCat" />
-                <RadioButton Content="About Nexus" Tag="{StaticResource IconInfo}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding IsSettingsAboutSelected}" GroupName="SettingsCat" />
+                <RadioButton Content="Appearance" Tag="{StaticResource IconSliders}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding Settings.IsSettingsAppearanceSelected}" GroupName="SettingsCat" />
+                <RadioButton Content="General" Tag="{StaticResource IconSettings}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding Settings.IsSettingsGeneralSelected}" GroupName="SettingsCat" />
+                <RadioButton Content="Devices" Tag="{StaticResource IconSmartphone}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding Settings.IsSettingsDevicesSelected}" GroupName="SettingsCat" />
+                <RadioButton Content="Notifications" Tag="{StaticResource IconBell}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding Settings.IsSettingsNotificationsSelected}" GroupName="SettingsCat" />
+                <RadioButton Content="Files &amp; Sync" Tag="{StaticResource IconFiles}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding Settings.IsSettingsFilesSelected}" GroupName="SettingsCat" />
+                <RadioButton Content="Storage &amp; Privacy" Tag="{StaticResource IconShield}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding Settings.IsSettingsStorageSelected}" GroupName="SettingsCat" />
+                <RadioButton Content="About Nexus" Tag="{StaticResource IconInfo}" Style="{StaticResource SettingsNavItemStyle}" IsChecked="{Binding Settings.IsSettingsAboutSelected}" GroupName="SettingsCat" />
             </StackPanel>
         </Border>
 
@@ -43,8 +43,8 @@
             <StackPanel MaxWidth="900" HorizontalAlignment="Stretch">
 
                 <!-- Functional Settings Search -->
-                <TextBox Text="{Binding SettingsSearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                         Tag="Search settings…"
+                <TextBox Text="{Binding Settings.SettingsSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                         Tag="Search settingsâ€¦"
                          Style="{StaticResource SearchTextBoxStyle}"
                          Margin="0,0,0,20" />
 
@@ -53,7 +53,7 @@
                         CornerRadius="16"
                         Padding="18,12"
                         Margin="0,0,0,20"
-                        Visibility="{Binding HasSettingsSearchQuery, Converter={StaticResource BoolToVis}}">
+                        Visibility="{Binding Settings.HasSettingsSearchQuery, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <TextBlock Text="No matching settings found."
                                    Margin="6,4">
@@ -61,7 +61,7 @@
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasSettingsSearchResults}" Value="False">
+                                        <DataTrigger Binding="{Binding Settings.HasSettingsSearchResults}" Value="False">
                                             <Setter Property="Visibility" Value="Visible" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -69,10 +69,10 @@
                             </TextBlock.Style>
                         </TextBlock>
 
-                        <ItemsControl ItemsSource="{Binding SettingsSearchResults}">
+                        <ItemsControl ItemsSource="{Binding Settings.SettingsSearchResults}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button Command="{Binding DataContext.SelectSettingsSearchItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    <Button Command="{Binding DataContext.Settings.SelectSettingsSearchItemCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding}"
                                             Style="{StaticResource TextIconButtonStyle}"
                                             HorizontalContentAlignment="Stretch"
@@ -93,7 +93,7 @@
                 </Border>
 
                 <!-- 1. APPEARANCE -->
-                <StackPanel Visibility="{Binding IsSettingsAppearanceSelected, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Settings.IsSettingsAppearanceSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Appearance" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,18" />
 
                     <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,4">
@@ -119,9 +119,9 @@
                             <DockPanel MinHeight="58" Margin="0,2">
                                 <Border DockPanel.Dock="Right" Background="{DynamicResource SecondarySurfaceBrush}" BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="10" Padding="3" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal">
-                                        <RadioButton Content="System" Style="{StaticResource SegmentedTabStyle}" IsChecked="{Binding IsSystemThemeSelected}" GroupName="ThemeMode" Padding="14,6" />
-                                        <RadioButton Content="Light" Style="{StaticResource SegmentedTabStyle}" IsChecked="{Binding IsLightThemeSelected}" GroupName="ThemeMode" Padding="14,6" />
-                                        <RadioButton Content="Dark" Style="{StaticResource SegmentedTabStyle}" IsChecked="{Binding IsDarkThemeSelected}" GroupName="ThemeMode" Padding="14,6" />
+                                        <RadioButton Content="System" Style="{StaticResource SegmentedTabStyle}" IsChecked="{Binding Settings.IsSystemThemeSelected}" GroupName="ThemeMode" Padding="14,6" />
+                                        <RadioButton Content="Light" Style="{StaticResource SegmentedTabStyle}" IsChecked="{Binding Settings.IsLightThemeSelected}" GroupName="ThemeMode" Padding="14,6" />
+                                        <RadioButton Content="Dark" Style="{StaticResource SegmentedTabStyle}" IsChecked="{Binding Settings.IsDarkThemeSelected}" GroupName="ThemeMode" Padding="14,6" />
                                     </StackPanel>
                                 </Border>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
@@ -137,7 +137,7 @@
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
                             <DockPanel MinHeight="58" Margin="0,2">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding BackgroundPatternEnabled}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.BackgroundPatternEnabled}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
                                     <Viewbox Width="16" Height="16" Margin="0,0,14,0">
                                         <Canvas Width="24" Height="24">
@@ -151,7 +151,7 @@
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
                             <DockPanel MinHeight="58" Margin="0,2">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding InteractiveDoodleIllumination}" IsEnabled="{Binding BackgroundPatternEnabled}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.InteractiveDoodleIllumination}" IsEnabled="{Binding Settings.BackgroundPatternEnabled}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
                                     <Viewbox Width="16" Height="16" Margin="0,0,14,0">
                                         <Canvas Width="24" Height="24">
@@ -165,7 +165,7 @@
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
 
                             <DockPanel MinHeight="58" Margin="0,2">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding ReducedMotion}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.ReducedMotion}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,16,0">
                                     <Viewbox Width="16" Height="16" Margin="0,0,14,0">
                                         <Canvas Width="24" Height="24">
@@ -180,13 +180,13 @@
                 </StackPanel>
 
                 <!-- 2. GENERAL -->
-                <StackPanel Visibility="{Binding IsSettingsGeneralSelected, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Settings.IsSettingsGeneralSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="General" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,18" />
 
                     <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,4" Margin="0,0,0,18">
                         <StackPanel>
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding StartWithWindows}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.StartWithWindows}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Start Nexus with Windows" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Launch automatically when you sign in" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -194,7 +194,7 @@
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding StartMinimized}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.StartMinimized}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Start minimized" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Open directly into the system tray on startup" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -202,7 +202,7 @@
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding AutoStartHostOnLaunch}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.AutoStartHostOnLaunch}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Make Nexus available automatically" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Connect with your paired phone automatically on launch" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -210,7 +210,7 @@
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MinimizeToTray}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.MinimizeToTray}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Minimize to system tray" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Hide the taskbar button when minimized" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -218,7 +218,7 @@
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding CloseToTray}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Settings.CloseToTray}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Keep Nexus running when closed" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Stay connected in the background when closing the window" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -231,23 +231,23 @@
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="Exit Nexus" Command="{Binding ExitNexusCommand}" Style="{StaticResource SecondaryButtonStyle}" VerticalAlignment="Center" Margin="12,0,0,0" />
                             <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="{Binding StartupStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
-                                <TextBlock Text="{Binding SettingsNotice}" Foreground="{DynamicResource WarningBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                                <TextBlock Text="{Binding Settings.StartupStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Settings.SettingsNotice}" Foreground="{DynamicResource WarningBrush}" FontSize="{StaticResource FontSizeCaption}" TextWrapping="Wrap" Margin="0,2,0,0" />
                             </StackPanel>
                         </DockPanel>
                     </Border>
                 </StackPanel>
 
                 <!-- 3. DEVICES (Compact Device Cards + Overflow Menu + Expandable Preferences) -->
-                <StackPanel Visibility="{Binding IsSettingsDevicesSelected, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Settings.IsSettingsDevicesSelected, Converter={StaticResource BoolToVis}}">
                     <DockPanel Margin="0,0,0,18">
-                        <Button DockPanel.Dock="Right" Content="Pair new device" Command="{Binding PairFromSelectorCommand}" />
+                        <Button DockPanel.Dock="Right" Content="Pair new device" Command="{Binding DevicesVm.PairFromSelectorCommand}" />
                         <TextBlock Text="Devices" FontSize="21" FontWeight="SemiBold" VerticalAlignment="Center" />
                     </DockPanel>
 
                     <!-- Empty State -->
                     <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="24" Margin="0,0,0,18"
-                            Visibility="{Binding HasNoPairedDevices, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding DevicesVm.HasNoPairedDevices, Converter={StaticResource BoolToVis}}">
                         <StackPanel HorizontalAlignment="Center">
                             <TextBlock Text="No devices paired yet" FontWeight="SemiBold" FontSize="{StaticResource FontSizeSubtitle}" HorizontalAlignment="Center" />
                             <TextBlock Text="Pair your Android phone with a QR code to start transferring files, syncing your clipboard, and mirroring notifications."
@@ -256,7 +256,7 @@
                     </Border>
 
                     <!-- Individual Device Cards -->
-                    <ItemsControl ItemsSource="{Binding ActiveDevices}">
+                    <ItemsControl ItemsSource="{Binding DevicesVm.ActiveDevices}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,14" Margin="0,0,0,12">
@@ -272,14 +272,14 @@
                                                               Command="{Binding DataContext.ManageDeviceCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                                     <MenuItem Header="Disconnect"
-                                                              Command="{Binding DataContext.DisconnectDeviceCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                              Command="{Binding DataContext.DevicesVm.DisconnectDeviceCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               IsEnabled="{Binding PlacementTarget.DataContext.IsAuthenticatedOnline, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                                     <MenuItem Header="Troubleshoot connection"
                                                               Command="{Binding DataContext.TroubleshootDeviceCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                                     <Separator />
                                                     <MenuItem Header="Remove device"
-                                                              Command="{Binding DataContext.RevokeDeviceCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                                              Command="{Binding DataContext.DevicesVm.RevokeDeviceCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
                                                               CommandParameter="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
                                                 </ContextMenu>
                                             </Button.ContextMenu>
@@ -326,15 +326,15 @@
                     </ItemsControl>
 
                     <!-- Expandable Per-Device Preferences -->
-                    <Expander Header="{Binding SelectedDeviceDisplayName, StringFormat='Preferences for {0}'}"
-                              IsExpanded="{Binding IsDevicePreferencesExpanded}"
-                              Visibility="{Binding HasPairedDevices, Converter={StaticResource BoolToVis}}"
+                    <Expander Header="{Binding DevicesVm.SelectedDeviceDisplayName, StringFormat='Preferences for {0}'}"
+                              IsExpanded="{Binding DevicesVm.IsDevicePreferencesExpanded}"
+                              Visibility="{Binding DevicesVm.HasPairedDevices, Converter={StaticResource BoolToVis}}"
                               Foreground="{DynamicResource PrimaryTextBrush}"
                               Margin="0,6,0,0">
                         <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="20,4" Margin="0,8,0,0">
                             <StackPanel>
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding AutoAcceptForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Files.AutoAcceptForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Auto-accept incoming files" FontWeight="Medium" />
                                         <TextBlock Text="Save files from this device without prompting" Style="{StaticResource CaptionTextStyle}" />
@@ -342,7 +342,7 @@
                                 </DockPanel>
                                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding ClipboardSyncForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Clipboard.ClipboardSyncForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Smart Clipboard" FontWeight="Medium" />
                                         <TextBlock Text="Synchronize clipboard items with this device" Style="{StaticResource CaptionTextStyle}" />
@@ -350,7 +350,7 @@
                                 </DockPanel>
                                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding NotificationMirrorForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MessagesVm.NotificationMirrorForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Mirror phone notifications" FontWeight="Medium" />
                                         <TextBlock Text="Show notifications from this device on Windows" Style="{StaticResource CaptionTextStyle}" />
@@ -358,7 +358,7 @@
                                 </DockPanel>
                                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding DeviceTelemetryForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding DevicesVm.DeviceTelemetryForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Show battery &amp; device status" FontWeight="Medium" />
                                         <TextBlock Text="Display battery level, charging state, and Android version from this phone" Style="{StaticResource CaptionTextStyle}" />
@@ -366,7 +366,7 @@
                                 </DockPanel>
                                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MediaControlForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Media.MediaControlForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Control phone media" FontWeight="Medium" />
                                         <TextBlock Text="Opt-in media playback controls and album artwork from this phone" Style="{StaticResource CaptionTextStyle}" />
@@ -374,7 +374,7 @@
                                 </DockPanel>
                                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding IsMediaDisplayPausedLocally}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Media.IsMediaDisplayPausedLocally}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Pause media display on this PC" FontWeight="Medium" />
                                         <TextBlock Text="Local UI-only setting: hide active media controls on this PC without changing phone sharing" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
@@ -382,7 +382,7 @@
                                 </DockPanel>
                                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding HideMediaMetadata}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Media.HideMediaMetadata}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Hide &amp; discard track titles and artwork on this PC" FontWeight="Medium" />
                                         <TextBlock Text="Clears and omits song titles, artist info, and album art while keeping transport buttons active" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
@@ -390,7 +390,7 @@
                                 </DockPanel>
                                 <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                                 <DockPanel MinHeight="54" Margin="0,4">
-                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding DeviceControlsForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                    <CheckBox DockPanel.Dock="Right" IsChecked="{Binding DevicesVm.DeviceControlsForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                         <TextBlock Text="Phone controls" FontWeight="Medium" />
                                         <TextBlock Text="Opt-in remote sliders and toggles for phone volume, brightness, Do Not Disturb, flashlight, and ring mode" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" />
@@ -402,22 +402,22 @@
                 </StackPanel>
 
                 <!-- 4. NOTIFICATIONS -->
-                <StackPanel Visibility="{Binding IsSettingsNotificationsSelected, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Settings.IsSettingsNotificationsSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Notifications" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,4" />
-                    <TextBlock Text="{Binding NotificationStatusBannerText}" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,18" />
+                    <TextBlock Text="{Binding MessagesVm.NotificationStatusBannerText}" Style="{StaticResource SecondaryTextStyle}" Margin="0,0,0,18" />
 
                     <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,4" Margin="0,0,0,18">
                         <StackPanel>
                             <DockPanel MinHeight="58" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding NotificationMirrorForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MessagesVm.NotificationMirrorForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Mirror phone notifications" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
-                                    <TextBlock Text="{Binding SelectedDeviceDisplayName, StringFormat='Applies to {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding DevicesVm.SelectedDeviceDisplayName, StringFormat='Applies to {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="58" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding IsNotificationsPaused}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MessagesVm.IsNotificationsPaused}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Pause notification mirroring" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Temporarily pause incoming mirrored notifications" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -429,7 +429,7 @@
                     <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,4">
                         <StackPanel>
                             <DockPanel MinHeight="58" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding ShowDesktopNotificationAlerts}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MessagesVm.ShowDesktopNotificationAlerts}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Windows notification pop-ups" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Show desktop tray alerts when new notifications arrive" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -437,7 +437,7 @@
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="58" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding HideNotificationContent}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MessagesVm.HideNotificationContent}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Hide notification content" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Redact sensitive message text in alerts and feed" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -448,7 +448,7 @@
                 </StackPanel>
 
                 <!-- 5. FILES & SYNC -->
-                <StackPanel Visibility="{Binding IsSettingsFilesSelected, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Settings.IsSettingsFilesSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Files &amp; Sync" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,18" />
 
                     <!-- Group 1: File Sharing -->
@@ -461,15 +461,15 @@
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBox Text="{Binding ReceiveDestinationDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
-                                <Button Grid.Column="1" Content="Browse…" Command="{Binding PickReceiveFolderCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                                <TextBox Text="{Binding Files.ReceiveDestinationDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
+                                <Button Grid.Column="1" Content="Browseâ€¦" Command="{Binding Files.PickReceiveFolderCommand}" Style="{StaticResource SecondaryButtonStyle}" />
                             </Grid>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="54" Margin="0,4,0,0">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding AutoAcceptForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Files.AutoAcceptForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Auto-accept incoming files" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
-                                    <TextBlock Text="{Binding SelectedDeviceDisplayName, StringFormat='Applies to {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding DevicesVm.SelectedDeviceDisplayName, StringFormat='Applies to {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
                         </StackPanel>
@@ -480,23 +480,23 @@
                     <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,4">
                         <StackPanel>
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding ClipboardSyncForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Clipboard.ClipboardSyncForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Enable Smart Clipboard" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
-                                    <TextBlock Text="{Binding SelectedDeviceDisplayName, StringFormat='Opt-in clipboard sync for {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding DevicesVm.SelectedDeviceDisplayName, StringFormat='Opt-in clipboard sync for {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
-                            <DockPanel MinHeight="56" Margin="0,4" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding ClipboardAutoSendForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                            <DockPanel MinHeight="56" Margin="0,4" IsEnabled="{Binding Clipboard.ClipboardSyncForSelectedDevice}">
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Clipboard.ClipboardAutoSendForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Send clipboard automatically" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Share new Windows clipboard items with your phone" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
-                            <DockPanel MinHeight="56" Margin="0,4" IsEnabled="{Binding ClipboardSyncForSelectedDevice}">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding ClipboardAutoReceiveForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                            <DockPanel MinHeight="56" Margin="0,4" IsEnabled="{Binding Clipboard.ClipboardSyncForSelectedDevice}">
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Clipboard.ClipboardAutoReceiveForSelectedDevice}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Receive clipboard automatically" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Apply incoming clips from your phone to Windows" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -504,7 +504,7 @@
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding IncludeReceivedClipsInHistory}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Clipboard.IncludeReceivedClipsInHistory}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Include in Windows clipboard history (Win+V)" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Allow received text clips in Windows Win+V history" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -512,7 +512,7 @@
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="56" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding CopyReceivedFilesToClipboard}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Clipboard.CopyReceivedFilesToClipboard}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Copy received files to Windows clipboard" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Stage received files so you can paste them with Ctrl+V" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -523,24 +523,24 @@
                 </StackPanel>
 
                 <!-- 6. STORAGE & PRIVACY -->
-                <StackPanel Visibility="{Binding IsSettingsStorageSelected, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Settings.IsSettingsStorageSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="Storage &amp; Privacy" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,18" />
 
                     <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18,4" Margin="0,0,0,18">
                         <StackPanel>
                             <DockPanel MinHeight="60" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding ClipboardHistoryEnabled}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding Clipboard.ClipboardHistoryEnabled}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Secure local clipboard history" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0">
-                                        <Run Text="Up to 50 encrypted items · 7-day retention · " />
-                                        <Run Text="{Binding ClipboardHistoryCountText, Mode=OneWay}" />
+                                        <Run Text="Up to 50 encrypted items Â· 7-day retention Â· " />
+                                        <Run Text="{Binding Clipboard.ClipboardHistoryCountText, Mode=OneWay}" />
                                     </TextBlock>
                                 </StackPanel>
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="58" Margin="0,4">
-                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding HideNotificationContent}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
+                                <CheckBox DockPanel.Dock="Right" IsChecked="{Binding MessagesVm.HideNotificationContent}" Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" />
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Hide notification content" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Text="Redact sensitive notification text in alerts and feed" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
@@ -555,7 +555,7 @@
                                 <Button DockPanel.Dock="Right" Content="Clear clipboard history" Click="OnClearClipboardHistoryClick" Style="{StaticResource SecondaryButtonStyle}" VerticalAlignment="Center" Margin="12,0,0,0" />
                                 <StackPanel VerticalAlignment="Center">
                                     <TextBlock Text="Clipboard history" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
-                                    <TextBlock Text="{Binding ClipboardHistoryCountText}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding Clipboard.ClipboardHistoryCountText}" Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0" />
                                 </StackPanel>
                             </DockPanel>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
@@ -573,7 +573,7 @@
                 </StackPanel>
 
                 <!-- 7. ABOUT NEXUS (Clean Application Identity) -->
-                <StackPanel Visibility="{Binding IsSettingsAboutSelected, Converter={StaticResource BoolToVis}}">
+                <StackPanel Visibility="{Binding Settings.IsSettingsAboutSelected, Converter={StaticResource BoolToVis}}">
                     <TextBlock Text="About Nexus" FontSize="21" FontWeight="SemiBold" Margin="0,0,0,18" />
 
                     <!-- Application Identity Card -->

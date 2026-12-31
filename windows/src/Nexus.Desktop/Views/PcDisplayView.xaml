@@ -27,7 +27,7 @@
                         <Setter Property="Background" Value="{DynamicResource OfflineSurfaceBrush}" />
                         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding PcDisplayIsStreaming}" Value="True">
+                            <DataTrigger Binding="{Binding PcDisplayVm.PcDisplayIsStreaming}" Value="True">
                                 <Setter Property="Background" Value="{DynamicResource SuccessSurfaceBrush}" />
                                 <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
                             </DataTrigger>
@@ -40,21 +40,21 @@
                             <Style TargetType="Ellipse">
                                 <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PcDisplayIsStreaming}" Value="True">
+                                    <DataTrigger Binding="{Binding PcDisplayVm.PcDisplayIsStreaming}" Value="True">
                                         <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Ellipse.Style>
                     </Ellipse>
-                    <TextBlock Text="{Binding PcDisplayStatusPillText}"
+                    <TextBlock Text="{Binding PcDisplayVm.PcDisplayStatusPillText}"
                                FontSize="{StaticResource FontSizeCaption}"
                                FontWeight="SemiBold">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
                                 <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PcDisplayIsStreaming}" Value="True">
+                                    <DataTrigger Binding="{Binding PcDisplayVm.PcDisplayIsStreaming}" Value="True">
                                         <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -75,11 +75,11 @@
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Start casting"
-                            Command="{Binding StartPcDisplayCastCommand}"
+                            Command="{Binding PcDisplayVm.StartPcDisplayCastCommand}"
                             Padding="14,8"
                             Margin="0,0,8,0" />
                     <Button Content="Stop"
-                            Command="{Binding StopPcDisplayCastCommand}"
+                            Command="{Binding PcDisplayVm.StopPcDisplayCastCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Padding="14,8" />
                 </StackPanel>
@@ -90,7 +90,7 @@
                             <Style TargetType="Border">
                                 <Setter Property="Background" Value="{DynamicResource DeviceFeatureSurfaceBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding PcDisplayIsStreaming}" Value="True">
+                                    <DataTrigger Binding="{Binding PcDisplayVm.PcDisplayIsStreaming}" Value="True">
                                         <Setter Property="Background" Value="{DynamicResource SelectedBackgroundBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -112,8 +112,8 @@
                                    FontWeight="SemiBold"
                                    FontSize="{StaticResource FontSizeBody}"
                                    Margin="0,0,0,6" />
-                        <ComboBox ItemsSource="{Binding PcDisplayMonitors}"
-                                  SelectedItem="{Binding SelectedPcDisplayMonitor}"
+                        <ComboBox ItemsSource="{Binding PcDisplayVm.PcDisplayMonitors}"
+                                  SelectedItem="{Binding PcDisplayVm.SelectedPcDisplayMonitor}"
                                   DisplayMemberPath="Label"
                                   MinWidth="260"
                                   MaxWidth="360"
@@ -139,7 +139,7 @@
                                 CornerRadius="{StaticResource RadiusSmall}"
                                 Padding="8,3"
                                 VerticalAlignment="Center">
-                            <TextBlock Text="{Binding PcDisplayFpsText}"
+                            <TextBlock Text="{Binding PcDisplayVm.PcDisplayFpsText}"
                                        FontSize="{StaticResource FontSizeMicro}"
                                        FontWeight="SemiBold"
                                        Foreground="{DynamicResource PrimaryAccentBrush}" />
@@ -158,7 +158,7 @@
                         </StackPanel>
                     </DockPanel>
 
-                    <TextBlock Text="{Binding PcDisplayResolutionText}"
+                    <TextBlock Text="{Binding PcDisplayVm.PcDisplayResolutionText}"
                                FontSize="22"
                                FontWeight="SemiBold" />
                 </StackPanel>
@@ -179,12 +179,12 @@
                         <TextBlock Text="Active target" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
                     </StackPanel>
 
-                    <TextBlock Text="{Binding PcDisplaySelectedLabel}"
+                    <TextBlock Text="{Binding PcDisplayVm.PcDisplaySelectedLabel}"
                                FontSize="16"
                                FontWeight="SemiBold"
                                TextTrimming="CharacterEllipsis"
                                Margin="0,0,0,4" />
-                    <TextBlock Text="{Binding PcDisplayStatusText}"
+                    <TextBlock Text="{Binding PcDisplayVm.PcDisplayStatusText}"
                                Style="{StaticResource CaptionTextStyle}"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>

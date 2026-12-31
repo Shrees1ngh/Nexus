@@ -33,6 +33,8 @@ import com.nexus.android.protocol.ProtocolJson
 import com.nexus.android.service.NexusNotificationActionReceiver
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -58,6 +60,7 @@ data class FindPhoneUiState(
 interface FindPhoneAlarmGateway {
     fun startAlarm(flashTorch: Boolean): Boolean
     fun stopAlarm()
+    fun shutdown() = stopAlarm()
 }
 
 class AndroidFindPhoneAlarmGateway(private val context: Context) : FindPhoneAlarmGateway {
@@ -69,6 +72,11 @@ class AndroidFindPhoneAlarmGateway(private val context: Context) : FindPhoneAlar
     private var torchCameraId: String? = null
     private var torchEnabled = false
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun shutdown() {
+        stopAlarm()
+        scope.cancel()
+    }
 
     override fun startAlarm(flashTorch: Boolean): Boolean {
         synchronized(lock) {
@@ -535,11 +543,19 @@ class FindPhoneManager(
         sendSerializedEnvelope(peer, ProtocolJson.json.encodeToString(env))
     }
 
+    private val isShutdown = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun shutdown() {
+        if (!isShutdown.compareAndSet(false, true)) return
         countdownJob?.cancel()
-        executor.execute {
-            gateway.stopAlarm()
+        countdownJob = null
+        scope.cancel()
+        runCatching { gateway.shutdown() }
+        executor.shutdown()
+        runCatching {
+            if (!executor.awaitTermination(500, TimeUnit.MILLISECONDS)) {
+                executor.shutdownNow()
+            }
         }
-        executor.shutdownNow()
     }
 }

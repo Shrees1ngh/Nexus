@@ -28,7 +28,7 @@
                         BorderBrush="{DynamicResource BorderSubtleBrush}"
                         BorderThickness="1"
                         VerticalAlignment="Center">
-                    <TextBlock Text="{Binding WebcamTileStateLabel}"
+                    <TextBlock Text="{Binding WebcamVm.WebcamTileStateLabel}"
                                FontSize="12"
                                FontWeight="SemiBold"
                                Foreground="{DynamicResource PrimaryAccentBrush}" />
@@ -41,14 +41,14 @@
                        Margin="0,0,0,18" />
 
             <!-- Error banner (visible only when an actual error is present) -->
-            <Border Visibility="{Binding HasWebcamError, Converter={StaticResource BoolToVis}}"
+            <Border Visibility="{Binding WebcamVm.HasWebcamError, Converter={StaticResource BoolToVis}}"
                     CornerRadius="12"
                     Padding="14,12"
                     Margin="0,0,0,16"
                     BorderBrush="{DynamicResource DangerBrush}"
                     BorderThickness="1"
                     Background="{DynamicResource ErrorSurfaceBrush}">
-                <TextBlock Text="{Binding WebcamActiveErrorText}"
+                <TextBlock Text="{Binding WebcamVm.WebcamActiveErrorText}"
                            Foreground="{DynamicResource DangerBrush}"
                            TextWrapping="Wrap"
                            FontSize="13" />
@@ -60,31 +60,31 @@
                     <TextBlock Text="Session" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10" />
 
                     <DockPanel MinHeight="38">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamConnectedPhoneText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamVm.WebcamConnectedPhoneText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="Connected phone" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                     </DockPanel>
                     <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
 
                     <DockPanel MinHeight="38">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamAndroidStreamingText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamVm.WebcamAndroidStreamingText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="Android stream" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                     </DockPanel>
                     <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
 
                     <DockPanel MinHeight="38">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamInputFormatText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamVm.WebcamInputFormatText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="Input resolution" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                     </DockPanel>
                     <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
 
                     <DockPanel MinHeight="38">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamActiveCameraText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamVm.WebcamActiveCameraText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="Active camera" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                     </DockPanel>
                     <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,2" />
 
                     <DockPanel MinHeight="38">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding VirtualCameraRegistrationText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding WebcamVm.VirtualCameraRegistrationText}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="Virtual camera output" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
                     </DockPanel>
                 </StackPanel>
@@ -97,22 +97,22 @@
                     <UniformGrid Columns="4">
                         <StackPanel Margin="0,0,8,0">
                             <TextBlock Text="Received FPS" Style="{StaticResource CaptionTextStyle}" />
-                            <TextBlock Text="{Binding WebcamReceivedFpsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding WebcamVm.WebcamReceivedFpsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
                         </StackPanel>
                         <StackPanel Margin="0,0,8,0">
                             <TextBlock Text="Decoded FPS" Style="{StaticResource CaptionTextStyle}" />
-                            <TextBlock Text="{Binding WebcamDecodedFpsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding WebcamVm.WebcamDecodedFpsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
                         </StackPanel>
                         <StackPanel Margin="0,0,8,0">
                             <TextBlock Text="Bitrate" Style="{StaticResource CaptionTextStyle}" />
-                            <TextBlock Text="{Binding WebcamBitrateText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding WebcamVm.WebcamBitrateText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
                         </StackPanel>
                         <StackPanel>
                             <TextBlock Text="Frame age" Style="{StaticResource CaptionTextStyle}" />
-                            <TextBlock Text="{Binding WebcamFrameAgeText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
+                            <TextBlock Text="{Binding WebcamVm.WebcamFrameAgeText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="15" FontWeight="SemiBold" Margin="0,4,0,0" />
                         </StackPanel>
                     </UniformGrid>
-                    <TextBlock Text="{Binding WebcamMetricsText}"
+                    <TextBlock Text="{Binding WebcamVm.WebcamMetricsText}"
                                FontFamily="{StaticResource MonoFontFamily}"
                                FontSize="12"
                                Foreground="{DynamicResource SecondaryTextBrush}"
@@ -123,10 +123,10 @@
 
             <!-- Actions -->
             <WrapPanel Margin="0,0,0,16">
-                <Button Content="Stop session" Command="{Binding StopWebcamSessionCommand}" IsEnabled="{Binding CanStopWebcamSession}" Margin="0,0,8,8" />
-                <Button Content="Refresh status" Command="{Binding RefreshVirtualCameraStatusCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
-                <Button Content="Open Windows Camera" Command="{Binding OpenWindowsCameraCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
-                <Button Content="Troubleshooting" Command="{Binding OpenWebcamTroubleshootingCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
+                <Button Content="Stop session" Command="{Binding WebcamVm.StopWebcamSessionCommand}" IsEnabled="{Binding WebcamVm.CanStopWebcamSession}" Margin="0,0,8,8" />
+                <Button Content="Refresh status" Command="{Binding WebcamVm.RefreshVirtualCameraStatusCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
+                <Button Content="Open Windows Camera" Command="{Binding WebcamVm.OpenWindowsCameraCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
+                <Button Content="Troubleshooting" Command="{Binding WebcamVm.OpenWebcamTroubleshootingCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,8" />
             </WrapPanel>
 
             <!-- Privacy & Usage Note -->

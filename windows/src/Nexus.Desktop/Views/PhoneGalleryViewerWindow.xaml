@@ -36,64 +36,64 @@
                 </Grid.ColumnDefinitions>
                 <Button Grid.Column="0"
                         Content="Close"
-                        Command="{Binding PhoneGalleryCloseViewerCommand}"
+                        Command="{Binding Files.PhoneGalleryCloseViewerCommand}"
                         Style="{StaticResource SecondaryButtonStyle}" />
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center">
                     <Button Content="Previous"
-                            Command="{Binding PhoneGalleryPreviousViewerItemCommand}"
+                            Command="{Binding Files.PhoneGalleryPreviousViewerItemCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Margin="0,0,10,0" />
-                    <TextBlock Text="{Binding PhoneGalleryViewerPositionText}"
+                    <TextBlock Text="{Binding Files.PhoneGalleryViewerPositionText}"
                                VerticalAlignment="Center"
                                MinWidth="64"
                                TextAlignment="Center" />
                     <Button Content="Next"
-                            Command="{Binding PhoneGalleryNextViewerItemCommand}"
+                            Command="{Binding Files.PhoneGalleryNextViewerItemCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Margin="10,0,0,0" />
                 </StackPanel>
                 <Button Grid.Column="2"
                         Content="Download"
-                        Command="{Binding PhoneGalleryViewerDownloadCommand}"
+                        Command="{Binding Files.PhoneGalleryViewerDownloadCommand}"
                         Style="{StaticResource SecondaryButtonStyle}" />
             </Grid>
         </Border>
 
         <Grid Grid.Row="1" Margin="10" ClipToBounds="True">
-            <Image Source="{Binding PhoneGalleryPreviewImage}"
+            <Image Source="{Binding Files.PhoneGalleryPreviewImage}"
                    Stretch="Uniform"
                    HorizontalAlignment="Stretch"
                    VerticalAlignment="Stretch"
                    RenderOptions.BitmapScalingMode="HighQuality"
                    RenderTransformOrigin="0.5,0.5"
-                   Visibility="{Binding IsPhoneGalleryPreviewImage, Converter={StaticResource BoolToVis}}">
+                   Visibility="{Binding Files.IsPhoneGalleryPreviewImage, Converter={StaticResource BoolToVis}}">
                 <Image.RenderTransform>
-                    <ScaleTransform ScaleX="{Binding PhoneGalleryViewerZoom}"
-                                    ScaleY="{Binding PhoneGalleryViewerZoom}" />
+                    <ScaleTransform ScaleX="{Binding Files.PhoneGalleryViewerZoom}"
+                                    ScaleY="{Binding Files.PhoneGalleryViewerZoom}" />
                 </Image.RenderTransform>
             </Image>
-            <MediaElement Source="{Binding PhoneGalleryPreviewUri}"
+            <MediaElement Source="{Binding Files.PhoneGalleryPreviewUri}"
                           Stretch="Uniform"
                           LoadedBehavior="Play"
                           UnloadedBehavior="Stop"
-                          Visibility="{Binding PhoneGalleryPreviewIsVideo, Converter={StaticResource BoolToVis}}" />
+                          Visibility="{Binding Files.PhoneGalleryPreviewIsVideo, Converter={StaticResource BoolToVis}}" />
             <StackPanel HorizontalAlignment="Center"
                         VerticalAlignment="Center"
-                        Visibility="{Binding IsPhoneGalleryViewerLoading, Converter={StaticResource BoolToVis}}">
+                        Visibility="{Binding Files.IsPhoneGalleryViewerLoading, Converter={StaticResource BoolToVis}}">
                 <ProgressBar Width="180" Height="4" IsIndeterminate="True" />
-                <TextBlock Text="{Binding PhoneGalleryViewerStatusText}"
+                <TextBlock Text="{Binding Files.PhoneGalleryViewerStatusText}"
                            HorizontalAlignment="Center"
                            Margin="0,12,0,0" />
             </StackPanel>
-            <TextBlock Text="{Binding PhoneGalleryViewerStatusText}"
+            <TextBlock Text="{Binding Files.PhoneGalleryViewerStatusText}"
                        HorizontalAlignment="Center"
                        VerticalAlignment="Center"
                        TextWrapping="Wrap"
                        MaxWidth="520"
-                       Visibility="{Binding HasPhoneGalleryViewerError, Converter={StaticResource BoolToVis}}" />
+                       Visibility="{Binding Files.HasPhoneGalleryViewerError, Converter={StaticResource BoolToVis}}" />
         </Grid>
 
         <Border Grid.Row="2"
@@ -104,19 +104,19 @@
                 Padding="8">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <Button Content="-"
-                        Command="{Binding PhoneGalleryZoomOutCommand}"
+                        Command="{Binding Files.PhoneGalleryZoomOutCommand}"
                         Style="{StaticResource SecondaryButtonStyle}"
                         MinWidth="42" />
-                <TextBlock Text="{Binding PhoneGalleryViewerZoomText}"
+                <TextBlock Text="{Binding Files.PhoneGalleryViewerZoomText}"
                            VerticalAlignment="Center"
                            MinWidth="60"
                            TextAlignment="Center" />
                 <Button Content="+"
-                        Command="{Binding PhoneGalleryZoomInCommand}"
+                        Command="{Binding Files.PhoneGalleryZoomInCommand}"
                         Style="{StaticResource SecondaryButtonStyle}"
                         MinWidth="42" />
                 <Button Content="Reset zoom"
-                        Command="{Binding PhoneGalleryResetZoomCommand}"
+                        Command="{Binding Files.PhoneGalleryResetZoomCommand}"
                         Style="{StaticResource SecondaryButtonStyle}"
                         Margin="10,0,0,0" />
             </StackPanel>

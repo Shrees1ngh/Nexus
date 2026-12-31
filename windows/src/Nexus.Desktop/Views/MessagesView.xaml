@@ -170,7 +170,7 @@
 
         <!-- Actionable Recovery / Setup Banners (only shown when needed) -->
         <StackPanel Grid.Row="0">
-            <TextBlock Text="{Binding NotificationActionStatusText}"
+            <TextBlock Text="{Binding MessagesVm.NotificationActionStatusText}"
                        Foreground="{DynamicResource WarningBrush}"
                        FontSize="{StaticResource FontSizeCaption}"
                        TextWrapping="Wrap"
@@ -179,10 +179,10 @@
                     <Style TargetType="TextBlock">
                         <Setter Property="Visibility" Value="Visible" />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding NotificationActionStatusText}" Value="">
+                            <DataTrigger Binding="{Binding MessagesVm.NotificationActionStatusText}" Value="">
                                 <Setter Property="Visibility" Value="Collapsed" />
                             </DataTrigger>
-                            <DataTrigger Binding="{Binding NotificationActionStatusText}" Value="{x:Null}">
+                            <DataTrigger Binding="{Binding MessagesVm.NotificationActionStatusText}" Value="{x:Null}">
                                 <Setter Property="Visibility" Value="Collapsed" />
                             </DataTrigger>
                         </Style.Triggers>
@@ -193,17 +193,17 @@
             <Border Style="{DynamicResource CardBorderStyle}"
                     Padding="14,10"
                     Margin="0,0,0,10"
-                    Visibility="{Binding ShowInlineNotificationRecoveryBanner, Converter={StaticResource BoolToVis}}">
+                    Visibility="{Binding MessagesVm.ShowInlineNotificationRecoveryBanner, Converter={StaticResource BoolToVis}}">
                 <DockPanel>
                     <Button DockPanel.Dock="Right"
-                            Content="{Binding NotificationSetupActionText}"
-                            Command="{Binding ExecuteNotificationSetupCommand}"
+                            Content="{Binding MessagesVm.NotificationSetupActionText}"
+                            Command="{Binding MessagesVm.ExecuteNotificationSetupCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             VerticalAlignment="Center"
                             Margin="12,0,0,0" />
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="{Binding NotificationSetupTitle}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                        <TextBlock Text="{Binding NotificationSetupDetail}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        <TextBlock Text="{Binding MessagesVm.NotificationSetupTitle}" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
+                        <TextBlock Text="{Binding MessagesVm.NotificationSetupDetail}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,0" />
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -211,17 +211,17 @@
             <Border Style="{DynamicResource CardBorderStyle}"
                     Padding="18"
                     Margin="0,0,0,10"
-                    Visibility="{Binding ShowNotificationSetupCard, Converter={StaticResource BoolToVis}}">
+                    Visibility="{Binding MessagesVm.ShowNotificationSetupCard, Converter={StaticResource BoolToVis}}">
                 <DockPanel>
                     <Button DockPanel.Dock="Right"
-                            Content="{Binding NotificationSetupActionText}"
-                            Command="{Binding ExecuteNotificationSetupCommand}"
-                            Visibility="{Binding HasNotificationSetupAction, Converter={StaticResource BoolToVis}}"
+                            Content="{Binding MessagesVm.NotificationSetupActionText}"
+                            Command="{Binding MessagesVm.ExecuteNotificationSetupCommand}"
+                            Visibility="{Binding MessagesVm.HasNotificationSetupAction, Converter={StaticResource BoolToVis}}"
                             VerticalAlignment="Center"
                             Margin="16,0,0,0" />
                     <StackPanel>
-                        <TextBlock Text="{Binding NotificationSetupTitle}" Style="{StaticResource SectionHeadingStyle}" />
-                        <TextBlock Text="{Binding NotificationSetupDetail}"
+                        <TextBlock Text="{Binding MessagesVm.NotificationSetupTitle}" Style="{StaticResource SectionHeadingStyle}" />
+                        <TextBlock Text="{Binding MessagesVm.NotificationSetupDetail}"
                                    Style="{StaticResource SecondaryTextStyle}"
                                    TextWrapping="Wrap"
                                    Margin="0,4,0,0" />
@@ -244,7 +244,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- ══════════ LEFT COLUMN: CHAT LIST (Solid dark panel) ══════════ -->
+                <!-- â•â•â•â•â•â•â•â•â•â• LEFT COLUMN: CHAT LIST (Solid dark panel) â•â•â•â•â•â•â•â•â•â• -->
                 <Grid Grid.Column="0" x:Name="ListPaneRoot" Background="{DynamicResource PrimarySurfaceBrush}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -273,14 +273,14 @@
                                     Padding="6,1"
                                     Margin="8,2,0,0"
                                     VerticalAlignment="Center">
-                                <TextBlock Text="{Binding SelectedMessageBranchCount}"
+                                <TextBlock Text="{Binding MessagesVm.SelectedMessageBranchCount}"
                                            FontSize="11"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryAccentBrush}" />
                             </Border>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Button Command="{Binding RefreshNotificationsSnapshotCommand}"
+                            <Button Command="{Binding MessagesVm.RefreshNotificationsSnapshotCommand}"
                                     ToolTip="Refresh messages from phone"
                                     Style="{StaticResource GhostIconButtonStyle}">
                                 <Viewbox Width="14" Height="14">
@@ -289,13 +289,13 @@
                                     </Canvas>
                                 </Viewbox>
                             </Button>
-                            <Button Command="{Binding ClearNotificationFeedCommand}"
+                            <Button Command="{Binding MessagesVm.ClearNotificationFeedCommand}"
                                     ToolTip="Clear feed on PC"
                                     Style="{StaticResource GhostIconButtonStyle}">
                                 <TextBlock Text="Clear" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
                             </Button>
                             <Button Click="OnDismissAllClick"
-                                    IsEnabled="{Binding CanDismissAllNotifications}"
+                                    IsEnabled="{Binding MessagesVm.CanDismissAllNotifications}"
                                     ToolTip="Dismiss all on phone"
                                     Style="{StaticResource GhostIconButtonStyle}">
                                 <Viewbox Width="14" Height="14">
@@ -348,7 +348,7 @@
                             </Viewbox>
                             <TextBox Grid.Column="1"
                                      Style="{StaticResource BareInputTextBoxStyle}"
-                                     Text="{Binding NotificationSearchQuery, UpdateSourceTrigger=PropertyChanged}" />
+                                     Text="{Binding MessagesVm.NotificationSearchQuery, UpdateSourceTrigger=PropertyChanged}" />
                             <TextBlock Grid.Column="1"
                                        Text="Search messages..."
                                        Foreground="{DynamicResource MutedTextBrush}"
@@ -359,10 +359,10 @@
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding NotificationSearchQuery}" Value="">
+                                            <DataTrigger Binding="{Binding MessagesVm.NotificationSearchQuery}" Value="">
                                                 <Setter Property="Visibility" Value="Visible" />
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding NotificationSearchQuery}" Value="{x:Null}">
+                                            <DataTrigger Binding="{Binding MessagesVm.NotificationSearchQuery}" Value="{x:Null}">
                                                 <Setter Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -370,7 +370,7 @@
                                 </TextBlock.Style>
                             </TextBlock>
                             <Button Grid.Column="2"
-                                    Command="{Binding ClearNotificationSearchCommand}"
+                                    Command="{Binding MessagesVm.ClearNotificationSearchCommand}"
                                     ToolTip="Clear search"
                                     Padding="4,3"
                                     Margin="4,0,0,0">
@@ -378,10 +378,10 @@
                                     <Style TargetType="Button" BasedOn="{StaticResource GhostIconButtonStyle}">
                                         <Setter Property="Visibility" Value="Visible" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding NotificationSearchQuery}" Value="">
+                                            <DataTrigger Binding="{Binding MessagesVm.NotificationSearchQuery}" Value="">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding NotificationSearchQuery}" Value="{x:Null}">
+                                            <DataTrigger Binding="{Binding MessagesVm.NotificationSearchQuery}" Value="{x:Null}">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -397,12 +397,12 @@
                     </Border>
 
                     <!-- Row 2: Compact Filter Tabs (All, SMS, Other alerts) -->
-                    <ItemsControl Grid.Row="2" ItemsSource="{Binding MessageTreeRoots}" Margin="14,0,14,10">
+                    <ItemsControl Grid.Row="2" ItemsSource="{Binding MessagesVm.MessageTreeRoots}" Margin="14,0,14,10">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
                                 <WrapPanel Orientation="Horizontal">
                                     <Button Style="{StaticResource FilterTabButtonStyle}"
-                                            Command="{Binding DataContext.SelectMessageTreeNodeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            Command="{Binding DataContext.MessagesVm.SelectMessageTreeNodeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding NodeId}">
                                         <TextBlock FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}">
                                             <Run Text="All " /><Run Text="{Binding CountDisplay, Mode=OneWay}" Foreground="{DynamicResource PrimaryAccentBrush}" />
@@ -418,7 +418,7 @@
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
                                                 <Button Style="{StaticResource FilterTabButtonStyle}"
-                                                        Command="{Binding DataContext.SelectMessageTreeNodeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        Command="{Binding DataContext.MessagesVm.SelectMessageTreeNodeCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding NodeId}">
                                                     <TextBlock FontSize="12" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}">
                                                         <Run Text="{Binding Label, Mode=OneWay}" /><Run Text=" " /><Run Text="{Binding CountDisplay, Mode=OneWay}" Foreground="{DynamicResource MutedTextBrush}" />
@@ -448,7 +448,7 @@
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource SecondaryTextStyle}">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HasNotifications}" Value="False">
+                                            <DataTrigger Binding="{Binding MessagesVm.HasNotifications}" Value="False">
                                                 <Setter Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -458,13 +458,13 @@
 
                             <StackPanel HorizontalAlignment="Center"
                                         Margin="0,32,0,0"
-                                        Visibility="{Binding ShowNoNotificationSearchMatches, Converter={StaticResource BoolToVis}}">
+                                        Visibility="{Binding MessagesVm.ShowNoNotificationSearchMatches, Converter={StaticResource BoolToVis}}">
                                 <TextBlock Text="No matching messages" Style="{StaticResource SecondaryTextStyle}" HorizontalAlignment="Center" Margin="0,0,0,8" />
-                                <Button Content="Clear search" Command="{Binding ClearNotificationSearchCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" />
+                                <Button Content="Clear search" Command="{Binding MessagesVm.ClearNotificationSearchCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" />
                             </StackPanel>
 
-                            <ItemsControl ItemsSource="{Binding FilteredNotificationGroups}"
-                                          Visibility="{Binding HasFilteredNotificationGroups, Converter={StaticResource BoolToVis}}">
+                            <ItemsControl ItemsSource="{Binding MessagesVm.FilteredNotificationGroups}"
+                                          Visibility="{Binding MessagesVm.HasFilteredNotificationGroups, Converter={StaticResource BoolToVis}}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
                                         <ItemsControl ItemsSource="{Binding Items}" Visibility="{Binding IsExpanded, Converter={StaticResource BoolToVis}}">
@@ -567,7 +567,7 @@
                 <!-- 1px Crisp Vertical Split Divider -->
                 <Border Grid.Column="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-                <!-- ══════════ RIGHT COLUMN: CONVERSATION VIEW (WhatsApp Desktop style) ══════════ -->
+                <!-- â•â•â•â•â•â•â•â•â•â• RIGHT COLUMN: CONVERSATION VIEW (WhatsApp Desktop style) â•â•â•â•â•â•â•â•â•â• -->
                 <Grid Grid.Column="2">
                     <!-- Placeholder when no message is selected -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="32">
@@ -575,7 +575,7 @@
                             <Style TargetType="StackPanel">
                                 <Setter Property="Visibility" Value="Visible" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding IsNotificationDetailOpen}" Value="True">
+                                    <DataTrigger Binding="{Binding MessagesVm.IsNotificationDetailOpen}" Value="True">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -605,7 +605,7 @@
                     </StackPanel>
 
                     <!-- Active Conversation Thread -->
-                    <Grid x:Name="DetailPaneRoot" Visibility="{Binding IsNotificationDetailOpen, Converter={StaticResource BoolToVis}}">
+                    <Grid x:Name="DetailPaneRoot" Visibility="{Binding MessagesVm.IsNotificationDetailOpen, Converter={StaticResource BoolToVis}}">
                         <Grid.RenderTransform>
                             <TranslateTransform Y="0" />
                         </Grid.RenderTransform>
@@ -615,7 +615,7 @@
                             </EventTrigger>
                         </Grid.Triggers>
 
-                        <Grid DataContext="{Binding SelectedNotificationDetail}">
+                        <Grid DataContext="{Binding MessagesVm.SelectedNotificationDetail}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="1" />
@@ -646,12 +646,12 @@
                                                Foreground="{DynamicResource PrimaryTextBrush}"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,1,0,0">
-                                        <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding TimestampDisplay, Mode=OneWay}" />
+                                        <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" Â· " /><Run Text="{Binding TimestampDisplay, Mode=OneWay}" />
                                     </TextBlock>
                                 </StackPanel>
 
                                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Command="{Binding DataContext.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    <Button Command="{Binding DataContext.MessagesVm.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding Id}"
                                             IsEnabled="{Binding CanClickMarkRead}"
                                             ToolTip="Mark as read"
@@ -663,7 +663,7 @@
                                             </Canvas>
                                         </Viewbox>
                                     </Button>
-                                    <Button Command="{Binding DataContext.CopyNotificationTextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    <Button Command="{Binding DataContext.MessagesVm.CopyNotificationTextCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding Id}"
                                             ToolTip="Copy message"
                                             Style="{StaticResource GhostIconButtonStyle}"
@@ -674,7 +674,7 @@
                                             </Canvas>
                                         </Viewbox>
                                     </Button>
-                                    <Button Command="{Binding DataContext.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    <Button Command="{Binding DataContext.MessagesVm.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                             CommandParameter="{Binding Id}"
                                             IsEnabled="{Binding CanClickDismiss}"
                                             Visibility="{Binding CanDismiss, Converter={StaticResource BoolToVis}}"
@@ -746,7 +746,7 @@
                                                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                                                    LineHeight="20"
                                                                    TextWrapping="Wrap" />
-                                                        <TextBlock Text="{Binding SentAtDisplay, StringFormat='You · {0}'}"
+                                                        <TextBlock Text="{Binding SentAtDisplay, StringFormat='You Â· {0}'}"
                                                                    FontSize="10"
                                                                    Foreground="{DynamicResource PrimaryAccentBrush}"
                                                                    HorizontalAlignment="Right"
@@ -825,7 +825,7 @@
                                         </TextBlock>
 
                                         <Button Grid.Column="1"
-                                                Command="{Binding DataContext.SendNotificationReplyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                Command="{Binding DataContext.MessagesVm.SendNotificationReplyCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 CommandParameter="{Binding Id}"
                                                 IsEnabled="{Binding CanSendReply}"
                                                 Padding="14,7"
@@ -850,7 +850,7 @@
                                         Visibility="{Binding CannotReply, Converter={StaticResource BoolToVis}}">
                                     <DockPanel>
                                         <Button DockPanel.Dock="Right"
-                                                Command="{Binding DataContext.OpenScreenMirrorWorkspaceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                Command="{Binding DataContext.ScreenShareVm.OpenScreenMirrorWorkspaceCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                 Style="{StaticResource SecondaryButtonStyle}"
                                                 Padding="11,5"
                                                 Margin="12,0,0,0">

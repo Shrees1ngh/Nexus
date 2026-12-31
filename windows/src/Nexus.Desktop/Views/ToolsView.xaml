@@ -19,8 +19,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Screen mirroring" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="{Binding ScreenMirrorStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
-                    <Button Content="Open mirror" Command="{Binding OpenScreenMirrorWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding ScreenShareVm.ScreenMirrorStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Open mirror" Command="{Binding ScreenShareVm.OpenScreenMirrorWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
 
@@ -31,7 +31,7 @@
                                 CornerRadius="{StaticResource RadiusPill}"
                                 Padding="8,2"
                                 Background="{DynamicResource SelectedBackgroundBrush}"
-                                Visibility="{Binding AudioBridgeActive, Converter={StaticResource BoolToVis}}">
+                                Visibility="{Binding AudioBridgeVm.AudioBridgeActive, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="Live" FontSize="{StaticResource FontSizeMicro}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
                         </Border>
                         <Viewbox Width="22" Height="22" HorizontalAlignment="Left">
@@ -41,12 +41,12 @@
                         </Viewbox>
                     </DockPanel>
                     <TextBlock Text="Audio streaming" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="{Binding AudioBridgeModeLabel}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <TextBlock Text="{Binding AudioBridgeVm.AudioBridgeModeLabel}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
                     <WrapPanel>
-                        <Button Content="PC → Phone" Command="{Binding TogglePhoneAsSpeakerCommand}" IsEnabled="{Binding CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
-                        <Button Content="Phone → PC" Command="{Binding TogglePhoneSoundOnPcCommand}" IsEnabled="{Binding CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
-                        <Button Content="Phone Mic" Command="{Binding TogglePhoneMicOnPcCommand}" IsEnabled="{Binding CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
-                        <Button Content="Stop" Command="{Binding StopAudioBridgeCommand}" Visibility="{Binding AudioBridgeActive, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,0,6" />
+                        <Button Content="PC → Phone" Command="{Binding AudioBridgeVm.TogglePhoneAsSpeakerCommand}" IsEnabled="{Binding AudioBridgeVm.CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
+                        <Button Content="Phone → PC" Command="{Binding AudioBridgeVm.TogglePhoneSoundOnPcCommand}" IsEnabled="{Binding AudioBridgeVm.CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
+                        <Button Content="Phone Mic" Command="{Binding AudioBridgeVm.TogglePhoneMicOnPcCommand}" IsEnabled="{Binding AudioBridgeVm.CanToggleAudioBridge}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,6,6" />
+                        <Button Content="Stop" Command="{Binding AudioBridgeVm.StopAudioBridgeCommand}" Visibility="{Binding AudioBridgeVm.AudioBridgeActive, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,0,6" />
                     </WrapPanel>
                 </StackPanel>
             </Border>
@@ -59,8 +59,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Second screen" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="{Binding PcDisplayStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
-                    <Button Content="Open display cast" Command="{Binding OpenPcDisplayWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding PcDisplayVm.PcDisplayStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Open display cast" Command="{Binding PcDisplayVm.OpenPcDisplayWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>
@@ -76,8 +76,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Wireless webcam" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="{Binding WebcamTileSubtitleText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
-                    <Button Content="Open webcam" Command="{Binding OpenWebcamWorkspaceCommand}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding WebcamVm.WebcamTileSubtitleText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Open webcam" Command="{Binding WebcamVm.OpenWebcamWorkspaceCommand}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>
@@ -94,7 +94,7 @@
                     </Viewbox>
                     <TextBlock Text="Remote phone control" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
                     <TextBlock Text="Control phone volume, brightness, Do Not Disturb, torch, and ring mode." Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
-                    <Button Content="Open controls" Command="{Binding OpenPhoneControlsCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <Button Content="Open controls" Command="{Binding DevicesVm.OpenPhoneControlsCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
 
@@ -106,8 +106,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Wireless keyboard &amp; trackpad" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="{Binding PcRemoteStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
-                    <Button Content="Configure" Command="{Binding OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding PcRemoteVm.PcRemoteStatusText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="Configure" Command="{Binding PcRemoteVm.OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
 
@@ -120,7 +120,7 @@
                     </Viewbox>
                     <TextBlock Text="Remote PC &amp; presentation" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
                     <TextBlock Text="Control slides, master PC volume, and confirmed Lock PC from Android." Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
-                    <Button Content="Configure" Command="{Binding OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <Button Content="Configure" Command="{Binding PcRemoteVm.OpenPcRemoteWorkspaceCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>
@@ -139,7 +139,7 @@
                             <Border Background="#303637" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="999" Padding="10,3" Margin="10,0,0,0" VerticalAlignment="Center">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Ellipse Width="7" Height="7" Fill="#D5DA95" Margin="0,0,6,0" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding CrossControlStatusText}" FontSize="11" Foreground="#F0F1E9" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding CrossControlVm.CrossControlStatusText}" FontSize="11" Foreground="#F0F1E9" VerticalAlignment="Center" />
                                 </StackPanel>
                             </Border>
                         </StackPanel>
@@ -148,12 +148,12 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
                         <Button Content="Stop control"
-                                Command="{Binding StopCrossControlCommand}"
+                                Command="{Binding CrossControlVm.StopCrossControlCommand}"
                                 Style="{DynamicResource SecondaryButtonStyle}"
-                                Visibility="{Binding IsCrossControlControlling, Converter={StaticResource BoolToVis}}"
+                                Visibility="{Binding CrossControlVm.IsCrossControlControlling, Converter={StaticResource BoolToVis}}"
                                 Margin="0,0,8,0" />
-                        <Button Content="{Binding CrossControlToggleLabel}"
-                                Command="{Binding ToggleCrossControlCommand}"
+                        <Button Content="{Binding CrossControlVm.CrossControlToggleLabel}"
+                                Command="{Binding CrossControlVm.ToggleCrossControlCommand}"
                                 Style="{DynamicResource PrimaryButtonStyle}" />
                     </StackPanel>
                 </Grid>
@@ -170,7 +170,7 @@
                     <Border Grid.Column="0" Background="#1B1E20" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="12" Padding="14">
                         <StackPanel>
                             <TextBlock Text="Screen arrangement" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,2" />
-                            <TextBlock Text="{Binding CrossControlTargetName, StringFormat='Device: {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,0,0,10" />
+                            <TextBlock Text="{Binding CrossControlVm.CrossControlTargetName, StringFormat='Device: {0}'}" Style="{StaticResource CaptionTextStyle}" Margin="0,0,0,10" />
 
                             <Grid Margin="0,0,0,12">
                                 <Grid.ColumnDefinitions>
@@ -179,20 +179,20 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Border Grid.Column="0" Background="#303637" BorderBrush="#D5DA95" BorderThickness="1.2" CornerRadius="8" Padding="10,10"
-                                        Visibility="{Binding IsCrossControlLeftEdge, Converter={StaticResource BoolToVis}}">
+                                        Visibility="{Binding CrossControlVm.IsCrossControlLeftEdge, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="Phone" Foreground="#D5DA95" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 </Border>
                                 <Border Grid.Column="0" Background="#232729" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="8" Padding="10,10"
-                                        Visibility="{Binding IsCrossControlRightEdge, Converter={StaticResource BoolToVis}}">
+                                        Visibility="{Binding CrossControlVm.IsCrossControlRightEdge, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="Windows PC" Foreground="#F0F1E9" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 </Border>
                                 <TextBlock Grid.Column="1" Text="↔" Foreground="#A5AEAE" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                 <Border Grid.Column="2" Background="#232729" BorderBrush="#3A4344" BorderThickness="1" CornerRadius="8" Padding="10,10"
-                                        Visibility="{Binding IsCrossControlLeftEdge, Converter={StaticResource BoolToVis}}">
+                                        Visibility="{Binding CrossControlVm.IsCrossControlLeftEdge, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="Windows PC" Foreground="#F0F1E9" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 </Border>
                                 <Border Grid.Column="2" Background="#303637" BorderBrush="#D5DA95" BorderThickness="1.2" CornerRadius="8" Padding="10,10"
-                                        Visibility="{Binding IsCrossControlRightEdge, Converter={StaticResource BoolToVis}}">
+                                        Visibility="{Binding CrossControlVm.IsCrossControlRightEdge, Converter={StaticResource BoolToVis}}">
                                     <TextBlock Text="Phone" Foreground="#D5DA95" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                 </Border>
                             </Grid>
@@ -204,11 +204,11 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Button Grid.Column="0" Content="Left of PC"
-                                        Command="{Binding SetCrossControlEdgeCommand}" CommandParameter="left">
+                                        Command="{Binding CrossControlVm.SetCrossControlEdgeCommand}" CommandParameter="left">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsCrossControlLeftEdge}" Value="True">
+                                                <DataTrigger Binding="{Binding CrossControlVm.IsCrossControlLeftEdge}" Value="True">
                                                     <Setter Property="BorderBrush" Value="#D5DA95" />
                                                     <Setter Property="Foreground" Value="#D5DA95" />
                                                 </DataTrigger>
@@ -217,11 +217,11 @@
                                     </Button.Style>
                                 </Button>
                                 <Button Grid.Column="2" Content="Right of PC"
-                                        Command="{Binding SetCrossControlEdgeCommand}" CommandParameter="right">
+                                        Command="{Binding CrossControlVm.SetCrossControlEdgeCommand}" CommandParameter="right">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding IsCrossControlRightEdge}" Value="True">
+                                                <DataTrigger Binding="{Binding CrossControlVm.IsCrossControlRightEdge}" Value="True">
                                                     <Setter Property="BorderBrush" Value="#D5DA95" />
                                                     <Setter Property="Foreground" Value="#D5DA95" />
                                                 </DataTrigger>
@@ -239,26 +239,26 @@
                             <TextBlock Text="Pointer &amp; gestures" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,10" />
                             <DockPanel Margin="0,0,0,2">
                                 <TextBlock Text="Cursor speed" Style="{StaticResource CaptionTextStyle}" DockPanel.Dock="Left" />
-                                <TextBlock Text="{Binding CrossControlSensitivityLabel}" Foreground="#D5DA95" FontWeight="SemiBold" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" />
+                                <TextBlock Text="{Binding CrossControlVm.CrossControlSensitivityLabel}" Foreground="#D5DA95" FontWeight="SemiBold" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" />
                             </DockPanel>
                             <Slider Minimum="0.5" Maximum="4.0" TickFrequency="0.1" IsSnapToTickEnabled="True"
                                     Foreground="#D5DA95"
-                                    Value="{Binding CrossControlSensitivity, Mode=TwoWay}" Margin="0,0,0,8" />
+                                    Value="{Binding CrossControlVm.CrossControlSensitivity, Mode=TwoWay}" Margin="0,0,0,8" />
 
                             <DockPanel Margin="0,0,0,2">
                                 <TextBlock Text="Scroll speed" Style="{StaticResource CaptionTextStyle}" DockPanel.Dock="Left" />
-                                <TextBlock Text="{Binding CrossControlScrollSensitivityLabel}" Foreground="#D5DA95" FontWeight="SemiBold" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" />
+                                <TextBlock Text="{Binding CrossControlVm.CrossControlScrollSensitivityLabel}" Foreground="#D5DA95" FontWeight="SemiBold" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" />
                             </DockPanel>
                             <Slider Minimum="0.5" Maximum="2.5" TickFrequency="0.1" IsSnapToTickEnabled="True"
                                     Foreground="#D5DA95"
-                                    Value="{Binding CrossControlScrollSensitivity, Mode=TwoWay}" Margin="0,0,0,10" />
+                                    Value="{Binding CrossControlVm.CrossControlScrollSensitivity, Mode=TwoWay}" Margin="0,0,0,10" />
 
                             <StackPanel Orientation="Horizontal">
                                 <CheckBox Content="Natural scrolling"
-                                          IsChecked="{Binding CrossControlNaturalScrolling, Mode=TwoWay}"
+                                          IsChecked="{Binding CrossControlVm.CrossControlNaturalScrolling, Mode=TwoWay}"
                                           Margin="0,0,14,0" />
                                 <CheckBox Content="Right-click goes Back"
-                                          IsChecked="{Binding CrossControlRightClickGoesBack, Mode=TwoWay}" />
+                                          IsChecked="{Binding CrossControlVm.CrossControlRightClickGoesBack, Mode=TwoWay}" />
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -276,14 +276,14 @@
                                VerticalAlignment="Center" />
                     <Button Grid.Column="1"
                             Content="Advanced diagnostics"
-                            Command="{Binding ToggleCrossControlAdvancedCommand}"
+                            Command="{Binding CrossControlVm.ToggleCrossControlAdvancedCommand}"
                             Style="{DynamicResource SecondaryButtonStyle}" />
                 </Grid>
-                <TextBlock Text="{Binding CrossControlDiagnosticsText}"
+                <TextBlock Text="{Binding CrossControlVm.CrossControlDiagnosticsText}"
                            Style="{StaticResource CaptionTextStyle}"
                            TextWrapping="Wrap"
                            Margin="0,8,0,0"
-                           Visibility="{Binding ShowCrossControlAdvanced, Converter={StaticResource BoolToVis}}" />
+                           Visibility="{Binding CrossControlVm.ShowCrossControlAdvanced, Converter={StaticResource BoolToVis}}" />
             </StackPanel>
         </Border>
 
@@ -298,8 +298,8 @@
                         </Canvas>
                     </Viewbox>
                     <TextBlock Text="Find My Device" FontWeight="SemiBold" FontSize="{StaticResource FontSizeBody}" />
-                    <TextBlock Text="{Binding FindPhoneToolTip}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
-                    <Button Content="{Binding FindPhoneActionButtonLabel}" Command="{Binding TriggerFindPhoneCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
+                    <TextBlock Text="{Binding DevicesVm.FindPhoneToolTip}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,2,0,12" />
+                    <Button Content="{Binding DevicesVm.FindPhoneActionButtonLabel}" Command="{Binding DevicesVm.TriggerFindPhoneCommand}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" />
                 </StackPanel>
             </Border>
         </UniformGrid>

@@ -99,13 +99,8 @@ class NexusCompanionManager(private val context: Context) {
             .addDeviceFilter(leFilter)
             .setSingleDevice(true)
 
-        val hasComputerProfilePermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            appContext.checkSelfPermission("android.permission.REQUEST_COMPANION_PROFILE_COMPUTER") ==
-            PackageManager.PERMISSION_GRANTED
-        if (hasComputerProfilePermission) {
-            requestBuilder.setDeviceProfile(AssociationRequest.DEVICE_PROFILE_COMPUTER)
-        }
-
+        // Standard BLE CompanionDeviceManager association (public third-party API).
+        // DEVICE_PROFILE_COMPUTER requires system/role-only REQUEST_COMPANION_PROFILE_COMPUTER.
         val request = requestBuilder.build()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

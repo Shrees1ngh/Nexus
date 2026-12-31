@@ -83,7 +83,7 @@
                         <ToggleButton x:Name="DeviceSelectorToggle"
                                       Cursor="Hand"
                                       FocusVisualStyle="{StaticResource NexusFocusVisualStyle}"
-                                      ToolTip="{Binding SelectedDeviceDisplayName}">
+                                      ToolTip="{Binding DevicesVm.SelectedDeviceDisplayName}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
                                     <Border x:Name="Bd"
@@ -108,7 +108,7 @@
                                                         <Style TargetType="Ellipse">
                                                             <Setter Property="Fill" Value="{DynamicResource OfflineBrush}" />
                                                             <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding SelectedDeviceIsOnline}" Value="True">
+                                                                <DataTrigger Binding="{Binding DevicesVm.SelectedDeviceIsOnline}" Value="True">
                                                                     <Setter Property="Fill" Value="{DynamicResource SuccessBrush}" />
                                                                 </DataTrigger>
                                                             </Style.Triggers>
@@ -116,7 +116,7 @@
                                                     </Ellipse.Style>
                                                 </Ellipse>
                                             </Grid>
-                                            <TextBlock Text="{Binding SelectedDeviceDisplayName}"
+                                            <TextBlock Text="{Binding DevicesVm.SelectedDeviceDisplayName}"
                                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                                        FontSize="10"
                                                        FontWeight="SemiBold"
@@ -163,7 +163,7 @@
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                                 <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding ActiveDevices.Count}" Value="0">
+                                                    <DataTrigger Binding="{Binding DevicesVm.ActiveDevices.Count}" Value="0">
                                                         <Setter Property="Visibility" Value="Visible" />
                                                     </DataTrigger>
                                                 </Style.Triggers>
@@ -171,8 +171,8 @@
                                         </TextBlock.Style>
                                     </TextBlock>
 
-                                    <ListBox ItemsSource="{Binding ActiveDevices}"
-                                             SelectedItem="{Binding SelectedDevice}"
+                                    <ListBox ItemsSource="{Binding DevicesVm.ActiveDevices}"
+                                             SelectedItem="{Binding DevicesVm.SelectedDevice}"
                                              SelectionChanged="OnDeviceSelectorSelectionChanged"
                                              MaxHeight="200"
                                              BorderThickness="0"
@@ -206,7 +206,7 @@
 
                                     <Button Content="Pair new device"
                                             Click="OnDeviceFlyoutActionClick"
-                                            Command="{Binding PairFromSelectorCommand}"
+                                            Command="{Binding DevicesVm.PairFromSelectorCommand}"
                                             Style="{StaticResource TextIconButtonStyle}"
                                             HorizontalContentAlignment="Left"
                                             Margin="0,0,0,2" />
@@ -221,7 +221,7 @@
                     </Grid>
 
                     <!-- Add Device Button -->
-                    <Button Command="{Binding PairFromSelectorCommand}"
+                    <Button Command="{Binding DevicesVm.PairFromSelectorCommand}"
                             Style="{StaticResource SecondaryButtonStyle}"
                             Padding="6,7"
                             ToolTip="Pair new device">
@@ -241,9 +241,9 @@
         <Grid Grid.Column="1">
             <!-- Reactive Vector Doodle Background -->
             <controls:DoodleBackgroundCanvas
-                PatternEnabled="{Binding BackgroundPatternEnabled}"
-                InteractiveIllumination="{Binding InteractiveDoodleIllumination}"
-                ReducedMotion="{Binding ReducedMotion}"
+                PatternEnabled="{Binding Settings.BackgroundPatternEnabled}"
+                InteractiveIllumination="{Binding Settings.InteractiveDoodleIllumination}"
+                ReducedMotion="{Binding Settings.ReducedMotion}"
                 StrokeColor="{DynamicResource DoodleStrokeColor}"
                 AccentColor="{DynamicResource DoodleAccentColor}"
                 BaseOpacity="{DynamicResource DoodleBaseOpacity}" />
@@ -272,8 +272,8 @@
                                 VerticalAlignment="Center"
                                 shell:WindowChrome.IsHitTestVisibleInChrome="True">
                         <Button Content="Pair phone"
-                                Command="{Binding PairPhoneCommand}"
-                                Visibility="{Binding HasNoPairedDevices, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding DevicesVm.PairPhoneCommand}"
+                                Visibility="{Binding DevicesVm.HasNoPairedDevices, Converter={StaticResource BoolToVis}}"
                                 Padding="12,5"
                                 FontSize="{StaticResource FontSizeCaption}"
                                 Margin="0,0,10,0" />
@@ -307,17 +307,17 @@
                         <!-- Global Incoming / Active Phone Call Banner -->
                         <Border Style="{DynamicResource CardBorderStyle}"
                                 BorderBrush="{DynamicResource SuccessBrush}"
-                                Visibility="{Binding HasLiveCallBanner, Converter={StaticResource BoolToVis}}"
+                                Visibility="{Binding Calls.HasLiveCallBanner, Converter={StaticResource BoolToVis}}"
                                 Margin="0,0,0,14">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Content="Answer"
-                                            Command="{Binding AnswerCallCommand}"
-                                            Visibility="{Binding CanAnswerLiveCall, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding Calls.AnswerCallCommand}"
+                                            Visibility="{Binding Calls.CanAnswerLiveCall, Converter={StaticResource BoolToVis}}"
                                             Margin="0,0,8,0" />
                                     <Button Content="End call"
-                                            Command="{Binding EndCallCommand}"
-                                            Visibility="{Binding CanEndLiveCall, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding Calls.EndCallCommand}"
+                                            Visibility="{Binding Calls.CanEndLiveCall, Converter={StaticResource BoolToVis}}"
                                             Style="{StaticResource DangerButtonStyle}"
                                             Margin="0,0,8,0" />
                                     <Button Content="Open Calls"
@@ -335,8 +335,8 @@
                                         </Viewbox>
                                     </Border>
                                     <StackPanel>
-                                        <TextBlock Text="{Binding LiveCallHeadline}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" />
-                                        <TextBlock Text="{Binding LiveCallSubline}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
+                                        <TextBlock Text="{Binding Calls.LiveCallHeadline}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource SuccessBrush}" />
+                                        <TextBlock Text="{Binding Calls.LiveCallSubline}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </StackPanel>
                             </DockPanel>
@@ -345,17 +345,17 @@
                         <!-- Global Find / Ring PC Alert Banner -->
                         <Border Style="{DynamicResource CardBorderStyle}"
                                 BorderBrush="{DynamicResource PrimaryAccentBrush}"
-                                Visibility="{Binding HasFindPcBanner, Converter={StaticResource BoolToVis}}"
+                                Visibility="{Binding PcRemoteVm.HasFindPcBanner, Converter={StaticResource BoolToVis}}"
                                 Margin="0,0,0,14">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Content="Stop ringing"
-                                            Command="{Binding StopPcRingCommand}"
-                                            Visibility="{Binding PcIsRinging, Converter={StaticResource BoolToVis}}"
+                                            Command="{Binding PcRemoteVm.StopPcRingCommand}"
+                                            Visibility="{Binding PcRemoteVm.PcIsRinging, Converter={StaticResource BoolToVis}}"
                                             Style="{StaticResource DangerButtonStyle}"
                                             Margin="0,0,8,0" />
                                     <Button Content="Dismiss"
-                                            Command="{Binding DismissFindPcAlertCommand}"
+                                            Command="{Binding PcRemoteVm.DismissFindPcAlertCommand}"
                                             Style="{StaticResource SecondaryButtonStyle}" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -369,27 +369,27 @@
                                         </Viewbox>
                                     </Border>
                                     <StackPanel>
-                                        <TextBlock Text="{Binding FindPcBannerTitle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
-                                        <TextBlock Text="{Binding FindPcBannerSubtitle}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
+                                        <TextBlock Text="{Binding PcRemoteVm.FindPcBannerTitle}" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
+                                        <TextBlock Text="{Binding PcRemoteVm.FindPcBannerSubtitle}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
                                     </StackPanel>
                                 </StackPanel>
                             </DockPanel>
                         </Border>
 
                         <!-- Global Incoming File Offer Banner -->
-                        <Border Style="{DynamicResource CardBorderStyle}" Visibility="{Binding HasPendingIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
+                        <Border Style="{DynamicResource CardBorderStyle}" Visibility="{Binding Files.HasPendingIncomingOffer, Converter={StaticResource BoolToVis}}" Margin="0,0,0,14">
                             <DockPanel>
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Button Content="Accept" Command="{Binding AcceptFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Margin="0,0,8,0" />
-                                    <Button Content="Reject" Command="{Binding RejectFileTransferCommand}" CommandParameter="{Binding PendingIncomingOffer.TransferId}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,8,0" />
-                                    <Button Content="Accept all" Command="{Binding AcceptIncomingBatchCommand}" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Margin="0,0,8,0" />
-                                    <Button Content="Reject all" Command="{Binding RejectIncomingBatchCommand}" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" />
+                                    <Button Content="Accept" Command="{Binding Files.AcceptFileTransferCommand}" CommandParameter="{Binding Files.PendingIncomingOffer.TransferId}" Margin="0,0,8,0" />
+                                    <Button Content="Reject" Command="{Binding Files.RejectFileTransferCommand}" CommandParameter="{Binding Files.PendingIncomingOffer.TransferId}" Style="{StaticResource DangerButtonStyle}" Margin="0,0,8,0" />
+                                    <Button Content="Accept all" Command="{Binding Files.AcceptIncomingBatchCommand}" Visibility="{Binding Files.HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Margin="0,0,8,0" />
+                                    <Button Content="Reject all" Command="{Binding Files.RejectIncomingBatchCommand}" Visibility="{Binding Files.HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" Style="{StaticResource DangerButtonStyle}" />
                                 </StackPanel>
                                 <StackPanel>
                                     <TextBlock Text="Incoming file request" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
-                                    <TextBlock Text="{Binding PendingIncomingOffer.FileName}" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" Margin="0,4,0,0" />
-                                    <TextBlock Text="{Binding PendingIncomingOffer.ProgressText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding PendingIncomingBatchText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" Visibility="{Binding HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" />
+                                    <TextBlock Text="{Binding Files.PendingIncomingOffer.FileName}" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" Margin="0,4,0,0" />
+                                    <TextBlock Text="{Binding Files.PendingIncomingOffer.ProgressText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
+                                    <TextBlock Text="{Binding PendingIncomingBatchText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" Visibility="{Binding Files.HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>
@@ -421,7 +421,7 @@
         </Grid>
 
         <!-- In-App Close-to-Tray Modal Overlay -->
-        <Grid Grid.Column="0" Grid.ColumnSpan="2" Background="#99000000" Visibility="{Binding IsCloseToTrayPromptVisible, Converter={StaticResource BoolToVis}}">
+        <Grid Grid.Column="0" Grid.ColumnSpan="2" Background="#99000000" Visibility="{Binding Settings.IsCloseToTrayPromptVisible, Converter={StaticResource BoolToVis}}">
             <Border Background="{DynamicResource PrimarySurfaceBrush}"
                     BorderBrush="{DynamicResource BorderSubtleBrush}"
                     BorderThickness="1"
@@ -437,7 +437,7 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock Text="Minimize to system tray" Style="{StaticResource SectionHeadingStyle}" VerticalAlignment="Center" />
-                        <Button Grid.Column="1" Command="{Binding DismissCloseToTrayPromptCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,8">
+                        <Button Grid.Column="1" Command="{Binding Settings.DismissCloseToTrayPromptCommand}" Style="{StaticResource SecondaryButtonStyle}" Padding="10,8">
                             <Path Width="10" Height="10" Stretch="Uniform" Stroke="{DynamicResource PrimaryTextBrush}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconClose}" />
                         </Button>
                     </Grid>
@@ -447,10 +447,10 @@
                                LineHeight="20"
                                Margin="0,0,0,14" />
                     <CheckBox Content="Don't show again"
-                              IsChecked="{Binding DontShowCloseToTrayPromptAgain}"
+                              IsChecked="{Binding Settings.DontShowCloseToTrayPromptAgain}"
                               Margin="0,0,0,18" />
                     <Button Content="OK"
-                            Command="{Binding ConfirmCloseToTrayPromptCommand}"
+                            Command="{Binding Settings.ConfirmCloseToTrayPromptCommand}"
                             Height="38"
                             FontSize="{StaticResource FontSizeBody}" />
                 </StackPanel>

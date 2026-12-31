@@ -138,14 +138,33 @@ var
   ControlExe: string;
   DllPath: string;
   ResultCode: Integer;
+  HasMachineRegistration: Boolean;
 begin
+  HasMachineRegistration := RegKeyExists(HKLM, 'SOFTWARE\ProjectNexus\VirtualCamera');
   ControlExe := ExpandConstant('{app}\Nexus.VirtualCamera.Control.exe');
   if FileExists(ControlExe) then
-    Exec(ControlExe, 'remove', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  begin
+    if HasMachineRegistration then
+    begin
+      if not ShellExec('runas', ControlExe, 'remove', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+        Log('Elevated virtual camera removal declined or exited with code ' + IntToStr(ResultCode));
+    end
+    else
+      Exec(ControlExe, 'remove', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 
   DllPath := ExpandConstant('{app}\Nexus.VirtualCamera.dll');
   if FileExists(DllPath) then
-    Exec(ExpandConstant('{sys}\regsvr32.exe'), '/u /s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  begin
+    if HasMachineRegistration then
+    begin
+      if not ShellExec('runas', ExpandConstant('{sys}\regsvr32.exe'), '/u /s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+        Log('Elevated virtual camera COM unregister declined or exited with code ' + IntToStr(ResultCode));
+    end
+    else
+      Exec(ExpandConstant('{sys}\regsvr32.exe'), '/u /s "' + DllPath + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+
   RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\CLSID\{11873CA2-6D74-49EB-9AFB-51400DB2E86F}');
 end;
 

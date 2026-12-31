@@ -235,20 +235,20 @@
                             CornerRadius="20"
                             Padding="3">
                         <StackPanel Orientation="Horizontal">
-                            <RadioButton Content="{Binding CallsRecentsTabLabel}"
+                            <RadioButton Content="{Binding Calls.CallsRecentsTabLabel}"
                                          GroupName="CallsTabGroup"
                                          Style="{StaticResource CallsSegmentedPillTabStyle}"
-                                         IsChecked="{Binding IsCallsRecentsSelected}" />
-                            <RadioButton Content="{Binding CallsContactsTabLabel}"
+                                         IsChecked="{Binding Calls.IsCallsRecentsSelected}" />
+                            <RadioButton Content="{Binding Calls.CallsContactsTabLabel}"
                                          GroupName="CallsTabGroup"
                                          Style="{StaticResource CallsSegmentedPillTabStyle}"
-                                         IsChecked="{Binding IsCallsContactsSelected}" />
+                                         IsChecked="{Binding Calls.IsCallsContactsSelected}" />
                         </StackPanel>
                     </Border>
 
                     <Button DockPanel.Dock="Right"
-                            Command="{Binding RefreshCallsCommand}"
-                            IsEnabled="{Binding CanOperateCalls}"
+                            Command="{Binding Calls.RefreshCallsCommand}"
+                            IsEnabled="{Binding Calls.CanOperateCalls}"
                             Style="{StaticResource CallsRowIconButtonStyle}"
                             VerticalAlignment="Center"
                             ToolTip="Refresh recent calls and contacts">
@@ -308,14 +308,14 @@
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Visibility" Value="Visible" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding HasCallsSearchQuery}" Value="True">
+                                            <DataTrigger Binding="{Binding Calls.HasCallsSearchQuery}" Value="True">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </TextBlock.Style>
                             </TextBlock>
-                            <TextBox Text="{Binding CallsSearchQuery, UpdateSourceTrigger=PropertyChanged}"
+                            <TextBox Text="{Binding Calls.CallsSearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                      Background="Transparent"
                                      BorderThickness="0"
                                      Foreground="{DynamicResource PrimaryTextBrush}"
@@ -326,12 +326,12 @@
                         </Grid>
 
                         <Button Grid.Column="2"
-                                Command="{Binding ClearCallsSearchCommand}"
-                                Visibility="{Binding HasCallsSearchQuery, Converter={StaticResource BoolToVis}}"
+                                Command="{Binding Calls.ClearCallsSearchCommand}"
+                                Visibility="{Binding Calls.HasCallsSearchQuery, Converter={StaticResource BoolToVis}}"
                                 Style="{StaticResource CallsRowIconButtonStyle}"
                                 Width="24" Height="24"
                                 ToolTip="Clear search">
-                            <TextBlock Text="×"
+                            <TextBlock Text="Ã—"
                                        FontSize="14"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        VerticalAlignment="Center"
@@ -344,8 +344,8 @@
                 <Grid Grid.Row="2">
                     <!-- Recents Date-Grouped Feed -->
                     <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                  Visibility="{Binding ShowCallRecentsList, Converter={StaticResource BoolToVis}}">
-                        <ItemsControl ItemsSource="{Binding GroupedCallRecents}" Margin="8,0,8,16">
+                                  Visibility="{Binding Calls.ShowCallRecentsList, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding Calls.GroupedCallRecents}" Margin="8,0,8,16">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <StackPanel Margin="0,0,0,6">
@@ -375,9 +375,9 @@
                                                                         Orientation="Horizontal"
                                                                         VerticalAlignment="Center"
                                                                         Margin="6,0,0,0">
-                                                                <Button Command="{Binding DataContext.TextEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                <Button Command="{Binding DataContext.Calls.TextEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                         CommandParameter="{Binding Number}"
-                                                                        IsEnabled="{Binding DataContext.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        IsEnabled="{Binding DataContext.Calls.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                         Visibility="{Binding HasCallableNumber, Converter={StaticResource BoolToVis}}"
                                                                         Style="{StaticResource CallsRowIconButtonStyle}"
                                                                         Margin="0,0,2,0"
@@ -393,9 +393,9 @@
                                                                     </Viewbox>
                                                                 </Button>
 
-                                                                <Button Command="{Binding DataContext.DialEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                <Button Command="{Binding DataContext.Calls.DialEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                         CommandParameter="{Binding Number}"
-                                                                        IsEnabled="{Binding DataContext.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                                        IsEnabled="{Binding DataContext.Calls.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                         Visibility="{Binding HasCallableNumber, Converter={StaticResource BoolToVis}}"
                                                                         Style="{StaticResource CallsRowIconButtonStyle}"
                                                                         ToolTip="Call number">
@@ -412,7 +412,7 @@
                                                             </StackPanel>
 
                                                             <!-- Clickable Row Content -->
-                                                            <Button Command="{Binding DataContext.SelectCallNumberCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                            <Button Command="{Binding DataContext.Calls.SelectCallNumberCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                                     CommandParameter="{Binding Number}"
                                                                     Background="Transparent"
                                                                     BorderThickness="0"
@@ -492,8 +492,8 @@
 
                     <!-- Contacts List -->
                     <ScrollViewer VerticalScrollBarVisibility="Auto"
-                                  Visibility="{Binding ShowCallContactsList, Converter={StaticResource BoolToVis}}">
-                        <ItemsControl ItemsSource="{Binding FilteredCallContacts}" Margin="8,4,8,16">
+                                  Visibility="{Binding Calls.ShowCallContactsList, Converter={StaticResource BoolToVis}}">
+                        <ItemsControl ItemsSource="{Binding Calls.FilteredCallContacts}" Margin="8,4,8,16">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
                                     <Border CornerRadius="12" Padding="10,8" Margin="0,1">
@@ -512,9 +512,9 @@
                                                         Orientation="Horizontal"
                                                         VerticalAlignment="Center"
                                                         Margin="6,0,0,0">
-                                                <Button Command="{Binding DataContext.TextEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                <Button Command="{Binding DataContext.Calls.TextEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding Number}"
-                                                        IsEnabled="{Binding DataContext.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        IsEnabled="{Binding DataContext.Calls.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         Visibility="{Binding HasCallableNumber, Converter={StaticResource BoolToVis}}"
                                                         Style="{StaticResource CallsRowIconButtonStyle}"
                                                         Margin="0,0,2,0"
@@ -530,9 +530,9 @@
                                                     </Viewbox>
                                                 </Button>
 
-                                                <Button Command="{Binding DataContext.DialEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                <Button Command="{Binding DataContext.Calls.DialEntryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         CommandParameter="{Binding Number}"
-                                                        IsEnabled="{Binding DataContext.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                        IsEnabled="{Binding DataContext.Calls.CanOperateCalls, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                         Visibility="{Binding HasCallableNumber, Converter={StaticResource BoolToVis}}"
                                                         Style="{StaticResource CallsRowIconButtonStyle}"
                                                         ToolTip="Call contact">
@@ -548,7 +548,7 @@
                                                 </Button>
                                             </StackPanel>
 
-                                            <Button Command="{Binding DataContext.SelectCallNumberCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                            <Button Command="{Binding DataContext.Calls.SelectCallNumberCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding Number}"
                                                     Background="Transparent"
                                                     BorderThickness="0"
@@ -596,7 +596,7 @@
                     </ScrollViewer>
 
                     <!-- Clean Empty State -->
-                    <StackPanel Visibility="{Binding IsCallsEmptyStateVisible, Converter={StaticResource BoolToVis}}"
+                    <StackPanel Visibility="{Binding Calls.IsCallsEmptyStateVisible, Converter={StaticResource BoolToVis}}"
                                 HorizontalAlignment="Center"
                                 VerticalAlignment="Center"
                                 Margin="28,0">
@@ -614,12 +614,12 @@
                                 </Canvas>
                             </Viewbox>
                         </Border>
-                        <TextBlock Text="{Binding CallsEmptyHeadline}"
+                        <TextBlock Text="{Binding Calls.CallsEmptyHeadline}"
                                    FontSize="15"
                                    FontWeight="SemiBold"
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    HorizontalAlignment="Center" />
-                        <TextBlock Text="{Binding CallsEmptyDetail}"
+                        <TextBlock Text="{Binding Calls.CallsEmptyDetail}"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    FontSize="12.5"
                                    TextWrapping="Wrap"
@@ -658,21 +658,21 @@
                                     <Setter Property="Background" Value="{DynamicResource OfflineSurfaceBrush}" />
                                     <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding CallsIsReady}" Value="True">
+                                        <DataTrigger Binding="{Binding Calls.CallsIsReady}" Value="True">
                                             <Setter Property="Background" Value="{DynamicResource SuccessSurfaceBrush}" />
                                             <Setter Property="BorderBrush" Value="{DynamicResource SuccessBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </Border.Style>
-                            <TextBlock Text="{Binding CallsStatusPillText}"
+                            <TextBlock Text="{Binding Calls.CallsStatusPillText}"
                                        FontSize="{StaticResource FontSizeMicro}"
                                        FontWeight="SemiBold">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding CallsIsReady}" Value="True">
+                                            <DataTrigger Binding="{Binding Calls.CallsIsReady}" Value="True">
                                                 <Setter Property="Foreground" Value="{DynamicResource SuccessBrush}" />
                                             </DataTrigger>
                                         </Style.Triggers>
@@ -681,7 +681,7 @@
                             </TextBlock>
                         </Border>
 
-                        <TextBlock Text="{Binding CallsHeaderSubtitle}"
+                        <TextBlock Text="{Binding Calls.CallsHeaderSubtitle}"
                                    FontSize="12.5"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
                                    VerticalAlignment="Center" />
@@ -694,7 +694,7 @@
                                    VerticalAlignment="Center"
                                    Margin="0,0,8,0" />
                         <CheckBox Style="{StaticResource ToggleSwitchStyle}"
-                                  IsChecked="{Binding CallsEnabledForSelectedDevice}"
+                                  IsChecked="{Binding Calls.CallsEnabledForSelectedDevice}"
                                   ToolTip="Allow Phone calls &amp; contacts for the selected phone" />
                     </StackPanel>
                 </DockPanel>
@@ -702,7 +702,7 @@
                 <!-- Conditional Setup & Feedback Messages -->
                 <StackPanel Grid.Row="1" Margin="0,12,0,0">
                     <Border Style="{DynamicResource SecondaryCardBorderStyle}"
-                            Visibility="{Binding HasCallsSetupBanner, Converter={StaticResource BoolToVis}}"
+                            Visibility="{Binding Calls.HasCallsSetupBanner, Converter={StaticResource BoolToVis}}"
                             Padding="12,10"
                             Margin="0,0,0,8">
                         <DockPanel>
@@ -715,15 +715,15 @@
                                           StrokeEndLineCap="Round" />
                                 </Canvas>
                             </Viewbox>
-                            <TextBlock Text="{Binding CallsSetupBannerText}"
+                            <TextBlock Text="{Binding Calls.CallsSetupBannerText}"
                                        FontSize="12"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextWrapping="Wrap" />
                         </DockPanel>
                     </Border>
 
-                    <TextBlock Text="{Binding CallsFeedbackText}"
-                               Visibility="{Binding HasCallsFeedback, Converter={StaticResource BoolToVis}}"
+                    <TextBlock Text="{Binding Calls.CallsFeedbackText}"
+                               Visibility="{Binding Calls.HasCallsFeedback, Converter={StaticResource BoolToVis}}"
                                FontSize="12"
                                HorizontalAlignment="Center"
                                Margin="0,2,0,0">
@@ -731,7 +731,7 @@
                             <Style TargetType="TextBlock">
                                 <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding CallsFeedbackIsError}" Value="True">
+                                    <DataTrigger Binding="{Binding Calls.CallsFeedbackIsError}" Value="True">
                                         <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -751,13 +751,13 @@
                             Padding="24"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
-                            Visibility="{Binding HasLiveCallBanner, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding Calls.HasLiveCallBanner, Converter={StaticResource BoolToVis}}">
                         <StackPanel HorizontalAlignment="Stretch">
                             <Border CornerRadius="10"
                                     Padding="10,4"
                                     Background="{DynamicResource SelectedBackgroundBrush}"
                                     HorizontalAlignment="Center">
-                                <TextBlock Text="{Binding LiveCallStatusBadgeText}"
+                                <TextBlock Text="{Binding Calls.LiveCallStatusBadgeText}"
                                            FontSize="10.5"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryAccentBrush}" />
@@ -771,7 +771,7 @@
                                     BorderBrush="{DynamicResource PrimaryAccentBrush}"
                                     BorderThickness="1.5"
                                     HorizontalAlignment="Center">
-                                <TextBlock Text="{Binding ActiveCallerInitials}"
+                                <TextBlock Text="{Binding Calls.ActiveCallerInitials}"
                                            FontSize="24"
                                            FontWeight="SemiBold"
                                            Foreground="{DynamicResource PrimaryAccentBrush}"
@@ -779,7 +779,7 @@
                                            VerticalAlignment="Center" />
                             </Border>
 
-                            <TextBlock Text="{Binding IncomingCallerDisplayName}"
+                            <TextBlock Text="{Binding Calls.IncomingCallerDisplayName}"
                                        Margin="0,14,0,0"
                                        FontSize="20"
                                        FontWeight="SemiBold"
@@ -787,15 +787,15 @@
                                        HorizontalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" />
 
-                            <TextBlock Text="{Binding IncomingCallerSubline}"
+                            <TextBlock Text="{Binding Calls.IncomingCallerSubline}"
                                        Margin="0,4,0,0"
                                        FontSize="13"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        HorizontalAlignment="Center"
                                        TextTrimming="CharacterEllipsis" />
 
-                            <TextBlock Text="{Binding CallDurationText}"
-                                       Visibility="{Binding IsActiveCallPopupVisible, Converter={StaticResource BoolToVis}}"
+                            <TextBlock Text="{Binding Calls.CallDurationText}"
+                                       Visibility="{Binding Calls.IsActiveCallPopupVisible, Converter={StaticResource BoolToVis}}"
                                        Margin="0,10,0,0"
                                        FontSize="18"
                                        FontWeight="SemiBold"
@@ -809,7 +809,7 @@
                                     BorderBrush="{DynamicResource PrimaryAccentBrush}"
                                     BorderThickness="1"
                                     HorizontalAlignment="Center"
-                                    Visibility="{Binding IsCallMicCapturing, Converter={StaticResource BoolToVis}}">
+                                    Visibility="{Binding Calls.IsCallMicCapturing, Converter={StaticResource BoolToVis}}">
                                 <StackPanel Orientation="Horizontal">
                                     <Ellipse Width="7" Height="7" Fill="{DynamicResource PrimaryAccentBrush}" VerticalAlignment="Center" />
                                     <TextBlock Text="PC microphone active (Bluetooth HFP)"
@@ -820,16 +820,16 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="{Binding CallsAudioStateSummary}"
-                                       Visibility="{Binding IsActiveCallPopupVisible, Converter={StaticResource BoolToVis}}"
+                            <TextBlock Text="{Binding Calls.CallsAudioStateSummary}"
+                                       Visibility="{Binding Calls.IsActiveCallPopupVisible, Converter={StaticResource BoolToVis}}"
                                        Margin="0,10,0,0" TextAlignment="Center" TextWrapping="Wrap"
                                        Foreground="{DynamicResource SecondaryTextBrush}" />
-                            <Button Content="{Binding SwitchCallAudioLabel}" Margin="0,8,0,0"
-                                    Command="{Binding SwitchCallAudioCommand}"
-                                    Visibility="{Binding CanSwitchCallAudio, Converter={StaticResource BoolToVis}}"
+                            <Button Content="{Binding Calls.SwitchCallAudioLabel}" Margin="0,8,0,0"
+                                    Command="{Binding Calls.SwitchCallAudioCommand}"
+                                    Visibility="{Binding Calls.CanSwitchCallAudio, Converter={StaticResource BoolToVis}}"
                                     Style="{StaticResource CallsDialSecondaryPillStyle}" />
-                            <TextBlock Text="{Binding CallAudioRouteCaption}"
-                                       Visibility="{Binding IsCallMicCapturing, Converter={StaticResource BoolToVis}}"
+                            <TextBlock Text="{Binding Calls.CallAudioRouteCaption}"
+                                       Visibility="{Binding Calls.IsCallMicCapturing, Converter={StaticResource BoolToVis}}"
                                        Margin="0,10,0,0"
                                        FontSize="11.5"
                                        Foreground="{DynamicResource MutedTextBrush}"
@@ -844,22 +844,22 @@
                                 </Grid.ColumnDefinitions>
 
                                 <Button Grid.Column="0"
-                                        Content="{Binding CallMuteButtonLabel}"
-                                        Command="{Binding ToggleCallMuteCommand}"
-                                        Visibility="{Binding IsActiveCallPopupVisible, Converter={StaticResource BoolToVis}}"
-                                        IsEnabled="{Binding CanMuteCallMicrophone}"
+                                        Content="{Binding Calls.CallMuteButtonLabel}"
+                                        Command="{Binding Calls.ToggleCallMuteCommand}"
+                                        Visibility="{Binding Calls.IsActiveCallPopupVisible, Converter={StaticResource BoolToVis}}"
+                                        IsEnabled="{Binding Calls.CanMuteCallMicrophone}"
                                         Style="{StaticResource CallsDialSecondaryPillStyle}" />
 
                                 <Button Grid.Column="0"
                                         Content="Answer"
-                                        Command="{Binding AnswerCallCommand}"
-                                        Visibility="{Binding CanAnswerLiveCall, Converter={StaticResource BoolToVis}}"
+                                        Command="{Binding Calls.AnswerCallCommand}"
+                                        Visibility="{Binding Calls.CanAnswerLiveCall, Converter={StaticResource BoolToVis}}"
                                         Style="{StaticResource CallsDialPrimaryPillStyle}" />
 
                                 <Button Grid.Column="2"
                                         Content="End call"
-                                        Command="{Binding EndCallCommand}"
-                                        IsEnabled="{Binding CanEndLiveCall}"
+                                        Command="{Binding Calls.EndCallCommand}"
+                                        IsEnabled="{Binding Calls.CanEndLiveCall}"
                                         Height="40"
                                         Cursor="Hand"
                                         FontSize="13.5"
@@ -901,7 +901,7 @@
                             Padding="22,20,22,18"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
-                            Visibility="{Binding ShowDialerWorkspace, Converter={StaticResource BoolToVis}}">
+                            Visibility="{Binding Calls.ShowDialerWorkspace, Converter={StaticResource BoolToVis}}">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <!-- Rounded Pill Number Input Box -->
@@ -916,7 +916,7 @@
                                         <Trigger Property="IsKeyboardFocusWithin" Value="True">
                                             <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
                                         </Trigger>
-                                        <DataTrigger Binding="{Binding HasDialPadInput}" Value="True">
+                                        <DataTrigger Binding="{Binding Calls.HasDialPadInput}" Value="True">
                                             <Setter Property="BorderBrush" Value="{DynamicResource PrimaryAccentBrush}" />
                                         </DataTrigger>
                                     </Style.Triggers>
@@ -934,7 +934,7 @@
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Visible" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding HasDialPadInput}" Value="True">
+                                                <DataTrigger Binding="{Binding Calls.HasDialPadInput}" Value="True">
                                                     <Setter Property="Visibility" Value="Collapsed" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -942,7 +942,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
 
-                                <TextBox Text="{Binding DialPadInput, UpdateSourceTrigger=PropertyChanged}"
+                                <TextBox Text="{Binding Calls.DialPadInput, UpdateSourceTrigger=PropertyChanged}"
                                          Background="Transparent"
                                          BorderThickness="0"
                                          FontSize="18"
@@ -953,15 +953,15 @@
                                          VerticalContentAlignment="Center"
                                          Padding="28,0,28,0" />
 
-                                <Button Command="{Binding DialBackspaceCommand}"
-                                        Visibility="{Binding HasDialPadInput, Converter={StaticResource BoolToVis}}"
+                                <Button Command="{Binding Calls.DialBackspaceCommand}"
+                                        Visibility="{Binding Calls.HasDialPadInput, Converter={StaticResource BoolToVis}}"
                                         Style="{StaticResource CallsRowIconButtonStyle}"
                                         Width="28" Height="28"
                                         HorizontalAlignment="Right"
                                         VerticalAlignment="Center"
                                         ToolTip="Backspace (right-click to clear)">
                                     <Button.InputBindings>
-                                        <MouseBinding MouseAction="RightClick" Command="{Binding ClearDialPadCommand}" />
+                                        <MouseBinding MouseAction="RightClick" Command="{Binding Calls.ClearDialPadCommand}" />
                                     </Button.InputBindings>
                                     <Viewbox Width="15" Height="15">
                                         <Canvas Width="24" Height="24">
@@ -977,8 +977,8 @@
                         </Border>
 
                         <!-- Matched Contact Name Chip -->
-                        <TextBlock Text="{Binding DialMatchedContactLabel}"
-                                   Visibility="{Binding HasDialMatchedContact, Converter={StaticResource BoolToVis}}"
+                        <TextBlock Text="{Binding Calls.DialMatchedContactLabel}"
+                                   Visibility="{Binding Calls.HasDialMatchedContact, Converter={StaticResource BoolToVis}}"
                                    FontSize="12"
                                    FontWeight="Medium"
                                    Foreground="{DynamicResource PrimaryAccentBrush}"
@@ -988,12 +988,12 @@
                         <!-- 4x3 Oval Pill Dialer Grid -->
                         <UniformGrid Columns="3" Rows="4" Margin="-5,14,-5,0">
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="1">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="1">
                                 <TextBlock Text="1" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="2">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="2">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="2" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="ABC" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1001,7 +1001,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="3">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="3">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="3" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="DEF" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1009,7 +1009,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="4">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="4">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="4" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="GHI" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1017,7 +1017,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="5">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="5">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="5" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="JKL" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1025,7 +1025,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="6">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="6">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="6" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="MNO" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1033,7 +1033,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="7">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="7">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="7" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="PQRS" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1041,7 +1041,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="8">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="8">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="8" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="TUV" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1049,7 +1049,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="9">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="9">
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="9" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                                     <TextBlock Text="WXYZ" FontSize="9" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" />
@@ -1057,15 +1057,15 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="*">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="*">
                                 <TextBlock Text="*" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="0"
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="0"
                                     ToolTip="Click for 0, right-click for +">
                                 <Button.InputBindings>
-                                    <MouseBinding MouseAction="RightClick" Command="{Binding AppendPlusCommand}" />
+                                    <MouseBinding MouseAction="RightClick" Command="{Binding Calls.AppendPlusCommand}" />
                                 </Button.InputBindings>
                                 <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                                     <TextBlock Text="0" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
@@ -1074,7 +1074,7 @@
                             </Button>
 
                             <Button Style="{StaticResource CallsDialPadPillButtonStyle}"
-                                    Command="{Binding DialDigitCommand}" CommandParameter="#">
+                                    Command="{Binding Calls.DialDigitCommand}" CommandParameter="#">
                                 <TextBlock Text="#" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" />
                             </Button>
                         </UniformGrid>
@@ -1089,8 +1089,8 @@
 
                             <Button Grid.Column="0"
                                     Style="{StaticResource CallsDialSecondaryPillStyle}"
-                                    Command="{Binding TextNumberCommand}"
-                                    IsEnabled="{Binding CanDialNow}"
+                                    Command="{Binding Calls.TextNumberCommand}"
+                                    IsEnabled="{Binding Calls.CanDialNow}"
                                     ToolTip="Send message to entered number">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Viewbox Width="15" Height="15" Margin="0,0,7,0">
@@ -1108,8 +1108,8 @@
 
                             <Button Grid.Column="2"
                                     Style="{StaticResource CallsDialPrimaryPillStyle}"
-                                    Command="{Binding DialNumberCommand}"
-                                    IsEnabled="{Binding CanDialNow}"
+                                    Command="{Binding Calls.DialNumberCommand}"
+                                    IsEnabled="{Binding Calls.CanDialNow}"
                                     ToolTip="Call entered number">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <Viewbox Width="15" Height="15" Margin="0,0,7,0">
@@ -1133,7 +1133,7 @@
                         <!-- Call With Provider Selector (SIM slots + WhatsApp when installed, never clips) -->
                         <StackPanel Margin="0,16,0,0"
                                     HorizontalAlignment="Center"
-                                    Visibility="{Binding HasCallWithOptions, Converter={StaticResource BoolToVis}}">
+                                    Visibility="{Binding Calls.HasCallWithOptions, Converter={StaticResource BoolToVis}}">
                             <TextBlock Text="Call with"
                                        FontSize="11.5"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
@@ -1146,7 +1146,7 @@
                                     BorderThickness="1"
                                     Padding="3"
                                     HorizontalAlignment="Center">
-                                <ItemsControl ItemsSource="{Binding CallWithOptions}">
+                                <ItemsControl ItemsSource="{Binding Calls.CallWithOptions}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
                                             <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" />
@@ -1155,7 +1155,7 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate>
                                             <Button Style="{StaticResource CallsProviderPillStyle}"
-                                                    Command="{Binding DataContext.SelectCallWithOptionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                                    Command="{Binding DataContext.Calls.SelectCallWithOptionCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                                     CommandParameter="{Binding}">
                                                 <TextBlock Text="{Binding Label}"
                                                            MaxWidth="165"
@@ -1168,16 +1168,16 @@
                         </StackPanel>
                         <Expander Header="PC call audio" Margin="0,12,0,0"
                                   Foreground="{DynamicResource PrimaryTextBrush}"
-                                  Visibility="{Binding HasCallAudioDeviceOptions, Converter={StaticResource BoolToVis}}">
+                                  Visibility="{Binding Calls.HasCallAudioDeviceOptions, Converter={StaticResource BoolToVis}}">
                             <StackPanel Margin="2,6">
-                                <TextBlock Text="{Binding CallsAudioStateSummary}" TextWrapping="Wrap"
+                                <TextBlock Text="{Binding Calls.CallsAudioStateSummary}" TextWrapping="Wrap"
                                            Foreground="{DynamicResource SecondaryTextBrush}" FontSize="12" />
                                 <TextBlock Text="Speaker" Margin="0,8,0,4" />
-                                <ComboBox ItemsSource="{Binding CallSpeakers}" AutomationProperties.Name="Call speaker"
-                                          SelectedItem="{Binding SelectedCallSpeaker, Mode=TwoWay}" DisplayMemberPath="Name" />
+                                <ComboBox ItemsSource="{Binding Calls.CallSpeakers}" AutomationProperties.Name="Call speaker"
+                                          SelectedItem="{Binding Calls.SelectedCallSpeaker, Mode=TwoWay}" DisplayMemberPath="Name" />
                                 <TextBlock Text="Microphone" Margin="0,8,0,4" />
-                                <ComboBox ItemsSource="{Binding CallMicrophones}" AutomationProperties.Name="Call microphone"
-                                          SelectedItem="{Binding SelectedCallMicrophone, Mode=TwoWay}" DisplayMemberPath="Name" />
+                                <ComboBox ItemsSource="{Binding Calls.CallMicrophones}" AutomationProperties.Name="Call microphone"
+                                          SelectedItem="{Binding Calls.SelectedCallMicrophone, Mode=TwoWay}" DisplayMemberPath="Name" />
                             </StackPanel>
                         </Expander>
                     </StackPanel>

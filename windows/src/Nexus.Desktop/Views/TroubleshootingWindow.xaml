@@ -36,22 +36,22 @@
                     <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,4" />
 
                     <DockPanel MinHeight="48">
-                        <TextBlock DockPanel.Dock="Right" Text="{Binding SelectedDeviceDisplayName}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
+                        <TextBlock DockPanel.Dock="Right" Text="{Binding DevicesVm.SelectedDeviceDisplayName}" FontSize="13" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center" />
                         <TextBlock Text="Selected device" FontSize="14" FontWeight="Medium" VerticalAlignment="Center" />
                     </DockPanel>
 
                     <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" Margin="0,4,0,14" />
 
                     <WrapPanel>
-                        <Button Content="Test connection" Command="{Binding SendPingCommand}" Margin="0,0,10,6" />
+                        <Button Content="Test connection" Command="{Binding DevicesVm.SendPingCommand}" Margin="0,0,10,6" />
                         <Button Content="Copy diagnostic report" Command="{Binding CopyDiagnosticReportCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,10,6" />
                     </WrapPanel>
 
-                    <TextBlock Text="{Binding LastPingStatus}"
+                    <TextBlock Text="{Binding DevicesVm.LastPingStatus}"
                                Style="{StaticResource CaptionTextStyle}"
                                TextWrapping="Wrap"
                                Margin="0,6,0,0" />
-                    <TextBlock Text="{Binding DiagnosticReportNotice}"
+                    <TextBlock Text="{Binding Settings.DiagnosticReportNotice}"
                                Foreground="{DynamicResource PrimaryAccentBrush}"
                                FontSize="12"
                                TextWrapping="Wrap"
@@ -74,7 +74,7 @@
 
             <!-- Collapsed Advanced Technical Details -->
             <Expander Header="Advanced technical details"
-                      IsExpanded="{Binding IsTroubleshootingExpanded}"
+                      IsExpanded="{Binding Settings.IsTroubleshootingExpanded}"
                       Foreground="{DynamicResource SecondaryTextBrush}">
                 <Border Style="{DynamicResource CardBorderStyle}" CornerRadius="16" Padding="18" Margin="0,8,0,0">
                     <StackPanel>
@@ -129,29 +129,29 @@
                         <TextBlock Text="Virtual Camera (foundation)" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,8" />
 
                         <TextBlock Text="Availability" Style="{StaticResource CaptionTextStyle}" />
-                        <TextBlock Text="{Binding VirtualCameraAvailabilityText}" TextWrapping="Wrap" Margin="0,2,0,8" />
+                        <TextBlock Text="{Binding WebcamVm.VirtualCameraAvailabilityText}" TextWrapping="Wrap" Margin="0,2,0,8" />
 
                         <TextBlock Text="Native component" Style="{StaticResource CaptionTextStyle}" />
-                        <TextBlock Text="{Binding VirtualCameraComponentText}" FontFamily="{StaticResource MonoFontFamily}" TextWrapping="Wrap" Margin="0,2,0,8" />
+                        <TextBlock Text="{Binding WebcamVm.VirtualCameraComponentText}" FontFamily="{StaticResource MonoFontFamily}" TextWrapping="Wrap" Margin="0,2,0,8" />
 
                         <TextBlock Text="Registration status" Style="{StaticResource CaptionTextStyle}" />
-                        <TextBlock Text="{Binding VirtualCameraRegistrationText}" TextWrapping="Wrap" Margin="0,2,0,8" />
+                        <TextBlock Text="{Binding WebcamVm.VirtualCameraRegistrationText}" TextWrapping="Wrap" Margin="0,2,0,8" />
 
                         <TextBlock Text="Live webcam session" Style="{StaticResource CaptionTextStyle}" />
-                        <TextBlock Text="{Binding WebcamSessionStatusText}" TextWrapping="Wrap" Margin="0,2,0,2" />
-                        <TextBlock Text="{Binding WebcamMetricsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <TextBlock Text="{Binding WebcamVm.WebcamSessionStatusText}" TextWrapping="Wrap" Margin="0,2,0,2" />
+                        <TextBlock Text="{Binding WebcamVm.WebcamMetricsText}" FontFamily="{StaticResource MonoFontFamily}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
 
-                        <TextBlock Text="{Binding VirtualCameraHintText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        <TextBlock Text="{Binding WebcamVm.VirtualCameraHintText}" Style="{StaticResource CaptionTextStyle}" TextWrapping="Wrap" Margin="0,0,0,10" />
 
                         <WrapPanel Margin="0,0,0,6">
-                            <Button Content="Stop webcam session" Command="{Binding StopWebcamSessionCommand}" IsEnabled="{Binding CanStopWebcamSession}" Margin="0,0,8,6" />
-                            <Button Content="Enable diagnostic feed" Command="{Binding EnableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding CanEnableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
-                            <Button Content="Disable diagnostic feed" Command="{Binding DisableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding CanDisableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
-                            <Button Content="Repair registration" Command="{Binding RepairVirtualCameraCommand}" IsEnabled="{Binding CanRepairVirtualCamera}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
-                            <Button Content="Refresh status" Command="{Binding RefreshVirtualCameraStatusCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                            <Button Content="Stop webcam session" Command="{Binding WebcamVm.StopWebcamSessionCommand}" IsEnabled="{Binding WebcamVm.CanStopWebcamSession}" Margin="0,0,8,6" />
+                            <Button Content="Enable diagnostic feed" Command="{Binding WebcamVm.EnableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding WebcamVm.CanEnableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                            <Button Content="Disable diagnostic feed" Command="{Binding WebcamVm.DisableVirtualCameraDiagnosticCommand}" IsEnabled="{Binding WebcamVm.CanDisableVirtualCameraDiagnostic}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                            <Button Content="Repair registration" Command="{Binding WebcamVm.RepairVirtualCameraCommand}" IsEnabled="{Binding WebcamVm.CanRepairVirtualCamera}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
+                            <Button Content="Refresh status" Command="{Binding WebcamVm.RefreshVirtualCameraStatusCommand}" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,8,6" />
                         </WrapPanel>
 
-                        <TextBlock Text="{Binding VirtualCameraNotice}" Foreground="{DynamicResource PrimaryAccentBrush}" FontSize="12" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding WebcamVm.VirtualCameraNotice}" Foreground="{DynamicResource PrimaryAccentBrush}" FontSize="12" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
             </Expander>
