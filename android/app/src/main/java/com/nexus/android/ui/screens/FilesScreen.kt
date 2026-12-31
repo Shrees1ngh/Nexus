@@ -544,13 +544,13 @@ private fun PcFilesBrowser(
     onDownload: (List<String>) -> Boolean
 ) {
     val semantic = LocalNexusSemanticColors.current
-    val selectedPaths = remember(state.peerId, state.currentPath) { mutableStateOf(emptySet<String>()) }
+    val selectedPaths = remember(state.peerId, state.currentPath, state.errorMessage) { mutableStateOf(emptySet<String>()) }
 
     if (!isConnected) {
         NexusEmptyState(
             icon = NexusIcons.FolderOpen,
             title = "PC offline",
-            subtitle = "Connect to your Windows PC to browse its drives and download files."
+            subtitle = "Connect to your Windows PC to browse shared folders and download files."
         )
         return
     }
@@ -606,7 +606,9 @@ private fun PcFilesBrowser(
                         .padding(horizontal = 10.dp, vertical = 7.dp)
                 ) {
                     Text(
-                        text = state.currentPath.ifBlank { "This PC" },
+                        text = if (state.currentPath.startsWith("Z:\\") && state.currentPath.length >= 35)
+                            "Shared folder" + state.currentPath.drop(35)
+                        else state.currentPath.ifBlank { "This PC" },
                         style = MaterialTheme.typography.bodySmall,
                         color = semantic.textPrimary,
                         maxLines = 1,
@@ -654,7 +656,7 @@ private fun PcFilesBrowser(
         if (!state.isLoading && state.entries.isEmpty() && state.errorMessage == null) {
             NexusEmptyState(
                 icon = NexusIcons.FolderOpen,
-                title = "Empty folder",
+                title = if (state.currentPath.isEmpty()) "No folders have been shared." else "Empty folder",
                 subtitle = "No files or folders here."
             )
         } else {

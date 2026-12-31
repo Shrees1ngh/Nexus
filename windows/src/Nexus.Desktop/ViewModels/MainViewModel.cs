@@ -22,7 +22,7 @@ using Nexus.Runtime.ScreenMirror;
 
 namespace Nexus.Desktop.ViewModels;
 
-public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
+public sealed partial class MainViewModel : BaseViewModel, IAsyncDisposable
 {
     public const int MaxDiagnosticLogs = 250;
 
@@ -411,6 +411,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         RefreshTransferQueueAndHistory();
         RefreshFolderSyncPairs();
         RefreshWorkspaceAll();
+        LoadStorageAccess();
     }
 
     public DevicesViewModel DevicesVm { get; }
@@ -882,6 +883,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(PhoneStorageCapability));
         OnPropertyChanged(nameof(GalleryCapability));
         OnPropertyChanged(nameof(ClipboardCapability));
+        LoadStorageAccess();
         Files.HandleSelectedDeviceChanged(value, _selectedFilesTab == FilesTab.Gallery);
     }
 
@@ -1187,7 +1189,7 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        ClosePhoneGalleryPreview(deferCleanup: false);
+        ClosePhoneGalleryPreview();
         await _countdownTimer.DisposeAsync();
 
         _controller.StatusChanged -= OnStatusChanged;
@@ -1395,7 +1397,9 @@ public sealed class MainViewModel : BaseViewModel, IAsyncDisposable
     public void UpdatePhoneGalleryLayout(double availableWidth) => Files.UpdatePhoneGalleryLayout(availableWidth);
     private void OpenPhoneGallery() => Files.OpenPhoneGallery();
     private void EnsurePhoneGalleryLoaded(bool resetToAll = false) => Files.EnsurePhoneGalleryLoaded(resetToAll);
-    private void ClosePhoneGalleryPreview(bool deferCleanup, bool closeWindow = true) => Files.ClosePhoneGalleryPreview(deferCleanup, closeWindow);
+    public void ToggleGalleryVideo() => Files.ToggleGalleryVideo();
+    private void ClosePhoneGalleryPreview() => Files.ClosePhoneGalleryPreview(closeWindow: true);
+    private void ClosePhoneGalleryPreview(bool deferCleanup, bool closeWindow = true) => Files.ClosePhoneGalleryPreview(closeWindow);
     public void OnPhoneGalleryViewerWindowClosed() => Files.OnPhoneGalleryViewerWindowClosed();
     private void ApplyPhoneGallerySnapshot(PhoneGalleryDeviceSnapshot snapshot) => Files.ApplyPhoneGallerySnapshot(snapshot);
 

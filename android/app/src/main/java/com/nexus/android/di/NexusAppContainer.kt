@@ -784,6 +784,8 @@ class NexusAppContainer(appContext: Context) : NexusRuntimeGateway {
                 pcRemoteController.onSessionChanged(activeTrustedPcRemotePeer())
                 val connected = snap.state == ConnectionState.PairedReady
                 if (!connected) {
+                    phoneGalleryManager.disconnect()
+                    pcStorageBrowserManager.disconnect()
                     ScreenMirrorController.onHostDisconnected(context)
                 }
                 pcDisplayController.onConnectionChanged(connected)

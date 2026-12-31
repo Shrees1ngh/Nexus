@@ -2,6 +2,9 @@ using System.Collections.Concurrent;
 using Microsoft.Data.Sqlite;
 using Nexus.Core.Security;
 
+using System.Security.Cryptography;
+using Nexus.Runtime.PcStorage;
+
 namespace Nexus.Host.Storage;
 
 public sealed record TrustedDeviceRecord(
@@ -58,6 +61,10 @@ public sealed class TrustedDeviceStore
                 LastSeenAtUtc TEXT NOT NULL,
                 RevokedAtUtc TEXT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS StorageGrants (DeviceId TEXT PRIMARY KEY, Policy BLOB NOT NULL);
+            CREATE TRIGGER IF NOT EXISTS ResetStorageGrant AFTER UPDATE OF RevokedAtUtc, PairedAtUtc ON TrustedDevices
+            BEGIN DELETE FROM StorageGrants WHERE DeviceId = NEW.DeviceId; END;
 
             CREATE TABLE IF NOT EXISTS PairingCommits (
                 PairingId TEXT PRIMARY KEY,
@@ -253,6 +260,37 @@ public sealed class TrustedDeviceStore
                 (_, prev) => prev with { RevokedAtUtc = utcNow });
         }
         return updated;
+    }
+
+    public StorageAccess ReadStorageAccess(string id)
+    {
+        try
+        {
+            using var conn = OpenConnection();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT Policy FROM StorageGrants JOIN TrustedDevices USING(DeviceId) WHERE DeviceId=$id AND RevokedAtUtc IS NULL";
+            cmd.Parameters.AddWithValue("$id", id);
+            if (cmd.ExecuteScalar() is byte[] blob)
+            {
+                var bytes = ProtectedData.Unprotect(blob, System.Text.Encoding.UTF8.GetBytes(id), DataProtectionScope.CurrentUser);
+                var access = System.Text.Json.JsonSerializer.Deserialize<StorageAccess>(bytes);
+                if (access?.Folders is { Length: <= 64 } && access.Folders.All(f =>
+                    f is { Path.Length: > 3, Identity.Length: 40 } && f.Id != Guid.Empty)) return access;
+            }
+        }
+        catch (Exception) { return StorageAccess.Off; }
+        return StorageAccess.Off;
+    }
+
+    public void SaveStorageAccess(string id, StorageAccess access)
+    {
+        using var conn = OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "INSERT OR REPLACE INTO StorageGrants SELECT DeviceId, $policy FROM TrustedDevices WHERE DeviceId=$id AND RevokedAtUtc IS NULL";
+        cmd.Parameters.AddWithValue("$id", id);
+        cmd.Parameters.AddWithValue("$policy", ProtectedData.Protect(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(access),
+            System.Text.Encoding.UTF8.GetBytes(id), DataProtectionScope.CurrentUser));
+        if (cmd.ExecuteNonQuery() != 1) throw new InvalidOperationException();
     }
 
     private SqliteConnection OpenConnection()

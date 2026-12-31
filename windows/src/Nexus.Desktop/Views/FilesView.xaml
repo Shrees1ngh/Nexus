@@ -872,19 +872,20 @@
                                                 </Border.Style>
                                                 <Grid Height="{Binding DataContext.ThumbnailHeight, RelativeSource={RelativeSource AncestorType=ItemsControl}}"
                                                       ClipToBounds="True">
-                                                    <Image Source="{Binding Thumbnail}"
-                                                           Stretch="UniformToFill"
+                                                    <Grid Background="Transparent"
                                                            MouseLeftButtonUp="OnPhoneGalleryThumbnailClick"
                                                            Loaded="OnPhoneGalleryThumbnailLoaded"
                                                            Unloaded="OnPhoneGalleryThumbnailUnloaded"
-                                                           DataContextChanged="OnPhoneGalleryThumbnailDataContextChanged" />
+                                                           DataContextChanged="OnPhoneGalleryThumbnailDataContextChanged">
+                                                        <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                                    </Grid>
                                                     <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
                                                               HorizontalAlignment="Left"
                                                               VerticalAlignment="Top"
                                                               Margin="8"
                                                               ToolTip="Select media"
                                                               Background="#CC101215" />
-                                                    <Border Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}"
+                                                    <Border IsHitTestVisible="False" Visibility="{Binding IsVideo, Converter={StaticResource BoolToVis}}"
                                                             Background="#CC141617"
                                                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                                                             BorderThickness="1"

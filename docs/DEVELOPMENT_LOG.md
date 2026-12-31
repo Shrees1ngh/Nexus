@@ -1,5 +1,11 @@
 # Nexus Development Log
 
+## Gallery and PC storage privacy
+
+Photo previews now use bounded JPEG messages over the authenticated session. The viewer releases images on close and supports drag-to-pan. Download and Share remain explicit exports. The viewer streams video in bounded ranges from Android and renders frames through Windows MediaPlayer. Thumbnail responses update individual visible cards and Android falls back to sampling when the system thumbnail is unavailable.
+
+PC storage now requires separate read-only folder grants for each phone. Windows validates virtual paths at listing, queue, offer and download time. Permission changes cancel remote transfers and clear the Android browser. Existing installations start without grants. Added synthetic filesystem, persistence, preview routing and Android state tests.
+
 ## 2026-12-28 — Control in the mirrored screen
 
 Windows 0.7.0.9 and Android build 15 add an opt-in control session to both mirror viewers. Pointer actions, Back, Home and text use the existing paired Cross Control channel. Tests cover coordinate mapping, authorization scope, session acknowledgement, input bounds and stop. Live device interaction requires the user's Android capture approval.

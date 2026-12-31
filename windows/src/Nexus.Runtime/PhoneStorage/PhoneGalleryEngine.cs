@@ -26,8 +26,8 @@ public sealed record PhoneGalleryDeviceSnapshot(
 
 public sealed record PhoneGalleryPreviewReadyEvent(
     string DeviceId,
-    string LocalPath,
-    string MediaType,
+    byte[] Bytes,
+    CancellationToken Cancellation,
     string ItemId);
 
 public sealed record PhoneGalleryShareReadyEvent(
@@ -36,9 +36,29 @@ public sealed record PhoneGalleryShareReadyEvent(
 
 public sealed class PhoneGalleryEngine : IDisposable
 {
+    private sealed class PreviewBuffer(string itemId, string requestId) : IDisposable
+    {
+        public string ItemId => itemId;
+        public string RequestId => requestId;
+        public TaskCompletionSource<byte[]>? Video { get; init; }
+        public bool Complete;
+        public int Next;
+        public int Count;
+        public MemoryStream Bytes { get; set; } = new();
+        public CancellationTokenSource Cancellation { get; } = new();
+        public void Dispose()
+        {
+            if (Cancellation.IsCancellationRequested) return;
+            Cancellation.Cancel();
+            Cancellation.Dispose();
+            Bytes.Dispose();
+        }
+    }
+
     private sealed class PeerState
     {
         public string SessionId { get; set; } = string.Empty;
+        public PreviewBuffer? Preview;
         public bool IsSupported { get; set; }
         public bool AccessGranted { get; set; }
         public string AccessScope { get; set; } = "none";
@@ -58,7 +78,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         public string? ActiveAlbumsRequestId { get; set; }
         public Dictionary<string, string> PendingThumbnailRequests { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, byte[]> ThumbnailCache { get; } = new(StringComparer.Ordinal);
-        public Queue<string> ThumbnailCacheOrder { get; } = new();
+        public LinkedList<string> ThumbnailCacheOrder { get; } = new();
     }
 
     private sealed class PendingTransfer
@@ -68,8 +88,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         public required string BatchId { get; init; }
         public required string Purpose { get; init; }
         public required string DestinationDirectory { get; init; }
-        public required string MediaType { get; init; }
-        public required string ItemId { get; init; }
+        public required List<string> ItemIds { get; init; }
         public required DateTimeOffset CreatedAtUtc { get; init; }
         public int ExpectedFiles { get; set; }
         public int TerminalCount { get; set; }
@@ -84,30 +103,27 @@ public sealed class PhoneGalleryEngine : IDisposable
     private readonly Dictionary<string, PeerState> _peers = new(StringComparer.Ordinal);
     private readonly List<PendingTransfer> _pendingTransfers = [];
     private readonly Dictionary<string, PendingTransfer> _transferTargets = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _previewDirectories = new(StringComparer.OrdinalIgnoreCase);
     private bool _disposed;
 
-    private static readonly string PreviewRoot = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Nexus",
-        "PhoneGalleryPreview");
     private static readonly string ShareRoot = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "Nexus",
         "PhoneGalleryShare");
-    private const int MaxCachedThumbnailsPerPeer = 96;
+    private readonly int _thumbnailLimit;
     private const string ItemUnavailableErrorCode = "item_unavailable";
 
     public event Action<string>? StateChanged;
+    public event Action<(string Device, string Item)>? ThumbnailChanged;
     public event Action<PhoneGalleryPreviewReadyEvent>? PreviewReady;
     public event Action<PhoneGalleryShareReadyEvent>? ShareReady;
 
     public PhoneGalleryEngine(
         Func<string, string, string, object, bool> sendControlMessage,
-        Action<string>? log = null)
+        Action<string>? log = null, int thumbnailLimit = 96)
     {
         _sendControlMessage = sendControlMessage;
         _log = log;
+        _thumbnailLimit = Math.Clamp(thumbnailLimit, 1, 256);
     }
 
     public void OnPeerConnected(string deviceId, IReadOnlyList<string> capabilities, string sessionId)
@@ -116,6 +132,8 @@ public sealed class PhoneGalleryEngine : IDisposable
         lock (_lock)
         {
             if (_disposed) return;
+            if (_peers.TryGetValue(deviceId, out var previous) && previous.SessionId == sessionId) return;
+            previous?.Preview?.Dispose();
             _peers[deviceId] = new PeerState
             {
                 SessionId = sessionId,
@@ -133,7 +151,7 @@ public sealed class PhoneGalleryEngine : IDisposable
     {
         lock (_lock)
         {
-            _peers.Remove(deviceId);
+            if (_peers.Remove(deviceId, out var previous)) previous.Preview?.Dispose();
             _pendingTransfers.RemoveAll(t => t.DeviceId == deviceId && t.ActiveTransferIds.Count == 0);
         }
         StateChanged?.Invoke(deviceId);
@@ -143,7 +161,7 @@ public sealed class PhoneGalleryEngine : IDisposable
     {
         lock (_lock)
         {
-            _peers.Remove(deviceId);
+            if (_peers.Remove(deviceId, out var previous)) previous.Preview?.Dispose();
             var targets = _pendingTransfers.Where(t => t.DeviceId == deviceId).ToHashSet();
             _pendingTransfers.RemoveAll(t => t.DeviceId == deviceId);
             foreach (var transferId in _transferTargets
@@ -336,7 +354,12 @@ public sealed class PhoneGalleryEngine : IDisposable
             {
                 return null;
             }
-            if (peer.ThumbnailCache.TryGetValue(itemId, out var cached)) return cached;
+            if (peer.ThumbnailCache.TryGetValue(itemId, out var cached))
+            {
+                peer.ThumbnailCacheOrder.Remove(itemId);
+                peer.ThumbnailCacheOrder.AddLast(itemId);
+                return cached;
+            }
             return peer.Items.FirstOrDefault(item => item.Media.ItemId == itemId)?.ThumbnailBytes;
         }
     }
@@ -347,8 +370,107 @@ public sealed class PhoneGalleryEngine : IDisposable
         string destinationDirectory) =>
         RequestTransfer(deviceId, itemIds, destinationDirectory, "download");
 
-    public (bool Sent, string? ErrorMessage) RequestPreview(string deviceId, string itemId) =>
-        RequestTransfer(deviceId, [itemId], null, "preview");
+    public (bool Sent, string? ErrorMessage) RequestPreview(string deviceId, string itemId, int size = 1600)
+    {
+        CancelImage(deviceId);
+        lock (_lock)
+        {
+            if (!_peers.TryGetValue(deviceId, out var peer) || !peer.AccessGranted ||
+                !peer.Items.Any(item => item.Media.ItemId == itemId && item.Media.MediaType == "image"))
+                return (false, "Preview unavailable. Use Download to save the original video or photo.");
+            var preview = peer.Preview = new(itemId, NewRequestId());
+            if (_sendControlMessage(deviceId, peer.SessionId, MessageTypes.PhoneGalleryThumbnailRequest,
+                new PhoneGalleryThumbnailRequestPayload(itemId, "image", preview.RequestId, size)))
+            {
+                _ = ExpirePreviewAsync(deviceId, preview, preview.Cancellation.Token);
+                return (true, null);
+            }
+            preview.Dispose();
+            peer.Preview = null;
+            return (false, "Could not request a preview.");
+        }
+    }
+
+    public Stream? OpenVideo(string deviceId, string itemId)
+    {
+        CancelImage(deviceId);
+        lock (_lock)
+        {
+            if (!_peers.TryGetValue(deviceId, out var peer) || !peer.AccessGranted) return null;
+            var media = peer.Items.FirstOrDefault(i => i.Media.ItemId == itemId)?.Media;
+            if (media is not { MediaType: "video", SizeBytes: > 0 }) return null;
+            return new GalleryVideoStream(media.SizeBytes, (offset, count, ct) =>
+                ReadVideoAsync(deviceId, peer, itemId, offset, count, ct));
+        }
+    }
+
+    private async Task<byte[]> ReadVideoAsync(string device, PeerState owner, string item, long offset, int count, CancellationToken ct)
+    {
+        var result = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var range = new PreviewBuffer(item, NewRequestId()) { Video = result };
+        var token = range.Cancellation.Token;
+        lock (_lock)
+        {
+            if (!_peers.TryGetValue(device, out var peer) || peer != owner || !peer.AccessGranted ||
+                peer.Preview is not null || ct.IsCancellationRequested) throw new OperationCanceledException();
+            peer.Preview = range;
+        }
+        try
+        {
+            if (!_sendControlMessage(device, owner.SessionId, MessageTypes.PhoneGalleryThumbnailRequest,
+                new PhoneGalleryThumbnailRequestPayload(item, "video", range.RequestId, VideoOffset: offset, VideoCount: count)))
+                throw new IOException();
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, ct);
+            var bytes = await result.Task.WaitAsync(TimeSpan.FromSeconds(15), linked.Token).ConfigureAwait(false);
+            return bytes.Length == count ? bytes : throw new IOException();
+        }
+        finally
+        {
+            lock (_lock)
+            {
+                if (owner.Preview == range) owner.Preview = null;
+            }
+        }
+    }
+
+    private async Task ExpirePreviewAsync(string deviceId, PreviewBuffer preview, CancellationToken token)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(20), token).ConfigureAwait(false); }
+        catch (OperationCanceledException) { return; }
+        lock (_lock)
+        {
+            if (token.IsCancellationRequested || preview.Complete) return;
+            preview.Complete = true;
+            preview.Bytes.Dispose();
+            preview.Bytes = new();
+        }
+        PreviewReady?.Invoke(new(deviceId, [], token, preview.ItemId));
+    }
+
+    public void CancelImage(string deviceId, string? thumbnailId = null)
+    {
+        lock (_lock)
+        {
+            if (!_peers.TryGetValue(deviceId, out var peer)) return;
+            string id;
+            string request;
+            if (thumbnailId is null && peer.Preview is { } preview)
+            {
+                id = preview.ItemId;
+                request = preview.RequestId;
+                preview.Dispose();
+                peer.Preview = null;
+            }
+            else if (thumbnailId is not null && peer.PendingThumbnailRequests.Remove(thumbnailId, out var pending))
+            {
+                id = thumbnailId;
+                request = pending;
+            }
+            else return;
+            _sendControlMessage(deviceId, peer.SessionId, MessageTypes.PhoneGalleryThumbnailRequest,
+                new PhoneGalleryThumbnailRequestPayload(id, "image", request, Cancel: true));
+        }
+    }
 
     public (bool Sent, string? ErrorMessage) RequestShare(
         string deviceId,
@@ -373,7 +495,6 @@ public sealed class PhoneGalleryEngine : IDisposable
         string sessionId;
         string batchId = Guid.NewGuid().ToString("N")[..12];
         string targetDirectory;
-        string mediaType = string.Empty;
         var distinctItemIds = itemIds.Distinct(StringComparer.Ordinal).ToList();
         if (distinctItemIds.Any(id =>
                 string.IsNullOrWhiteSpace(id) ||
@@ -390,23 +511,13 @@ public sealed class PhoneGalleryEngine : IDisposable
             {
                 return (false, "Phone gallery is unavailable or access has not been granted.");
             }
-            if (purpose == "preview" && distinctItemIds.Count != 1)
-            {
-                return (false, "Select one photo or video to preview.");
-            }
-            if (purpose == "preview")
-            {
-                var selected = peer.Items.FirstOrDefault(item => item.Media.ItemId == distinctItemIds[0]);
-                if (selected is null || selected.Media.MediaType is not ("image" or "video"))
-                {
-                    return (false, "The selected gallery item is no longer available.");
-                }
-                mediaType = selected.Media.MediaType;
-            }
+            PruneExpiredTransfersLocked();
+            if (purpose == "download" && _pendingTransfers.Any(t => t.DeviceId == deviceId &&
+                t.Purpose == purpose && t.ItemIds.Intersect(distinctItemIds).Any()))
+                return (false, "A selected item is already downloading.");
             sessionId = peer.SessionId;
             targetDirectory = purpose switch
             {
-                "preview" => Path.Combine(PreviewRoot, batchId),
                 "share" => Path.Combine(ShareRoot, batchId),
                 _ => Path.GetFullPath(destinationDirectory!)
             };
@@ -417,12 +528,10 @@ public sealed class PhoneGalleryEngine : IDisposable
                 BatchId = batchId,
                 Purpose = purpose,
                 DestinationDirectory = targetDirectory,
-                MediaType = mediaType,
-                ItemId = distinctItemIds[0],
+                ItemIds = distinctItemIds,
                 CreatedAtUtc = DateTimeOffset.UtcNow
             };
             _pendingTransfers.Add(target);
-            if (purpose == "preview") _previewDirectories.Add(targetDirectory);
         }
 
         try
@@ -432,12 +541,12 @@ public sealed class PhoneGalleryEngine : IDisposable
         catch (IOException ex)
         {
             RemovePendingTransfer(target);
-            return (false, $"Could not prepare the gallery destination: {ex.Message}");
+            return (false, $"Could not prepare the gallery destination: {ex.GetType().Name}");
         }
         catch (UnauthorizedAccessException ex)
         {
             RemovePendingTransfer(target);
-            return (false, $"Could not access the gallery destination: {ex.Message}");
+            return (false, $"Could not access the gallery destination: {ex.GetType().Name}");
         }
 
         var request = new PhoneGalleryTransferRequestPayload(
@@ -464,6 +573,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         {
             PruneExpiredTransfersLocked();
             var target = _pendingTransfers.FirstOrDefault(t =>
+                _peers.TryGetValue(t.DeviceId, out var peer) && peer.SessionId == t.SessionId &&
                 t.DeviceId == snapshot.PeerDeviceId &&
                 t.BatchId == snapshot.BatchId);
             if (target is null) return false;
@@ -479,12 +589,17 @@ public sealed class PhoneGalleryEngine : IDisposable
     {
         if (snapshot.Direction != FileTransferDirection.AndroidToWindows) return;
 
-        PhoneGalleryPreviewReadyEvent? previewEvent = null;
         PhoneGalleryShareReadyEvent? shareEvent = null;
         string? changedDeviceId = null;
         lock (_lock)
         {
             if (!_transferTargets.TryGetValue(snapshot.TransferId, out var target)) return;
+            if (!_peers.TryGetValue(target.DeviceId, out var owner) || owner.SessionId != target.SessionId)
+            {
+                _transferTargets.Remove(snapshot.TransferId);
+                _pendingTransfers.Remove(target);
+                return;
+            }
             changedDeviceId = target.DeviceId;
             var terminal = snapshot.State is
                 FileTransferState.Completed or
@@ -500,7 +615,6 @@ public sealed class PhoneGalleryEngine : IDisposable
                         : 0;
                     var activity = target.Purpose switch
                     {
-                        "preview" => "Loading original",
                         "share" => "Preparing selected media",
                         _ => "Downloading"
                     };
@@ -530,7 +644,6 @@ public sealed class PhoneGalleryEngine : IDisposable
                     var verb = target.Purpose switch
                     {
                         "download" => "Downloaded",
-                        "preview" => "Loaded",
                         _ => "Received"
                     };
                     peer.StatusMessage = target.TerminalCount < expected
@@ -542,62 +655,17 @@ public sealed class PhoneGalleryEngine : IDisposable
                 if (target.TerminalCount >= expected)
                 {
                     _pendingTransfers.Remove(target);
-                    if (target.Purpose == "preview" && target.CompletedPaths.Count == 1)
-                    {
-                        previewEvent = new PhoneGalleryPreviewReadyEvent(
-                            target.DeviceId,
-                            target.CompletedPaths[0],
-                            target.MediaType,
-                            target.ItemId);
-                    }
-                    else if (target.Purpose == "share" && target.CompletedPaths.Count > 0)
+                    if (target.Purpose == "share" && target.CompletedPaths.Count > 0)
                     {
                         shareEvent = new PhoneGalleryShareReadyEvent(target.DeviceId, target.CompletedPaths.ToList());
-                    }
-                    else if (target.Purpose == "preview")
-                    {
-                        if (_peers.TryGetValue(target.DeviceId, out var failedPeer))
-                        {
-                            failedPeer.ErrorMessage = "The original media transfer failed.";
-                        }
-                        _previewDirectories.Remove(target.DestinationDirectory);
-                        TryDeleteOwnedDirectory(target.DestinationDirectory, PreviewRoot);
                     }
                 }
             }
         }
-        if (previewEvent is not null) PreviewReady?.Invoke(previewEvent);
         if (shareEvent is not null) ShareReady?.Invoke(shareEvent);
         if (changedDeviceId is not null) StateChanged?.Invoke(changedDeviceId);
     }
 
-    public bool DeletePreviewFile(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        var fullPath = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(fullPath);
-        if (directory is null || !IsDirectChild(directory, PreviewRoot)) return false;
-        try
-        {
-            if (File.Exists(fullPath)) File.Delete(fullPath);
-            if (Directory.Exists(directory) && !Directory.EnumerateFileSystemEntries(directory).Any())
-            {
-                Directory.Delete(directory);
-            }
-            lock (_lock) _previewDirectories.Remove(directory);
-            return true;
-        }
-        catch (IOException ex)
-        {
-            _log?.Invoke($"[PhoneGallery] Could not remove preview file: {ex.Message}");
-            return false;
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            _log?.Invoke($"[PhoneGallery] Could not remove preview file: {ex.Message}");
-            return false;
-        }
-    }
 
     public void HandleIncomingControlMessage(string deviceId, string sessionId, string messageType, JsonElement? payload)
     {
@@ -628,7 +696,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         try { status = payload.Deserialize<PhoneGalleryAccessStatusPayload>(ProtocolJson.Options); }
         catch (JsonException ex)
         {
-            _log?.Invoke($"[PhoneGallery] Invalid access status from {deviceId}: {ex.Message}");
+            _log?.Invoke($"[PhoneGallery] Invalid access status from {deviceId}: {ex.GetType().Name}");
             SetError(deviceId, "The phone returned an invalid gallery access status.", sessionId);
             return;
         }
@@ -645,8 +713,12 @@ public sealed class PhoneGalleryEngine : IDisposable
             {
                 peer.Items.Clear();
                 peer.Albums.Clear();
+                peer.Preview?.Dispose();
+                peer.Preview = null;
                 peer.ThumbnailCache.Clear();
                 peer.ThumbnailCacheOrder.Clear();
+                peer.ActiveListRequestId = null;
+                peer.ActiveAlbumsRequestId = null;
                 peer.PendingThumbnailRequests.Clear();
                 peer.HasMore = false;
                 peer.IsLoading = false;
@@ -670,7 +742,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         try { response = payload.Deserialize<PhoneGalleryListResponsePayload>(ProtocolJson.Options); }
         catch (JsonException ex)
         {
-            _log?.Invoke($"[PhoneGallery] Invalid media listing from {deviceId}: {ex.Message}");
+            _log?.Invoke($"[PhoneGallery] Invalid media listing from {deviceId}: {ex.GetType().Name}");
             SetError(deviceId, "The phone returned an invalid gallery listing.", sessionId);
             return;
         }
@@ -678,7 +750,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         lock (_lock)
         {
             if (!_peers.TryGetValue(deviceId, out var peer) || peer.SessionId != sessionId ||
-                peer.ActiveListRequestId != response.RequestId)
+                !peer.AccessGranted || peer.ActiveListRequestId is null || peer.ActiveListRequestId != response.RequestId)
             {
                 return;
             }
@@ -730,7 +802,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         try { response = payload.Deserialize<PhoneGalleryAlbumsResponsePayload>(ProtocolJson.Options); }
         catch (JsonException ex)
         {
-            _log?.Invoke($"[PhoneGallery] Invalid album listing from {deviceId}: {ex.Message}");
+            _log?.Invoke($"[PhoneGallery] Invalid album listing from {deviceId}: {ex.GetType().Name}");
             SetError(deviceId, "The phone returned an invalid album listing.", sessionId);
             return;
         }
@@ -738,7 +810,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         lock (_lock)
         {
             if (!_peers.TryGetValue(deviceId, out var peer) || peer.SessionId != sessionId ||
-                peer.ActiveAlbumsRequestId != response.RequestId)
+                !peer.AccessGranted || peer.ActiveAlbumsRequestId is null || peer.ActiveAlbumsRequestId != response.RequestId)
             {
                 return;
             }
@@ -773,11 +845,48 @@ public sealed class PhoneGalleryEngine : IDisposable
         try { response = payload.Deserialize<PhoneGalleryThumbnailResponsePayload>(ProtocolJson.Options); }
         catch (JsonException ex)
         {
-            _log?.Invoke($"[PhoneGallery] Invalid thumbnail response from {deviceId}: {ex.Message}");
+            _log?.Invoke($"[PhoneGallery] Invalid thumbnail response from {deviceId}: {ex.GetType().Name}");
             return;
         }
         if (response is null) return;
-
+        if (string.IsNullOrEmpty(response.ItemId)) return;
+        PhoneGalleryPreviewReadyEvent? ready = null;
+        lock (_lock)
+        {
+            if (!_peers.TryGetValue(deviceId, out var current) || current.SessionId != sessionId || !current.AccessGranted) return;
+            if (current.Preview is { } preview && preview.RequestId == response.RequestId)
+            {
+                if (preview.Complete) return;
+                var valid = preview.ItemId == response.ItemId && response.TotalChunks is >= 1 and <= 256 &&
+                    response.ChunkIndex == preview.Next && (preview.Next == 0 || preview.Count == response.TotalChunks) &&
+                    response.DataBase64 is { Length: > 0 and <= 10924 };
+                if (valid)
+                {
+                    Span<byte> chunk = stackalloc byte[8192];
+                    valid = Convert.TryFromBase64String(response.DataBase64!, chunk, out var written) && written > 0;
+                    if (valid)
+                    {
+                        preview.Bytes.Write(chunk[..written]);
+                        preview.Count = response.TotalChunks;
+                        if (++preview.Next < preview.Count) return;
+                    }
+                }
+                preview.Complete = true;
+                if (preview.Video is { } video)
+                {
+                    video.TrySetResult(valid && response.MimeType == "application/octet-stream" ? preview.Bytes.ToArray() : []);
+                    return;
+                }
+                ready = new(deviceId, valid ? preview.Bytes.ToArray() : [], preview.Cancellation.Token, preview.ItemId);
+                preview.Bytes.Dispose();
+                preview.Bytes = new();
+            }
+        }
+        if (ready is not null)
+        {
+            PreviewReady?.Invoke(ready);
+            return;
+        }
         byte[]? imageBytes = null;
         if (!string.IsNullOrWhiteSpace(response.DataBase64))
         {
@@ -821,7 +930,7 @@ public sealed class PhoneGalleryEngine : IDisposable
                 }
             }
         }
-        StateChanged?.Invoke(deviceId);
+        ThumbnailChanged?.Invoke((deviceId, response.ItemId));
     }
 
     private void HandleTransferResponse(string deviceId, string sessionId, JsonElement payload)
@@ -830,12 +939,11 @@ public sealed class PhoneGalleryEngine : IDisposable
         try { response = payload.Deserialize<PhoneGalleryTransferResponsePayload>(ProtocolJson.Options); }
         catch (JsonException ex)
         {
-            _log?.Invoke($"[PhoneGallery] Invalid transfer response from {deviceId}: {ex.Message}");
+            _log?.Invoke($"[PhoneGallery] Invalid transfer response from {deviceId}: {ex.GetType().Name}");
             SetError(deviceId, "The phone returned an invalid media transfer response.", sessionId);
             return;
         }
         if (response is null) return;
-        PendingTransfer? rejectedTarget = null;
         string? refreshCollection = null;
         string? refreshAlbumId = null;
         string? refreshSearchQuery = null;
@@ -848,7 +956,6 @@ public sealed class PhoneGalleryEngine : IDisposable
             if (!response.Accepted && target is not null)
             {
                 _pendingTransfers.Remove(target);
-                rejectedTarget = target;
             }
             else if (response.Accepted && target is not null)
             {
@@ -856,19 +963,13 @@ public sealed class PhoneGalleryEngine : IDisposable
             }
             peer.StatusMessage = response.Message;
             peer.ErrorMessage = response.Accepted ? null : response.Message ?? "Phone could not start the media transfer.";
-            if (!response.Accepted && response.ErrorCode == ItemUnavailableErrorCode &&
-                rejectedTarget?.Purpose != "preview")
+            if (!response.Accepted && response.ErrorCode == ItemUnavailableErrorCode)
             {
                 refreshCollection = peer.Collection;
                 refreshAlbumId = peer.AlbumId;
                 refreshSearchQuery = peer.SearchQuery;
                 refreshSortOrder = peer.SortOrder;
             }
-        }
-        if (rejectedTarget?.Purpose == "preview")
-        {
-            lock (_lock) _previewDirectories.Remove(rejectedTarget.DestinationDirectory);
-            TryDeleteOwnedDirectory(rejectedTarget.DestinationDirectory, PreviewRoot);
         }
         StateChanged?.Invoke(deviceId);
         if (refreshCollection is not null)
@@ -919,16 +1020,17 @@ public sealed class PhoneGalleryEngine : IDisposable
         return sent;
     }
 
-    private static void CacheThumbnail(PeerState peer, string itemId, byte[] bytes)
+    private void CacheThumbnail(PeerState peer, string itemId, byte[] bytes)
     {
         if (!peer.ThumbnailCache.ContainsKey(itemId))
         {
-            peer.ThumbnailCacheOrder.Enqueue(itemId);
+            peer.ThumbnailCacheOrder.AddLast(itemId);
         }
         peer.ThumbnailCache[itemId] = bytes;
-        while (peer.ThumbnailCache.Count > MaxCachedThumbnailsPerPeer &&
-               peer.ThumbnailCacheOrder.TryDequeue(out var oldest))
+        while (peer.ThumbnailCache.Count > _thumbnailLimit &&
+               peer.ThumbnailCacheOrder.First is { Value: var oldest })
         {
+            peer.ThumbnailCacheOrder.RemoveFirst();
             peer.ThumbnailCache.Remove(oldest);
             var index = peer.Items.FindIndex(item => item.Media.ItemId == oldest);
             if (index >= 0)
@@ -1001,9 +1103,7 @@ public sealed class PhoneGalleryEngine : IDisposable
         lock (_lock)
         {
             _pendingTransfers.Remove(target);
-            _previewDirectories.Remove(target.DestinationDirectory);
         }
-        if (target.Purpose == "preview") TryDeleteOwnedDirectory(target.DestinationDirectory, PreviewRoot);
     }
 
     private void PruneExpiredTransfersLocked()
@@ -1015,57 +1115,19 @@ public sealed class PhoneGalleryEngine : IDisposable
         foreach (var target in expired)
         {
             _pendingTransfers.Remove(target);
-            if (target.Purpose == "preview")
-            {
-                _previewDirectories.Remove(target.DestinationDirectory);
-                TryDeleteOwnedDirectory(target.DestinationDirectory, PreviewRoot);
-            }
         }
     }
 
     private static string NewRequestId() => Guid.NewGuid().ToString("N")[..12];
-
-    private static bool IsDirectChild(string directory, string root)
-    {
-        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var fullDirectory = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        return string.Equals(Path.GetDirectoryName(fullDirectory), fullRoot, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static void TryDeleteOwnedDirectory(string directory, string root)
-    {
-        if (!IsDirectChild(directory, root) || !Directory.Exists(directory)) return;
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(directory))
-            {
-                File.Delete(file);
-            }
-            Directory.Delete(directory);
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
-        }
-    }
-
     public void Dispose()
     {
-        List<string> previewDirectories;
         lock (_lock)
         {
             _disposed = true;
+            foreach (var peer in _peers.Values) peer.Preview?.Dispose();
             _peers.Clear();
             _pendingTransfers.Clear();
             _transferTargets.Clear();
-            previewDirectories = _previewDirectories.ToList();
-            _previewDirectories.Clear();
-        }
-        foreach (var directory in previewDirectories)
-        {
-            TryDeleteOwnedDirectory(directory, PreviewRoot);
         }
     }
 }

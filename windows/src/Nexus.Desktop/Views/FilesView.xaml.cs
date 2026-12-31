@@ -52,6 +52,8 @@ public partial class FilesView : UserControl
 
     private void OnPhoneGalleryThumbnailDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        if (DataContext is MainViewModel vm && e.OldValue is PhoneGalleryItemView old)
+            vm.ReleasePhoneGalleryThumbnail(old);
         RequestPhoneGalleryThumbnail(sender);
     }
 
@@ -91,7 +93,8 @@ public partial class FilesView : UserControl
         if (DataContext is MainViewModel vm &&
             sender is FrameworkElement { DataContext: PhoneGalleryItemView item })
         {
-            vm.PhoneGalleryRequestThumbnailCommand.Execute(item);
+            if (((FrameworkElement)sender).IsLoaded)
+                vm.PhoneGalleryRequestThumbnailCommand.Execute(item);
         }
     }
 

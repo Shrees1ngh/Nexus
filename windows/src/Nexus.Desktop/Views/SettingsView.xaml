@@ -325,6 +325,45 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
+                    <!-- PC Storage Access (integrated from teammate commit 2641766) -->
+                    <StackPanel Margin="0,16,0,16" Visibility="{Binding DevicesVm.HasPairedDevices, Converter={StaticResource BoolToVis}}">
+                        <TextBlock Text="PC Storage Access" FontSize="18" FontWeight="SemiBold" />
+                        <TextBlock Text="This phone can browse and download only the folders you share. Files are read-only."
+                                   TextWrapping="Wrap" Style="{StaticResource CaptionTextStyle}" Margin="0,4,0,12"/>
+                        <ComboBox ItemsSource="{Binding DevicesVm.ActiveDevices}" DisplayMemberPath="DeviceName"
+                                  SelectedItem="{Binding DevicesVm.SelectedDevice}" IsEnabled="{Binding StorageReady}" />
+                        <StackPanel IsEnabled="{Binding StorageReady}">
+                            <DockPanel Margin="0,12">
+                                <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding StorageEnabled}"/>
+                                <TextBlock Text="Allow PC Storage Access"/>
+                            </DockPanel>
+                            <StackPanel IsEnabled="{Binding StorageEnabled}">
+                                <DockPanel Margin="0,4,0,10">
+                                    <CheckBox DockPanel.Dock="Right" Style="{StaticResource ToggleSwitchStyle}" IsChecked="{Binding StorageRemovable}"/>
+                                    <TextBlock Text="Allow selected folders on removable storage"/>
+                                </DockPanel>
+                                <ItemsControl ItemsSource="{Binding SharedFolders}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <DockPanel Margin="0,4">
+                                                <Button DockPanel.Dock="Right" Content="Remove access" Style="{StaticResource SecondaryButtonStyle}"
+                                                        Command="{Binding DataContext.RemoveStorageFolder, RelativeSource={RelativeSource AncestorType=ItemsControl}}" CommandParameter="{Binding}"/>
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold"/>
+                                                    <TextBlock Text="{Binding Path}" TextWrapping="Wrap" Style="{StaticResource CaptionTextStyle}"/>
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <Button Content="+ Add folder" Command="{Binding AddStorageFolder}" HorizontalAlignment="Left"
+                                        Margin="0,8" Style="{StaticResource SecondaryButtonStyle}"/>
+                            </StackPanel>
+                            <Button Content="Revoke all access" Command="{Binding RevokeStorage}" HorizontalAlignment="Left" Style="{StaticResource SecondaryButtonStyle}"/>
+                        </StackPanel>
+                        <TextBlock Text="{Binding StorageMessage}" TextWrapping="Wrap" Style="{StaticResource CaptionTextStyle}"/>
+                    </StackPanel>
+
                     <!-- Expandable Per-Device Preferences -->
                     <Expander Header="{Binding DevicesVm.SelectedDeviceDisplayName, StringFormat='Preferences for {0}'}"
                               IsExpanded="{Binding DevicesVm.IsDevicePreferencesExpanded}"

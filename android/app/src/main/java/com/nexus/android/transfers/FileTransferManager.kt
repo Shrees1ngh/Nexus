@@ -952,7 +952,7 @@ class FileTransferManager(
             persistCheckpoint(next)
         } else {
             persistCheckpoint(next)
-            onStatusLog("Offered '${next.relativePath ?: next.fileName}' (${next.totalBytes} bytes) to Windows.")
+            onStatusLog("Offered file (${next.totalBytes} bytes) to Windows.")
         }
     }
 
@@ -1227,7 +1227,7 @@ class FileTransferManager(
             }
             return
         }
-        onStatusLog("Incoming file offer: '$sanitized' (${offer.fileSizeBytes} bytes).")
+        onStatusLog("Incoming file offer (${offer.fileSizeBytes} bytes).")
         onIncomingOffer(snap)
         if (item.wasAccepted || shouldAutoAcceptBatch || autoAcceptTrustedFiles()) {
             acceptIncoming(offer.transferId)
@@ -1354,7 +1354,7 @@ class FileTransferManager(
             }
         }
         if (completedSnap != null) {
-            onStatusLog("Sent '${completedSnap!!.fileName}' successfully.")
+            onStatusLog("Sent file successfully.")
             onTransferCompleted(completedSnap!!)
             pumpNextOutgoing()
         }
@@ -1745,7 +1745,7 @@ class FileTransferManager(
                     FileCompletePayload(item.transferId, received, actualSha256, verified = true)
                 )
             )
-            onStatusLog("Saved '${item.fileName}' to ${pendingTarget.displayLocation}.")
+            onStatusLog("Saved incoming file.")
             if (completedSnap.clipboardAction == com.nexus.android.protocol.ClipboardTransferActions.CLIPBOARD_IMAGE) {
                 onClipboardImageReceived(completedSnap)
             }

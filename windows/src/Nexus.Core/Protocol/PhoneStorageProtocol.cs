@@ -43,7 +43,8 @@ public sealed record PhoneStorageListResponsePayload(
     string? Error = null,
     string? RequestId = null,
     int ChunkIndex = 0,
-    int TotalChunks = 1);
+    int TotalChunks = 1,
+    string? ErrorCode = null);
 
 public sealed record PhoneStorageDownloadRequestPayload(
     string Path = "",
@@ -55,7 +56,8 @@ public sealed record PhoneStorageDownloadResponsePayload(
     bool Accepted = true,
     string? Message = null,
     string? BatchId = null,
-    int QueuedCount = 0);
+    int QueuedCount = 0,
+    string? ErrorCode = null);
 
 public static class PhoneGalleryProtocolBounds
 {
@@ -128,7 +130,11 @@ public sealed record PhoneGalleryAlbumsResponsePayload(
 public sealed record PhoneGalleryThumbnailRequestPayload(
     string ItemId,
     string MediaType,
-    string RequestId);
+    string RequestId,
+    int PreviewSize = 0,
+    bool Cancel = false,
+    long? VideoOffset = null,
+    int VideoCount = 0);
 
 public sealed record PhoneGalleryThumbnailResponsePayload(
     string ItemId,
@@ -137,7 +143,9 @@ public sealed record PhoneGalleryThumbnailResponsePayload(
     int Width,
     int Height,
     string? DataBase64,
-    string? Error);
+    string? Error,
+    int ChunkIndex = 0,
+    int TotalChunks = 1);
 
 public sealed record PhoneGalleryTransferRequestPayload(
     IReadOnlyList<string> ItemIds,

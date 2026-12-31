@@ -39,11 +39,28 @@ class PcStorageBrowserManager(
 ) {
     private val _uiState = MutableStateFlow(PcStorageUiState())
     val uiState: StateFlow<PcStorageUiState> = _uiState.asStateFlow()
+    private val batches = linkedSetOf<String>()
+    private fun clearBatches() {
+        batches.forEach(clearBatchAutoAccept)
+        batches.clear()
+    }
+
     private val backStack = ArrayDeque<String>()
     private val forwardStack = ArrayDeque<String>()
 
+    @Synchronized
+    fun disconnect() {
+        clearBatches()
+        backStack.clear()
+        forwardStack.clear()
+        _uiState.value = PcStorageUiState()
+    }
+
+    @Synchronized
     fun ensureLoaded(peerId: String) {
+        if (_uiState.value.peerId == peerId && _uiState.value.isLoading) return
         if (_uiState.value.peerId != peerId) {
+            clearBatches()
             backStack.clear()
             forwardStack.clear()
             _uiState.value = PcStorageUiState(peerId = peerId)
@@ -51,6 +68,7 @@ class PcStorageBrowserManager(
         requestDirectory(peerId, _uiState.value.currentPath, updateHistory = false)
     }
 
+    @Synchronized
     fun navigateTo(path: String) {
         val peerId = _uiState.value.peerId ?: return
         if (path == _uiState.value.currentPath && !_uiState.value.isLoading) {
@@ -60,12 +78,14 @@ class PcStorageBrowserManager(
         requestDirectory(peerId, path, updateHistory = true)
     }
 
+    @Synchronized
     fun refresh() {
         val state = _uiState.value
         val peerId = state.peerId ?: return
         requestDirectory(peerId, state.currentPath, updateHistory = false)
     }
 
+    @Synchronized
     fun navigateBack() {
         val peerId = _uiState.value.peerId ?: return
         if (backStack.isEmpty()) return
@@ -74,6 +94,7 @@ class PcStorageBrowserManager(
         updateNavigationFlags()
     }
 
+    @Synchronized
     fun navigateForward() {
         val peerId = _uiState.value.peerId ?: return
         if (forwardStack.isEmpty()) return
@@ -82,10 +103,12 @@ class PcStorageBrowserManager(
         updateNavigationFlags()
     }
 
+    @Synchronized
     fun navigateUp() {
         _uiState.value.parentPath?.let(::navigateTo)
     }
 
+    @Synchronized
     fun download(paths: List<String>): Boolean {
         val state = _uiState.value
         val peerId = state.peerId ?: return false
@@ -99,6 +122,12 @@ class PcStorageBrowserManager(
         }
 
         val batchId = UUID.randomUUID().toString().replace("-", "")
+        if (batches.size >= 256) {
+            val oldest = batches.first()
+            clearBatchAutoAccept(oldest)
+            batches.remove(oldest)
+        }
+        batches.add(batchId)
         markBatchForAutoAccept(batchId)
         val payload = ProtocolJson.json.encodeToJsonElement(
             PhoneStorageDownloadRequestPayload(
@@ -108,6 +137,7 @@ class PcStorageBrowserManager(
             )
         )
         if (!sendControlJson(peerId, MessageTypes.PC_STORAGE_DOWNLOAD_REQUEST, payload)) {
+            batches.remove(batchId)
             clearBatchAutoAccept(batchId)
             _uiState.value = state.copy(errorMessage = "Could not send the download request. Check that the PC is connected.")
             return false
@@ -119,6 +149,7 @@ class PcStorageBrowserManager(
         return true
     }
 
+    @Synchronized
     fun handleIncomingMessage(peerId: String, messageType: String, payload: JsonElement?) {
         if (payload == null) {
             onDiagnosticLog("[PcStorage] Ignored $messageType from $peerId without a payload.")
@@ -130,7 +161,7 @@ class PcStorageBrowserManager(
                     ProtocolJson.json.decodeFromJsonElement<PhoneStorageListResponsePayload>(payload)
                 }.getOrElse { error ->
                     failCurrentRequest(peerId, "The PC sent an invalid folder listing.")
-                    onDiagnosticLog("[PcStorage] Could not decode folder listing from $peerId: ${error.message}")
+                    onDiagnosticLog("[PcStorage] Could not decode folder listing from $peerId: ${error.javaClass.simpleName}")
                     return
                 }
                 handleListResponse(peerId, response)
@@ -140,7 +171,7 @@ class PcStorageBrowserManager(
                     ProtocolJson.json.decodeFromJsonElement<PhoneStorageDownloadResponsePayload>(payload)
                 }.getOrElse { error ->
                     failCurrentRequest(peerId, "The PC sent an invalid download response.")
-                    onDiagnosticLog("[PcStorage] Could not decode download response from $peerId: ${error.message}")
+                    onDiagnosticLog("[PcStorage] Could not decode download response from $peerId: ${error.javaClass.simpleName}")
                     return
                 }
                 handleDownloadResponse(peerId, response)
@@ -185,9 +216,30 @@ class PcStorageBrowserManager(
 
     private fun handleListResponse(peerId: String, response: PhoneStorageListResponsePayload) {
         val state = _uiState.value
-        if (state.peerId != peerId || !state.isLoading ||
-            response.requestId != state.requestId || response.path != state.currentPath
+        if (state.peerId != peerId) return
+        if (response.errorCode == "storage_changed" || response.errorCode == "storage_revoked") {
+            clearBatches()
+            backStack.clear()
+            forwardStack.clear()
+            _uiState.value = PcStorageUiState(peerId = peerId,
+                errorMessage = if (response.errorCode == "storage_revoked")
+                    "Storage access has been removed by your computer." else null)
+            if (response.errorCode == "storage_changed") requestDirectory(peerId, "", updateHistory = false)
+            return
+        }
+        if (!state.isLoading ||
+            response.requestId != state.requestId || (response.success && response.path != state.currentPath)
         ) return
+        if (response.errorCode == "storage_disabled" || response.errorCode == "permission_denied") {
+            clearBatches()
+            backStack.clear()
+            forwardStack.clear()
+            _uiState.value = PcStorageUiState(peerId = peerId, errorMessage =
+                if (response.errorCode == "storage_disabled")
+                    "PC storage access is disabled.\nEnable PC Storage Access in Nexus settings on your computer to browse shared folders."
+                else "Storage access has been removed by your computer.")
+            return
+        }
         if (!response.success) {
             _uiState.value = state.copy(
                 isLoading = false,
@@ -246,7 +298,19 @@ class PcStorageBrowserManager(
             _uiState.value = _uiState.value.copy(errorMessage = "The PC response did not include a transfer ID.")
             return
         }
-        if (!response.accepted) clearBatchAutoAccept(batchId)
+        if (batchId !in batches) return
+        if (!response.accepted) {
+            batches.remove(batchId)
+            clearBatchAutoAccept(batchId)
+        }
+        if (response.errorCode == "storage_disabled" || response.errorCode == "permission_denied") {
+            disconnect()
+            _uiState.value = PcStorageUiState(peerId = peerId, errorMessage =
+                if (response.errorCode == "storage_disabled")
+                    "PC storage access is disabled.\nEnable PC Storage Access in Nexus settings on your computer to browse shared folders."
+                else "Storage access has been removed by your computer.")
+            return
+        }
         _uiState.value = _uiState.value.copy(
             errorMessage = if (response.accepted) null else response.message ?: "The PC rejected this download.",
             statusMessage = if (response.accepted) {

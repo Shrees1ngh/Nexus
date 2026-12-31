@@ -1,4 +1,3 @@
-using System.Security;
 using System.Text.Json;
 using Microsoft.AspNetCore.StaticFiles;
 using Nexus.Core.Protocol;
@@ -10,8 +9,8 @@ public sealed class PcStorageEngine : IDisposable
     private static readonly TimeSpan BatchIdRetention = TimeSpan.FromMinutes(10);
     private static readonly FileExtensionContentTypeProvider ContentTypeProvider = new();
     private readonly Func<string, string, string, object, bool> _sendControlMessage;
-    private readonly Func<string, IReadOnlyList<string>, string, int, (int QueuedCount, IReadOnlyList<string> Errors)> _enqueueFiles;
-    private readonly Func<IReadOnlyList<string>> _getRoots;
+    private readonly Func<string, IReadOnlyList<string>, string, int, StorageGrant, (int QueuedCount, IReadOnlyList<string> Errors)> _enqueueFiles;
+    private readonly Func<string, string, StorageGrant> _authorize;
     private readonly Action<string>? _log;
     private readonly object _lock = new();
     private readonly Dictionary<string, DateTimeOffset> _seenBatchIds = new(StringComparer.Ordinal);
@@ -19,13 +18,13 @@ public sealed class PcStorageEngine : IDisposable
 
     public PcStorageEngine(
         Func<string, string, string, object, bool> sendControlMessage,
-        Func<string, IReadOnlyList<string>, string, int, (int QueuedCount, IReadOnlyList<string> Errors)> enqueueFiles,
-        Func<IReadOnlyList<string>>? getRoots = null,
+        Func<string, IReadOnlyList<string>, string, int, StorageGrant, (int QueuedCount, IReadOnlyList<string> Errors)> enqueueFiles,
+        Func<string, string, StorageGrant> authorize,
         Action<string>? log = null)
     {
         _sendControlMessage = sendControlMessage;
         _enqueueFiles = enqueueFiles;
-        _getRoots = getRoots ?? GetAccessibleDriveRoots;
+        _authorize = authorize;
         _log = log;
     }
 
@@ -33,6 +32,7 @@ public sealed class PcStorageEngine : IDisposable
     {
         if (payload is null || _disposed) return;
 
+        var grant = _authorize(deviceId, sessionId);
         switch (messageType)
         {
             case MessageTypes.PcStorageListRequest:
@@ -41,15 +41,15 @@ public sealed class PcStorageEngine : IDisposable
                 try { request = payload.Value.Deserialize<PhoneStorageListRequestPayload>(ProtocolJson.Options); }
                 catch (JsonException ex)
                 {
-                    _log?.Invoke($"[PcStorage] Invalid listing request from {deviceId}: {ex.Message}");
+                    _log?.Invoke($"[PcStorage] Invalid listing request from {deviceId}: {ex.GetType().Name}");
                     return;
                 }
-                if (request is null || !IsValidRequestId(request.RequestId))
+                if (request is null || request.Path is null || !IsValidRequestId(request.RequestId))
                 {
                     _log?.Invoke($"[PcStorage] Rejected listing request with an invalid request ID from {deviceId}.");
                     return;
                 }
-                _ = Task.Run(() => ProcessListingRequest(deviceId, sessionId, request));
+                _ = Task.Run(() => ProcessListingRequest(deviceId, sessionId, request, grant));
                 break;
             }
 
@@ -59,7 +59,7 @@ public sealed class PcStorageEngine : IDisposable
                 try { request = payload.Value.Deserialize<PhoneStorageDownloadRequestPayload>(ProtocolJson.Options); }
                 catch (JsonException ex)
                 {
-                    _log?.Invoke($"[PcStorage] Invalid download request from {deviceId}: {ex.Message}");
+                    _log?.Invoke($"[PcStorage] Invalid download request from {deviceId}: {ex.GetType().Name}");
                     return;
                 }
                 if (request is null)
@@ -67,53 +67,58 @@ public sealed class PcStorageEngine : IDisposable
                     _log?.Invoke($"[PcStorage] Rejected an empty download request from {deviceId}.");
                     return;
                 }
-                _ = Task.Run(() => ProcessDownloadRequest(deviceId, sessionId, request));
+                _ = Task.Run(() => ProcessDownloadRequest(deviceId, sessionId, request, grant));
                 break;
             }
         }
     }
 
-    private void ProcessListingRequest(string deviceId, string sessionId, PhoneStorageListRequestPayload request)
+    private void ProcessListingRequest(string deviceId, string sessionId, PhoneStorageListRequestPayload request, StorageGrant grant)
     {
         try
         {
             IReadOnlyList<PhoneStorageEntryPayload> entries;
             string? parentPath;
+            if (!grant.Access.Enabled)
+            {
+                SendListFailure(deviceId, sessionId, request.RequestId!, "PC storage access is disabled.", "storage_disabled");
+                return;
+            }
             if (string.IsNullOrEmpty(request.Path))
             {
-                entries = BuildDriveEntries();
+                entries = BuildDriveEntries(grant);
                 parentPath = null;
             }
             else
             {
-                if (!TryResolvePath(request.Path, requireDirectory: true, out var fullPath, out var root, out var error))
+                var fullPath = grant.Resolve(request.Path);
+                using var pin = grant.Pin(fullPath);
+                if (pin is null || fullPath is null || !Directory.Exists(fullPath))
                 {
-                    SendListFailure(deviceId, sessionId, request.Path, request.RequestId!, error);
+                    SendListFailure(deviceId, sessionId, request.RequestId!, "Access denied.", "permission_denied");
                     return;
                 }
-                var directoryInfo = new DirectoryInfo(fullPath);
-                parentPath = directoryInfo.Parent?.FullName;
-                var directoryEntries = BuildDirectoryEntries(directoryInfo);
+                var parent = Path.GetDirectoryName(request.Path);
+                parentPath = parent?.Length > 3 ? parent : null;
+                var directoryEntries = BuildDirectoryEntries(new DirectoryInfo(fullPath), request.Path, grant);
                 if (directoryEntries is null)
                 {
-                    SendListFailure(deviceId, sessionId, request.Path, request.RequestId!, "This folder contains too many entries to display.");
+                    SendListFailure(deviceId, sessionId, request.RequestId!, "This folder contains too many entries to display.");
                     return;
                 }
                 entries = directoryEntries;
-                if (parentPath is not null && IsSamePath(parentPath, root))
-                    parentPath = root;
             }
 
             var chunks = SplitEntries(request.Path, parentPath, request.RequestId!, entries);
             if (chunks is null)
             {
-                SendListFailure(deviceId, sessionId, request.Path, request.RequestId!, "This folder contains too many entries to display.");
+                SendListFailure(deviceId, sessionId, request.RequestId!, "This folder contains too many entries to display.");
                 return;
             }
 
             for (var index = 0; index < chunks.Count; index++)
             {
-                if (!Send(deviceId, sessionId, MessageTypes.PcStorageListResponse,
+                if (grant.Token.IsCancellationRequested || !Send(deviceId, sessionId, MessageTypes.PcStorageListResponse,
                         new PhoneStorageListResponsePayload(
                             request.Path,
                             parentPath,
@@ -129,13 +134,18 @@ public sealed class PcStorageEngine : IDisposable
         }
         catch (Exception ex)
         {
-            _log?.Invoke($"[PcStorage] Listing failed for {deviceId}: {ex}");
-            SendListFailure(deviceId, sessionId, request.Path, request.RequestId!, "Could not read this folder. Check Windows access permissions and try again.");
+            _log?.Invoke($"[PcStorage] Listing failed for {deviceId}: {ex.GetType().Name}");
+            SendListFailure(deviceId, sessionId, request.RequestId!, "Could not read this folder. Check Windows access permissions and try again.");
         }
     }
 
-    private void ProcessDownloadRequest(string deviceId, string sessionId, PhoneStorageDownloadRequestPayload request)
+    private void ProcessDownloadRequest(string deviceId, string sessionId, PhoneStorageDownloadRequestPayload request, StorageGrant grant)
     {
+        if (!grant.Access.Enabled)
+        {
+            SendDownloadResponse(deviceId, sessionId, request, false, "PC storage access is disabled.", 0, "storage_disabled");
+            return;
+        }
         var batchId = request.BatchId;
         if (!IsValidBatchId(batchId) || !TryClaimBatchId(deviceId, batchId!))
         {
@@ -143,22 +153,21 @@ public sealed class PcStorageEngine : IDisposable
             return;
         }
 
-        var requestedPaths = (request.Paths ?? [request.Path])
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (requestedPaths is null || requestedPaths.Count == 0 || requestedPaths.Count > PhoneStorageProtocolBounds.MaxDownloadPathsPerRequest)
+        var requestedPaths = request.Paths ?? [request.Path];
+        if (requestedPaths.Count == 0 || requestedPaths.Count > PhoneStorageProtocolBounds.MaxDownloadPathsPerRequest ||
+            requestedPaths.Any(string.IsNullOrWhiteSpace))
         {
             SendDownloadResponse(deviceId, sessionId, request, false, "Select between 1 and 128 files or folders.", 0);
             return;
         }
 
         var safePaths = new List<string>(requestedPaths.Count);
-        foreach (var path in requestedPaths)
+        foreach (var path in requestedPaths.Distinct(StringComparer.OrdinalIgnoreCase))
         {
-            if (!TryResolvePath(path, requireDirectory: null, out var fullPath, out _, out var error))
+            var fullPath = grant.Resolve(path);
+            if (fullPath is null)
             {
-                SendDownloadResponse(deviceId, sessionId, request, false, error, 0);
+                SendDownloadResponse(deviceId, sessionId, request, false, "Access denied.", 0, "permission_denied");
                 return;
             }
             safePaths.Add(fullPath);
@@ -166,58 +175,43 @@ public sealed class PcStorageEngine : IDisposable
 
         try
         {
-            var (queuedCount, errors) = _enqueueFiles(
+            var (queuedCount, _) = _enqueueFiles(
                 deviceId,
                 safePaths,
                 batchId!,
-                PhoneStorageProtocolBounds.MaxRecursiveItems);
+                PhoneStorageProtocolBounds.MaxRecursiveItems, grant);
             var accepted = queuedCount > 0;
-            var message = accepted
-                ? errors.Count == 0
-                    ? $"Queued {queuedCount} item(s) for transfer."
-                    : $"Queued {queuedCount} item(s). Some items were skipped: {string.Join("; ", errors.Take(3))}"
-                : errors.Count > 0
-                    ? string.Join("; ", errors.Take(3))
-                    : "No readable files were found.";
+            var message = accepted ? $"Queued {queuedCount} item(s) for transfer." : "No readable files were found.";
             SendDownloadResponse(deviceId, sessionId, request, accepted, message, queuedCount);
         }
         catch (Exception ex)
         {
-            _log?.Invoke($"[PcStorage] Could not queue files for {deviceId}: {ex}");
+            _log?.Invoke($"[PcStorage] Could not queue files for {deviceId}: {ex.GetType().Name}");
             SendDownloadResponse(deviceId, sessionId, request, false, "Could not queue these files for transfer.", 0);
         }
     }
 
-    private IReadOnlyList<PhoneStorageEntryPayload> BuildDriveEntries()
+    private static IReadOnlyList<PhoneStorageEntryPayload> BuildDriveEntries(StorageGrant grant)
     {
         var entries = new List<PhoneStorageEntryPayload>();
-        foreach (var root in GetNormalizedRoots())
+        foreach (var folder in grant.Access.Folders)
         {
-            try
-            {
-                if (!Directory.Exists(root)) continue;
-                var name = HumanizeDriveLabel(root);
-                entries.Add(new PhoneStorageEntryPayload(
-                    name,
-                    root,
-                    true,
-                    LastModified: ToUnixMilliseconds(Directory.GetLastWriteTimeUtc(root))));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException)
-            {
-                _log?.Invoke($"[PcStorage] Skipped unavailable drive root '{root}': {ex.Message}");
-            }
+            using var pin = grant.Pin(folder.Path);
+            if (pin is not null && Directory.Exists(folder.Path))
+                entries.Add(new(folder.Name, folder.Alias, true, CanWrite: false));
         }
-        return entries.OrderBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        return entries;
     }
 
-    private static IReadOnlyList<PhoneStorageEntryPayload>? BuildDirectoryEntries(DirectoryInfo directory)
+    private static IReadOnlyList<PhoneStorageEntryPayload>? BuildDirectoryEntries(DirectoryInfo directory, string alias, StorageGrant grant)
     {
         var entries = new List<PhoneStorageEntryPayload>();
         foreach (var path in Directory.EnumerateFileSystemEntries(directory.FullName))
         {
-            if (entries.Count >= PhoneStorageProtocolBounds.MaxEntriesPerChunk * PhoneStorageProtocolBounds.MaxDirectoryChunks)
-                return null;
+            if (entries.Count >= PhoneStorageProtocolBounds.MaxEntriesPerChunk * PhoneStorageProtocolBounds.MaxDirectoryChunks) return null;
+            if (grant.Token.IsCancellationRequested) return null;
+            using var pin = grant.Pin(path);
+            if (pin is null) continue;
             var attributes = File.GetAttributes(path);
             if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
 
@@ -229,7 +223,7 @@ public sealed class PcStorageEngine : IDisposable
             ContentTypeProvider.TryGetContentType(name, out var mimeType);
             entries.Add(new PhoneStorageEntryPayload(
                 name,
-                Path.GetFullPath(path),
+                Path.Combine(alias, name),
                 isDirectory,
                 size,
                 modified,
@@ -276,103 +270,6 @@ public sealed class PcStorageEngine : IDisposable
             new PhoneStorageListResponsePayload(path, parentPath, entries, RequestId: requestId),
             ProtocolJson.Options).Length;
 
-    private bool TryResolvePath(
-        string rawPath,
-        bool? requireDirectory,
-        out string fullPath,
-        out string root,
-        out string error)
-    {
-        fullPath = string.Empty;
-        root = string.Empty;
-        error = "The requested PC path is invalid or unavailable.";
-        if (string.IsNullOrWhiteSpace(rawPath) ||
-            rawPath.Length > PhoneStorageProtocolBounds.MaxPathLength ||
-            rawPath.Any(char.IsControl) ||
-            rawPath.Skip(2).Any(character => character == ':') ||
-            rawPath.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]).Any(segment => segment == "..") ||
-            !Path.IsPathFullyQualified(rawPath))
-            return false;
-
-        try
-        {
-            var resolvedPath = Path.GetFullPath(rawPath);
-            fullPath = resolvedPath;
-            root = GetNormalizedRoots().FirstOrDefault(candidate => IsWithinRoot(candidate, resolvedPath)) ?? string.Empty;
-            if (string.IsNullOrEmpty(root) || !Directory.Exists(fullPath) && !File.Exists(fullPath))
-                return false;
-            if (requireDirectory == true && !Directory.Exists(fullPath))
-            {
-                error = "The requested path is not a folder.";
-                return false;
-            }
-            if (requireDirectory == false && !File.Exists(fullPath))
-            {
-                error = "The requested path is not a file.";
-                return false;
-            }
-            if (ContainsReparsePoint(root, fullPath))
-            {
-                error = "Windows link and junction paths are not available in the PC browser.";
-                return false;
-            }
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or ArgumentException or NotSupportedException)
-        {
-            error = "Windows could not access this path.";
-            return false;
-        }
-    }
-
-    private IReadOnlyList<string> GetNormalizedRoots() =>
-        _getRoots()
-            .Where(root => !string.IsNullOrWhiteSpace(root))
-            .Select(Path.GetFullPath)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-    private static bool ContainsReparsePoint(string root, string fullPath)
-    {
-        var relative = Path.GetRelativePath(root, fullPath);
-        if (relative == ".") return false;
-        var current = root;
-        foreach (var part in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
-        {
-            current = Path.Combine(current, part);
-            if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return true;
-        }
-        return false;
-    }
-
-    private static bool IsWithinRoot(string root, string path)
-    {
-        var relative = Path.GetRelativePath(root, path);
-        return !Path.IsPathRooted(relative) &&
-            relative != ".." &&
-            !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal) &&
-            !relative.StartsWith($"..{Path.AltDirectorySeparatorChar}", StringComparison.Ordinal);
-    }
-
-    private static bool IsSamePath(string left, string right) =>
-        string.Equals(Path.GetFullPath(left), Path.GetFullPath(right), StringComparison.OrdinalIgnoreCase);
-
-    private static IReadOnlyList<string> GetAccessibleDriveRoots()
-    {
-        var roots = new List<string>();
-        foreach (var drive in DriveInfo.GetDrives())
-        {
-            try
-            {
-                if (drive.IsReady && drive.DriveType is DriveType.Fixed or DriveType.Removable)
-                    roots.Add(drive.RootDirectory.FullName);
-            }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
-        return roots;
-    }
-
     private bool TryClaimBatchId(string deviceId, string batchId)
     {
         lock (_lock)
@@ -399,10 +296,10 @@ public sealed class PcStorageEngine : IDisposable
 
     private static bool IsValidBatchId(string? batchId) => IsValidRequestId(batchId);
 
-    private void SendListFailure(string deviceId, string sessionId, string path, string requestId, string error)
+    private void SendListFailure(string deviceId, string sessionId, string requestId, string error, string? code = null)
     {
         Send(deviceId, sessionId, MessageTypes.PcStorageListResponse,
-            new PhoneStorageListResponsePayload(path, null, [], Success: false, Error: error, RequestId: requestId));
+            new PhoneStorageListResponsePayload("", null, [], Success: false, Error: error, RequestId: requestId, ErrorCode: code));
     }
 
     private void SendDownloadResponse(
@@ -411,38 +308,23 @@ public sealed class PcStorageEngine : IDisposable
         PhoneStorageDownloadRequestPayload request,
         bool accepted,
         string message,
-        int queuedCount)
+        int queuedCount,
+        string? errorCode = null)
     {
         Send(deviceId, sessionId, MessageTypes.PcStorageDownloadResponse,
             new PhoneStorageDownloadResponsePayload(
-                request.Path,
+                "",
                 accepted,
                 message,
                 request.BatchId,
-                queuedCount));
+                queuedCount,
+                errorCode));
     }
 
     private bool Send(string deviceId, string sessionId, string messageType, object payload)
     {
         if (_disposed) return false;
         return _sendControlMessage(deviceId, sessionId, messageType, payload);
-    }
-
-    private static string HumanizeDriveLabel(string root)
-    {
-        var driveRoot = Path.GetPathRoot(root);
-        var driveName = (string.IsNullOrWhiteSpace(driveRoot) ? root : driveRoot)
-            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        try
-        {
-            var drive = new DriveInfo(root);
-            if (!string.IsNullOrWhiteSpace(drive.VolumeLabel))
-                return $"{drive.VolumeLabel} ({driveName})";
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-        {
-        }
-        return $"Local Disk ({driveName})";
     }
 
     private static long ToUnixMilliseconds(DateTime utc) =>

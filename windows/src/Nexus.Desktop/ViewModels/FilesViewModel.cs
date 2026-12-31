@@ -120,6 +120,7 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         _controller.TransferQueueChanged += OnTransferQueueChanged;
         _controller.PhoneStorageStateChanged += OnPhoneStorageStateChanged;
         _controller.PhoneStorageClipboardCopyReady += OnPhoneStorageClipboardCopyReady;
+        _controller.GalleryThumbnailChanged += OnGalleryThumbnail;
         _controller.PhoneGalleryStateChanged += OnPhoneGalleryStateChanged;
         _controller.PhoneGalleryPreviewReady += OnPhoneGalleryPreviewReady;
         _controller.PhoneGalleryShareReady += OnPhoneGalleryShareReady;
@@ -815,10 +816,12 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
     private int _phoneGalleryColumnCount = 5;
     private double _phoneGalleryCardWidth = 220;
     private string _phoneGallerySortOrder = "date_desc";
-    private string? _phoneGalleryPreviewPath;
-    private BitmapImage? _phoneGalleryPreviewImage;
-    private Uri? _phoneGalleryPreviewUri;
-    private bool _phoneGalleryPreviewIsVideo;
+    private string? _previewDevice;
+    private BitmapSource? _phoneGalleryPreviewImage;
+    private GalleryVideoPlayer? _galleryPlayer;
+    public bool GalleryVideoActive => _galleryPlayer is not null;
+    public void ToggleGalleryVideo() => _galleryPlayer?.Toggle();
+    private bool _requestedDetail;
     private string? _phoneGalleryViewerItemId;
     private bool _phoneGalleryViewerOpen;
     private bool _phoneGalleryViewerLoading;
@@ -1631,12 +1634,9 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
     public string PhoneGallerySelectionSummaryText => HasPhoneGallerySelection
         ? $"{_selectedGalleryMediaIds.Count} selected"
         : string.Empty;
-    public bool IsPhoneGalleryPreviewOpen => !string.IsNullOrWhiteSpace(_phoneGalleryPreviewPath);
-    public bool PhoneGalleryPreviewIsVideo => IsPhoneGalleryPreviewOpen && _phoneGalleryPreviewIsVideo;
-    public bool IsPhoneGalleryPreviewImage => IsPhoneGalleryPreviewOpen && !_phoneGalleryPreviewIsVideo;
-    public BitmapImage? PhoneGalleryPreviewImage => _phoneGalleryPreviewImage;
-    public Uri? PhoneGalleryPreviewUri => _phoneGalleryPreviewUri;
-    public string? PhoneGalleryPreviewPath => _phoneGalleryPreviewPath;
+    public bool IsPhoneGalleryPreviewOpen => _phoneGalleryPreviewImage is not null;
+    public bool IsPhoneGalleryPreviewImage => IsPhoneGalleryPreviewOpen;
+    public BitmapSource? PhoneGalleryPreviewImage => _phoneGalleryPreviewImage;
     public bool IsPhoneGalleryViewerOpen => _phoneGalleryViewerOpen;
     public bool IsPhoneGalleryViewerLoading => _phoneGalleryViewerLoading;
     public bool HasPhoneGalleryViewerError =>
@@ -1736,7 +1736,7 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         NotifyPhoneGallerySelectionChanged();
     }
 
-    public void RequestPhoneGalleryThumbnail(PhoneGalleryItemView? item)
+    public async void RequestPhoneGalleryThumbnail(PhoneGalleryItemView? item)
     {
         if (item is null || SelectedDevice is not { IsAuthenticatedOnline: true } device)
         {
@@ -1750,10 +1750,19 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
             item.UpdateThumbnail(cached, _dispatcher);
             return;
         }
-        _controller.RequestPhoneGalleryThumbnail(device.DeviceId, item.ItemId, item.MediaType);
+        // Let recycled rows settle before doing a trust-store lookup and a network request.
+        await Task.Delay(60);
+        if (!item.InViewport || item.HasThumbnailBytes || SelectedDevice?.DeviceId != device.DeviceId) return;
+        await Task.Run(() => _controller.RequestPhoneGalleryThumbnail(device.DeviceId, item.ItemId, item.MediaType));
     }
 
-    public void ReleasePhoneGalleryThumbnail(PhoneGalleryItemView? item) => item?.ReleaseThumbnail();
+    public void ReleasePhoneGalleryThumbnail(PhoneGalleryItemView? item)
+    {
+        if (item is null) return;
+        var pending = item.InViewport && !item.HasThumbnailBytes;
+        item.ReleaseThumbnail();
+        if (pending && SelectedDevice is { } device) _controller.CancelGalleryImage(device.DeviceId, item.ItemId);
+    }
 
     public void UpdatePhoneGalleryLayout(double availableWidth)
     {
@@ -2012,19 +2021,57 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
 
     private void RequestPhoneGalleryPreview(string deviceId, PhoneGalleryItemView item)
     {
-        var previousPath = _phoneGalleryPreviewPath;
-        _phoneGalleryPreviewPath = null;
-        _phoneGalleryPreviewImage = null;
-        _phoneGalleryPreviewUri = null;
-        _phoneGalleryPreviewIsVideo = item.IsVideo;
-        if (previousPath is not null) DeletePhoneGalleryPreviewLater(previousPath);
+        StopVideo();
+        _previewDevice = deviceId;
+        _requestedDetail = item.IsVideo;
+        _phoneGalleryPreviewImage = item.Thumbnail;
         NotifyPhoneGalleryViewerChanged();
 
+        if (item.IsVideo)
+        {
+            var stream = _controller.OpenGalleryVideo(deviceId, item.ItemId);
+            if (stream is null) { VideoFailed(); return; }
+            GalleryVideoPlayer? player = null;
+            var ui = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            player = new GalleryVideoPlayer(stream, item.VideoMime, (pixels, width, height) =>
+                ui.Invoke(() =>
+                {
+                    if (_galleryPlayer != player) return;
+                    var frame = _phoneGalleryPreviewImage as WriteableBitmap;
+                    if (frame is null)
+                    {
+                        frame = new WriteableBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Bgr32, null);
+                        _phoneGalleryPreviewImage = frame;
+                        _phoneGalleryViewerLoading = false;
+                        _phoneGalleryViewerStatusText = null;
+                        NotifyPhoneGalleryViewerChanged();
+                    }
+                    frame.WritePixels(new System.Windows.Int32Rect(0, 0, width, height), pixels, width * 4, 0);
+                }), () => _dispatcher.Invoke(() => { if (_galleryPlayer == player) VideoFailed(); }));
+            _galleryPlayer = player;
+            player.Start();
+            return;
+        }
         var (sent, error) = _controller.PreviewPhoneGalleryMedia(deviceId, item.ItemId);
         if (sent) return;
 
         _phoneGalleryViewerLoading = false;
         _phoneGalleryViewerStatusText = error ?? "Could not load the original media.";
+        NotifyPhoneGalleryViewerChanged();
+    }
+
+    private void StopVideo()
+    {
+        var previous = _galleryPlayer;
+        _galleryPlayer = null;
+        if (previous is not null) _ = Task.Run(previous.Dispose);
+    }
+
+    private void VideoFailed()
+    {
+        StopVideo();
+        _phoneGalleryViewerLoading = false;
+        _phoneGalleryViewerStatusText = "Video playback failed. Check the connection, phone app version and Windows codec support.";
         NotifyPhoneGalleryViewerChanged();
     }
 
@@ -2098,6 +2145,11 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         var next = Math.Clamp(zoom, 0.5, 4);
         if (Math.Abs(_phoneGalleryViewerZoom - next) < 0.001) return;
         _phoneGalleryViewerZoom = next;
+        if (next > 1 && !_requestedDetail && _previewDevice is { } id && _phoneGalleryViewerItemId is { } item)
+        {
+            _requestedDetail = true;
+            _controller.PreviewPhoneGalleryMedia(id, item, 2560);
+        }
         OnPropertyChanged(nameof(PhoneGalleryViewerZoom));
         OnPropertyChanged(nameof(PhoneGalleryViewerZoomText));
         PhoneGalleryZoomInCommand.RaiseCanExecuteChanged();
@@ -2119,11 +2171,9 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         OnPropertyChanged(nameof(HasPhoneGalleryViewerError));
         OnPropertyChanged(nameof(PhoneGalleryViewerStatusText));
         OnPropertyChanged(nameof(IsPhoneGalleryPreviewOpen));
+        OnPropertyChanged(nameof(GalleryVideoActive));
         OnPropertyChanged(nameof(IsPhoneGalleryPreviewImage));
-        OnPropertyChanged(nameof(PhoneGalleryPreviewPath));
         OnPropertyChanged(nameof(PhoneGalleryPreviewImage));
-        OnPropertyChanged(nameof(PhoneGalleryPreviewUri));
-        OnPropertyChanged(nameof(PhoneGalleryPreviewIsVideo));
         OnPropertyChanged(nameof(PhoneGalleryViewerZoom));
         OnPropertyChanged(nameof(PhoneGalleryViewerZoomText));
         NotifyPhoneGalleryViewerNavigationChanged();
@@ -2131,11 +2181,13 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         PhoneGalleryCloseViewerCommand.RaiseCanExecuteChanged();
     }
 
-    private void ClosePhoneGalleryPreview() => ClosePhoneGalleryPreview(deferCleanup: true);
+    private void ClosePhoneGalleryPreview() => ClosePhoneGalleryPreview(closeWindow: true);
 
-    public void ClosePhoneGalleryPreview(bool deferCleanup, bool closeWindow = true)
+    public void ClosePhoneGalleryPreview(bool closeWindow)
     {
-        var previousPath = _phoneGalleryPreviewPath;
+        if (_previewDevice is { } id) _controller.CancelGalleryImage(id);
+        StopVideo();
+        _previewDevice = null;
         var window = _phoneGalleryViewerWindow;
         _phoneGalleryViewerWindow = null;
         _phoneGalleryViewerOpen = false;
@@ -2143,32 +2195,9 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         _phoneGalleryViewerItemId = null;
         _phoneGalleryViewerPendingNavigation = 0;
         _phoneGalleryViewerStatusText = null;
-        _phoneGalleryPreviewPath = null;
         _phoneGalleryPreviewImage = null;
-        _phoneGalleryPreviewUri = null;
-        _phoneGalleryPreviewIsVideo = false;
         NotifyPhoneGalleryViewerChanged();
         if (closeWindow && window?.IsVisible == true) window.Close();
-        if (previousPath is null) return;
-        if (!deferCleanup)
-        {
-            _controller.DeletePhoneGalleryPreview(previousPath);
-            return;
-        }
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(250).ConfigureAwait(false);
-            _controller.DeletePhoneGalleryPreview(previousPath);
-        });
-    }
-
-    private void DeletePhoneGalleryPreviewLater(string path)
-    {
-        _ = Task.Run(async () =>
-        {
-            await Task.Delay(250).ConfigureAwait(false);
-            _controller.DeletePhoneGalleryPreview(path);
-        });
     }
 
     public void OnPhoneGalleryViewerWindowClosed()
@@ -2176,8 +2205,19 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         _phoneGalleryViewerWindow = null;
         if (_phoneGalleryViewerOpen)
         {
-            ClosePhoneGalleryPreview(deferCleanup: true, closeWindow: false);
+            ClosePhoneGalleryPreview(closeWindow: false);
         }
+    }
+
+    private void OnGalleryThumbnail((string Device, string Item) change)
+    {
+        _dispatcher.Invoke(() =>
+        {
+            if (SelectedDevice?.DeviceId != change.Device) return;
+            var index = FindPhoneGalleryItemIndex(change.Item);
+            if (index >= 0 && PhoneGalleryItems[index].InViewport)
+                PhoneGalleryItems[index].UpdateThumbnail(_controller.GetPhoneGalleryThumbnail(change.Device, change.Item), _dispatcher);
+        });
     }
 
     private void OnPhoneGalleryStateChanged(string deviceId)
@@ -2191,100 +2231,24 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
         });
     }
 
-    private void OnPhoneGalleryPreviewReady(PhoneGalleryPreviewReadyEvent evt)
+    private async void OnPhoneGalleryPreviewReady(PhoneGalleryPreviewReadyEvent evt)
     {
-        _dispatcher.Invoke(() =>
-        {
-            if (SelectedDevice?.DeviceId != evt.DeviceId ||
-                !_phoneGalleryViewerOpen ||
-                _phoneGalleryViewerItemId != evt.ItemId)
-            {
-                _controller.DeletePhoneGalleryPreview(evt.LocalPath);
-                return;
-            }
-            _phoneGalleryPreviewPath = evt.LocalPath;
-            _phoneGalleryPreviewIsVideo = evt.MediaType == "video";
-            _phoneGalleryPreviewImage = null;
-            _phoneGalleryPreviewUri = null;
-            if (_phoneGalleryPreviewIsVideo)
-            {
-                _phoneGalleryPreviewUri = new Uri(Path.GetFullPath(evt.LocalPath));
-                _phoneGalleryViewerLoading = false;
-                _phoneGalleryViewerStatusText = null;
-                NotifyPhoneGalleryViewerChanged();
-            }
-            else
-            {
-                _phoneGalleryViewerLoading = true;
-                _phoneGalleryViewerStatusText = "Opening the original photo...";
-                NotifyPhoneGalleryViewerChanged();
-                _ = LoadPhoneGalleryPreviewImageAsync(evt);
-            }
-        });
-    }
-
-    private async Task LoadPhoneGalleryPreviewImageAsync(PhoneGalleryPreviewReadyEvent evt)
-    {
+        BitmapImage? image = null;
         try
         {
-            var image = await Task.Run(() => DecodeOriginalPhoneGalleryImage(evt.LocalPath)).ConfigureAwait(false);
-            _dispatcher.Invoke(() =>
-            {
-                if (!_phoneGalleryViewerOpen ||
-                    _phoneGalleryViewerItemId != evt.ItemId ||
-                    _phoneGalleryPreviewPath != evt.LocalPath)
-                {
-                    _controller.DeletePhoneGalleryPreview(evt.LocalPath);
-                    return;
-                }
-                _phoneGalleryPreviewImage = image;
-                _phoneGalleryViewerLoading = false;
-                _phoneGalleryViewerStatusText = null;
-                NotifyPhoneGalleryViewerChanged();
-            });
+            image = await Task.Run(() => PhoneGalleryItemView.DecodeThumbnail(evt.Bytes, 2560), evt.Cancellation)
+                .ConfigureAwait(false);
         }
-        catch (IOException)
-        {
-            SetPhoneGalleryPreviewError(evt, "The original photo could not be opened.");
-        }
-        catch (System.IO.FileFormatException)
-        {
-            SetPhoneGalleryPreviewError(evt, "The original photo format is not supported.");
-        }
-        catch (NotSupportedException)
-        {
-            SetPhoneGalleryPreviewError(evt, "The original photo format is not supported.");
-        }
-        catch (ArgumentException)
-        {
-            SetPhoneGalleryPreviewError(evt, "The original photo could not be opened.");
-        }
-    }
-
-    private static BitmapImage DecodeOriginalPhoneGalleryImage(string path)
-    {
-        var image = new BitmapImage();
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.DecodePixelWidth = 2400;
-        image.UriSource = new Uri(Path.GetFullPath(path));
-        image.EndInit();
-        image.Freeze();
-        return image;
-    }
-
-    private void SetPhoneGalleryPreviewError(PhoneGalleryPreviewReadyEvent evt, string message)
-    {
+        catch (OperationCanceledException) { return; }
+        catch (Exception) { /* Unsupported or malformed image. */ }
         _dispatcher.Invoke(() =>
         {
-            if (_phoneGalleryViewerItemId != evt.ItemId ||
-                _phoneGalleryPreviewPath != evt.LocalPath)
-            {
-                _controller.DeletePhoneGalleryPreview(evt.LocalPath);
-                return;
-            }
+            if (evt.Cancellation.IsCancellationRequested || !_phoneGalleryViewerOpen ||
+                SelectedDevice?.DeviceId != evt.DeviceId || _phoneGalleryViewerItemId != evt.ItemId) return;
+            if (image is not null) _phoneGalleryPreviewImage = image;
             _phoneGalleryViewerLoading = false;
-            _phoneGalleryViewerStatusText = message;
+            _phoneGalleryViewerStatusText = image is null && _phoneGalleryPreviewImage is null
+                ? "This photo cannot be previewed. Refresh Gallery and try again." : null;
             NotifyPhoneGalleryViewerChanged();
         });
     }
@@ -2476,11 +2440,12 @@ public sealed class FilesViewModel : BaseViewModel, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        ClosePhoneGalleryPreview(deferCleanup: false);
+        ClosePhoneGalleryPreview(closeWindow: true);
         _controller.FileTransferUpdated -= OnFileTransferUpdated;
         _controller.TransferQueueChanged -= OnTransferQueueChanged;
         _controller.PhoneStorageStateChanged -= OnPhoneStorageStateChanged;
         _controller.PhoneStorageClipboardCopyReady -= OnPhoneStorageClipboardCopyReady;
+        _controller.GalleryThumbnailChanged -= OnGalleryThumbnail;
         _controller.PhoneGalleryStateChanged -= OnPhoneGalleryStateChanged;
         _controller.PhoneGalleryPreviewReady -= OnPhoneGalleryPreviewReady;
         _controller.PhoneGalleryShareReady -= OnPhoneGalleryShareReady;
