@@ -389,7 +389,6 @@
                                     <TextBlock Text="Incoming file request" FontSize="15" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
                                     <TextBlock Text="{Binding Files.PendingIncomingOffer.FileName}" FontSize="{StaticResource FontSizeBody}" FontWeight="SemiBold" Margin="0,4,0,0" />
                                     <TextBlock Text="{Binding Files.PendingIncomingOffer.ProgressText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding PendingIncomingBatchText}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="{StaticResource FontSizeCaption}" Margin="0,2,0,0" Visibility="{Binding Files.HasPendingIncomingBatch, Converter={StaticResource BoolToVis}}" />
                                 </StackPanel>
                             </DockPanel>
                         </Border>

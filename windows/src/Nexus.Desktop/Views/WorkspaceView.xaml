@@ -285,7 +285,7 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox Tag="Search files, photos, notes, messages, clipboardâ€¦"
+                        <TextBox Tag="Search files, photos, notes, messages, clipboard…"
                                  Text="{Binding WorkspaceVm.CrossDeviceSearchQuery, UpdateSourceTrigger=PropertyChanged}"
                                  Style="{StaticResource SearchTextBoxStyle}" />
                         <Button Grid.Column="1" Content="Clear"
@@ -454,14 +454,14 @@
                                                 <Border Style="{StaticResource WorkspaceBadgeStyle}" Margin="8,0,0,0">
                                                     <TextBlock Text="{Binding TriggerLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" />
                                                 </Border>
-                                                <TextBlock Text=" â†’ " Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
+                                                <TextBlock Text=" → " Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" />
                                                 <Border Style="{StaticResource WorkspaceBadgeStyle}">
                                                     <TextBlock Text="{Binding ActionLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryAccentBrush}" />
                                                 </Border>
                                             </WrapPanel>
                                             <TextBlock FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,3,0,0">
                                                 <Run Text="{Binding LastRunDisplay, Mode=OneWay}" />
-                                                <Run Text=" Â· " />
+                                                <Run Text=" · " />
                                                 <Run Text="{Binding StatusText, Mode=OneWay}" />
                                             </TextBlock>
                                         </StackPanel>
@@ -492,7 +492,7 @@
             </Border>
         </StackPanel>
 
-        <!-- 5. DEVICE HEALTH (Feature 14 â€” Live Storage, Battery, Charging, Link & Readiness) -->
+        <!-- 5. DEVICE HEALTH (Feature 14 — Live Storage, Battery, Charging, Link & Readiness) -->
         <StackPanel Visibility="{Binding IsWorkspaceHealthSelected, Converter={StaticResource BoolToVis}}">
             <!-- Device Identity Header Card -->
             <Border Style="{DynamicResource CardBorderStyle}" Padding="20" Margin="0,0,0,14">

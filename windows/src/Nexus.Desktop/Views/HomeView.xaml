@@ -79,7 +79,7 @@
         </Border>
 
         <!-- Incoming Pairing Approval Prompt -->
-        <Border Style="{DynamicResource CardBorderStyle}" BorderBrush="{DynamicResource WarningBrush}" Margin="0,0,0,14" Visibility="{Binding HasPendingApproval, Converter={StaticResource BoolToVis}}">
+        <Border Style="{DynamicResource CardBorderStyle}" BorderBrush="{DynamicResource WarningBrush}" Margin="0,0,0,14" Visibility="{Binding DevicesVm.HasPendingApproval, Converter={StaticResource BoolToVis}}">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Content="Approve" Command="{Binding DevicesVm.ApprovePairingCommand}" Margin="0,0,8,0" />
@@ -177,7 +177,7 @@
                                             <TextBlock Text="{Binding DevicesVm.SelectedDeviceStatusLabel}"
                                                        FontSize="{StaticResource FontSizeSecondary}"
                                                        Foreground="{DynamicResource SecondaryTextBrush}" />
-                                            <TextBlock Text=" Â· "
+                                            <TextBlock Text=" · "
                                                        Foreground="{DynamicResource MutedTextBrush}"
                                                        Visibility="{Binding DevicesVm.HasPairedDevices, Converter={StaticResource BoolToVis}}" />
                                             <TextBlock Text="{Binding DevicesVm.SelectedDeviceKindLabel}"
@@ -198,7 +198,7 @@
                                             Margin="3,0">
                                         <StackPanel>
                                             <TextBlock Text="POWER" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
-                                            <TextBlock Text="{Binding HeroChargingCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding DevicesVm.HeroChargingCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
@@ -209,7 +209,7 @@
                                             Margin="3,0">
                                         <StackPanel>
                                             <TextBlock Text="NETWORK" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
-                                            <TextBlock Text="{Binding HeroNetworkCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding DevicesVm.HeroNetworkCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
                                     <Border Background="{DynamicResource PrimarySurfaceBrush}"
@@ -220,7 +220,7 @@
                                             Margin="3,0">
                                         <StackPanel>
                                             <TextBlock Text="SYSTEM" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,3" />
-                                            <TextBlock Text="{Binding HeroOsCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding DevicesVm.HeroOsCleanLabel}" FontSize="{StaticResource FontSizeCaption}" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
                                     </Border>
                                 </UniformGrid>
@@ -1143,7 +1143,7 @@
                                                         Command="{Binding DataContext.MessagesVm.MarkNotificationReadCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding Id}"
                                                         IsEnabled="{Binding CanClickMarkRead}"
-                                                        ToolTip="Mark as read â€” hide current messages until new ones arrive"
+                                                        ToolTip="Mark as read — hide current messages until new ones arrive"
                                                         Style="{StaticResource SecondaryButtonStyle}" Padding="10,4" FontSize="{StaticResource FontSizeCaption}" Margin="0,0,6,0" />
                                                 <Button Content="Dismiss"
                                                         Command="{Binding DataContext.MessagesVm.DismissNotificationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -1157,7 +1157,7 @@
                                                     <TextBlock DockPanel.Dock="Right" Text="{Binding TimestampDisplay}" Style="{StaticResource CaptionTextStyle}" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,0" VerticalAlignment="Center" />
                                                     <TextBlock FontWeight="SemiBold" FontSize="{StaticResource FontSizeSecondary}" TextTrimming="CharacterEllipsis">
                                                         <Run Text="{Binding AppName, Mode=OneWay}" Foreground="{DynamicResource PrimaryAccentBrush}" />
-                                                        <Run Text=" Â· " Foreground="{DynamicResource MutedTextBrush}" />
+                                                        <Run Text=" · " Foreground="{DynamicResource MutedTextBrush}" />
                                                         <Run Text="{Binding TitleDisplay, Mode=OneWay}" />
                                                     </TextBlock>
                                                 </DockPanel>

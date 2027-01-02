@@ -244,7 +244,7 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- â•â•â•â•â•â•â•â•â•â• LEFT COLUMN: CHAT LIST (Solid dark panel) â•â•â•â•â•â•â•â•â•â• -->
+                <!-- ══════════ LEFT COLUMN: CHAT LIST (Solid dark panel) ══════════ -->
                 <Grid Grid.Column="0" x:Name="ListPaneRoot" Background="{DynamicResource PrimarySurfaceBrush}">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
@@ -567,7 +567,7 @@
                 <!-- 1px Crisp Vertical Split Divider -->
                 <Border Grid.Column="1" Background="{DynamicResource BorderSubtleBrush}" />
 
-                <!-- â•â•â•â•â•â•â•â•â•â• RIGHT COLUMN: CONVERSATION VIEW (WhatsApp Desktop style) â•â•â•â•â•â•â•â•â•â• -->
+                <!-- ══════════ RIGHT COLUMN: CONVERSATION VIEW (WhatsApp Desktop style) ══════════ -->
                 <Grid Grid.Column="2">
                     <!-- Placeholder when no message is selected -->
                     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="32">
@@ -646,7 +646,7 @@
                                                Foreground="{DynamicResource PrimaryTextBrush}"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock FontSize="11" Foreground="{DynamicResource MutedTextBrush}" Margin="0,1,0,0">
-                                        <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" Â· " /><Run Text="{Binding TimestampDisplay, Mode=OneWay}" />
+                                        <Run Text="{Binding AppName, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding TimestampDisplay, Mode=OneWay}" />
                                     </TextBlock>
                                 </StackPanel>
 
@@ -746,7 +746,7 @@
                                                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                                                    LineHeight="20"
                                                                    TextWrapping="Wrap" />
-                                                        <TextBlock Text="{Binding SentAtDisplay, StringFormat='You Â· {0}'}"
+                                                        <TextBlock Text="{Binding SentAtDisplay, StringFormat='You · {0}'}"
                                                                    FontSize="10"
                                                                    Foreground="{DynamicResource PrimaryAccentBrush}"
                                                                    HorizontalAlignment="Right"

@@ -1133,9 +1133,9 @@ public sealed partial class MainViewModel : BaseViewModel, IAsyncDisposable
         OnPropertyChanged(nameof(HostStatusDisplay));
         OnPropertyChanged(nameof(CanEditSettings));
 
-        HostDeviceId = string.IsNullOrEmpty(s.HostDeviceId) ? "(Not loaded â€” start host)" : s.HostDeviceId;
+        HostDeviceId = string.IsNullOrEmpty(s.HostDeviceId) ? "(Not loaded — start host)" : s.HostDeviceId;
         HostName = s.HostName;
-        TlsFingerprint = string.IsNullOrEmpty(s.TlsCertSha256) ? "(Not loaded â€” start host)" : s.TlsCertSha256;
+        TlsFingerprint = string.IsNullOrEmpty(s.TlsCertSha256) ? "(Not loaded — start host)" : s.TlsCertSha256;
         DataDir = s.DataDir;
         LastError = s.LastError;
 
@@ -1148,7 +1148,7 @@ public sealed partial class MainViewModel : BaseViewModel, IAsyncDisposable
             : "Inactive";
 
         SecurityStatusText = s.LifecycleState == HostLifecycleState.Running
-            ? "Active â€” TLS 1.2/1.3 + Exact Leaf Pinning + Session-Bound ECDSA P-256"
+            ? "Active — TLS 1.2/1.3 + Exact Leaf Pinning + Session-Bound ECDSA P-256"
             : "Inactive (Host not running)";
 
         if (s.LifecycleState != HostLifecycleState.Running && IsPairingVisible)
@@ -1475,7 +1475,7 @@ public sealed record FolderSyncPairView(
     bool HasError)
 {
     public bool CanSyncNow => !IsSyncing;
-    public string SyncButtonLabel => IsSyncing ? "Syncingâ€¦" : "Sync now";
+    public string SyncButtonLabel => IsSyncing ? "Syncing…" : "Sync now";
 }
 
 public sealed record CallContactViewItem(

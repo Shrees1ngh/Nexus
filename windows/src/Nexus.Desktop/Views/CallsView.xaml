@@ -331,7 +331,7 @@
                                 Style="{StaticResource CallsRowIconButtonStyle}"
                                 Width="24" Height="24"
                                 ToolTip="Clear search">
-                            <TextBlock Text="Ã—"
+                            <TextBlock Text="×"
                                        FontSize="14"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        VerticalAlignment="Center"

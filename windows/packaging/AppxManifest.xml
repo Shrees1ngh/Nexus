@@ -13,7 +13,7 @@
   <Identity
     Name="Nexus.Desktop"
     Publisher="CN=Nexus Development"
-    Version="0.7.0.9"
+    Version="0.7.0.10"
     ProcessorArchitecture="x64" />
 
   <Properties>

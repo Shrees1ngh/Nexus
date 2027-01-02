@@ -211,7 +211,7 @@
                     Width="40" Height="40"
                     ToolTip="Back to Tools"
                     Margin="0,0,12,0">
-                <TextBlock Text="â†" FontSize="16" FontWeight="SemiBold" />
+                <TextBlock Text="←" FontSize="16" FontWeight="SemiBold" />
             </Button>
 
             <StackPanel VerticalAlignment="Center">
@@ -365,7 +365,7 @@
                                     <Border x:Name="FsBd"
                                             Background="#99141617"
                                             CornerRadius="18">
-                                        <TextBlock Text="â›¶" FontSize="15" Foreground="#F0F1E9" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        <TextBlock Text="⛶" FontSize="15" Foreground="#F0F1E9" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     </Border>
                                     <ControlTemplate.Triggers>
                                         <Trigger Property="IsMouseOver" Value="True">
@@ -474,7 +474,7 @@
                                 IsEnabled="{Binding WebcamVm.CanPauseOrResumeWebcam}"
                                 Style="{StaticResource WebcamCircleIconBtn}"
                                 ToolTip="{Binding WebcamVm.WebcamPauseResumeLabel}">
-                            <TextBlock Text="âšâš" FontSize="13" FontWeight="Bold" />
+                            <TextBlock Text="❚❚" FontSize="13" FontWeight="Bold" />
                         </Button>
                     </StackPanel>
                 </Grid>
@@ -508,7 +508,7 @@
                         </DockPanel>
                         <DockPanel>
                             <Button DockPanel.Dock="Right"
-                                    Content="1Ã—"
+                                    Content="1×"
                                     Command="{Binding WebcamVm.ResetWebcamZoomCommand}"
                                     IsEnabled="{Binding WebcamVm.CanAdjustWebcamZoom}"
                                     Style="{StaticResource SecondaryButtonStyle}"

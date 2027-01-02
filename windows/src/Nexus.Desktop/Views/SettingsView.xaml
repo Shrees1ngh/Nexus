@@ -44,7 +44,7 @@
 
                 <!-- Functional Settings Search -->
                 <TextBox Text="{Binding Settings.SettingsSearchQuery, UpdateSourceTrigger=PropertyChanged}"
-                         Tag="Search settingsâ€¦"
+                         Tag="Search settings…"
                          Style="{StaticResource SearchTextBoxStyle}"
                          Margin="0,0,0,20" />
 
@@ -501,7 +501,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBox Text="{Binding Files.ReceiveDestinationDirectory, UpdateSourceTrigger=PropertyChanged}" Margin="0,0,8,0" />
-                                <Button Grid.Column="1" Content="Browseâ€¦" Command="{Binding Files.PickReceiveFolderCommand}" Style="{StaticResource SecondaryButtonStyle}" />
+                                <Button Grid.Column="1" Content="Browse…" Command="{Binding Files.PickReceiveFolderCommand}" Style="{StaticResource SecondaryButtonStyle}" />
                             </Grid>
                             <Border Height="1" Background="{DynamicResource BorderSubtleBrush}" />
                             <DockPanel MinHeight="54" Margin="0,4,0,0">
@@ -572,7 +572,7 @@
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
                                     <TextBlock Text="Secure local clipboard history" FontWeight="Medium" FontSize="{StaticResource FontSizeBody}" />
                                     <TextBlock Style="{StaticResource CaptionTextStyle}" Margin="0,2,0,0">
-                                        <Run Text="Up to 50 encrypted items Â· 7-day retention Â· " />
+                                        <Run Text="Up to 50 encrypted items · 7-day retention · " />
                                         <Run Text="{Binding Clipboard.ClipboardHistoryCountText, Mode=OneWay}" />
                                     </TextBlock>
                                 </StackPanel>
